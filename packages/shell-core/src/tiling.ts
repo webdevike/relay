@@ -20,8 +20,8 @@ export const CHAT_MIN_H = 240
 export const TOOL_PANE_SHARE = 0.34
 const SIZE_MIN = 0.05
 
-export type ToolKind = 'browser' | 'files' | 'artifacts'
-export const TOOL_KINDS: readonly ToolKind[] = ['browser', 'files', 'artifacts']
+export type ToolKind = 'browser' | 'files' | 'terminal' | 'artifacts'
+export const TOOL_KINDS: readonly ToolKind[] = ['browser', 'files', 'terminal', 'artifacts']
 
 export type PaneTab =
   | { kind: ToolKind }
@@ -99,7 +99,7 @@ export interface DividerRect {
 // Tabs ----------------------------------------------------------------------------------------
 
 export const isToolKind = (v: unknown): v is ToolKind =>
-  v === 'browser' || v === 'files' || v === 'artifacts'
+  v === 'browser' || v === 'files' || v === 'terminal' || v === 'artifacts'
 
 /** A page a tool pane can show: anything but a chat or an assistant's thread. */
 export function pageTabAllowed(place: Place): boolean {

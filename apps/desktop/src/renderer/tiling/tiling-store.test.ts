@@ -73,7 +73,7 @@ describe('tiling store', () => {
     expect(allPanes(t().root)).toHaveLength(1)
     toggleToolPanes(true)
     const tool = allPanes(t().root)[1]
-    expect(tool?.tabs.map((x) => x.kind)).toEqual(['browser', 'files', 'artifacts'])
+    expect(tool?.tabs.map((x) => x.kind)).toEqual(['browser', 'files', 'terminal', 'artifacts'])
     expect(visible('browser')).toBe(true)
   })
 

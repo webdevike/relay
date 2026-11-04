@@ -244,6 +244,7 @@ async function paneTabOf(spec: PaneTabSpec): Promise<PaneTab> {
   switch (spec.kind) {
     case 'browser':
     case 'files':
+    case 'terminal':
     case 'artifacts':
       return { kind: spec.kind }
     case 'subagent':

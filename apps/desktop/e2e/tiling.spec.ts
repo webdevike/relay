@@ -159,7 +159,7 @@ async function paneMenu(shell: Page, pane: string, item: string): Promise<void> 
 }
 
 const DEFAULT: PaneView[] = [
-  { id: 'p2', tabs: ['browser', 'files', 'artifacts'], active: 'browser' },
+  { id: 'p2', tabs: ['browser', 'files', 'terminal', 'artifacts'], active: 'browser' },
 ]
 
 test('one global tree: tool tabs follow the page in front, the toggle hides and shows them', async ({
@@ -307,7 +307,7 @@ test('one global tree: tool tabs follow the page in front, the toggle hides and 
   await toggle.click()
   await expect
     .poll(() => panes(shell))
-    .toEqual([{ id: 'p3', tabs: ['browser', 'files', 'artifacts'], active: 'browser' }])
+    .toEqual([{ id: 'p3', tabs: ['browser', 'files', 'terminal', 'artifacts'], active: 'browser' }])
   await expect(toggle).toHaveAttribute('aria-pressed', 'true')
   await expect.poll(() => stripIds(shell)).toEqual([aTab, bTab])
 })
@@ -323,7 +323,7 @@ test('the + menu splits a pane right and down, and maximizes one', async ({
   await expect
     .poll(() => panes(shell))
     .toEqual([
-      { id: 'p2', tabs: ['files', 'artifacts'], active: 'files' },
+      { id: 'p2', tabs: ['files', 'terminal', 'artifacts'], active: 'files' },
       { id: 'p3', tabs: ['browser'], active: 'browser' },
     ])
   await expect(shell.locator(`${sel('pane-body-p3')} ${sel('browser-panel')}`)).toBeVisible()
@@ -358,7 +358,7 @@ test('the + menu splits a pane right and down, and maximizes one', async ({
   await expect
     .poll(() => panes(shell))
     .toEqual([
-      { id: 'p2', tabs: ['artifacts'], active: 'artifacts' },
+      { id: 'p2', tabs: ['terminal', 'artifacts'], active: 'terminal' },
       { id: 'p4', tabs: ['files'], active: 'files' },
       { id: 'p3', tabs: ['browser'], active: 'browser' },
     ])
@@ -415,7 +415,7 @@ test('dragging a tab onto a pane edge makes a new pane, and the tree survives a 
 
   const after: PaneView[] = [
     { id: 'p3', tabs: ['artifacts'], active: 'artifacts' },
-    { id: 'p2', tabs: ['browser', 'files'], active: 'browser' },
+    { id: 'p2', tabs: ['browser', 'files', 'terminal'], active: 'browser' },
   ]
   await expect
     .poll(async () => (await panes(shell)).sort((a, b) => a.id.localeCompare(b.id)))
@@ -440,7 +440,7 @@ test('dragging a tab onto a pane edge makes a new pane, and the tree survives a 
     .toEqual({ id: 'p3', tabs: ['artifacts', 'files'], active: 'files' })
   await expect
     .poll(() => panes(shell).then((v) => v.find((p) => p.id === 'p2')?.tabs))
-    .toEqual(['browser'])
+    .toEqual(['browser', 'terminal'])
   await expect
     .poll(() => {
       const t = layoutFile(configDir)['tiling'] as { root?: SavedNode } | undefined

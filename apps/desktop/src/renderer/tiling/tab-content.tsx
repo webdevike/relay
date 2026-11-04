@@ -29,6 +29,10 @@ import { replaceTab, useTiling } from './tiling-store'
 const FilesPanel = lazy(() =>
   import('../files/FilesPanel').then((m) => ({ default: m.FilesPanel })),
 )
+// xterm loads the first time a Terminal opens.
+const TerminalPanel = lazy(() =>
+  import('../terminal/TerminalPanel').then((m) => ({ default: m.TerminalPanel })),
+)
 // The Artifacts tool loads the first time it opens.
 const ArtifactsPanel = lazy(() =>
   import('../artifacts/ArtifactsPanel').then((m) => ({ default: m.ArtifactsPanel })),
@@ -38,8 +42,9 @@ const ArtifactsPanel = lazy(() =>
  * Every tab's content renders once, through a portal, into its own detached node; a pane shows
  * its tab in front by moving that node into its body, and parks the rest out of sight. Moving a
  * tab to another pane, splitting or zooming never remounts it (the browser keeps its view, Files
- * its editors). The browser, Files and Artifacts stay mounted after their tab closes, like the
- * old side panel kept them, so closing a tab or pane never loses an edit.
+ * its editors or a terminal its shells). The browser, Files and Artifacts stay mounted after their
+ * tab closes, like the old side panel kept them, so closing a tab or pane never loses an edit; a
+ * Terminal does not, closing it ends its shells.
  */
 const nodes = new Map<string, HTMLDivElement>()
 /** Scroll offsets inside a parked node, put back when it shows again. */
@@ -128,6 +133,12 @@ function TabContent({ tab, visible }: { tab: PaneTab; visible: boolean }) {
       return (
         <Suspense fallback={null}>
           <FilesPanel hidden={!visible} />
+        </Suspense>
+      )
+    case 'terminal':
+      return (
+        <Suspense fallback={null}>
+          <TerminalPanel hidden={!visible} />
         </Suspense>
       )
     case 'artifacts':
