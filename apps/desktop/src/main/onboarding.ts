@@ -492,7 +492,8 @@ export function registerOnboarding(
         )
         memoryJob = job
       }
-      if (action === 'install' && memoryJob !== null) {
+      // Both actions wait on a running install, so the chat checks a few times, not in a tight loop.
+      if (memoryJob !== null && memoryJob.result === null) {
         await Promise.race([memoryJob.done, sleep(MEMORY_WAIT_MS)])
       }
       const s = await hindsightStatus(await setup.hindsightDeps())

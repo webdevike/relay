@@ -916,7 +916,7 @@ export const agentActions = {
   'memory.setup': {
     title: 'Set up long-term memory',
     description:
-      "Long-term memory (Hindsight, on this Mac, no Docker): `install` sets it up for the home base's first assistant and turns it on for omp, `status` reports it. Optional: offer it, explain it keeps what the person tells their assistants across chats, and install only on a yes. The install downloads a few hundred MB and can take minutes: this waits up to 45 s, then answers `running` with the latest line; call `status` until `done`. The person sees a toast.",
+      "Long-term memory (Hindsight, on this Mac, no Docker): `install` sets it up for the home base's first assistant and turns it on for omp, `status` reports it. Optional: offer it, explain it keeps what the person tells their assistants across chats, and install only on a yes. The install downloads about 2 GB and can take minutes: `install` and `status` each wait up to 45 s while it runs, then answer `running` with the latest line. Tell the person it is under way and call `status` again until `install.done` (no sleeps or loops of your own). The person sees a toast.",
     params: z.object({ action: z.enum(['install', 'status']), scope }).strict(),
     side: 'main',
     focus: 'none',
