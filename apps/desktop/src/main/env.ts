@@ -1,12 +1,16 @@
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { bundledBinDir } from './agent-bin'
 import { REMOTE_FILE, relayConfigDir, type RelayRemote } from './relay/device'
 import { ownBuild } from './update/packaged'
 
 export interface Env {
   evaRoot: string
+  /** omp: EVAOS_OMP_BIN, else the Mac's own (PATH, usual install folders), else the bundled one. */
   ompBin: string
+  /** Relay.app's own omp and herdr (main/agent-bin.ts); null when this build has none. */
+  bundledBinDir: string | null
   /**
    * EVAOS_OMP_PROFILES_DIR: omp profiles, one folder per profile (the usage meter's accounts).
    * Live default `~/.omp/profiles`; otherwise the fixture profiles.
@@ -101,6 +105,8 @@ export interface ResolveEnvInput {
   homedir: string
   tmpdir: string
   pid: number
+  /** The bundled tools' folder (agent-bin.ts bundledBinDir); last in line for omp and herdr. */
+  bundledBin?: string | null
 }
 
 const DEFAULT_ARC_CMD = ['bun', '.omp/tools/arc-cookies.ts', '.omp/tools/lib/evaos-arc-sites.txt']
@@ -180,10 +186,19 @@ function real(p: string): string {
   }
 }
 
-/** Mirrors the Rust `binary()` lookup: PATH, then the usual install locations; null when absent. */
-function findBin(name: string, env: NodeJS.ProcessEnv, homedir: string): string | null {
+/**
+ * Mirrors the Rust `binary()` lookup: PATH, then the usual install locations, then the copy
+ * Relay.app ships; null when absent.
+ */
+function findBin(
+  name: string,
+  env: NodeJS.ProcessEnv,
+  homedir: string,
+  bundled: string | null,
+): string | null {
   const dirs = (env.PATH ?? '').split(path.delimiter).filter(Boolean)
   dirs.push(path.join(homedir, '.local/bin'), path.join(homedir, '.bun/bin'), '/opt/homebrew/bin')
+  if (bundled !== null) dirs.push(bundled)
   for (const d of dirs) {
     const candidate = path.join(d, name)
     try {
@@ -231,6 +246,7 @@ export function resolveEnv(input: ResolveEnvInput): Env {
   const stable = isPackaged || env.EVAOS_STABLE === '1'
   // The stable app is always the live app; Relay Dev may opt into live data with EVAOS_LIVE=1.
   const live = stable || env.EVAOS_LIVE === '1'
+  const bundled = live ? (input.bundledBin ?? null) : null
   const realRoot = path.join(homedir, 'Eva')
 
   // The app is "Relay"; its folder is "Relay Desktop" because Relay Host already owns "Relay".
@@ -269,7 +285,7 @@ export function resolveEnv(input: ResolveEnvInput): Env {
   const ompBin = env.EVAOS_OMP_BIN
     ? env.EVAOS_OMP_BIN
     : live
-      ? (findBin('omp', env, homedir) ?? 'omp')
+      ? (findBin('omp', env, homedir, bundled) ?? 'omp')
       : path.join(repoRoot, 'fixtures/fake-omp/fake-omp.mjs')
 
   const ompProfilesDir = env.EVAOS_OMP_PROFILES_DIR
@@ -281,7 +297,7 @@ export function resolveEnv(input: ResolveEnvInput): Env {
   const herdrBin = env.EVAOS_HERDR_BIN
     ? env.EVAOS_HERDR_BIN
     : live
-      ? findBin('herdr', env, homedir)
+      ? findBin('herdr', env, homedir, bundled)
       : null
 
   const e2e = env.EVAOS_E2E === '1'
@@ -399,6 +415,7 @@ export function resolveEnv(input: ResolveEnvInput): Env {
     setupComplete,
     homeRoot,
     ompBin,
+    bundledBinDir: bundled,
     ompProfilesDir,
     configDir,
     legacyConfigDir,
@@ -478,5 +495,11 @@ export function loadEnv(app: { isPackaged: boolean; getAppPath(): string }): Env
     homedir: os.homedir(),
     tmpdir: os.tmpdir(),
     pid: process.pid,
+    bundledBin: bundledBinDir({
+      packaged: app.isPackaged,
+      resourcesPath: process.resourcesPath,
+      appPath: app.getAppPath(),
+      override: process.env.RELAY_BUNDLED_BIN,
+    }),
   })
 }

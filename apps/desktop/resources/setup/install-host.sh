@@ -33,7 +33,8 @@ APP_DEST="$HOME/Applications/Relay Host.app"
 STATE_DIR="$(relay_state_dir)"
 SERVE_JSON="$STATE_DIR/serve.json"
 LOG_DIR="$HOME/Library/Logs"
-SAFE_PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+# Last: Relay.app's own omp and herdr (links Relay keeps there), for a Mac without its own.
+SAFE_PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$STATE_DIR/bin"
 
 xml_esc() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
 loaded() { launchctl print "gui/$UID_NUM/$1" >/dev/null 2>&1; }

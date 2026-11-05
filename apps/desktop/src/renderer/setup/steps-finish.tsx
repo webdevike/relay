@@ -2,6 +2,7 @@ import { Alert, Button, CopyButton, Group, List, Progress, Stack, Text } from '@
 import { IconCheck, IconMinus, IconX } from '@tabler/icons-react'
 import { useEffect, useRef, useState } from 'react'
 import { placeOf } from '@evaos/shell-core'
+import { TAILSCALE_IOS_URL, TESTFLIGHT_URL } from '@evaos/contract'
 import { invoke } from '../ipc'
 import { openPlace } from '../navigation/navigate'
 import { flushPendingTabs } from '../tabs/tabs-store'
@@ -10,8 +11,6 @@ import { QrCode } from './QrCode'
 import { AiStep } from './steps-system'
 import type { WizardCtx } from './wizard'
 
-export const TESTFLIGHT_URL = 'https://testflight.apple.com/join/hjsTe54Y'
-export const TAILSCALE_IOS_URL = 'https://apps.apple.com/app/tailscale/id1470499037'
 const DEFAULT_PORT = 7817
 
 export function PhoneStep({ ctx }: { ctx: WizardCtx }) {

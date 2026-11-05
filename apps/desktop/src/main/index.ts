@@ -50,6 +50,10 @@ import { registerMeetingsIpc } from './eva/meetings-ipc'
 import { meetingsExecutable, startMeetingsCapture } from './meetings-capture'
 import { openAppLink, showNotice } from './notice'
 import { registerSetup } from './setup'
+import { linkBundledTools, linkDirOf } from './agent-bin'
+import { registerOnboarding } from './onboarding'
+import { relayConfigDir } from './relay/device'
+import { homedir } from 'node:os'
 import { registerConnections } from './connections'
 import { listenForDeepLinks } from './deep-links'
 
@@ -177,7 +181,16 @@ function bootstrap(): void {
       const queue = createWriteQueue()
       registerAppIpc(ctx)
       deepLinks.attach(ctx)
-      registerSetup(ctx)
+      const setup = registerSetup(ctx)
+      // The stable app keeps ~/.config/relay/bin pointing at its own omp and herdr, for the setup
+      // scripts and the Relay Host and herdr LaunchAgents on a Mac without its own (agent-bin.ts).
+      if (env.stable && !env.e2e) {
+        try {
+          linkBundledTools(env.bundledBinDir, linkDirOf(relayConfigDir(process.env, homedir())))
+        } catch (e) {
+          console.warn('Could not link the bundled agent tools:', e)
+        }
+      }
       registerLayoutIpc(ctx, queue)
       registerDraftsIpc(ctx)
       registerThemeIpc(ctx, queue)
@@ -293,6 +306,7 @@ function bootstrap(): void {
         chat.studio,
         connections,
         chat.frames,
+        (announce) => registerOnboarding(ctx, setup, announce),
       )
       installTestHooks(ctx)
     } catch (e) {

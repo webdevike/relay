@@ -8,13 +8,26 @@ files:
   - package.json
   - resources/**
   - '!resources/RelayHost/**'
+  - '!resources/agent-bin/**'
+  - '!resources/agent/**'
 # The setup wizard's shell scripts run with bash, so they ship as real files: Relay.app/Contents/Resources/setup.
 # RelayHost is a prebuilt, already signed "Relay Host.app" copied in by scripts/package-onboarding.sh.
+# bin holds omp and herdr (scripts/fetch-agent-bin.sh), signed with the app; Relay uses them when this Mac has
+# none of its own (main/agent-bin.ts). agent holds what the onboarding chat needs: the relay MCP server and the
+# skill Relay puts in a new home base (main/onboarding.ts).
 extraResources:
   - from: resources/setup
     to: setup
   - from: resources/RelayHost
     to: RelayHost
+  - from: resources/agent-bin
+    to: bin
+    filter:
+      - omp
+      - herdr
+      - versions.json
+  - from: resources/agent
+    to: agent
 asarUnpack:
   - '**/node_modules/node-pty/**'
   - '**/node_modules/electron-chrome-extensions/**'

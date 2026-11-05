@@ -30,6 +30,7 @@ import type {
   RelaySource,
   RelayStudio,
 } from '../relay/client'
+import type { Onboarding } from '../onboarding'
 
 const RENDERER_TIMEOUT_MS = 15_000
 const CONFIRM_TIMEOUT_MS = 60_000
@@ -48,6 +49,8 @@ export function registerAgentControl(
   studio: RelayStudio & Pick<RelayCanvas, 'canvasOrigin'>,
   connections: Connections,
   frames: RelayFrames,
+  /** Registers the onboarding IPC and returns its agent runners, which announce through `announce`. */
+  onboarding: (announce: (scope: string | undefined, text: string) => Promise<unknown>) => Onboarding,
 ): void {
   const runs = createReplyRegistry()
   const confirms = createReplyRegistry()
@@ -69,7 +72,10 @@ export function registerAgentControl(
     remote?.changed()
     return {}
   })
-  if (!ctx.env.agentControl) return
+  if (!ctx.env.agentControl) {
+    onboarding(async () => undefined)
+    return
+  }
 
   const renderer = (action: string, params: unknown): Promise<AgentResult> => {
     if (ctx.shell.webContents.isDestroyed() || ctx.shell.webContents.isLoading()) {
@@ -133,6 +139,7 @@ export function registerAgentControl(
     ...artifactsRunners(artifacts),
     ...canvasLiveRunners(canvas),
     ...studioRunners(studio, (p) => renderer('studio.open', p)),
+    ...onboarding((scope, text) => renderer('@announce', { scope, text })).runners,
   }
 
   const token = randomBytes(32).toString('hex')

@@ -7,8 +7,9 @@
 #   ERR <message>                last line, exit 1
 # Everything noisy (installer chatter, curl progress) goes to the setup log, never to stdout.
 
-# GUI apps start with a minimal PATH; the tools we manage live in these places.
-export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+# GUI apps start with a minimal PATH; the tools we manage live in these places. Last: Relay.app's own omp and
+# herdr (links Relay keeps in ~/.config/relay/bin), so a Mac's own copies always win.
+export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH:${XDG_CONFIG_HOME:-$HOME/.config}/relay/bin"
 
 SETUP_LOG_DIR="${RELAY_SETUP_LOG_DIR:-$HOME/Library/Logs/Relay}"
 SETUP_LOG="$SETUP_LOG_DIR/setup.log"

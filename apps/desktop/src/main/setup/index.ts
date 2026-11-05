@@ -3,7 +3,13 @@ import * as fs from 'node:fs'
 import * as net from 'node:net'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { SetupDetectSchema, SetupStateSchema, type SetupState } from '@evaos/contract'
+import {
+  SetupDetectSchema,
+  SetupStateSchema,
+  type LoginProvider,
+  type SetupDetect,
+  type SetupState,
+} from '@evaos/contract'
 import type { MainContext } from '../context'
 import { writeHome } from '../env'
 import { buildCommand, childPathFor, runCapture } from '../eva/spawn'
@@ -16,15 +22,19 @@ import {
   removeHindsight,
   restartHindsight,
   updateHindsight,
+  type HindsightDeps,
 } from './hindsight'
 import { HindsightError } from './hindsight-util'
 import {
   checkRoot,
   missingScripts,
   planRun,
+  resolveAgentDir,
   resolveHostApp,
   resolveSetupDir,
   runScript,
+  type ScriptOutcome,
+  type ScriptRun,
 } from './runner'
 
 const PROGRESS_FILE = 'setup-progress.json'
@@ -33,8 +43,34 @@ function fail(code: string, message: string): never {
   throw Object.assign(new Error(message), { code })
 }
 
+/** `omp auth-broker list`: `  <id>  <label>` rows under "Available providers:", in omp's order. */
+export function parseLoginProviders(out: string): LoginProvider[] {
+  const seen = new Set<string>()
+  const list: LoginProvider[] = []
+  for (const line of out.split('\n')) {
+    const m = /^\s+([a-z0-9][a-z0-9._-]*)\s+(\S.*?)\s*$/.exec(line)
+    if (!m || seen.has(m[1]!)) continue
+    seen.add(m[1]!)
+    list.push({ id: m[1]!, label: m[2]! })
+  }
+  return list
+}
+
+/** What the onboarding tools (main/onboarding.ts) run through the wizard's own machinery. */
+export interface SetupTools {
+  /** Runs one setup script to its end; `onLine` hears its progress lines. */
+  script(run: ScriptRun, onLine?: (percent: number | null, line: string) => void): Promise<ScriptOutcome>
+  detect(): Promise<SetupDetect>
+  hindsightDeps(): Promise<HindsightDeps>
+  /** The home base's assistant count and the port of a Relay Host that answers. */
+  health(root: string): Promise<{ assistants: number; hostPort: number | null }>
+  computerName(): Promise<string>
+  /** Relay.app's onboarding resources (resources/agent): the MCP server and the skill. */
+  agentDir: string | null
+}
+
 /** First-run wizard: runs resources/setup scripts and streams their lines to the renderer. */
-export function registerSetup(ctx: MainContext): void {
+export function registerSetup(ctx: MainContext): SetupTools {
   const home = os.homedir()
   const dir = resolveSetupDir({
     packaged: app.isPackaged,
@@ -73,7 +109,7 @@ export function registerSetup(ctx: MainContext): void {
     })
   }
 
-  handle(ctx, 'setup.info', async () => {
+  const computerName = async (): Promise<string> => {
     const name = await runCapture(
       buildCommand('/usr/sbin/scutil', ['--get', 'ComputerName'], {
         pathEnv: process.env.PATH ?? '',
@@ -84,9 +120,13 @@ export function registerSetup(ctx: MainContext): void {
       home,
       3000,
     )
+    return name.stdout.trim() || os.hostname().replace(/\.local$/, '')
+  }
+
+  handle(ctx, 'setup.info', async () => {
     const parsed = SetupStateSchema.safeParse(ctx.config.readJson<unknown>(PROGRESS_FILE, {}))
     return {
-      computerName: name.stdout.trim() || os.hostname().replace(/\.local$/, ''),
+      computerName: await computerName(),
       defaultRoot: ctx.env.profile === 'starter' ? ctx.env.homeRoot : path.join(home, 'Relay'),
       setupDir: dir,
       missing: missingScripts(dir),
@@ -94,16 +134,44 @@ export function registerSetup(ctx: MainContext): void {
     }
   })
 
-  handle(ctx, 'setup.detect', async () => {
+  const detect = async (): Promise<SetupDetect> => {
     const r = await runCapture(await commandFor('detect.sh', []), home, 60_000)
     const start = r.stdout.indexOf('{')
     const end = r.stdout.lastIndexOf('}')
     if (start < 0 || end < start) {
       fail('detect-failed', r.stderr.trim().split('\n').pop() || 'detect.sh printed no result')
     }
-    const detect = SetupDetectSchema.safeParse(JSON.parse(r.stdout.slice(start, end + 1)))
-    if (!detect.success) fail('detect-failed', 'detect.sh printed an unexpected result')
-    return { detect: detect.data }
+    const parsed = SetupDetectSchema.safeParse(JSON.parse(r.stdout.slice(start, end + 1)))
+    if (!parsed.success) fail('detect-failed', 'detect.sh printed an unexpected result')
+    return parsed.data
+  }
+  handle(ctx, 'setup.detect', async () => ({ detect: await detect() }))
+
+  handle(ctx, 'setup.providers', async () => {
+    const [listed, found] = await Promise.all([
+      runCapture(
+        buildCommand(ctx.env.ompBin, ['auth-broker', 'list'], {
+          pathEnv: await childPathFor(ctx.env.live, home),
+          homedir: home,
+          execPath: process.execPath,
+          baseEnv: process.env,
+        }),
+        home,
+        30_000,
+      ),
+      detect(),
+    ])
+    const providers = parseLoginProviders(listed.stdout)
+    if (providers.length === 0) {
+      fail('providers-failed', listed.stderr.trim().split('\n').pop() || 'omp listed no providers')
+    }
+    return { providers, connected: found.omp.providers }
+  })
+
+  handle(ctx, 'setup.openUrl', async ({ url }) => {
+    if (!url.startsWith('https://')) fail('bad-url', 'Only https links open from setup.')
+    await shell.openExternal(url)
+    return {}
   })
 
   /**
@@ -242,7 +310,7 @@ export function registerSetup(ctx: MainContext): void {
     return {}
   })
 
-  handle(ctx, 'setup.health', async ({ root }) => {
+  const health = async (root: string): Promise<{ assistants: number; hostPort: number | null }> => {
     const base = checkRoot(root, home)
     let assistants = 0
     try {
@@ -274,7 +342,8 @@ export function registerSetup(ctx: MainContext): void {
       // host not started
     }
     return { assistants, hostPort }
-  })
+  }
+  handle(ctx, 'setup.health', ({ root }) => health(root))
 
   handle(ctx, 'setup.complete', ({ root, profile, hostName }) => {
     const base = checkRoot(root, home)
@@ -296,4 +365,29 @@ export function registerSetup(ctx: MainContext): void {
   ctx.onBeforeQuit(async () => {
     for (const r of running.values()) r.cancel()
   })
+
+  return {
+    async script(run, onLine) {
+      const plan = planRun(run, home)
+      try {
+        const job = runScript(await commandFor(plan.script, plan.args), home, plan, (line) => {
+          if (line.kind === 'progress') onLine?.(line.percent, line.message)
+          else if (line.kind === 'text') onLine?.(null, line.text)
+        })
+        return await job.done
+      } finally {
+        plan.cleanup?.()
+      }
+    },
+    detect,
+    hindsightDeps,
+    health,
+    computerName,
+    agentDir: resolveAgentDir({
+      packaged: app.isPackaged,
+      resourcesPath: process.resourcesPath,
+      appPath: app.getAppPath(),
+      override: process.env.RELAY_AGENT_DIR,
+    }),
+  }
 }

@@ -1,15 +1,19 @@
 #!/usr/bin/env bash
 # Sign omp in to an AI provider.
 #
-#   ai-login.sh <anthropic|openai>             omp's own browser login (`omp login`): Claude account / ChatGPT account
+#   ai-login.sh <provider>                     omp's own login (`omp login <provider>`): any provider omp lists
+#                                              (`omp auth-broker list`); `anthropic` is the Claude account and
+#                                              `openai` the ChatGPT account (omp's `openai-codex`)
 #   ai-login.sh --stdin <anthropic|openai>     reads the API key from STDIN, stores it in ~/.omp/agent/.env (chmod 600)
 #
-# Browser login: STDIN is handed to `omp login` and must stay open until it ends. omp listens for the
-# browser's redirect (ChatGPT: http://localhost:1455/auth/callback) and reads a pasted redirect address
-# or code from stdin at the same time; it gives up, callback listener and all, the moment stdin closes.
-# Relay keeps a pipe open and writes the address the user pastes; closing it cancels the sign-in.
+# omp login: STDIN is handed to `omp login` and must stay open until it ends. A browser sign-in listens for
+# the browser's redirect (ChatGPT: http://localhost:1455/auth/callback) and reads a pasted redirect address
+# or code from stdin at the same time; a key sign-in reads the pasted key from stdin and checks it with the
+# provider. omp gives up, callback listener and all, the moment stdin closes. Relay keeps a pipe open and
+# writes what the person pastes; closing it cancels the sign-in. omp's own lines (the page to open, what
+# to paste) go out as PROGRESS lines; a pasted key or code is never echoed or logged.
 #
-# stdout protocol: PROGRESS lines, then `OK <provider>` or `ERR <message>`. The key is never echoed or logged.
+# stdout protocol: PROGRESS lines, then `OK <provider>` or `ERR <message>`.
 set -eEuo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/lib.sh"
@@ -24,10 +28,14 @@ case "$PROVIDER" in
   anthropic) OMP_PROVIDER=anthropic; ENV_NAME=ANTHROPIC_API_KEY; ACCOUNT=Claude ;;
   # A ChatGPT subscription signs in as omp's `openai-codex`; the plain `openai` provider is an API key.
   openai) OMP_PROVIDER=openai-codex; ENV_NAME=OPENAI_API_KEY; ACCOUNT=ChatGPT ;;
-  *) fail "usage: ai-login.sh [--stdin] <anthropic|openai>" ;;
+  *)
+    [ "$API_KEY_MODE" = 0 ] || fail "usage: ai-login.sh --stdin <anthropic|openai>"
+    printf '%s' "$PROVIDER" | grep -Eq '^[a-z0-9][a-z0-9._-]*$' || fail "usage: ai-login.sh [--stdin] <provider>"
+    OMP_PROVIDER="$PROVIDER"; ENV_NAME=""; ACCOUNT="${RELAY_PROVIDER_LABEL:-$PROVIDER}"
+    ;;
 esac
 
-[ -n "$(tool_path omp)" ] || fail "omp is not installed; run install.sh omp first"
+[ -n "$(tool_path omp)" ] || fail "omp was not found; reinstall Relay"
 
 has_account() { # has_account <omp provider id>
   local json count i p
@@ -78,16 +86,32 @@ header = \"anthropic-version: 2023-06-01\"" ;;
   ok "$PROVIDER"
 fi
 
-if has_account "$OMP_PROVIDER"; then
+# Claude and ChatGPT show in `omp usage accounts`; other providers are checked by omp itself as it logs in.
+usage_checked=0
+case "$OMP_PROVIDER" in anthropic|openai-codex) usage_checked=1 ;; esac
+
+if [ "$usage_checked" = 1 ] && has_account "$OMP_PROVIDER"; then
   ok "$PROVIDER (already signed in)"
 fi
 
-progress 10 "Opening your browser to sign in to $ACCOUNT"
+# omp's own lines: to the log, and to Relay as progress (the page to open, what to paste). Empty lines stay
+# in the log.
+relay_lines() {
+  local line
+  while IFS= read -r line; do
+    printf '%s\n' "$line" >>"$SETUP_LOG"
+    line="$(printf '%s' "$line" | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+    [ -n "$line" ] && progress 20 "$line"
+  done
+  return 0
+}
+
+progress 10 "Signing in to $ACCOUNT"
 log_line "omp login $OMP_PROVIDER"
 from=$(( $(wc -c <"$SETUP_LOG" 2>/dev/null || echo 0) + 1 ))
-# omp opens the browser, waits for the callback (or a pasted address on stdin) and stores the
-# credential in ~/.omp/agent/agent.db.
-if ! omp login "$OMP_PROVIDER" >>"$SETUP_LOG" 2>&1; then
+# omp opens the browser (or names the page with the key), waits for the callback or what is pasted on
+# stdin, and stores the credential in ~/.omp/agent/agent.db.
+if ! omp login "$OMP_PROVIDER" 2>&1 | relay_lines; then
   # This run's `Login failed: <why>` line, without the provider's JSON body that may follow it.
   why="$(tail -c "+$from" "$SETUP_LOG" | grep -m1 'Login failed:' | sed -e 's/^.*Login failed: //' -e 's/[[:space:]]*{.*$//' || true)"
   [ -n "$why" ] || why="$(last_log_lines 2)"
@@ -98,5 +122,7 @@ if ! omp login "$OMP_PROVIDER" >>"$SETUP_LOG" 2>&1; then
   esac
 fi
 progress 90 "Checking sign-in"
-has_account "$OMP_PROVIDER" || fail "omp finished but no $PROVIDER account was saved; try again"
+if [ "$usage_checked" = 1 ]; then
+  has_account "$OMP_PROVIDER" || fail "omp finished but no $PROVIDER account was saved; try again"
+fi
 ok "$PROVIDER"

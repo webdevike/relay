@@ -1,7 +1,9 @@
 import { execFile, spawn } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { linkDirOf } from '../agent-bin'
 import { resolveSpawnPath } from '../chat/shell-path'
+import { relayConfigDir } from '../relay/device'
 import { registerTestHook } from '../test-hooks'
 
 export interface Command {
@@ -77,6 +79,11 @@ export function buildCommand(bin: string, args: string[], o: BuildOptions): Comm
   return { file: bin, argv: args, env }
 }
 
+/**
+ * PATH for the app's children: the login shell's, bun's folder, the usual install folders, and
+ * last the links to Relay.app's own omp and herdr (agent-bin.ts), which fill in only for a Mac
+ * without them.
+ */
 export async function childPathFor(live: boolean, homedir: string): Promise<string> {
   const base = await resolveSpawnPath(live)
   const bun = resolveBun(base, homedir)
@@ -84,6 +91,7 @@ export async function childPathFor(live: boolean, homedir: string): Promise<stri
     ...(path.isAbsolute(bun) ? [path.dirname(bun)] : []),
     '/opt/homebrew/bin',
     path.join(homedir, '.local/bin'),
+    ...(live ? [linkDirOf(relayConfigDir(process.env, homedir))] : []),
   ])
 }
 

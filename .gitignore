@@ -24,3 +24,4 @@ logs/
 .tools/
 *.tsbuildinfo
 apps/desktop/resources/RelayHost/
+apps/desktop/resources/agent-bin/

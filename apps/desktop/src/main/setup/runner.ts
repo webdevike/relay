@@ -26,6 +26,19 @@ export function resolveSetupDir(
   return candidates.find((d) => exists(d)) ?? null
 }
 
+/** Packaged: Relay.app/Contents/Resources/agent. Dev: apps/desktop/resources/agent. RELAY_AGENT_DIR wins. */
+export function resolveAgentDir(
+  o: { packaged: boolean; resourcesPath: string; appPath: string; override?: string | undefined },
+  exists: (p: string) => boolean = (p) => fs.existsSync(p),
+): string | null {
+  const dir = o.override
+    ? o.override
+    : o.packaged
+      ? path.join(o.resourcesPath, 'agent')
+      : path.join(o.appPath, 'resources/agent')
+  return exists(path.join(dir, 'relay-mcp.mjs')) ? dir : null
+}
+
 /** Packaged: Relay.app/Contents/Resources/RelayHost/Relay Host.app. Dev: apps/desktop/resources/RelayHost. An explicit RELAY_HOST_APP wins. */
 export function resolveHostApp(
   o: { packaged: boolean; resourcesPath: string; appPath: string; override?: string },

@@ -42,8 +42,46 @@ export const SETUP_TOOLS = [
 export const SetupToolSchema = z.enum(SETUP_TOOLS)
 export type SetupTool = z.infer<typeof SetupToolSchema>
 
+/** The two providers an API key can be saved for (`ai-key`, `~/.omp/agent/.env`). */
 export const SetupProviderSchema = z.enum(['anthropic', 'openai'])
 export type SetupProvider = z.infer<typeof SetupProviderSchema>
+
+/**
+ * A provider omp signs in to (`omp login <id>`: a browser sign-in or a pasted key, whichever the
+ * provider takes), from omp's own list (`setup.providers`). `anthropic` and `openai` also stand for
+ * the Claude and ChatGPT subscriptions (ai-login.sh maps `openai` to `openai-codex`).
+ */
+export const OmpProviderIdSchema = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/)
+
+/** One provider `omp login` offers, as omp lists it. */
+export const LoginProviderSchema = z.object({ id: OmpProviderIdSchema, label: z.string() })
+export type LoginProvider = z.infer<typeof LoginProviderSchema>
+
+/** The onboarding chat's steps, in the order it offers them. */
+export const ONBOARDING_STEPS = ['home', 'assistant', 'memory', 'host', 'phone', 'theme'] as const
+export const OnboardingStepSchema = z.enum(ONBOARDING_STEPS)
+export type OnboardingStep = z.infer<typeof OnboardingStepSchema>
+
+/**
+ * The agent-led first run, at `<configDir>/onboarding.json`: `started` from the Connect screen
+ * until the onboarding chat calls onboarding.finish. `chat` is that chat's session file, reopened
+ * on every launch until then; `skipped` the steps the person passed on.
+ */
+export const OnboardingStateSchema = z.object({
+  status: z.enum(['none', 'started', 'done']).default('none'),
+  chat: z.string().max(4096).nullable().default(null),
+  /** The home base the person picked when it is not the one the app runs in (applied at finish). */
+  root: z.string().max(1000).nullable().default(null),
+  done: z.array(OnboardingStepSchema).default([]),
+  skipped: z.array(OnboardingStepSchema).default([]),
+  /** The wizard is the fallback: the chat could not start. */
+  fallback: z.boolean().default(false),
+})
+export type OnboardingState = z.infer<typeof OnboardingStateSchema>
+
+/** Relay for iPhone (TestFlight public link) and Tailscale on the App Store: the pairing step's QR codes. */
+export const TESTFLIGHT_URL = 'https://testflight.apple.com/join/hjsTe54Y'
+export const TAILSCALE_IOS_URL = 'https://apps.apple.com/app/tailscale/id1470499037'
 
 export const SETUP_STEPS = [
   'welcome',
@@ -93,7 +131,7 @@ export type SetupState = z.infer<typeof SetupStateSchema>
 
 export const SetupRunSchema = z.discriminatedUnion('task', [
   z.object({ task: z.literal('install'), tool: SetupToolSchema }),
-  z.object({ task: z.literal('ai-login'), provider: SetupProviderSchema }),
+  z.object({ task: z.literal('ai-login'), provider: OmpProviderIdSchema }),
   z.object({
     task: z.literal('ai-key'),
     provider: SetupProviderSchema,
@@ -235,6 +273,33 @@ export const setupInvoke = {
       })
       .strict(),
     output: Empty,
+  },
+  /**
+   * The providers `omp login` offers (omp's own list, `omp auth-broker list`, in its order) and
+   * the ones this Mac is signed in to (`omp usage accounts`, plus keys in `~/.omp/agent/.env`).
+   */
+  'setup.providers': {
+    input: Empty.strict(),
+    output: z.object({ providers: z.array(LoginProviderSchema), connected: z.array(z.string()) }),
+  },
+  /** Opens an https link a sign-in printed (a provider's key page) in the default browser. */
+  'setup.openUrl': {
+    input: z.object({ url: z.string().url().max(4096) }).strict(),
+    output: Empty,
+  },
+  'onboarding.state': { input: Empty.strict(), output: OnboardingStateSchema },
+  /**
+   * After the Connect screen: prepares the default home base for the onboarding chat (Relay's MCP
+   * server and onboarding skill in its `.omp`), writes home.json and onboarding.json `started`,
+   * then relaunches the app into it, where the onboarding chat opens.
+   */
+  'onboarding.begin': { input: Empty.strict(), output: Empty },
+  /** The onboarding chat's session file, once omp has one; or `fallback` when it could not start. */
+  'onboarding.chat': {
+    input: z
+      .object({ file: z.string().min(1).max(4096).optional(), fallback: z.boolean().optional() })
+      .strict(),
+    output: OnboardingStateSchema,
   },
 } as const
 

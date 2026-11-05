@@ -1,5 +1,6 @@
 import { Alert, Progress, Text } from '@mantine/core'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useStore } from 'zustand'
 import type { Place } from '@evaos/shell-core'
 import type { SetupDetect, SetupState, SetupStep } from '@evaos/contract'
 import { invoke } from '../ipc'
@@ -7,6 +8,7 @@ import '../settings/settings.css'
 import './setup.css'
 import { firstIncomplete } from './run'
 import { neighbour, visibleSteps } from './hindsight-state'
+import { setupFocusStore } from './focus'
 import { MemoryStep } from './steps-memory'
 import { AiStep, CheckStep, InstallStep, WelcomeStep } from './steps-system'
 import { AssistantsStep, HomeStep, HostStep } from './steps-home'
@@ -96,6 +98,10 @@ export function SetupPage(_props: { place: Place }) {
       cancelled = true
     }
   }, [recheck])
+  const focus = useStore(setupFocusStore, (s) => s.step)
+  useEffect(() => {
+    if (focus !== null) void recheck()
+  }, [focus, recheck])
 
   const persist = useCallback((next: SetupState): void => {
     setState(next)
@@ -146,6 +152,19 @@ export function SetupPage(_props: { place: Place }) {
       const prev = neighbour(steps, step, -1, skips)
       if (prev) setStep(prev)
     },
+  }
+
+  if (focus === 'phone') {
+    // Opened beside the onboarding chat (phone.pair): only the iPhone step, Done closes the focus.
+    const done = (): void => setupFocusStore.setState({ step: null })
+    return (
+      <div className="eva-settings" data-testid="setup-page" data-step="phone" data-focus="phone">
+        <div className="eva-settings-col eva-setup-col">
+          <h1 className="eva-settings-title">{TITLES.phone}</h1>
+          <PhoneStep ctx={{ ...ctx, finish: done, back: done }} />
+        </div>
+      </div>
+    )
   }
 
   return (

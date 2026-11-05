@@ -52,6 +52,7 @@ import { listStore } from '../chat/list/list-store'
 import { currentSpace, filesStore, locatePath, showPath } from '../files/files-store'
 import { requestExperiment } from '../test-bench/bench-request'
 import { requestStudioOpen, studioStore } from '../studio/studio-store'
+import { setupFocusStore } from '../setup/focus'
 import { openReviewItem, reviewItemOf } from '../reviews/reviews-store'
 import {
   contextStore,
@@ -670,6 +671,32 @@ export const rendererActions: AgentRunners<'renderer'> = {
       },
       (t) => {
         showAway(t, job === undefined ? 'opened Studio' : 'opened a Studio job', show)
+        return result
+      },
+    )
+  },
+  'phone.pair': async ({ scope }) => {
+    const setup = placeOf('setup')
+    const show = (): void => {
+      setupFocusStore.setState({ step: 'phone' })
+      openPlaceBeside(setup)
+    }
+    const d = value(await invoke('setup.detect', {})).detect
+    const port = d.relayHost.port ?? null
+    const result = {
+      tab: placeKey(setup),
+      tailscale: { installed: d.tailscale.installed, signedIn: d.tailscale.loggedIn },
+      address: d.tailscale.tailnetIp && port ? `${d.tailscale.tailnetIp}:${port}` : null,
+      hostRunning: d.relayHost.running,
+    }
+    return inScope(
+      scope,
+      () => {
+        show()
+        return result
+      },
+      (t) => {
+        showAway(t, 'opened iPhone pairing', show)
         return result
       },
     )

@@ -22,6 +22,7 @@ import {
   TourTargetSchema,
   parseSettingValue,
 } from './agent-access'
+import { OnboardingStepSchema } from './setup'
 import { parseAppLink } from '@evaos/chat-core/widget'
 
 /**
@@ -836,6 +837,126 @@ export const agentActions = {
     description: 'Removes the tour.highlight spotlight.',
     params: Empty,
     side: 'renderer',
+    focus: 'none',
+    destructive: false,
+  },
+  'onboarding.status': {
+    title: 'Read setup progress',
+    description:
+      "Where Relay's first-run setup stands, read from this Mac: AI accounts connected, the home base (folder, the person's name, assistants), long-term memory, Relay Host, the iPhone link (Tailscale, the address to add), the theme, which steps the person skipped, and whether onboarding is finished. Read it first, and again after a restart, to pick up where it stopped. Changes nothing.",
+    params: Empty,
+    side: 'main',
+    focus: 'none',
+    destructive: false,
+  },
+  'home.create': {
+    title: 'Create the home base',
+    description:
+      "Creates the person's home base: the folder their assistants read and write (AGENTS.md, workspaces, workflows, memory), with their first assistant. Ask first and use their answers: `userName`, the `assistant` (name, what it is for), an optional first `workspace`, and `root` only when they want a folder other than the default. Never overwrites a file; running it again only fills in what is missing. They see a toast. Answers the folder and what was created.",
+    params: z
+      .object({
+        userName: z.string().trim().min(1).max(80),
+        assistant: z
+          .object({
+            name: z.string().trim().min(1).max(60),
+            purpose: z.string().trim().max(400).optional(),
+          })
+          .strict()
+          .optional(),
+        workspace: z
+          .object({
+            name: z.string().trim().min(1).max(80),
+            description: z.string().trim().max(300).optional(),
+          })
+          .strict()
+          .optional(),
+        root: z.string().min(1).max(1000).optional(),
+        scope,
+      })
+      .strict(),
+    side: 'main',
+    focus: 'none',
+    destructive: false,
+    scoped: true,
+  },
+  'assistant.update': {
+    title: 'Shape an assistant',
+    description:
+      "Changes an assistant in the home base (default: the first one): its `name`, what it is for (`purpose`), standing `instructions` in the person's words (kept in its prime.md, replacing earlier ones), and its `avatar` as the AvatarEditor widget saves it ({style, seed, options, colors}). Ask first; they see a toast. Answers the assistant as saved.",
+    params: z
+      .object({
+        id: z
+          .string()
+          .regex(/^[a-z][a-z0-9-]*$/)
+          .max(40)
+          .optional(),
+        name: z.string().trim().min(1).max(60).optional(),
+        purpose: z.string().trim().max(400).optional(),
+        instructions: z.string().trim().max(4000).optional(),
+        avatar: z
+          .object({
+            style: z.enum(['micah', 'notionists']),
+            seed: z.string().min(1).max(100),
+            options: z.record(z.string(), z.unknown()).optional(),
+            colors: z
+              .object({ paper: z.string().max(20).optional(), accent: z.string().max(20).optional() })
+              .strict()
+              .optional(),
+          })
+          .strict()
+          .optional(),
+        scope,
+      })
+      .strict(),
+    side: 'main',
+    focus: 'none',
+    destructive: false,
+    scoped: true,
+  },
+  'memory.setup': {
+    title: 'Set up long-term memory',
+    description:
+      "Long-term memory (Hindsight, on this Mac, no Docker): `install` sets it up for the home base's first assistant and turns it on for omp, `status` reports it. Optional: offer it, explain it keeps what the person tells their assistants across chats, and install only on a yes. The install downloads a few hundred MB and can take minutes: this waits up to 45 s, then answers `running` with the latest line; call `status` until `done`. The person sees a toast.",
+    params: z.object({ action: z.enum(['install', 'status']), scope }).strict(),
+    side: 'main',
+    focus: 'none',
+    destructive: false,
+    scoped: true,
+  },
+  'host.install': {
+    title: 'Start Relay Host',
+    description:
+      'Installs and starts Relay Host for the home base: the background service that keeps assistants running when Relay is closed and that the iPhone connects to. `name` is how this Mac shows on the phone (default: the Mac\'s name). Needs the home base first. Ask first; they see a toast. Answers the port it runs on.',
+    params: z.object({ name: z.string().trim().min(1).max(100).optional(), scope }).strict(),
+    side: 'main',
+    focus: 'none',
+    destructive: false,
+    scoped: true,
+  },
+  'phone.pair': {
+    title: 'Show iPhone pairing',
+    description:
+      "Opens the iPhone pairing panel beside this chat: QR codes for Relay (TestFlight) and Tailscale on the phone, an Install Tailscale button for this Mac (macOS asks the person to allow a VPN configuration), and the address to add in Relay on the phone once Tailscale is signed in. The person does the taps; this shows the way. Answers what it shows (Tailscale installed, signed in, the address).",
+    params: z.object({ scope }).strict(),
+    side: 'renderer',
+    focus: 'panel',
+    destructive: false,
+  },
+  'onboarding.step': {
+    title: 'Mark a setup step',
+    description:
+      'Records a setup step (`home`, `assistant`, `memory`, `host`, `phone`, `theme`) as `done` or `skipped` (the person passed on it), so a resumed onboarding does not offer it again. The setup tools mark their own step done; mark `theme` after a theme change, `assistant` when the person is happy with it as it is, and anything they skip. They can always ask for a skipped step later.',
+    params: z.object({ step: OnboardingStepSchema, state: z.enum(['done', 'skipped']) }).strict(),
+    side: 'main',
+    focus: 'none',
+    destructive: false,
+  },
+  'onboarding.finish': {
+    title: 'Finish onboarding',
+    description:
+      "Ends the first-run onboarding: this chat stops opening on every launch. Call it once the person is set up (or wants to stop). When they picked a home base folder other than the default, Relay restarts into it (the chat stays in the folder it started in). Answers what is set up and what is not.",
+    params: Empty,
+    side: 'main',
     focus: 'none',
     destructive: false,
   },
