@@ -47,5 +47,7 @@ export async function startOnboarding(): Promise<void> {
   let file = ''
   if (await until(() => (file = chatStore.getState().panes[paneId]?.file ?? '') !== '', FILE_MS)) {
     await invoke('onboarding.chat', { file })
+    // Named for what it is, not for the skill command that opened it (the Chat list and tab).
+    await invoke('chat.rename', { file, name: 'Set up Relay' })
   }
 }

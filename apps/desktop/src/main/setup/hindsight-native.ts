@@ -119,6 +119,7 @@ export function launchAgentPlist(label: string, script: string, log: string): st
 <plist version="1.0">
 <dict>
   <key>Label</key><string>${xml(label)}</string>
+  <key>AssociatedBundleIdentifiers</key><string>dev.eva.relay-desktop</string>
   <key>ProgramArguments</key>
   <array><string>/bin/sh</string><string>${xml(script)}</string></array>
   <key>RunAtLoad</key><true/>
