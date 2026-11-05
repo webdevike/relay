@@ -115,6 +115,7 @@ describe('the store', () => {
         order: { main: ['jobs', 'chat'] },
         collapsed: { main: true },
         favorites: [],
+        features: {},
       },
     })
     sidebarPrefsStore.getState().toggleCollapsed('main')

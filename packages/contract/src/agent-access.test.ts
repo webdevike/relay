@@ -9,6 +9,7 @@ import {
   CONNECTION_IDS,
   ConnectResultSchema,
   ConnectionSchema,
+  FEATURE_PAGES,
   appLinkFor,
   parseSettingValue,
   settingsSectionOf,
@@ -131,7 +132,8 @@ describe('settings.set validation', () => {
       expect(set.safeParse({ key, value }).success, key).toBe(true)
       expect(parseSettingValue(key, value)).toEqual({ ok: true, value })
     }
-    expect(AGENT_SETTING_KEYS).toHaveLength(9 + 20)
+    expect(AGENT_SETTING_KEYS).toHaveLength(9 + 20 + Object.keys(FEATURE_PAGES).length)
+    expect(parseSettingValue('features.jobs', true)).toEqual({ ok: true, value: true })
   })
 
   it('refuses unknown keys, wrong types, bad colors and extra fields, saying why', () => {

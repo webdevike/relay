@@ -55,6 +55,11 @@ export interface SidebarPrefs {
   /** Section ids (and `favorites`) whose rows are folded away. */
   collapsed: Record<string, boolean>
   favorites: FavNode[]
+  /**
+   * Pages a starter home base turned on (`features.<page>` in settings.get/set): they start off
+   * there and show once on. Isaac's own profile shows every page and ignores this.
+   */
+  features: Record<string, true>
 }
 
 export const defaultPrefs = (): SidebarPrefs => ({
@@ -63,6 +68,7 @@ export const defaultPrefs = (): SidebarPrefs => ({
   order: {},
   collapsed: {},
   favorites: [],
+  features: {},
 })
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -128,6 +134,9 @@ export function parsePrefs(raw: unknown): SidebarPrefs {
       }
     }
   }
+  if (isObject(raw['features'])) {
+    for (const [k, v] of Object.entries(raw['features'])) if (v === true) out.features[k] = true
+  }
   return out
 }
 
@@ -168,6 +177,8 @@ export interface SidebarPrefsState extends SidebarPrefs {
   setCustomizing(open: boolean): void
   setBadgeStyle(s: BadgeStyle): void
   setVisibility(key: string, v: Visibility): void
+  /** Turns a starter page (`features.<page>`) on or off. */
+  setFeature(page: string, on: boolean): void
   /** The section's row ids in the new order. */
   setOrder(section: string, ids: string[]): void
   toggleCollapsed(section: string): void
@@ -191,6 +202,7 @@ const pick = (s: SidebarPrefsState): SidebarPrefs => ({
   order: s.order,
   collapsed: s.collapsed,
   favorites: s.favorites,
+  features: s.features,
 })
 
 function save(prefs: SidebarPrefs): void {
@@ -276,6 +288,13 @@ export const sidebarPrefsStore = createStore<SidebarPrefsState>((set, get) => {
         if (v === 'always') delete visibility[key]
         else visibility[key] = v
         return { visibility }
+      }),
+    setFeature: (page, on) =>
+      update((p) => {
+        const features = { ...p.features }
+        if (on) features[page] = true
+        else delete features[page]
+        return { features }
       }),
     setOrder: (section, ids) => update((p) => ({ order: { ...p.order, [section]: ids } })),
     toggleCollapsed: (section) =>

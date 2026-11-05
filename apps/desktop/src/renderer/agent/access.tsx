@@ -13,6 +13,7 @@ import {
   type AgentRunners,
   type AgentSettingKey,
   type AgentSettingValue,
+  isFeatureKey,
 } from '@evaos/contract'
 import { activeTab, appPanelId, type Place } from '@evaos/shell-core'
 import type { ThemeConfig } from '@relay/widget-runtime/theme'
@@ -36,6 +37,7 @@ import { setHarness, setSetting, settingsStore, startSettings } from '../setting
 import { settingTarget } from '../settings/setting-targets'
 import { openAppLink } from '../navigation/open-link'
 import { clearSpotlight, labelOf, showSpotlight } from '../tour/tour-store'
+import { sidebarPrefsStore } from '../sidebar/sidebar-prefs'
 
 function fail(code: string, message: string): never {
   throw Object.assign(new Error(message), { code })
@@ -116,6 +118,9 @@ function currentValue(key: AgentSettingKey): unknown {
     case 'chat.harness':
       return s.harness
     default: {
+      if (isFeatureKey(key)) {
+        return sidebarPrefsStore.getState().features[key.slice('features.'.length)] === true
+      }
       const [scheme, slot] = colorSlot(key)
       return c.semantic[scheme][slot as keyof ThemeConfig['semantic']['light']]
     }
@@ -177,6 +182,10 @@ async function applyValue(key: AgentSettingKey, value: unknown): Promise<void> {
       await setHarness(value as 'omp' | 'claude')
       return
     default: {
+      if (isFeatureKey(key)) {
+        sidebarPrefsStore.getState().setFeature(key.slice('features.'.length), value === true)
+        return
+      }
       const [scheme, slot] = colorSlot(key)
       updateConfig((c) => ({
         ...c,

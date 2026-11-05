@@ -300,7 +300,27 @@ const FIXED_SETTINGS = {
   },
 } as const satisfies Record<string, AgentSettingSpec>
 
-export type AgentSettingKey = keyof typeof FIXED_SETTINGS | ThemeColorKey
+/**
+ * The pages a new (starter) home base starts without, each a `features.<page>` setting: off until
+ * the person turns it on (the onboarding chat offers them). Isaac's own profile shows them all.
+ */
+export const FEATURE_PAGES = {
+  jobs: 'Jobs: scheduled tasks your assistants run on their own (daily digests, checks), with each run and its result.',
+  meetings: 'Meetings: records your calls, transcribes them, and turns them into notes and todos.',
+  studio: 'Studio: make images and short videos with AI, from a prompt or your own pictures.',
+  reviews: 'Reviews: GitHub pull requests, Linear issues and Slack threads waiting on you, in one list.',
+  habits: 'Habits: daily habits your assistants check in on, with photo proof.',
+  rooms: 'Rooms: shared spaces where several assistants and people work on one thing together.',
+  'test-bench': 'Test Bench: compare prompts and models side by side on the same task.',
+} as const
+export type FeaturePage = keyof typeof FEATURE_PAGES
+
+/** A `features.<page>` key; narrows it apart from the theme keys. */
+export function isFeatureKey(key: string): key is `features.${FeaturePage}` {
+  return key.startsWith('features.') && Object.hasOwn(FEATURE_PAGES, key.slice('features.'.length))
+}
+
+export type AgentSettingKey = keyof typeof FIXED_SETTINGS | ThemeColorKey | `features.${FeaturePage}`
 
 const settings: Record<string, AgentSettingSpec> = { ...FIXED_SETTINGS }
 for (const scheme of THEME_COLOR_SCHEMES) {
@@ -311,6 +331,14 @@ for (const scheme of THEME_COLOR_SCHEMES) {
       section: 'Theme',
       value: Hex,
     }
+  }
+}
+for (const [page, description] of Object.entries(FEATURE_PAGES)) {
+  settings[`features.${page}`] = {
+    title: `${description.split(':')[0]} page`,
+    description: `${description} On shows it in the sidebar.`,
+    section: 'Setup',
+    value: z.boolean(),
   }
 }
 

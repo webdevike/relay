@@ -71,6 +71,7 @@ export function MainNav() {
     order: useSidebarPrefs((s) => s.order),
     collapsed: useSidebarPrefs((s) => s.collapsed),
     favorites: useSidebarPrefs((s) => s.favorites),
+    features: useSidebarPrefs((s) => s.features),
   }
   const customizing = useSidebarPrefs((s) => s.customizing)
   const [menu, setMenu] = useState<MenuAt | null>(null)
@@ -99,7 +100,9 @@ export function MainNav() {
   const mainItems = useMemo(
     () =>
       inOrder(
-        MAIN.filter((n) => profile === 'eva' || STARTER_SLUGS[n.slug]).map((n): Item => ({
+        MAIN.filter(
+          (n) => profile === 'eva' || STARTER_SLUGS[n.slug] || prefs.features[n.slug] === true,
+        ).map((n): Item => ({
           id: n.slug,
           title: n.title,
           icon: n.icon,
@@ -107,7 +110,7 @@ export function MainNav() {
         })),
         prefs.order['main'],
       ),
-    [profile, prefs.order],
+    [profile, prefs.order, prefs.features],
   )
   const dashItems = useMemo(
     () =>
