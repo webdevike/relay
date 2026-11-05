@@ -13,7 +13,8 @@ export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/u
 
 SETUP_LOG_DIR="${RELAY_SETUP_LOG_DIR:-$HOME/Library/Logs/Relay}"
 SETUP_LOG="$SETUP_LOG_DIR/setup.log"
-ensure_log() { mkdir -p "$SETUP_LOG_DIR" 2>/dev/null || true; }
+# Every `>>"$SETUP_LOG"` redirect needs the folder: a missing one fails the command it guards before it runs.
+mkdir -p "$SETUP_LOG_DIR" 2>/dev/null || true
 
 TAILSCALE_APP_CLI="/Applications/Tailscale.app/Contents/MacOS/Tailscale"
 
@@ -37,7 +38,7 @@ install_err_trap() {
   trap 'fail "unexpected failure (line $LINENO); see $SETUP_LOG"' ERR
 }
 
-log_line() { ensure_log; printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >>"$SETUP_LOG" 2>/dev/null || true; }
+log_line() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >>"$SETUP_LOG" 2>/dev/null || true; }
 
 # Run a command with stdout+stderr appended to the setup log. Returns its exit status.
 run_logged() {
@@ -45,7 +46,7 @@ run_logged() {
   "$@" >>"$SETUP_LOG" 2>&1
 }
 
-last_log_lines() { tail -n "${1:-3}" "$SETUP_LOG" 2>/dev/null | tr '\r\n' '  '; }
+last_log_lines() { { tail -n "${1:-3}" "$SETUP_LOG" 2>/dev/null || true; } | tr '\r\n' '  '; }
 
 # ---- tool discovery ---------------------------------------------------------
 
@@ -132,7 +133,6 @@ admin_run() {
   local cmd="$1" reason="${2:-Relay setup needs your password to continue.}" esc rsn
   esc="$(printf '%s' "$cmd" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"
   rsn="$(printf '%s' "$reason" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"
-  ensure_log
   osascript -e "do shell script \"$esc\" with prompt \"$rsn\" with administrator privileges" >>"$SETUP_LOG" 2>&1
 }
 

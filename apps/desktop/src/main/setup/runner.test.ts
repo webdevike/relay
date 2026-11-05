@@ -162,3 +162,56 @@ describe.skipIf(process.platform !== 'darwin')('ai-login.sh browser sign-in', ()
     })
   })
 })
+
+describe.skipIf(process.platform !== 'darwin')('install-host.sh', () => {
+  it('starts herdr and the host when omp is already set up and the setup log folder does not exist yet', async () => {
+    const home = tmp()
+    const bin = path.join(home, '.local', 'bin')
+    fs.mkdirSync(bin, { recursive: true })
+    const fake = (name: string, body: string) =>
+      fs.writeFileSync(path.join(bin, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 })
+    // omp already has its first-run wizard off (onboarding does that first), so nothing else writes the log.
+    fake('omp', '[ "$1 $2" = "config get" ] && echo false; exit 0')
+    fake('herdr', 'exit 1')
+    // launchctl: nothing is loaded; bootstrapping the host plist "starts" a host whose pid is the script.
+    const serve = path.join(home, '.config', 'relay', 'serve.json')
+    fake(
+      'launchctl',
+      [
+        'case "$1" in',
+        '  print) exit 1 ;;',
+        '  bootout) echo "Boot-out failed: 3: No such process"; exit 3 ;;',
+        `  bootstrap) case "$3" in *dev.relay.host.plist) printf '{"port":1,"pid":%s}' "$PPID" > ${JSON.stringify(serve)} ;; esac ;;`,
+        'esac',
+      ].join('\n'),
+    )
+    const app = path.join(home, 'src', 'Relay Host.app')
+    fs.mkdirSync(path.join(app, 'Contents', 'MacOS'), { recursive: true })
+    fs.writeFileSync(path.join(app, 'Contents', 'MacOS', 'relay-host'), '#!/bin/bash\n', {
+      mode: 0o755,
+    })
+    fs.writeFileSync(
+      path.join(app, 'Contents', 'Info.plist'),
+      '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>9.9.9</string></dict></plist>',
+    )
+    const root = path.join(home, 'Relay')
+    fs.mkdirSync(root)
+    const logs = path.join(home, 'logs')
+    const env = {
+      PATH: '/usr/bin:/bin',
+      HOME: home,
+      RELAY_SETUP_LOG_DIR: logs,
+      RELAY_HOST_APP: app,
+      RELAY_HOST_PORT: '47817',
+    }
+    const job = runScript(
+      { file: '/bin/bash', argv: [path.join(SETUP_DIR, 'install-host.sh'), root, 'Test Mac'], env },
+      home,
+      { timeoutMs: 20_000 },
+      () => {},
+    )
+    expect(await job.done).toEqual({ ok: true, version: '9.9.9' })
+    expect(fs.readFileSync(path.join(logs, 'setup.log'), 'utf8')).toContain('Boot-out failed')
+    expect(fs.existsSync(path.join(home, 'Library', 'LaunchAgents', 'dev.relay.herdr.plist'))).toBe(true)
+  })
+})
