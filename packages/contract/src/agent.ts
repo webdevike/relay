@@ -212,7 +212,7 @@ export const agentActions = {
   'update.offer': {
     title: 'Offer an update',
     description:
-      'Tells the app a new build is ready: Isaac sees "Update ready" with Restart now and Later, and the app restarts into it on its own once he has been idle 2 minutes with no chat running (exit code 75; the supervisor relaunches it). Offering again replaces the pending update.',
+      'Tells the app a new build is ready: the person sees "Update ready" with Restart now and Later, and the app restarts into it on its own once they have been idle 2 minutes with no chat running (exit code 75; the supervisor relaunches it). Offering again replaces the pending update.',
     params: z
       .object({ summary: z.string().min(1).max(200), build: z.string().min(1).max(64) })
       .strict(),
@@ -343,7 +343,7 @@ export const agentActions = {
   'pane.focus': {
     title: 'Focus a pane',
     description:
-      "Makes `pane`, or the pane next to the focused one toward `dir`, the focused pane: new tabs and pane shortcuts go there. Never moves Isaac's keyboard focus.",
+      "Makes `pane`, or the pane next to the focused one toward `dir`, the focused pane: new tabs and pane shortcuts go there. Never moves the person's keyboard focus.",
     params: z
       .object({ pane: PaneId.optional(), dir: Side.optional() })
       .strict()
@@ -386,7 +386,7 @@ export const agentActions = {
   },
   'chat.start': {
     title: 'Start a chat with a prompt',
-    description: 'Opens a new chat and sends the prompt as Isaac. Needs confirm and his approval.',
+    description: 'Opens a new chat and sends the prompt as the person. Needs confirm and their approval.',
     params: z.object({ prompt: z.string().min(1).max(200_000) }).strict(),
     side: 'renderer',
     focus: 'main',
@@ -569,7 +569,7 @@ export const agentActions = {
   },
   'artifacts.tab.add': {
     title: 'Add an artifacts tab',
-    description: `${ARTIFACTS_SCOPE} Adds a tab after the defaults. Reuse the default tabs first (filter Links or Everything with artifacts.list); add a tab only for a view that lasts, and prefer a \`rule\` (kept up to date by the host, e.g. {"kind":["gh-pr"],"state":["open"]}) over a hand-kept \`items\` list. Refused when it repeats a default, a tab Isaac hid, or a visible tab; the refusal says why. Answers the tab id.`,
+    description: `${ARTIFACTS_SCOPE} Adds a tab after the defaults. Reuse the default tabs first (filter Links or Everything with artifacts.list); add a tab only for a view that lasts, and prefer a \`rule\` (kept up to date by the host, e.g. {"kind":["gh-pr"],"state":["open"]}) over a hand-kept \`items\` list. Refused when it repeats a default, a tab the person hid, or a visible tab; the refusal says why. Answers the tab id.`,
     params: z
       .object({
         title: z.string().trim().min(1).max(40),
@@ -613,9 +613,9 @@ export const agentActions = {
     scoped: true,
   },
   'canvas.live': {
-    title: 'Start a live canvas with Isaac',
+    title: 'Start a live canvas with the person',
     description:
-      "Takes the calling session onto a board with Isaac (the request's scope: an assistant's thread, else the chat's session file). The Relay host opens a live room on board `slug`, or on a new board titled `title` (neither: the host picks), with this session as the agent at the board: same name and look, this chat as context. Isaac gets a Join card in this chat; each canvas turn and the wrap-up come back here. `prompt` is what the canvas session is for (the card shows it). Answers the host's {roomId, slug, board, agent, joinPath}.",
+      "Takes the calling session onto a board with the person (the request's scope: an assistant's thread, else the chat's session file). The Relay host opens a live room on board `slug`, or on a new board titled `title` (neither: the host picks), with this session as the agent at the board: same name and look, this chat as context. The person gets a Join card in this chat; each canvas turn and the wrap-up come back here. `prompt` is what the canvas session is for (the card shows it). Answers the host's {roomId, slug, board, agent, joinPath}.",
     params: z
       .object({
         slug: CanvasLiveSlugSchema.optional(),
@@ -632,7 +632,7 @@ export const agentActions = {
   'studio.generate': {
     title: 'Generate an image or video in Studio',
     description:
-      "Queues one free Studio job on the Relay host as the agent (origin `agent`) and answers `{job}` (id, state, prompt, backend, progress, eta, outputs). `mode` defaults to the backend's, else image. `backend` defaults to `ltx` (local video) for video, `codex-image` for image, `codex-edit` when `refs` are given. `aspect` defaults to 16:9 for video and 1:1 for image; `resolution` (an id studio.list shows per backend) to the first the backend offers for that aspect; `seconds` (video) to its first allowed length. `frames` ({start, mid, end}) and `refs` take asset ids from studio.list outputs. A paid backend (higgsfield) is refused: open it as a draft with studio.open so Isaac sees the cost and confirms it himself. `open: true` also shows the job in the Studio tool tab of the calling scope (never takes focus). Poll studio.list for progress.",
+      "Queues one free Studio job on the Relay host as the agent (origin `agent`) and answers `{job}` (id, state, prompt, backend, progress, eta, outputs). `mode` defaults to the backend's, else image. `backend` defaults to `ltx` (local video) for video, `codex-image` for image, `codex-edit` when `refs` are given. `aspect` defaults to 16:9 for video and 1:1 for image; `resolution` (an id studio.list shows per backend) to the first the backend offers for that aspect; `seconds` (video) to its first allowed length. `frames` ({start, mid, end}) and `refs` take asset ids from studio.list outputs. A paid backend (higgsfield) is refused: open it as a draft with studio.open so the person sees the cost and confirms it themselves. `open: true` also shows the job in the Studio tool tab of the calling scope (never takes focus). Poll studio.list for progress.",
     params: z
       .object({
         prompt: z.string().trim().min(1).max(MAX_STUDIO_PROMPT),
@@ -678,7 +678,7 @@ export const agentActions = {
   'studio.open': {
     title: 'Open Studio',
     description:
-      "Shows the Studio page as a tool tab in the calling scope's tool panes (a background scope gets it when Isaac opens that page; never takes focus). With `job` (an id from studio.list) it opens that job's output in the viewer. With `draft` (any part of a spec: prompt, mode, backend, aspect, resolution, seconds, seed, frames, refs, model) it fills the composer and sends nothing: Isaac reviews it and presses Generate himself (for a paid backend he confirms the cost there). Use this for anything paid.",
+      "Shows the Studio page as a tool tab in the calling scope's tool panes (a background scope gets it when the person opens that page; never takes focus). With `job` (an id from studio.list) it opens that job's output in the viewer. With `draft` (any part of a spec: prompt, mode, backend, aspect, resolution, seconds, seed, frames, refs, model) it fills the composer and sends nothing: the person reviews it and presses Generate themselves (for a paid backend they confirm the cost there). Use this for anything paid.",
     params: z
       .object({
         job: z.string().min(1).max(100).optional(),
@@ -696,7 +696,7 @@ export const agentActions = {
   describe: {
     title: 'Describe the screen',
     description:
-      'What Isaac sees now, in plain words and as data: the page in front (its title, Settings section, open chat, Reviews item, board) with its deep link, what is selected, where his caret is in a file (`editor`: absolute `file`, `line`, `column`, `selection` and `selectedText` when he selected something, `device` when it is on his other Mac, else null), each pane on screen with its tabs, the controls on screen a tour can point at (`target`, label), and whether the window is in front. Changes nothing.',
+      'What the person sees now, in plain words and as data: the page in front (its title, Settings section, open chat, Reviews item, board) with its deep link, what is selected, where their caret is in a file (`editor`: absolute `file`, `line`, `column`, `selection` and `selectedText` when they selected something, `device` when it is on their other Mac, else null), each pane on screen with its tabs, the controls on screen a tour can point at (`target`, label), and whether the window is in front. Changes nothing.',
     params: Empty,
     side: 'renderer',
     focus: 'none',
@@ -728,7 +728,7 @@ export const agentActions = {
   'settings.set': {
     title: 'Change a setting',
     description:
-      'Changes one setting (keys and value types: settings.get): `theme.mode` light|dark, `theme.preset` a theme\'s value or name, `theme.primaryColor`, `theme.radius`, `theme.scale`, `theme.fontFamily`, `theme.colors.<light|dark>.<slot>` #rrggbb, `chat.showThinking`, `chat.showTools`, `chat.harness`. Ask Isaac first. He sees a toast "<you> changed <setting> to <value>" with Undo. Answers the previous value and a `changeId` for settings.undo.',
+      'Changes one setting (keys and value types: settings.get): `theme.mode` light|dark, `theme.preset` a theme\'s value or name, `theme.primaryColor`, `theme.radius`, `theme.scale`, `theme.fontFamily`, `theme.colors.<light|dark>.<slot>` #rrggbb, `chat.showThinking`, `chat.showTools`, `chat.harness`. Ask the person first. They see a toast "<you> changed <setting> to <value>" with Undo. Answers the previous value and a `changeId` for settings.undo.',
     params: z
       .object({ key: AgentSettingKeySchema, value: z.unknown(), scope })
       .strict()
@@ -763,7 +763,7 @@ export const agentActions = {
   'connections.add': {
     title: 'Add a connection',
     description:
-      "Connects a service. Ask Isaac first. Linear with `secret` (a lin_api_ key he gave you) saves it to Relay's config (0600) and checks it; it is never echoed back. Anything that needs his sign-in (GitHub, Claude, ChatGPT, Linear without a key, pairing a Relay Host) answers `needs-user` with a relay:// `link` to its row in Settings > Connections and the `step` he takes there: send him the link.",
+      "Connects a service. Ask the person first. Linear with `secret` (a lin_api_ key they gave you) saves it to Relay's config (0600) and checks it; it is never echoed back. Anything that needs their sign-in (GitHub, Claude, ChatGPT, Linear without a key, pairing a Relay Host) answers `needs-user` with a relay:// `link` to its row in Settings > Connections and the `step` they take there: send them the link.",
     params: z
       .object({ id: ConnectionIdSchema, secret: LinearKeySchema.optional(), scope })
       .strict()
@@ -778,7 +778,7 @@ export const agentActions = {
   'connections.remove': {
     title: 'Remove a connection',
     description:
-      "Disconnects a service Relay manages: Linear (the key Relay saved) or GitHub (gh auth logout). Needs confirm and Isaac's approval. A key that comes from elsewhere (an env var, Eva's secrets) is not touched; the refusal says where it lives.",
+      "Disconnects a service Relay manages: Linear (the key Relay saved) or GitHub (gh auth logout). Needs confirm and the person's approval. A key that comes from elsewhere (an env var, Eva's secrets) is not touched; the refusal says where it lives.",
     params: z.object({ id: ConnectionIdSchema, scope }).strict(),
     side: 'main',
     focus: 'none',
@@ -814,7 +814,7 @@ export const agentActions = {
   'tour.highlight': {
     title: 'Point out a control',
     description:
-      'Spotlights one control on screen (a `target` from describe: its data-tour or data-testid) and shows `caption` beside it, for a tour or to show where something is. It stays until Isaac clicks, presses Escape, the next highlight, tour.clear or `ms` (default 15 s). Changes nothing; answers where the control is. Open its page first (page.open, link.open).',
+      'Spotlights one control on screen (a `target` from describe: its data-tour or data-testid) and shows `caption` beside it, for a tour or to show where something is. It stays until the person clicks, presses Escape, the next highlight, tour.clear or `ms` (default 15 s). Changes nothing; answers where the control is. Open its page first (page.open, link.open).',
     params: z
       .object({
         target: TourTargetSchema,
