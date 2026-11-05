@@ -252,11 +252,14 @@ describe('parseSession', () => {
       skill('t', 'a', 'agent'),
       skill('v', 't', 'user', ' again please '),
     ].join('\n')
-    expect(parseSession(text).messages.map((m) => [m.id, m.role, m.text])).toEqual([
+    const parsed = parseSession(text)
+    expect(parsed.messages.map((m) => [m.id, m.role, m.text])).toEqual([
       ['s', 'user', '/skill:relay-onboarding'],
       ['a', 'assistant', 'Hi!'],
       ['v', 'user', '/skill:relay-onboarding again please'],
     ])
+    // Titled by the skill, not its bare command.
+    expect(parsed.title).toBe('Relay onboarding')
   })
 })
 

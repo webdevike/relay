@@ -323,8 +323,12 @@ export function parseSession(text: string): ParsedSession {
     }
   }
   if (title === '') {
-    const first = messages.find((m) => m.role === 'user')
-    if (first) title = Array.from(first.text.trim()).slice(0, 60).join('')
+    const first = messages.find((m) => m.role === 'user')?.text.trim() ?? ''
+    // A chat a skill started is titled by the skill ("Relay onboarding"), not its bare command.
+    const skill = /^\/skill:([\w.-]+)$/.exec(first)?.[1]
+    title = skill
+      ? skill.charAt(0).toUpperCase() + skill.slice(1).replace(/[-_.]+/g, ' ')
+      : Array.from(first).slice(0, 60).join('')
   }
   return { messages, meta, title, named: typeof named === 'string' ? named : null }
 }
