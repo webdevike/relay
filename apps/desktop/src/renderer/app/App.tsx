@@ -7,6 +7,7 @@ import { startTiling } from '../tiling/tiling-store'
 import { startBrowserStore } from '../browser/browser-store'
 import { startBrowserScope } from '../browser/browser-scope'
 import { startTabs } from '../tabs/tabs-store'
+import { startOnboarding } from '../setup/onboarding-launch'
 import { startSidebar } from '../sidebar/sidebar-store'
 import { startHabits } from '../habits/habit-store'
 import { useProfile } from '../pages/profile'
@@ -41,6 +42,7 @@ export function App() {
     void initE2e()
     void loadLayout()
     const stopTabs = startTabs()
+    void startOnboarding()
     const stopSidebar = startSidebar()
     const stopReload = startReload()
     const stopNewTodo = startNewTodo()

@@ -14,6 +14,7 @@ import type { MainContext } from '../context'
 import { writeHome } from '../env'
 import { buildCommand, childPathFor, runCapture } from '../eva/spawn'
 import { emit, handle } from '../ipc/handle'
+import { ONBOARDING_FILE, readOnboarding } from '../onboarding'
 import {
   installHindsight,
   hindsightStatus,
@@ -354,6 +355,11 @@ export function registerSetup(ctx: MainContext): SetupTools {
       ...(hostName !== '' ? { hostName } : {}),
     })
     ctx.config.writeJson(PROGRESS_FILE, { done: [] })
+    // The step-by-step wizard (the onboarding chat's fallback) finished the setup the chat would have.
+    const onboarding = readOnboarding(ctx.config)
+    if (onboarding.status === 'started') {
+      ctx.config.writeJson(ONBOARDING_FILE, { ...onboarding, status: 'done', fallback: false })
+    }
     // The reply must reach the page before the process goes away.
     setTimeout(() => {
       app.relaunch()

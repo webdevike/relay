@@ -78,3 +78,58 @@
   color: var(--eva-c-foreground);
   user-select: all;
 }
+
+/* Connect your agent: the one screen before the first chat (ConnectScreen.tsx). */
+.eva-connect {
+  display: flex;
+  justify-content: center;
+  height: 100%;
+  overflow-y: auto;
+  padding: 72px 24px 48px;
+}
+
+.eva-connect-col {
+  width: 100%;
+  max-width: 480px;
+}
+
+.eva-connect-logo {
+  width: 56px;
+  height: 56px;
+  border-radius: 14px;
+}
+
+.eva-connect-title {
+  margin: 16px 0 4px;
+  font-size: 26px;
+  font-weight: 700;
+}
+
+.eva-connect-card {
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: 10px;
+}
+
+.eva-connect-row + .eva-connect-row {
+  border-top: 1px solid var(--mantine-color-default-border);
+}
+
+.eva-connect-row-main {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 18px;
+}
+
+.eva-connect-row-main .eva-settings-label {
+  flex: 1;
+}
+
+.eva-connect-icon {
+  display: flex;
+  color: var(--mantine-color-dimmed);
+}
+
+.eva-connect-flow {
+  padding: 0 18px 14px 54px;
+}

@@ -9,6 +9,7 @@ import './setup.css'
 import { firstIncomplete } from './run'
 import { neighbour, visibleSteps } from './hindsight-state'
 import { setupFocusStore } from './focus'
+import { ConnectScreen } from './ConnectScreen'
 import { MemoryStep } from './steps-memory'
 import { AiStep, CheckStep, InstallStep, WelcomeStep } from './steps-system'
 import { AssistantsStep, HomeStep, HostStep } from './steps-home'
@@ -34,6 +35,11 @@ interface Loaded {
   rerun: boolean
   profile: 'eva' | 'starter'
   state: SetupState
+  /**
+   * First run: the Connect screen, then the onboarding chat sets the rest up. The step-by-step
+   * wizard runs only when that chat could not start (onboarding.json `fallback`) or from Settings.
+   */
+  connect: boolean
 }
 
 /** A rerun only re-checks: it never touches the home base or its assistants. */
@@ -67,7 +73,11 @@ export function SetupPage(_props: { place: Place }) {
   useEffect(() => {
     let cancelled = false
     void (async () => {
-      const [info, app] = await Promise.all([invoke('setup.info', {}), invoke('app.info', {})])
+      const [info, app, onboarding] = await Promise.all([
+        invoke('setup.info', {}),
+        invoke('app.info', {}),
+        invoke('onboarding.state', {}),
+      ])
       if (cancelled) return
       if (!info.ok) {
         setError(info.error.message)
@@ -79,7 +89,8 @@ export function SetupPage(_props: { place: Place }) {
         )
         return
       }
-      const rerun = app.ok && app.value.setupComplete === true
+      const fallback = onboarding.ok && onboarding.value.fallback
+      const rerun = app.ok && app.value.setupComplete === true && !fallback
       // A rerun starts at the check; a first run resumes where it stopped.
       const saved: SetupState = rerun ? { done: ['welcome'] } : info.value.state
       setState(saved)
@@ -90,6 +101,7 @@ export function SetupPage(_props: { place: Place }) {
         rerun,
         profile: app.ok ? app.value.profile : 'starter',
         state: saved,
+        connect: app.ok && app.value.setupComplete === false && app.value.profile === 'starter',
       })
       if (!rerun && firstIncomplete(saved, app.ok ? app.value.profile : 'starter') !== 'welcome')
         void recheck()
@@ -129,6 +141,7 @@ export function SetupPage(_props: { place: Place }) {
       </div>
     )
   }
+  if (loaded.connect && focus === null) return <ConnectScreen />
 
   const steps = visibleSteps(loaded.profile)
   const index = steps.indexOf(step)

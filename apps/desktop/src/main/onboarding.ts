@@ -28,8 +28,6 @@ import { checkRoot } from './setup/runner'
 export const ONBOARDING_FILE = 'onboarding.json'
 /** The skill that runs the onboarding chat, as Relay.app ships it in resources/agent/skills. */
 export const ONBOARDING_SKILL = 'relay-onboarding'
-/** What the onboarding chat's first message is: the skill, run by name. */
-export const ONBOARDING_PROMPT = `/skill:${ONBOARDING_SKILL}`
 
 const DEFAULT_ASSISTANT = 'Assistant'
 const HOST_WAIT_MS = 30_000
