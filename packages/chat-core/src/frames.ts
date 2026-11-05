@@ -53,7 +53,7 @@ export const FrameSchema = z.discriminatedUnion('type', [
   obj('session_settled', {}),
   obj('queue_update', { steering: z.array(z.string()), followUp: z.array(z.string()) }),
   obj('extension_ui_request', { id: z.string(), method: z.string() }),
-  obj('notice', { level: z.string().optional(), message: z.string() }),
+  obj('notice', { level: z.string().optional(), message: z.string(), source: z.string().optional() }),
   obj('rpc_frame_error', { message: z.string().optional() }),
   obj('_stderr', { line: z.string() }),
   obj('_eof', {}),

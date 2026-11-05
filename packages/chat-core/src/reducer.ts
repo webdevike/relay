@@ -310,6 +310,9 @@ export class LiveReducer {
         return
       }
       case 'notice': {
+        // `xdev` notices announce the tools omp mounted (`xd://: mounted mcp__relay_...`): for the
+        // model, not the person reading the chat.
+        if (frame.source === 'xdev') return
         const text = str(frame.message)
         if (text) this.notice(text, dirty)
         return

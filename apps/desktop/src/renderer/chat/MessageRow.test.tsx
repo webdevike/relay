@@ -29,6 +29,12 @@ describe('MessageRow', () => {
     expect(screen.getByAltText('Image 1 of 1')).toBeInTheDocument()
   })
 
+  it("shows the avatar editor's Save as the ask, not the portrait JSON it carries", () => {
+    const save = 'Save my avatar: {"agent":"sage","avatar":{"style":"micah","seed":"sage"}}'
+    const { container } = wrap(<MessageRow m={makeMessage('u', 'user', save)} />)
+    expect(container.querySelector('.eva-bubble')?.textContent).toBe('Save my avatar')
+  })
+
   it('renders assistant markdown: headings, lists, tables and a labelled code block', () => {
     const text = [
       '### Summary',

@@ -185,6 +185,13 @@ describe('LiveReducer', () => {
     expect(new Set(ids).size).toBe(2)
   })
 
+  it("shows omp's notices but not its tool-mount announcements", () => {
+    const r = mk()
+    r.apply({ type: 'notice', level: 'info', message: 'xd://: mounted mcp__relay_status', source: 'xdev' })
+    r.apply({ type: 'notice', level: 'warning', message: 'Session save failed', source: 'session-persistence' })
+    expect(rows(r)).toEqual([['notice', 'Session save failed', false]])
+  })
+
   it('prompt_result error and aborted add notices', () => {
     const r = mk()
     r.sendPrompt('x')

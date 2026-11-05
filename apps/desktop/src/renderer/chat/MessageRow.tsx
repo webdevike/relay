@@ -10,6 +10,7 @@ import { BubbleActions } from './reactions/BubbleActions'
 import { CanvasRow } from './CanvasRow'
 import { BackgroundRow } from './BackgroundRow'
 import { parseBackground } from '@evaos/chat-core/background'
+import { parseSaveMessage } from '@relay/portrait-motion'
 import { ReplyChips } from './ReplyChips'
 
 /** Thumbnails for a message's images; Enter or click opens the viewer on that image. */
@@ -83,12 +84,14 @@ function MessageRowImpl({ m, live = false }: { m: ChatMessage; live?: boolean })
     body = <BackgroundRow m={background} at={m.at} />
   } else if (m.role === 'user') {
     const text = m.text.trim() !== ''
+    // The avatar editor's Save sends the portrait as JSON for the assistant; the person sees the ask.
+    const shown = parseSaveMessage(m.text) !== null ? 'Save my avatar' : m.text
     // Tapbacks go on the text bubble, or on the images of an image-only prompt.
     body = (
       <div className="eva-turn-user">
         {text ? <Images images={m.images} /> : null}
         <BubbleActions m={m} corner="start">
-          {text ? <div className="eva-bubble">{m.text}</div> : <Images images={m.images} />}
+          {text ? <div className="eva-bubble">{shown}</div> : <Images images={m.images} />}
         </BubbleActions>
       </div>
     )
