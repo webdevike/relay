@@ -163,6 +163,25 @@ function userNameOf(root: string): string | null {
   }
 }
 
+/**
+ * What runs on OpenAI directly, not through omp, and so needs an OpenAI API key in omp's
+ * `~/.omp/agent/.env` (where the Connect screen saves a pasted key). A ChatGPT sign-in has no key.
+ */
+export const OPENAI_KEY_FEATURES = [
+  'Voice calls from the iPhone: without a key they use a basic voice call, not GPT-Live',
+  'Relay Assist on the Mac (quick asks and voice): off without a key',
+] as const
+
+/** An `OPENAI_API_KEY=` line with a value in `<home>/.omp/agent/.env`. */
+export function hasOpenAiKey(home: string): boolean {
+  try {
+    const text = fs.readFileSync(path.join(home, '.omp/agent/.env'), 'utf8')
+    return /^(?:export\s+)?OPENAI_API_KEY=["']?[^\s"']/m.test(text)
+  } catch {
+    return false
+  }
+}
+
 /** Replaces the name as a whole word (the id, in backticks, stays). */
 function renamed(text: string, from: string, to: string): string {
   const esc = from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -310,12 +329,17 @@ export function registerOnboarding(
     }
     const ts = detect.tailscale
     const port = health.hostPort ?? detect.relayHost.port ?? null
+    const openaiKey = hasOpenAiKey(home)
     return {
       onboarding: s.status,
       done: s.done,
       skipped: s.skipped,
       next: nextStep(s),
-      ai: { connected: detect.omp.providers },
+      ai: {
+        connected: detect.omp.providers,
+        openaiKey,
+        offWithoutOpenaiKey: openaiKey ? [] : [...OPENAI_KEY_FEATURES],
+      },
       home: {
         root: base,
         exists: fs.existsSync(path.join(base, 'AGENTS.md')),

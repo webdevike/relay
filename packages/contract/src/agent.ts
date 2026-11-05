@@ -843,7 +843,7 @@ export const agentActions = {
   'onboarding.status': {
     title: 'Read setup progress',
     description:
-      "Where Relay's first-run setup stands, read from this Mac: AI accounts connected, the home base (folder, the person's name, assistants), long-term memory, Relay Host, the iPhone link (Tailscale, the address to add), the theme, which steps the person skipped, and whether onboarding is finished. Read it first, and again after a restart, to pick up where it stopped. Changes nothing.",
+      "Where Relay's first-run setup stands, read from this Mac: AI accounts connected and whether there is an OpenAI API key (without one, `offWithoutOpenaiKey` lists what works differently), the home base (folder, the person's name, assistants), long-term memory, Relay Host, the iPhone link (Tailscale, the address to add), the theme, which steps the person skipped, and whether onboarding is finished. Read it first, and again after a restart, to pick up where it stopped. Changes nothing.",
     params: Empty,
     side: 'main',
     focus: 'none',

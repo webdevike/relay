@@ -7,7 +7,7 @@ vi.mock('electron', () => ({ app: {}, ipcMain: {} }))
 
 import { OnboardingStateSchema } from '@evaos/contract'
 import { createConfigStore, type ConfigStore } from './config-store'
-import { markStep, nextStep, ONBOARDING_FILE, readOnboarding } from './onboarding'
+import { hasOpenAiKey, markStep, nextStep, ONBOARDING_FILE, readOnboarding } from './onboarding'
 
 const fresh = OnboardingStateSchema.parse({})
 
@@ -50,5 +50,18 @@ describe('resume', () => {
     })
     fs.writeFileSync(path.join(config.dir, ONBOARDING_FILE), '{"status": "started", "done": [')
     expect(readOnboarding(config).status).toBe('none')
+  })
+})
+
+describe('hasOpenAiKey', () => {
+  it("finds a pasted OpenAI key in omp's .env, not a ChatGPT sign-in, an empty value or another key", () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'relay-onb-key-'))
+    expect(hasOpenAiKey(home)).toBe(false)
+    fs.mkdirSync(path.join(home, '.omp/agent'), { recursive: true })
+    const env = (text: string) => fs.writeFileSync(path.join(home, '.omp/agent/.env'), text)
+    env('ANTHROPIC_API_KEY=sk-ant\nOPENAI_API_KEY=\n')
+    expect(hasOpenAiKey(home)).toBe(false)
+    env('ANTHROPIC_API_KEY=sk-ant\nexport OPENAI_API_KEY="sk-1"\n')
+    expect(hasOpenAiKey(home)).toBe(true)
   })
 })
