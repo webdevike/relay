@@ -1,6 +1,7 @@
 import { app } from 'electron'
 import type { MainContext } from './context'
 import { emit, handle } from './ipc/handle'
+import { readOnboarding, starterNames } from './onboarding'
 
 export function registerAppIpc(ctx: MainContext): void {
   handle(ctx, 'app.info', () => {
@@ -20,6 +21,9 @@ export function registerAppIpc(ctx: MainContext): void {
       profile: ctx.env.profile,
       setupComplete: ctx.env.setupComplete,
       homeRoot: ctx.env.homeRoot,
+      ...(ctx.env.profile === 'starter'
+        ? starterNames(readOnboarding(ctx.config).root ?? ctx.env.homeRoot)
+        : { userName: null, assistantName: null }),
     }
   })
   // The page stays "visible" while the window is hidden (background throttling is off), so what

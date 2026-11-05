@@ -12,6 +12,7 @@ import { actorOf, announceChange } from './access'
 import { decide, isTyping, snapshotFocus, withFocusHold } from './focus-safety'
 import { isAway, startScopeWatch } from './scope'
 import { startPresence } from './presence'
+import { defaultActor, personTyping, refreshWho } from './who'
 
 interface Queued {
   action: AgentActionId
@@ -19,7 +20,7 @@ interface Queued {
   toast: string
 }
 
-/** Actions waiting until Isaac stops typing, oldest first. */
+/** Actions waiting until the person stops typing, oldest first. */
 const queue: Queued[] = []
 
 function errorResult(e: unknown): AgentResult {
@@ -49,7 +50,7 @@ async function execute(action: AgentActionId, params: unknown): Promise<AgentRes
 function runQueued(q: Queued): void {
   notifications.hide(q.toast)
   void execute(q.action, q.params).then((r) => {
-    if (!r.ok) notifications.show({ color: 'red', title: 'Eva', message: r.message })
+    if (!r.ok) notifications.show({ color: 'red', title: defaultActor(), message: r.message })
   })
 }
 
@@ -67,7 +68,7 @@ function enqueue(action: AgentActionId, params: unknown): void {
     id: toast,
     autoClose: false,
     withCloseButton: false,
-    title: 'Eva is waiting for you to finish typing',
+    title: `${defaultActor()} is waiting for you to finish typing`,
     message: (
       <Group gap="xs" justify="space-between" wrap="nowrap">
         <Text size="sm">{agentActions[action].title}</Text>
@@ -97,6 +98,8 @@ export async function dispatch(action: string, params: unknown): Promise<AgentRe
       return errorResult(e)
     }
   }
+  // Names change while a starter's onboarding runs; read them before anything shows them.
+  await refreshWho()
   // Main's connections.* say what they changed, as the agent that asked.
   if (action === '@announce') {
     const p = params as { scope?: string; text?: string }
@@ -113,13 +116,19 @@ export async function dispatch(action: string, params: unknown): Promise<AgentRe
   const away = spec.focus === 'panel' && (await isAway(scope))
   if (!away && decide(spec.focus, snapshotFocus()) === 'queue') {
     enqueue(action, params)
-    return { ok: true, value: { reason: 'Isaac is typing' }, queued: true }
+    return { ok: true, value: { reason: personTyping() }, queued: true }
   }
   return execute(action, params)
 }
 
-/** Isaac approves or denies a destructive action; closing or ignoring the toast denies it. */
-function askIsaac(id: string, title: string, detail: string, timeoutMs: number): void {
+/** The person approves or denies a destructive action; closing or ignoring the toast denies it. */
+async function askPerson(
+  id: string,
+  title: string,
+  detail: string,
+  timeoutMs: number,
+): Promise<void> {
+  await refreshWho()
   const toast = `agent-confirm-${id}`
   let answered = false
   const answer = (approved: boolean): void => {
@@ -132,7 +141,7 @@ function askIsaac(id: string, title: string, detail: string, timeoutMs: number):
     id: toast,
     autoClose: false,
     color: 'yellow',
-    title: `Eva asks: ${title}`,
+    title: `${defaultActor()} asks: ${title}`,
     onClose: () => answer(false),
     message: (
       <>
@@ -168,8 +177,9 @@ export function startAgentControl(): () => void {
   const offRun = on('agent.run', ({ id, action, params }) => {
     void dispatch(action, params).then((result) => invoke('agent.reply', { id, result }))
   })
-  const offConfirm = on('agent.confirm', ({ id, title, detail, timeoutMs }) =>
-    askIsaac(id, title, detail, timeoutMs),
+  const offConfirm = on(
+    'agent.confirm',
+    ({ id, title, detail, timeoutMs }) => void askPerson(id, title, detail, timeoutMs),
   )
   const offScopes = startScopeWatch()
   const offPresence = startPresence()

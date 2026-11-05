@@ -64,6 +64,7 @@ import {
 import { snapshotFocus } from './focus-safety'
 import { announce, inFront, targetOf, whenShown, type ScopeTarget } from './scope'
 import { accessActions } from './access'
+import { defaultActor } from './who'
 
 /** A failure with a stable code; main reports it as `{ ok: false, code, message }`. */
 function fail(code: string, message: string): never {
@@ -640,7 +641,7 @@ export const rendererActions: AgentRunners<'renderer'> = {
     return { unpinned: id }
   },
   'toast.show': ({ message, title, color }) => {
-    notifications.show({ title: title ?? 'Eva', message, color: color ?? 'blue' })
+    notifications.show({ title: title ?? defaultActor(), message, color: color ?? 'blue' })
     return { shown: true }
   },
   'shortcut.run': ({ action }) => {

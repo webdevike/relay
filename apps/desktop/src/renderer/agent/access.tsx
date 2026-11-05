@@ -38,15 +38,19 @@ import { settingTarget } from '../settings/setting-targets'
 import { openAppLink } from '../navigation/open-link'
 import { clearSpotlight, labelOf, showSpotlight } from '../tour/tour-store'
 import { sidebarPrefsStore } from '../sidebar/sidebar-prefs'
+import { defaultActor } from './who'
 
 function fail(code: string, message: string): never {
   throw Object.assign(new Error(message), { code })
 }
 
-/** Who acts: an assistant's thread scope (`agent:nova`) is that assistant, anything else Eva. */
+/**
+ * Who acts: an assistant's thread scope (`agent:nova`) is that assistant, anything else the home
+ * base's default (Eva, or a starter's own assistant).
+ */
 export function actorOf(scope: string | undefined): string {
   const id = scope?.startsWith('agent:') ? scope.slice('agent:'.length) : null
-  if (!id) return 'Eva'
+  if (!id) return defaultActor()
   return agentTitle(id) ?? `${id[0]!.toUpperCase()}${id.slice(1)}`
 }
 

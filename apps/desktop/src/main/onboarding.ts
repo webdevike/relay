@@ -64,6 +64,13 @@ export function markStep(
   }
 }
 
+/** Where a resumed onboarding chat picks up: the first step neither done nor skipped, in order. */
+export function nextStep(s: OnboardingState): OnboardingStep | null {
+  return (
+    ONBOARDING_STEPS.find((step) => !s.done.includes(step) && !s.skipped.includes(step)) ?? null
+  )
+}
+
 export interface AgentFiles {
   /** Relay.app's resources/agent: relay-mcp.mjs and skills/. */
   agentDir: string
@@ -161,6 +168,18 @@ function renamed(text: string, from: string, to: string): string {
   return text.replace(new RegExp(`(?<![\\w\`])${esc}(?![\\w\`])`, 'g'), to)
 }
 
+/**
+ * The names a starter home base gives the person and their first assistant, for what Relay shows
+ * them ("Juno changed the theme", "Sam is typing"). Null while onboarding has not set them.
+ */
+export function starterNames(root: string): {
+  userName: string | null
+  assistantName: string | null
+} {
+  const first = readRegistry(root).agents[0]
+  return { userName: userNameOf(root), assistantName: first ? (first.title ?? first.id) : null }
+}
+
 /** prime.md with the person's standing instructions in Relay's marked section (replaced, never stacked). */
 export function withInstructions(prime: string, instructions: string): string {
   const start = prime.indexOf(INSTRUCTIONS_START)
@@ -175,14 +194,16 @@ export function withInstructions(prime: string, instructions: string): string {
 
 export interface Onboarding {
   runners: {
-    [K in
-      | 'onboarding.status'
-      | 'home.create'
-      | 'assistant.update'
-      | 'memory.setup'
-      | 'host.install'
-      | 'onboarding.step'
-      | 'onboarding.finish']: (params: AgentParams<K>) => Promise<unknown> | unknown
+    [
+      K in
+        | 'onboarding.status'
+        | 'home.create'
+        | 'assistant.update'
+        | 'memory.setup'
+        | 'host.install'
+        | 'onboarding.step'
+        | 'onboarding.finish'
+    ]: (params: AgentParams<K>) => Promise<unknown> | unknown
   }
 }
 
@@ -229,7 +250,8 @@ export function registerOnboarding(
   handle(ctx, 'onboarding.begin', async () => {
     if (ctx.env.profile !== 'starter') fail('not-starter', 'This Mac already has a home base.')
     const f = files()
-    if (f === null) fail('agent-files-missing', 'This build has no onboarding files (resources/agent).')
+    if (f === null)
+      fail('agent-files-missing', 'This build has no onboarding files (resources/agent).')
     const base = checkRoot(ctx.env.homeRoot, home)
     fs.mkdirSync(base, { recursive: true })
     installAgentFiles(base, f)
@@ -286,12 +308,11 @@ export function registerOnboarding(
     }
     const ts = detect.tailscale
     const port = health.hostPort ?? detect.relayHost.port ?? null
-    const next = ONBOARDING_STEPS.find((step) => !s.done.includes(step) && !s.skipped.includes(step))
     return {
       onboarding: s.status,
       done: s.done,
       skipped: s.skipped,
-      next: next ?? null,
+      next: nextStep(s),
       ai: { connected: detect.omp.providers },
       home: {
         root: base,
@@ -363,13 +384,7 @@ export function registerOnboarding(
       if (!out.ok) fail('scaffold-failed', out.message ?? 'The home base could not be created.')
       const f = files()
       if (f && base !== ctx.env.homeRoot) installAgentFiles(base, f)
-      save(
-        markStep(
-          { ...state(), root: base === ctx.env.homeRoot ? null : base },
-          'home',
-          'done',
-        ),
-      )
+      save(markStep({ ...state(), root: base === ctx.env.homeRoot ? null : base }, 'home', 'done'))
       await announce(scope, `created your home base in ${base.replace(home, '~')}`)
       return {
         root: base,
@@ -417,7 +432,8 @@ export function registerOnboarding(
     },
 
     'memory.setup': async ({ action, scope }) => {
-      if (ctx.env.profile !== 'starter') fail('hindsight-eva', 'This Mac already has its own memory set up.')
+      if (ctx.env.profile !== 'starter')
+        fail('hindsight-eva', 'This Mac already has its own memory set up.')
       if (action === 'install' && (memoryJob === null || memoryJob.result?.ok === false)) {
         const base = root()
         const deps = await setup.hindsightDeps()
@@ -441,8 +457,7 @@ export function registerOnboarding(
           (e: unknown) => {
             job.result = {
               ok: false,
-              message:
-                e instanceof HindsightError || e instanceof Error ? e.message : String(e),
+              message: e instanceof HindsightError || e instanceof Error ? e.message : String(e),
             }
           },
         )
@@ -476,7 +491,7 @@ export function registerOnboarding(
       const out = await setup.script({ task: 'install-host', root: base, hostName })
       if (!out.ok) fail('host-failed', out.message ?? 'Relay Host did not start.')
       let port: number | null = null
-      for (const until = Date.now() + HOST_WAIT_MS; Date.now() < until; ) {
+      for (const until = Date.now() + HOST_WAIT_MS; Date.now() < until;) {
         port = (await setup.health(base)).hostPort
         if (port !== null) break
         await sleep(1000)

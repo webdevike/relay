@@ -9,6 +9,7 @@ import { tilingStore } from '../tiling/tiling-store'
 import { tabTitle } from '../tabs/tab-meta'
 import { tabsStore } from '../tabs/tabs-store'
 import { withFocusHold } from './focus-safety'
+import { defaultActor } from './who'
 
 /**
  * Where an agent's content action lands. Agents act in their own page (an assistant's page, the
@@ -23,7 +24,7 @@ export interface ScopeTarget {
   title: string
   /** The chat file a chat scope shows (the Files panel's worktree); null for pages. */
   chatFile: string | null
-  /** Who acted, as the badge names it: the agent of an agent page, else Eva. */
+  /** Who acted, as the badge names it: the agent of an agent page, else the default (Eva, or a starter's assistant). */
   actor: string
 }
 
@@ -37,7 +38,7 @@ function pageTarget(scope: string, place: Place): ScopeTarget {
     scope,
     title: tabTitle(place),
     chatFile: null,
-    actor: agent === null ? 'Eva' : (agentTitle(agent) ?? agent),
+    actor: agent === null ? defaultActor() : (agentTitle(agent) ?? agent),
   }
 }
 
@@ -47,7 +48,7 @@ function chatTarget(file: string, title: string | null): ScopeTarget {
     scope: browserScope(place, 0),
     title: title ?? tabTitle(place),
     chatFile: file,
-    actor: 'Eva',
+    actor: defaultActor(),
   }
 }
 

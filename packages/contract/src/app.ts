@@ -20,6 +20,12 @@ export const AppInfoSchema = z.object({
   setupComplete: z.boolean().default(true),
   /** The home base folder (same as evaRoot). */
   homeRoot: z.string().default(''),
+  /**
+   * A starter home base's names, read when asked (onboarding sets them): the person (`# Sam's home
+   * base`) and their first assistant. Null until known, and always null for Eva's home base.
+   */
+  userName: z.string().max(200).nullable().default(null),
+  assistantName: z.string().max(200).nullable().default(null),
 })
 export type AppInfo = z.infer<typeof AppInfoSchema>
 

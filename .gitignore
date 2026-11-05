@@ -25,3 +25,5 @@ logs/
 *.tsbuildinfo
 apps/desktop/resources/RelayHost/
 apps/desktop/resources/agent-bin/
+# package-onboarding.sh's electron-builder config with the build's commit; it deletes it on exit.
+apps/desktop/.relay-stamp.builder.json
