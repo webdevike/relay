@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { AgentSession, ServerMessage } from "@relay/protocol";
 import { voiceNote } from "../src/assistant/voice";
@@ -314,9 +317,27 @@ describe("live session setup", () => {
     expect(memoryBrief("Nova", "## Promised\n- (none)\n")).toBeNull();
   });
 
-  it("reads the key from the environment, else the agent home's secrets file", () => {
-    expect(openAiKey(null, { OPENAI_API_KEY: " sk-env " })).toBe("sk-env");
-    expect(openAiKey(null, {})).toBeNull();
+  it("reads the key from the environment, else the agent home's secrets file, else omp's .env", () => {
+    const root = mkdtempSync(join(tmpdir(), "relay-key-"));
+    const home = join(root, "home");
+    const omp = join(root, "omp");
+    mkdirSync(join(home, "secrets"), { recursive: true });
+    mkdirSync(omp, { recursive: true });
+    try {
+      expect(openAiKey(null, { OPENAI_API_KEY: " sk-env " }, omp)).toBe("sk-env");
+      expect(openAiKey(null, {}, omp)).toBeNull();
+      expect(openAiKey(home, {}, omp)).toBeNull();
+      writeFileSync(join(omp, ".env"), 'ANTHROPIC_API_KEY=x\nexport OPENAI_API_KEY="sk-omp"\n');
+      expect(openAiKey(home, {}, omp)).toBe("sk-omp");
+      expect(openAiKey(null, {}, omp)).toBe("sk-omp");
+      writeFileSync(join(home, "secrets", "openai.env"), "OPENAI_API_KEY=\n");
+      expect(openAiKey(home, {}, omp)).toBe("sk-omp");
+      writeFileSync(join(home, "secrets", "openai.env"), "OPENAI_API_KEY=sk-file\n");
+      expect(openAiKey(home, {}, omp)).toBe("sk-file");
+      expect(openAiKey(home, { OPENAI_API_KEY: "sk-env" }, omp)).toBe("sk-env");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("answers live.start with fallback when the host has no key", () => {

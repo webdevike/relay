@@ -209,6 +209,22 @@ if let donut {
     expectEqual(at(7, [true, true, true, true, false, false, true, false, true]), 8, "Solidify on with the dough active: the lesson ends")
 }
 
+// MARK: OpenAIKey (env var, then the env file, then ~/.omp/agent/.env)
+
+let keyHome = scratch.appendingPathComponent("key-home")
+try! FileManager.default.createDirectory(at: keyHome.appendingPathComponent(".omp/agent"), withIntermediateDirectories: true)
+let ompEnv = keyHome.appendingPathComponent(".omp/agent/.env")
+let secretsEnv = scratch.appendingPathComponent("openai.env")
+let keyEnv = ["RELAY_BUDDY_ENV_FILE": secretsEnv.path]
+expectEqual(OpenAIKey.find(env: keyEnv, home: keyHome), nil, "no env var, no files: no key")
+try! Data("ANTHROPIC_API_KEY=x\nexport OPENAI_API_KEY=\"sk-omp\"\n".utf8).write(to: ompEnv)
+expectEqual(OpenAIKey.find(env: keyEnv, home: keyHome), "sk-omp", "~/.omp/agent/.env is the last fallback")
+try! Data("OPENAI_API_KEY=\n".utf8).write(to: secretsEnv)
+expectEqual(OpenAIKey.find(env: keyEnv, home: keyHome), "sk-omp", "an empty value in the env file is skipped")
+try! Data("OPENAI_API_KEY='sk-file'\n".utf8).write(to: secretsEnv)
+expectEqual(OpenAIKey.find(env: keyEnv, home: keyHome), "sk-file", "the env file beats ~/.omp/agent/.env")
+expectEqual(OpenAIKey.find(env: keyEnv.merging(["OPENAI_API_KEY": " sk-env "]) { $1 }, home: keyHome), "sk-env", "the variable beats both")
+
 // MARK: PlanTrust (async: the store is a real JSON file in the scratch dir)
 
 func plan(_ question: String, bundle: String = "org.blenderfoundation.blender", chore: Bool) -> CachedPlan {

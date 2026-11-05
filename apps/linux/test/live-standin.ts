@@ -29,7 +29,7 @@ const { values } = parseArgs({
   },
 });
 const key = openAiKey(process.env["RELAY_AGENT_HOME"] ?? join(process.env["HOME"] ?? "", "Eva"));
-if (key === null) throw new Error("no OpenAI key ($OPENAI_API_KEY or ~/Eva/secrets/openai.env)");
+if (key === null) throw new Error("no OpenAI key ($OPENAI_API_KEY, ~/Eva/secrets/openai.env or ~/.omp/agent/.env)");
 const log = (line: string): void => {
   console.error(`${new Date().toISOString()} ${line}`);
 };

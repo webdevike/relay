@@ -334,7 +334,8 @@ tells the phone `connecting` / `listening` / `thinking` (with the words) / `ende
 socket; the phone ends it (`session.close` on its data channel + `live.end`), OpenAI drops it, or it is closed
 after 30 minutes.
 
-The key is `$OPENAI_API_KEY`, else `OPENAI_API_KEY=` in `<agent-home>/secrets/openai.env`; the voice is
+The key is `$OPENAI_API_KEY`, else `OPENAI_API_KEY=` in `<agent-home>/secrets/openai.env`, else
+`OPENAI_API_KEY=` in `~/.omp/agent/.env` (where Relay's onboarding saves a pasted key); the voice is
 `$RELAY_LIVE_VOICE` (default `marin`). Without a key, or when OpenAI refuses the session, `live.state` `ended`
 carries `fallback: true` and the phone starts the local `call.*` call instead. Prove it end to end from the
 Mac, against the running host's real thread and without a phone: `bun test/live-smoke.ts --agent nova --ask

@@ -134,8 +134,9 @@ const USAGE = `relay-linux <command>
                                    <agent-home>/apps/eva-realtime) and pocket-tts on
                                    $POCKET_PORT (8853) in voice $POCKET_VOICE (stuart_bell).
                                    GPT-Live calls (phone WebRTC <-> OpenAI, the assistant as
-                                   the brain) use $OPENAI_API_KEY or <agent-home>/secrets/
-                                   openai.env, in the agent's registry liveVoice, else $RELAY_LIVE_VOICE (marin); without a
+                                   the brain) use $OPENAI_API_KEY, else <agent-home>/secrets/openai.env,
+                                   else OPENAI_API_KEY= in ~/.omp/agent/.env (where Relay's onboarding
+                                   saves it); the voice is the agent's registry liveVoice, else $RELAY_LIVE_VOICE (marin); without a
                                    key the phone falls back to the local call.
                                    The live view bridges paired phones to the Mac's Screen
                                    Sharing (VNC) on 127.0.0.1, port --vnc-port (default ${String(DEFAULT_VNC_PORT)}).

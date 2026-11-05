@@ -4,9 +4,11 @@
 //   - `wss://…/v1/live/sessions/{id}/attach` is the sideband: every transcript and delegation
 //     event of that session, and the commands that answer them, while the audio stays on the
 //     phone's WebRTC connection.
-// The key comes from $OPENAI_API_KEY, else `OPENAI_API_KEY=` in <agent home>/secrets/openai.env.
+// The key comes from $OPENAI_API_KEY, else `OPENAI_API_KEY=` in <agent home>/secrets/openai.env,
+// else `OPENAI_API_KEY=` in omp's `~/.omp/agent/.env` (where Relay's onboarding saves a pasted key).
 
 import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 
@@ -52,19 +54,31 @@ const Created = z.object({ session: z.object({ id: z.string().min(1) }), transpo
 const ApiError = z.object({ error: z.object({ message: z.string() }) });
 const Event = z.object({ type: z.string() }).passthrough();
 
-/** The project key, or null when the host has none (live calls then fall back to the local call). */
-export function openAiKey(agentHome: string | null, env: NodeJS.ProcessEnv = process.env): string | null {
+/** The first non-empty `OPENAI_API_KEY=` line (optional `export `, quotes stripped) of a dotenv file. */
+function keyInFile(file: string): string | null {
+  if (!existsSync(file)) return null;
+  for (const row of readFileSync(file, "utf8").split("\n")) {
+    const line = row.trim();
+    if (!/^(export\s+)?OPENAI_API_KEY=/.test(line)) continue;
+    const value = line.replace(/^(export\s+)?OPENAI_API_KEY=/, "").replace(/^["']|["']$/g, "").trim();
+    if (value !== "") return value;
+  }
+  return null;
+}
+
+/**
+ * The project key, or null when the host has none (live calls then fall back to the local call).
+ * In order: $OPENAI_API_KEY, <agent home>/secrets/openai.env, `<ompAgentDir>/.env`.
+ */
+export function openAiKey(
+  agentHome: string | null,
+  env: NodeJS.ProcessEnv = process.env,
+  ompAgentDir: string = join(homedir(), ".omp", "agent"),
+): string | null {
   const fromEnv = env["OPENAI_API_KEY"]?.trim();
   if (fromEnv !== undefined && fromEnv !== "") return fromEnv;
-  if (agentHome === null) return null;
-  const file = join(agentHome, "secrets", "openai.env");
-  if (!existsSync(file)) return null;
-  const line = readFileSync(file, "utf8")
-    .split("\n")
-    .map((row) => row.trim())
-    .find((row) => /^(export\s+)?OPENAI_API_KEY=/.test(row));
-  const value = line?.replace(/^(export\s+)?OPENAI_API_KEY=/, "").replace(/^["']|["']$/g, "").trim();
-  return value === undefined || value === "" ? null : value;
+  const fromSecrets = agentHome === null ? null : keyInFile(join(agentHome, "secrets", "openai.env"));
+  return fromSecrets ?? keyInFile(join(ompAgentDir, ".env"));
 }
 
 /** The session object of a create request. */

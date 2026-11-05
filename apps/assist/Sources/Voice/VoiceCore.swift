@@ -38,7 +38,7 @@ enum VoiceError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .noKey: return "No OpenAI key found (OPENAI_API_KEY)."
+        case .noKey: return OpenAIKey.missingMessage
         case .micDenied:
             return "I can't hear you yet. Allow Relay Assist in System Settings > Privacy & Security > Microphone."
         case .micUnavailable(let why): return "The microphone isn't available: \(why)"
@@ -64,17 +64,8 @@ enum VoiceConfig {
     static let sampleRate: Double = 24000
 
     static func apiKey() throws -> String {
-        if let key = ProcessInfo.processInfo.environment["OPENAI_API_KEY"], !key.isEmpty { return key }
-        let path = ProcessInfo.processInfo.environment["RELAY_BUDDY_ENV_FILE"] ?? "/Users/ike/Eva/secrets/openai.env"
-        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { throw VoiceError.noKey }
-        for raw in text.split(separator: "\n") {
-            var line = raw.trimmingCharacters(in: .whitespaces)
-            if line.hasPrefix("export ") { line = String(line.dropFirst(7)) }
-            guard line.hasPrefix("OPENAI_API_KEY=") else { continue }
-            let value = line.dropFirst("OPENAI_API_KEY=".count).trimmingCharacters(in: CharacterSet(charactersIn: "\"' "))
-            if !value.isEmpty { return value }
-        }
-        throw VoiceError.noKey
+        guard let key = OpenAIKey.find() else { throw VoiceError.noKey }
+        return key
     }
 }
 

@@ -54,7 +54,7 @@ enum BrainError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .noKey: return "No OpenAI key found (OPENAI_API_KEY)."
+        case .noKey: return OpenAIKey.missingMessage
         case .http(let code, let message): return "The model call failed (\(code)): \(message)"
         case .badResponse(let why): return "I got an answer I couldn't read: \(why)"
         }
@@ -197,18 +197,7 @@ final class Brain {
          "parameters": strictObject(properties)]
     }
 
-    private lazy var apiKey: String? = {
-        if let key = ProcessInfo.processInfo.environment["OPENAI_API_KEY"], !key.isEmpty { return key }
-        let path = ProcessInfo.processInfo.environment["RELAY_BUDDY_ENV_FILE"] ?? "/Users/ike/Eva/secrets/openai.env"
-        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return nil }
-        for raw in text.split(separator: "\n") {
-            var line = raw.trimmingCharacters(in: .whitespaces)
-            if line.hasPrefix("export ") { line = String(line.dropFirst(7)) }
-            guard line.hasPrefix("OPENAI_API_KEY=") else { continue }
-            return line.dropFirst("OPENAI_API_KEY=".count).trimmingCharacters(in: CharacterSet(charactersIn: "\"' "))
-        }
-        return nil
-    }()
+    private lazy var apiKey: String? = OpenAIKey.find()
 
     private func promptText(_ question: String, context: ScreenContext, ask: AskContext) -> String {
         let elements = context.axLines.isEmpty

@@ -39,7 +39,7 @@ const { values } = parseArgs({
 });
 mkdirSync(values.out, { recursive: true });
 const key = openAiKey(process.env["RELAY_AGENT_HOME"] ?? join(process.env["HOME"] ?? "", "Eva"));
-if (key === null) throw new Error("no OpenAI key ($OPENAI_API_KEY or ~/Eva/secrets/openai.env)");
+if (key === null) throw new Error("no OpenAI key ($OPENAI_API_KEY, ~/Eva/secrets/openai.env or ~/.omp/agent/.env)");
 
 /** `text` said by macOS into a 48 kHz mono WAV for the phone's microphone. */
 function spoken(text: string, index: number): string {

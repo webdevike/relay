@@ -13,7 +13,7 @@ Hold to talk, release to send. Buddy speaks its caption aloud while it points, a
 | `VoiceController.swift` | `VoiceController` (push to talk + speak + barge-in) and `HoldHotKey` (tap vs hold on one global hotkey) |
 | `VoiceTest.swift` | `--voice-test`, `--voice-say [--as astra]`, `--voice-barge` checks |
 
-Overrides: `RELAY_BUDDY_STT_MODEL`, `RELAY_BUDDY_TTS_MODEL`. The voice is not configurable here: it is the assistant's `liveVoice` in `~/Eva/.omp/assistant/agents.json`. The key comes from `OPENAI_API_KEY` or the same env file Brain uses.
+Overrides: `RELAY_BUDDY_STT_MODEL`, `RELAY_BUDDY_TTS_MODEL`. The voice is not configurable here: it is the assistant's `liveVoice` in `~/Eva/.omp/assistant/agents.json`. The key is found the same way as Brain's (`Sources/OpenAIKey.swift`): `OPENAI_API_KEY`, the env file, then `~/.omp/agent/.env`.
 
 `gpt-4o-mini-tts` is on OpenAI's deprecation list (shutdown 2027-01-06). Its replacement is the Realtime API (`gpt-realtime-2.1-mini`), which is not served by `/v1/audio/speech`; only `OpenAISpeech` needs to change for that, the `VoiceOutput` protocol stays.
 

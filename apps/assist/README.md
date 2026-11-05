@@ -87,7 +87,8 @@ ticks lesson steps off and jumps ahead (`LessonProgress`, the donut recipe's ste
 They use a temp registry, plan store and log (`RELAY_BUDDY_LOG`).
 
 The OpenAI key comes from `OPENAI_API_KEY`, else `/Users/ike/Eva/secrets/openai.env`
-(override the path with `RELAY_BUDDY_ENV_FILE`). Model: `gpt-6.1-terra` (`RELAY_BUDDY_MODEL`),
+(override the path with `RELAY_BUDDY_ENV_FILE`), else `OPENAI_API_KEY=` in `~/.omp/agent/.env`
+(where Relay's onboarding saves a pasted key). Model: `gpt-6.1-terra` (`RELAY_BUDDY_MODEL`),
 reasoning effort `low` (`RELAY_BUDDY_EFFORT`). `RELAY_BUDDY_SPEAK=0` keeps Buddy quiet;
 `RELAY_BUDDY_HOOKS=none` turns off app hooks (default `blender`). Voice settings are in
 `Sources/Voice/README.md`.
