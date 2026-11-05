@@ -50,7 +50,8 @@ function readControl() {
   } catch {
     throw new Error(`Relay isn't running with agent control (no ${CONTROL_FILE})`)
   }
-  if ((statSync(CONTROL_FILE).mode & 0o077) !== 0) throw new Error(`${CONTROL_FILE} is readable by others; refusing it`)
+  if ((statSync(CONTROL_FILE).mode & 0o077) !== 0)
+    throw new Error(`${CONTROL_FILE} is readable by others; refusing it`)
   const c = JSON.parse(raw)
   if (!c.url || !c.token || !c.pid) throw new Error(`${CONTROL_FILE} is incomplete`)
   try {
@@ -89,7 +90,8 @@ function detectScope() {
     if (!m) return null
     const args = m[2]
     if (basename(args.split(/\s+/)[0] ?? '') === 'omp') {
-      const startedOn = /(?:^|\s)--(?:resume|session)(?:=|\s+)(\/\S+\.jsonl)(?=\s|$)/.exec(args)?.[1] ?? null
+      const startedOn =
+        /(?:^|\s)--(?:resume|session)(?:=|\s+)(\/\S+\.jsonl)(?=\s|$)/.exec(args)?.[1] ?? null
       const open = [
         ...new Set(
           run('lsof', ['-a', '-p', String(pid), '-Fn'])
@@ -98,7 +100,9 @@ function detectScope() {
             .map((l) => l.slice(1)),
         ),
       ]
-      const top = open.filter((f) => !open.some((g) => g !== f && f.startsWith(`${g.slice(0, -'.jsonl'.length)}/`)))
+      const top = open.filter(
+        (f) => !open.some((g) => g !== f && f.startsWith(`${g.slice(0, -'.jsonl'.length)}/`)),
+      )
       if (startedOn && (top.length === 0 || top.includes(startedOn))) return startedOn
       return top[0] ?? null
     }
@@ -134,16 +138,23 @@ function toolsFrom(catalog) {
     if (a.destructive) {
       props.confirm = {
         type: 'boolean',
-        description: 'Must be true: then the person approves it in the app within 60 s, else it fails `denied`.',
+        description:
+          'Must be true: then the person approves it in the app within 60 s, else it fails `denied`.',
       }
     }
-    if (a.id === 'window.screenshot') props.path = { type: 'string', description: 'Also save the PNG to this file.' }
+    if (a.id === 'window.screenshot')
+      props.path = { type: 'string', description: 'Also save the PNG to this file.' }
     const required = [...(schema.required ?? []), ...(a.destructive ? ['confirm'] : [])]
     return {
       name: toolName(a.id),
       title: a.title,
-      description: `${a.description}${a.destructive ? ' Destructive: needs confirm and the person\'s approval.' : ''}${WAITS[a.focus] ?? ''}`,
-      inputSchema: { ...schema, type: 'object', properties: props, ...(required.length ? { required } : {}) },
+      description: `${a.description}${a.destructive ? " Destructive: needs confirm and the person's approval." : ''}${WAITS[a.focus] ?? ''}`,
+      inputSchema: {
+        ...schema,
+        type: 'object',
+        properties: props,
+        ...(required.length ? { required } : {}),
+      },
       annotations: {
         ...(READ_ONLY.has(a.id) ? { readOnlyHint: true } : {}),
         ...(a.destructive ? { destructiveHint: true } : {}),
@@ -155,13 +166,16 @@ function toolsFrom(catalog) {
 const STATUS_TOOL = {
   name: 'relay_status',
   title: 'Is Relay up',
-  description: 'Whether the Relay app answers, which control file this server uses, and the chat it acts for. Use when a tool fails with `Relay isn\'t running`.',
+  description:
+    "Whether the Relay app answers, which control file this server uses, and the chat it acts for. Use when a tool fails with `Relay isn't running`.",
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   annotations: { readOnlyHint: true },
 }
 
 const text = (value, isError = false) => ({
-  content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }],
+  content: [
+    { type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) },
+  ],
   ...(isError ? { isError: true } : {}),
 })
 
@@ -169,15 +183,26 @@ async function callTool(name, args) {
   if (name === STATUS_TOOL.name) {
     try {
       const r = await (await call('POST', '/actions/state.read', { params: {} })).json()
-      return text({ up: r.ok === true, controlFile: CONTROL_FILE, build: r.value?.build ?? null, scope: detectScope() })
+      return text({
+        up: r.ok === true,
+        controlFile: CONTROL_FILE,
+        build: r.value?.build ?? null,
+        scope: detectScope(),
+      })
     } catch (e) {
-      return text({ up: false, controlFile: CONTROL_FILE, error: e instanceof Error ? e.message : String(e) })
+      return text({
+        up: false,
+        controlFile: CONTROL_FILE,
+        error: e instanceof Error ? e.message : String(e),
+      })
     }
   }
   const entry = (await loadCatalog()).find((a) => toolName(a.id) === name)
   if (!entry) return text(`No tool ${name}; tools/list lists them`, true)
-  const { confirm, path, ...params } = args
+  const { confirm, ...params } = args
   if (entry.id === 'window.screenshot') {
+    // `path` is this server's own argument (where to save the PNG); files_open's `path` is the app's.
+    const { path } = params
     const res = await call('GET', '/screenshot')
     if (!res.ok) return text(`screenshot failed: ${res.status} ${await res.text()}`, true)
     const png = Buffer.from(await res.arrayBuffer())
@@ -193,21 +218,34 @@ async function callTool(name, args) {
     }
   }
   const scope = detectScope()
-  const body = { params, ...(confirm === true ? { confirm: true } : {}), ...(scope ? { scope } : {}) }
+  const body = {
+    params,
+    ...(confirm === true ? { confirm: true } : {}),
+    ...(scope ? { scope } : {}),
+  }
   const r = await (await call('POST', `/actions/${encodeURIComponent(entry.id)}`, body)).json()
   if (!r.ok) return text(`error: ${r.code}: ${r.message}`, true)
-  if (r.queued) return text({ queued: 'The person is typing; it runs when they stop (or click Run now)', value: r.value })
+  if (r.queued)
+    return text({
+      queued: 'The person is typing; it runs when they stop (or click Run now)',
+      value: r.value,
+    })
   return text(r.value ?? null)
 }
 
 async function handle(msg) {
   const reply = (result) => ({ jsonrpc: '2.0', id: msg.id ?? null, result })
-  const error = (code, message) => ({ jsonrpc: '2.0', id: msg.id ?? null, error: { code, message } })
+  const error = (code, message) => ({
+    jsonrpc: '2.0',
+    id: msg.id ?? null,
+    error: { code, message },
+  })
   if (msg.id === undefined) return null
   switch (msg.method) {
     case 'initialize':
       return reply({
-        protocolVersion: typeof msg.params?.protocolVersion === 'string' ? msg.params.protocolVersion : PROTOCOL,
+        protocolVersion:
+          typeof msg.params?.protocolVersion === 'string' ? msg.params.protocolVersion : PROTOCOL,
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'relay-mcp', title: 'Relay', version: VERSION },
         instructions:

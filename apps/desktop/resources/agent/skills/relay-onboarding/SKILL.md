@@ -20,12 +20,16 @@ showing it while you set it up, never by lecturing.
 - Show, don't tell: open the page you talk about (`page_open`, `link_open`), point at the control
   (`describe` for targets, then `tour_highlight` with a short caption), show folders in Files
   (`files_open`), and put rich things in widgets (below).
-- End most messages with two to four tap-to-answer chips on the very last line, in their words:
+- End every question with two to four tap-to-answer chips on the very last line, in their words:
   `[[replies: Sounds good | Show me first | Skip this]]`. Mix in "show me" chips that demo a
   feature: `Show me the canvas`, `Pair my phone`, `What can you see on my Mac?`. Never force a
-  tour; follow what they tap.
-- Ask before every change. Each setup tool shows them a toast; say what you changed and how to
-  undo it (theme changes: `settings_undo`).
+  tour; follow what they tap. Only a question that needs their own words (their name) may go
+  without chips.
+- Ask before every change, once. An answer that already says what to do (a name for the Mac, a
+  theme they picked) is the yes: do it, do not ask again. Each setup tool shows them a toast; say
+  what you changed and how to undo it (theme changes: `settings_undo`).
+- When a tool fails, say what did not work in one plain line and offer to skip or retry. Never
+  propose moving or recreating their home base to get around an error.
 
 ## Start and resume
 1. Call `onboarding_status` first, every time this skill runs. It reads the real state of the

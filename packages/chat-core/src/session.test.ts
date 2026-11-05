@@ -228,6 +228,36 @@ describe('parseSession', () => {
     })
     expect(rows[2]?.canvas?.human).toEqual({ name: 'Isaac', text: 'add login' })
   })
+
+  it('shows a skill the user invoked as its command, before the reply, and nothing for one omp loaded', () => {
+    const skill = (id: string, parentId: string | null, attribution: string, args?: string) =>
+      j({
+        type: 'custom_message',
+        customType: 'skill-prompt',
+        content: '# Relay onboarding\n\nthe whole skill body',
+        display: true,
+        details: {
+          name: 'relay-onboarding',
+          prompt: '/skill:relay-onboarding',
+          ...(args ? { args } : {}),
+        },
+        attribution,
+        id,
+        parentId,
+        timestamp: '2026-11-05T05:12:41.582Z',
+      })
+    const text = [
+      skill('s', null, 'user'),
+      msg('a', 's', { role: 'assistant', content: [{ type: 'text', text: 'Hi!' }] }),
+      skill('t', 'a', 'agent'),
+      skill('v', 't', 'user', ' again please '),
+    ].join('\n')
+    expect(parseSession(text).messages.map((m) => [m.id, m.role, m.text])).toEqual([
+      ['s', 'user', '/skill:relay-onboarding'],
+      ['a', 'assistant', 'Hi!'],
+      ['v', 'user', '/skill:relay-onboarding again please'],
+    ])
+  })
 })
 
 describe('images in transcripts', () => {

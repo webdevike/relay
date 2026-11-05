@@ -141,9 +141,29 @@ function stampOf(message: Json): { at?: number } {
   return typeof at === 'number' && Number.isFinite(at) ? { at } : {}
 }
 
+/**
+ * The command a skill the user invoked came from (`/skill:relay-onboarding`), from omp's
+ * `skill-prompt` custom message (the skill's body goes to the model, the command is what was
+ * typed). Null for any other custom message and for skills omp loaded on its own.
+ */
+function skillCommandOf(message: Json): string | null {
+  if (message.customType !== 'skill-prompt' || message.attribution !== 'user') return null
+  const details = isObj(message.details) ? message.details : {}
+  const name = str(details.name)
+  if (!name) return null
+  const args = str(details.args)?.trim() ?? ''
+  return args === '' ? `/skill:${name}` : `/skill:${name} ${args}`
+}
+
 export function messagesFrom(message: Json, id: string): ChatMessage[] {
-  // A custom message the session shows: only the Relay bridge's live canvas rows have a row.
+  // Custom messages the session shows: a skill the user invoked (as its command, where omp's echo
+  // of the prompt would be) and the Relay bridge's live canvas rows.
   if (message.role === 'custom') {
+    const command = skillCommandOf(message)
+    if (command !== null) {
+      const rowId = id !== '' ? id : `skill-${String(message.timestamp ?? command)}`
+      return [makeMessage(rowId, 'user', command, stampOf(message))]
+    }
     const canvas = canvasEntryOf(message.customType, message.details)
     if (!canvas) return []
     // A live frame may come without an id; the room, kind and time tell its rows apart.

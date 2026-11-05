@@ -12,6 +12,7 @@ import {
   type OnboardingState,
   type OnboardingStep,
 } from '@evaos/contract'
+import { withEvaFsWrite } from '@evaos/eva-core'
 import { CONTROL_FILE } from './agent-control/control-file'
 import { assistantIdFrom, REGISTRY_FILE } from './assistants/assistants'
 import type { ConfigStore } from './config-store'
@@ -233,15 +234,14 @@ export function registerOnboarding(
   /** The home base the chat set up: the one it picked, else the one the app runs in. */
   const root = (): string => state().root ?? ctx.env.homeRoot
 
-  // Keep the MCP server's paths current for a starter home base (Relay.app may have moved).
+  // Keep the MCP server's paths current for a starter home base (Relay.app may have moved). The
+  // home base is protected by the write trap once it exists; Relay's own files in it are its writes.
   if (ctx.env.profile === 'starter' && ctx.env.live && fs.existsSync(ctx.env.homeRoot)) {
     const f = files()
     if (f) {
-      try {
-        installAgentFiles(ctx.env.homeRoot, f)
-      } catch (e) {
-        console.warn('[onboarding] could not refresh the agent files:', e)
-      }
+      void withEvaFsWrite(async () => installAgentFiles(ctx.env.homeRoot, f)).catch((e: unknown) =>
+        console.warn('[onboarding] could not refresh the agent files:', e),
+      )
     }
   }
 
@@ -253,8 +253,10 @@ export function registerOnboarding(
     if (f === null)
       fail('agent-files-missing', 'This build has no onboarding files (resources/agent).')
     const base = checkRoot(ctx.env.homeRoot, home)
-    fs.mkdirSync(base, { recursive: true })
-    installAgentFiles(base, f)
+    await withEvaFsWrite(async () => {
+      fs.mkdirSync(base, { recursive: true })
+      installAgentFiles(base, f)
+    })
     // omp's own first-run wizard would wait for keys nobody presses in a headless session.
     const ompCmd = buildCommand(ctx.env.ompBin, ['config', 'set', 'startup.setupWizard', 'false'], {
       pathEnv: await childPathFor(ctx.env.live, home),
@@ -383,7 +385,8 @@ export function registerOnboarding(
       })
       if (!out.ok) fail('scaffold-failed', out.message ?? 'The home base could not be created.')
       const f = files()
-      if (f && base !== ctx.env.homeRoot) installAgentFiles(base, f)
+      if (f && base !== ctx.env.homeRoot)
+        await withEvaFsWrite(async () => installAgentFiles(base, f))
       save(markStep({ ...state(), root: base === ctx.env.homeRoot ? null : base }, 'home', 'done'))
       await announce(scope, `created your home base in ${base.replace(home, '~')}`)
       return {
@@ -413,19 +416,21 @@ export function registerOnboarding(
       if (purpose !== undefined) agent.scope = purpose
       if (avatar !== undefined) agent.avatar = avatar
       const registry = path.join(base, REGISTRY_FILE)
-      fs.writeFileSync(registry, `${JSON.stringify(reg, null, 2)}\n`)
-
       const primeFile = path.join(base, '.omp/assistant/agents', agent.id, 'prime.md')
-      if (fs.existsSync(primeFile) && (name !== undefined || instructions !== undefined)) {
-        let prime = fs.readFileSync(primeFile, 'utf8')
-        if (name !== undefined && name !== oldName) prime = renamed(prime, oldName, name)
-        if (instructions !== undefined) prime = withInstructions(prime, instructions)
-        fs.writeFileSync(primeFile, prime)
-      }
       const agentsMd = path.join(base, 'AGENTS.md')
-      if (name !== undefined && name !== oldName && fs.existsSync(agentsMd)) {
-        fs.writeFileSync(agentsMd, renamed(fs.readFileSync(agentsMd, 'utf8'), oldName, name))
-      }
+      // The home base is under the write trap; the person asked for these changes in the chat.
+      await withEvaFsWrite(async () => {
+        fs.writeFileSync(registry, `${JSON.stringify(reg, null, 2)}\n`)
+        if (fs.existsSync(primeFile) && (name !== undefined || instructions !== undefined)) {
+          let prime = fs.readFileSync(primeFile, 'utf8')
+          if (name !== undefined && name !== oldName) prime = renamed(prime, oldName, name)
+          if (instructions !== undefined) prime = withInstructions(prime, instructions)
+          fs.writeFileSync(primeFile, prime)
+        }
+        if (name !== undefined && name !== oldName && fs.existsSync(agentsMd)) {
+          fs.writeFileSync(agentsMd, renamed(fs.readFileSync(agentsMd, 'utf8'), oldName, name))
+        }
+      })
       save(markStep(state(), 'assistant', 'done'))
       await announce(scope, `changed ${agent.title ?? agent.id}`)
       return { assistant: agent }

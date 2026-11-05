@@ -1,6 +1,14 @@
 # Relay setup scripts
 
-Shell scripts the first-run wizard runs to get a new Mac ready. They ship inside the app (`electron-builder.yml` `extraResources`: `resources/setup` to `Relay.app/Contents/Resources/setup`; in dev run them from this folder). macOS only, bash 3.2 compatible (the system bash), no `jq` (JSON is read with `plutil`), no silent `sudo`.
+Shell scripts that get a new Mac ready. On a first run the Connect screen signs omp in (`ai-login.sh`) and the onboarding chat (the `relay-onboarding` skill, `resources/agent`) runs the rest through Relay's agent actions (`home.create` runs `scaffold-home.sh`, `host.install` runs `install-host.sh`); the step-by-step wizard runs them only when that chat cannot start, or from Settings, Setup. They ship inside the app (`electron-builder.yml` `extraResources`: `resources/setup` to `Relay.app/Contents/Resources/setup`; in dev run them from this folder). macOS only, bash 3.2 compatible (the system bash), no `jq` (JSON is read with `plutil`), no silent `sudo`.
+
+## Bundled omp and herdr
+
+Relay.app ships its own omp and herdr (`scripts/fetch-agent-bin.sh` fetches them through each tool's official installer into `resources/agent-bin`; electron-builder copies them to `Contents/Resources/bin` and signs them with the app; `package-onboarding.sh` checks the signatures). A new Mac needs no install step, no Bun and no Homebrew to start chatting.
+
+- Every launch points `~/.config/relay/bin/{omp,herdr}` at the running bundle (`src/main/agent-bin.ts`; a real file a person put there is never replaced). `lib.sh`, `install-host.sh` and the Relay Host and herdr LaunchAgents put that folder **last** on PATH, so a Mac's own omp or herdr (`~/.local/bin`, Homebrew) always wins.
+- `install.sh omp|herdr` still installs a user-owned copy (the wizard's Install step, or someone who wants updates outside Relay's).
+- The onboarding chat's MCP server (`resources/agent/relay-mcp.mjs`) runs with Relay's own Electron as Node (`ELECTRON_RUN_AS_NODE=1`), so it needs no Node or Bun either.
 
 Common rules
 
@@ -53,11 +61,15 @@ Manual test (do NOT run on a machine that already has your setup): `./install.sh
 ```
 ./ai-login.sh anthropic            # omp login anthropic: browser sign-in with a Claude account
 ./ai-login.sh openai               # omp login openai-codex: browser sign-in with a ChatGPT account
+./ai-login.sh openrouter           # any other provider omp lists (`omp auth-broker list`): omp's own login,
+                                   # a browser sign-in or a pasted key, whichever the provider takes
 printf '%s' "$KEY" | ./ai-login.sh --stdin anthropic   # writes ANTHROPIC_API_KEY=... to ~/.omp/agent/.env (chmod 600)
 printf '%s' "$KEY" | ./ai-login.sh --stdin openai      # OPENAI_API_KEY=...
 ```
 
-Prints `OK <provider>` when done; an existing sign-in prints `OK <provider> (already signed in)`. The key is never echoed or logged. omp loads `~/.omp/agent/.env` itself (omp.sh/docs/providers).
+Prints `OK <provider>` when done; an existing Claude or ChatGPT sign-in prints `OK <provider> (already signed in)` (other providers are checked by omp as it logs in). The key is never echoed or logged. omp loads `~/.omp/agent/.env` itself (omp.sh/docs/providers). `RELAY_PROVIDER_LABEL` names the provider in progress lines.
+
+The Connect screen lists providers from `setup.providers`: `omp auth-broker list` parsed by `parseLoginProviders` (`src/main/setup/index.ts`: indented `<id>  <label>` rows, in omp's order, first of each id). Several can be connected; Continue needs one.
 
 Browser sign-in hands its stdin to `omp login`, which reads a pasted redirect address or code from it while it waits for the browser's redirect (ChatGPT: `http://localhost:1455/auth/callback`, which omp serves on 127.0.0.1 and ::1). omp ends the sign-in, callback listener included, as soon as stdin closes, so the caller must keep stdin open until the script exits: Relay holds a pipe open, writes the address the user pastes when the redirect page cannot load, and closes it to cancel. Run by hand from a terminal, stdin is the terminal. Never run it with `</dev/null`: the listener would be gone before the browser redirects.
 
