@@ -6,6 +6,7 @@ import { relayConfigDir, servePort } from '../relay/device'
 import { FRAME_SCHEME, handleFrameRequest } from './widget-frame'
 import { handleMediaRequest } from './widget-media'
 import { REVIEWS_MEDIA_DIR } from '../reviews/review-media'
+import { FEED_VIDEO_HOST, streamFeedVideoRequest } from '../eva/feed-ipc'
 
 const MEDIA_SCHEME = 'relay-media'
 
@@ -32,7 +33,8 @@ export function registerWidgetSchemes(): void {
 }
 
 /**
- * Serves widget media (`relay-media://media/?src=<src>`). The cache and the port live in the config
+ * Serves widget media (`relay-media://media/?src=<src>`) and the Feed's X videos
+ * (`relay-media://feed-video/?u=<url>`, streamed, never cached). The cache and the port live in the config
  * dir of the Relay this app connects to (EVAOS_RELAY_DIR, live: Relay's own). Fixtures and e2e
  * without one use `<configDir>/relay` so a test never touches it.
  */
@@ -48,7 +50,11 @@ export function registerWidgetMedia(ctx: MainContext): void {
     home: os.homedir(),
     reviewsDir: path.join(ctx.env.configDir, REVIEWS_MEDIA_DIR),
   }
-  protocol.handle(MEDIA_SCHEME, (request) => handleMediaRequest(request, deps))
+  protocol.handle(MEDIA_SCHEME, (request) =>
+    new URL(request.url).host === FEED_VIDEO_HOST
+      ? streamFeedVideoRequest(request)
+      : handleMediaRequest(request, deps),
+  )
 }
 
 /** Serves agent-made widget pages (`relay-widget://frame/<runtime>?...`, see widget-frame.ts). */

@@ -1061,7 +1061,79 @@ export type CatchUpSnapshot = z.infer<typeof CatchUpSnapshot>;
 // each `feed.signal` (like, save, skip) to `signals.jsonl`, the same files Relay Desktop's Feed page
 // uses. A thumbnail the container cached from a host blocked on Isaac's devices (X, Behance, twimg)
 // arrives as `image: "/feed/media/<file>"`, which the phone fetches from the host's own HTTP port;
-// any other image is its https URL.
+// any other image is its https URL. An X video (video.twimg.com, DNS-blocked on Isaac's devices too)
+// arrives as `video: "/feed/video?u=<encoded url>"`, which the host streams through the container's
+// proxy without storing it (`feedVideoOf`, `streamFeedVideo`); any other video is its https URL.
+
+/** Host path that streams an X video through the discovery-feed container's proxy. */
+export const FEED_VIDEO_PATH = "/feed/video";
+/** The container's stream proxy port on 127.0.0.1 unless `RELAY_FEED_STREAM_PORT` says otherwise. */
+export const FEED_STREAM_PORT = 8478;
+/** Upstream headers a seeking video player needs passed back. */
+const FEED_STREAM_HEADERS = ["content-type", "content-length", "content-range", "accept-ranges", "last-modified", "etag"];
+
+/** Whether `url` is a video the stream proxy relays: an https `.mp4` on video.twimg.com. */
+export function isStreamedFeedVideo(url: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  return parsed.protocol === "https:" && parsed.hostname === "video.twimg.com" && parsed.username === "" && parsed.password === "" && parsed.port === "" && parsed.pathname.endsWith(".mp4");
+}
+
+/**
+ * Where a device loads a feed card's video: an X video through `streamPath` (the host's
+ * `/feed/video`, or Relay Desktop's own scheme), another https URL as is, else none.
+ */
+export function feedVideoOf(video: string | undefined, streamPath: string = FEED_VIDEO_PATH): string | undefined {
+  if (video === undefined) return undefined;
+  if (isStreamedFeedVideo(video)) return `${streamPath}?u=${encodeURIComponent(video)}`;
+  return video.startsWith("https://") ? video : undefined;
+}
+
+/**
+ * Width over height of a feed video when its URL names its size (X's `/vid/avc1/720x1280/`,
+ * Recent.design's `480x270.mp4`; also inside a `?u=` stream path), else null.
+ */
+export function feedVideoAspect(video: string): number | null {
+  let text = video;
+  try {
+    text = decodeURIComponent(video);
+  } catch {
+    // A torn escape: read it as written.
+  }
+  const size = /\/(\d{2,5})x(\d{2,5})(?:\/|\.mp4)/.exec(text);
+  if (size === null) return null;
+  const ratio = Number(size[1]) / Number(size[2]);
+  return ratio > 0 && Number.isFinite(ratio) ? ratio : null;
+}
+
+/**
+ * Answers a `GET`/`HEAD` for the X video `video` (the `u` query parameter) from the container's
+ * proxy at `127.0.0.1:<port>`, passing the player's Range and the status and range headers back
+ * so it can seek; nothing is stored. Any other URL is 403, so it never relays an arbitrary fetch.
+ */
+export async function streamFeedVideo(request: Request, video: string | null, port: number): Promise<Response> {
+  if (request.method !== "GET" && request.method !== "HEAD") return new Response("method not allowed", { status: 405 });
+  if (video === null || !isStreamedFeedVideo(video)) return new Response("forbidden", { status: 403 });
+  const headers = new Headers();
+  const range = request.headers.get("range");
+  if (range !== null) headers.set("range", range);
+  let upstream: Response;
+  try {
+    upstream = await fetch(`http://127.0.0.1:${port}/video?u=${encodeURIComponent(video)}`, { method: request.method, headers, signal: request.signal });
+  } catch {
+    return new Response("feed stream proxy unreachable", { status: 502 });
+  }
+  const out = new Headers({ "cache-control": "private, max-age=3600" });
+  for (const name of FEED_STREAM_HEADERS) {
+    const value = upstream.headers.get(name);
+    if (value !== null) out.set(name, value);
+  }
+  return new Response(request.method === "HEAD" ? null : upstream.body, { status: upstream.status, headers: out });
+}
 
 export const FEED_ACTIONS = ["like", "skip", "save"] as const;
 export const FeedAction = z.enum(FEED_ACTIONS);
@@ -1074,6 +1146,8 @@ export const FeedItem = z.object({
   why: z.string().max(600),
   /** https URL, or `/feed/media/<file>` on the host. */
   image: z.string().max(2000).optional(),
+  /** https URL, or `/feed/video?u=<encoded video.twimg.com url>` on the host. Older phones drop it. */
+  video: z.string().max(4000).optional(),
   url: z.string().max(2000),
   ts: z.number(),
   meta: z.string().max(200).optional(),

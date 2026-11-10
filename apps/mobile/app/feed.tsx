@@ -1,19 +1,21 @@
 /**
- * Feed (`/feed`): Isaac's discovery feed, a vertical scroll of cards (tools, designs, process videos)
+ * Feed (`/feed`): Isaac's discovery feed as an X-style timeline (tools, designs, process videos)
  * that `work/discovery-feed/fetch.ts` ranks in the Eva hub, the same list as Relay Desktop's Feed page.
  * Like, save and skip go to the host, which appends them to the feed's `signals.jsonl` for the next
- * ranking; a skipped card disappears. The chips filter by interest. Thumbnails of sources blocked on
- * the phone (X, Behance, twimg) are cached by the host's container and load from the host itself.
+ * ranking; a skipped post disappears. The chips filter by platform and interest. Thumbnails of sources
+ * blocked on the phone (X, Behance, twimg) are cached by the host's container and load from the host
+ * itself, and X videos stream through the host (`/feed/video`). The first viewable post with a video
+ * plays muted (`activeVideoId`); a tap on a video turns the sound on for all of them.
  * The host owns the cards (`useFeedStore`); the screen asks again on focus and on pull-to-refresh.
  */
-import { useCallback, useState } from "react";
-import { FlatList, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
+import { useCallback, useRef, useState } from "react";
+import { FlatList, RefreshControl, ScrollView, StyleSheet, View, type ViewToken } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
 import type { FeedAction, FeedItem } from "@relay/protocol";
 import { FeedPost } from "@/feed/FeedPost";
 import { hostBaseUrl, requestFeed, signalFeed } from "@/connection";
-import { feedSources, feedTags, visibleFeed } from "@/lib/feed";
+import { activeVideoId, feedSources, feedTags, visibleFeed } from "@/lib/feed";
 import { openExternal } from "@/lib/links";
 import { useTransientMessage } from "@/lib/useTransientMessage";
 import { useConnectionStore } from "@/state/connection";
@@ -34,8 +36,17 @@ export default function Feed() {
   const [tag, setTag] = useState<string | null>(null);
   const [source, setSource] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [playing, setPlaying] = useState<string | null>(null);
+  const [soundOn, setSoundOn] = useState(false);
   const toast = useTransientMessage();
   const showToast = toast.show;
+  // FlatList wants the same viewability callback for its whole life.
+  const onViewable = useRef(({ viewableItems }: { viewableItems: ViewToken<FeedItem>[] }) => {
+    setPlaying(activeVideoId(viewableItems));
+  }).current;
+  const toggleSound = useCallback(() => {
+    setSoundOn((on) => !on);
+  }, []);
 
   useFocusEffect(
     useCallback(() => {
@@ -131,7 +142,11 @@ export default function Feed() {
         <FlatList
           data={cards}
           keyExtractor={(item) => item.id}
-          renderItem={({ item }) => <FeedPost item={item} action={acted[item.id]} hostBase={hostBase} onAct={onAct} onOpen={onOpen} />}
+          renderItem={({ item }) => (
+            <FeedPost item={item} action={acted[item.id]} hostBase={hostBase} active={playing === item.id} soundOn={soundOn} onToggleSound={toggleSound} onAct={onAct} onOpen={onOpen} />
+          )}
+          onViewableItemsChanged={onViewable}
+          viewabilityConfig={VIEWABILITY}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} />}
           initialNumToRender={4}
           windowSize={7}
@@ -155,3 +170,6 @@ const styles = StyleSheet.create({
   list: { paddingBottom: spacing.xxxl },
   toast: { position: "absolute", left: 0, right: 0, bottom: spacing.xxxl },
 });
+
+/** A post with at least this much of it on screen can be the one whose video plays. */
+const VIEWABILITY = { itemVisiblePercentThreshold: 60 };

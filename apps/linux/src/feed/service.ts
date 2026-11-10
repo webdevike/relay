@@ -2,11 +2,13 @@
 // read on every `feed.list`, and each `feed.signal` appended to the same dir's `signals.jsonl`, the
 // files Relay Desktop's Feed page reads and writes. Thumbnails the container cached from hosts that
 // are blocked on Isaac's devices are `local:media/<file>` in the feed and are served at
-// `GET /feed/media/<file>` (`handleFeedMedia`); the phone prefixes the host's own address.
+// `GET /feed/media/<file>` (`handleFeedMedia`); the phone prefixes the host's own address. X videos
+// (video.twimg.com, blocked too) go out as `/feed/video?u=<url>` and stream through the container's
+// proxy on 127.0.0.1:$RELAY_FEED_STREAM_PORT (default 8478; protocol `streamFeedVideo`), nothing stored.
 
 import { appendFileSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { basename, extname, join } from "node:path";
-import { FeedAction, FeedItem, type FeedSnapshot } from "@relay/protocol";
+import { FEED_STREAM_PORT, FeedAction, FeedItem, feedVideoOf, type FeedSnapshot } from "@relay/protocol";
 import { z } from "zod";
 import { serveBlob } from "../drops/serve";
 import type { DropBlob } from "../seams";
@@ -78,9 +80,10 @@ export class FeedService implements FeedDeck {
       const parsed = FeedItem.safeParse(entry);
       // A skipped card is gone for good, as on the desktop.
       if (!parsed.success || acted[parsed.data.id] === "skip") continue;
-      const { image, ...card } = parsed.data;
+      const { image, video, ...card } = parsed.data;
       const phoneImage = imageOf(image);
-      items.push(phoneImage === undefined ? card : { ...card, image: phoneImage });
+      const phoneVideo = feedVideoOf(video);
+      items.push({ ...card, ...(phoneImage === undefined ? {} : { image: phoneImage }), ...(phoneVideo === undefined ? {} : { video: phoneVideo }) });
     }
     return { generatedAt: feed.generatedAt ?? null, items, acted };
   }
@@ -110,4 +113,10 @@ export function handleFeedMedia(feed: FeedDeck | null, request: Request, path: s
   const response = serveBlob(request, blob);
   response.headers.set("cache-control", "private, max-age=86400");
   return response;
+}
+
+/** The container's stream proxy port behind `/feed/video` (`streamFeedVideo`): `$RELAY_FEED_STREAM_PORT`, else 8478. */
+export function feedStreamPort(): number {
+  const port = Number(process.env["RELAY_FEED_STREAM_PORT"]);
+  return Number.isInteger(port) && port > 0 ? port : FEED_STREAM_PORT;
 }

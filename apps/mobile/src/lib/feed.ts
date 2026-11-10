@@ -21,12 +21,18 @@ export function visibleFeed(items: readonly FeedItem[], acted: Readonly<Record<s
 }
 
 /**
- * Where a card's image loads from: an https URL as is, a `/feed/media/<file>` path (a thumbnail the
- * container cached because X, Behance and twimg are blocked on the phone) from the host, or nothing
- * while no host is connected.
+ * Where a card's image or video loads from: an https URL as is, a host path from the host (a
+ * `/feed/media/<file>` thumbnail the container cached, or a `/feed/video?u=` X video the host
+ * streams through the container, because X, Behance and twimg are blocked on the phone), or
+ * nothing while no host is connected.
  */
-export function feedImageUri(image: string | undefined, hostBase: string | null): string | null {
-  if (image === undefined) return null;
-  if (!image.startsWith("/")) return image;
-  return hostBase === null ? null : `${hostBase}${image}`;
+export function feedMediaUri(media: string | undefined, hostBase: string | null): string | null {
+  if (media === undefined) return null;
+  if (!media.startsWith("/")) return media;
+  return hostBase === null ? null : `${hostBase}${media}`;
+}
+
+/** The post whose video plays (muted) while the timeline scrolls: the first viewable one with a video, X style. */
+export function activeVideoId(viewable: readonly { item: FeedItem; isViewable: boolean }[]): string | null {
+  return viewable.find((token) => token.isViewable && token.item.video !== undefined)?.item.id ?? null;
 }

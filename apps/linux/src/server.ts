@@ -6,6 +6,8 @@
 import {
   ESCALATOR_DEVICE_ID,
   encode,
+  FEED_VIDEO_PATH,
+  streamFeedVideo,
   MAX_DROP_BYTES,
   MEETINGS_INGEST_PATH,
   VNC_PATH,
@@ -25,7 +27,7 @@ import {
   type AssistantAdmin,
 } from "./assistant/http";
 import { handleCatchUpBounce } from "./catchup/http";
-import { FEED_MEDIA_PREFIX, handleFeedMedia, type FeedDeck } from "./feed/service";
+import { FEED_MEDIA_PREFIX, feedStreamPort, handleFeedMedia, type FeedDeck } from "./feed/service";
 import { handleBoardRequest, isLoopback } from "./boards/http";
 import { authorizeCanvasSocket, handleCanvasRequest } from "./canvas/http";
 import type { CanvasPeer } from "./canvas/room";
@@ -394,6 +396,9 @@ export class RelayServer {
           return handleStudioRequest(this.deps.studio, request, path);
         if (path.startsWith(FEED_MEDIA_PREFIX))
           return handleFeedMedia(this.deps.feed, request, path);
+        // An X video for a phone, streamed from the discovery-feed container; same model as /feed/media.
+        if (path === FEED_VIDEO_PATH)
+          return streamFeedVideo(request, new URL(request.url).searchParams.get("u"), feedStreamPort());
         if (path.startsWith("/reviews/media/"))
           return handleReviewsMedia(this.deps.reviews, request, path);
         if (path === "/boards" || path.startsWith("/boards/"))
