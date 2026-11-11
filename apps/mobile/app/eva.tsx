@@ -101,6 +101,7 @@ import { useTurnBookmarks } from "@/turns/useTurnBookmarks";
 
 /** Id of the row echoing a sent turn before the host's snapshot lists it. */
 const PENDING_ID = "pending-turn";
+import { useMemTest } from "@/lib/memtest";
 /** The header's one row: back, identity and buttons, under the status bar. */
 const HEADER_ROW = 44;
 /** The header's round glyph buttons. */
@@ -134,11 +135,11 @@ const scrollMemory = new Map<string, number>();
 
 /** Keyed by agent, so moving to another agent's thread (a notification tap) starts with a fresh composer. */
 export default function Eva() {
-  const { agent } = useLocalSearchParams<{ agent: string }>();
-  return <Thread key={agent} agent={agent} />;
+  const { agent, memtest } = useLocalSearchParams<{ agent: string; memtest?: string }>();
+  return <Thread key={agent} agent={agent} memtest={memtest === "1"} />;
 }
 
-function Thread({ agent }: { agent: string }) {
+function Thread({ agent, memtest }: { agent: string; memtest: boolean }) {
   const colors = useColors();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -424,6 +425,7 @@ function Thread({ agent }: { agent: string }) {
   const dark = useScheme() === "dark";
   const bg = dark ? BG_DARK : colors.bg;
   const listTop = headerHeight + HEADER_GAP;
+  const memtestRun = useMemTest(memtest, listRef, rows.length);
 
   const onStackLayout = (event: LayoutChangeEvent): void => {
     const height = event.nativeEvent.layout.height;
@@ -629,6 +631,10 @@ function Thread({ agent }: { agent: string }) {
                 scrollIndicatorInsets={{ top: headerHeight + keyboardRoom, bottom: stackHeight + COMPOSER_PILL_HEIGHT + COMPOSER_BOTTOM }}
                 contentOffset={{ x: 0, y: initialOffset.current }}
                 {...scrollHandlers}
+                onScroll={(event) => {
+                  memtestRun.observe(event);
+                  scrollHandlers.onScroll(event);
+                }}
                 // On drag, not interactive: the composer rides the keyboard's whole moves, and a finger-driven dismiss is not one it can follow without a native keyboard module.
                 keyboardDismissMode="on-drag"
                 keyboardShouldPersistTaps="handled"
@@ -638,6 +644,7 @@ function Thread({ agent }: { agent: string }) {
           {/* Pinned to the composer's top edge as it grows and lifts. */}
           <Animated.View pointerEvents="box-none" style={[styles.overComposer, overComposerStyle]}>
             <ScrollToBottom visible={awayFromBottom} onPress={scrollToBottom} />
+            {memtestRun.phase !== "" && <Text style={{ alignSelf: "center", color: "#FF0" }}>{`memtest: ${memtestRun.phase} (${String(rows.length)} rows)`}</Text>}
           </Animated.View>
         </Animated.View>
         <FrostedBar
