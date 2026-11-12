@@ -2472,6 +2472,23 @@ async function watcherCommand(verb: string | undefined, args: string[]): Promise
 }
 
 async function main(argv: string[]): Promise<void> {
+  // `account` takes its own flags (`--owner`, `--limit <usd>`) that the host's option table does not know.
+  if (argv[0] === "account") {
+    await accountCommand(argv[1], argv.slice(2), {
+      accounts: new FileAccountStore(),
+      devices: new FileDeviceStore(),
+      pushTokens: new FilePushTokenStore(),
+      hasher: argon2Hasher,
+      readPassword,
+      signOut: signOutLive,
+      print: (line) => {
+        console.log(line);
+      },
+      // An owner's thread store (`assistants/<id>.json`, a plain id) means the owner's chats exist.
+      ownerThreadsStarted: () => existsSync(defaultAssistantsDir()) && readdirSync(defaultAssistantsDir()).some((name) => /^[a-z][a-z0-9-]*\.json$/.test(name)),
+    });
+    return;
+  }
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
@@ -2680,21 +2697,6 @@ async function main(argv: string[]): Promise<void> {
       return;
     case "react":
       await react(values.agent, positionals.slice(1), values.message, values.clear);
-      return;
-    case "account":
-      await accountCommand(positionals[1], positionals.slice(2), {
-        accounts: new FileAccountStore(),
-        devices: new FileDeviceStore(),
-        pushTokens: new FilePushTokenStore(),
-        hasher: argon2Hasher,
-        readPassword,
-        signOut: signOutLive,
-        print: (line) => {
-          console.log(line);
-        },
-        // An owner's thread store (`assistants/<id>.json`, a plain id) means the owner's chats exist.
-        ownerThreadsStarted: () => existsSync(defaultAssistantsDir()) && readdirSync(defaultAssistantsDir()).some((name) => /^[a-z][a-z0-9-]*\.json$/.test(name)),
-      });
       return;
     case "watcher":
       await watcherCommand(positionals[1], positionals.slice(2));
