@@ -40,6 +40,8 @@ export interface WatcherRun {
 export interface WatcherListing {
   readonly id: string;
   readonly agent: string;
+  /** Whose thread of the assistant gets the line; absent: the owner's. */
+  readonly member?: string;
   readonly every: string;
   readonly enabled: boolean;
   readonly running: boolean;
@@ -53,8 +55,8 @@ export interface WatcherServiceDeps {
   readonly configPath: string;
   /** `<configDir>/watchers`: state.json and runs.jsonl. */
   readonly dir: string;
-  /** Hands `text` to assistant `agent` as a background-jobs line; rejects when it was not delivered. */
-  readonly deliver: (agent: string, text: string) => Promise<void>;
+  /** Hands `text` to assistant `agent` (household member `member`'s thread; null: the owner's) as a background-jobs line; rejects when it was not delivered. */
+  readonly deliver: (agent: string, text: string, member: string | null) => Promise<void>;
   readonly clock: SessionClock;
   readonly log: (line: string) => void;
 }
@@ -114,6 +116,7 @@ export class WatcherService {
     return this.watchers.map((watcher) => ({
       id: watcher.id,
       agent: watcher.agent,
+      ...(watcher.member === undefined ? {} : { member: watcher.member }),
       every: watcher.every,
       enabled: watcher.enabled,
       running: this.running.has(watcher.id),
@@ -175,7 +178,7 @@ export class WatcherService {
     this.writeState();
     let error: string | undefined;
     try {
-      await this.deps.deliver(watcher.agent, `[Watcher ${watcher.id}] ${watcher.prompt}`);
+      await this.deps.deliver(watcher.agent, `[Watcher ${watcher.id}] ${watcher.prompt}`, watcher.member ?? null);
     } catch (failure) {
       error = failure instanceof AckFailure ? failure.error.code : "internal";
     }

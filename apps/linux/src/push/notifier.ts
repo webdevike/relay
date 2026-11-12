@@ -5,6 +5,7 @@
 
 import { untagged, type AgentSession, type AgentStatus } from "@relay/protocol";
 import type { SessionClock } from "../session";
+import { splitThreadKey } from "../accounts/household";
 import type { PushTokenSource } from "./token-store";
 
 export const REMINDER_MS = 30 * 60_000;
@@ -59,6 +60,8 @@ export interface NotifierDeps {
   readonly isViewing: (deviceId: string, sessionId: string) => boolean;
   /** True while the escalation engine is connected and owns what reaches the phone. */
   readonly suppressed?: () => boolean;
+  /** Whether device `deviceId` may hear of `session` (a household member's devices: only their own sessions); absent: every device. */
+  readonly reaches?: (deviceId: string, session: AgentSession) => boolean;
   readonly clock: SessionClock;
   readonly log: (line: string) => void;
 }
@@ -133,8 +136,8 @@ export class AttentionNotifier {
     // Phones that muted the assistant this run belongs to (its own thread, or one it started) get nothing.
     this.send(
       { title, body, data: { sessionId: session.id }, threadId: `session:${session.id}` },
-      (deviceId) => this.deps.isViewing(deviceId, session.id),
-      session.assistant ?? session.owner,
+      (deviceId) => this.deps.isViewing(deviceId, session.id) || this.deps.reaches?.(deviceId, session) === false,
+      session.assistant === undefined ? session.owner : splitThreadKey(session.assistant).agent,
     );
   }
 

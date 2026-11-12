@@ -160,7 +160,7 @@ export interface InboxRelaying {
  * entry: the thread as a snapshot, a turn from a phone or from the host's own jobs, and a sign-in.
  */
 export interface AssistantThread {
-  /** Registry id, e.g. "astra". */
+  /** Thread key: the registry id, e.g. "astra", or `<id>~<user>` for a household member's thread (`accounts/household.ts`). */
   readonly id: string;
   /** Registry title, e.g. "Astra". */
   readonly title: string;
@@ -205,14 +205,16 @@ export type AskStatus = OpenAsk & {
   readonly closedAt?: number;
 };
 
-/** What the session and server need of the host's assistant threads: every registry agent's thread. */
+/** What the session and server need of the host's assistant threads: every registry agent's thread (on a household, every agent's thread of every account). */
 export interface AssistantRelaying {
   /** Registry order; the first is the default. */
   readonly threads: readonly AssistantThread[];
-  /** Thread `id`, or the default when `id` is undefined (requests from older phones); undefined for an unknown id. */
+  /** Thread `id` (a thread key), or the default when `id` is undefined (requests from older phones); undefined for an unknown id. */
   thread(id: string | undefined): AssistantThread | undefined;
-  /** Every thread's listing in registry order, as `assistant.agents` carries it. */
-  agents(): Promise<AssistantAgent[]>;
+  /** The listings of household member `member`'s threads (absent or null: the owner's, every thread of a host without a household) in registry order, as `assistant.agents` carries them. */
+  agents(member?: string | null): Promise<AssistantAgent[]>;
+  /** Gives an account added since the threads were built its threads (`AssistantThreads.refreshSeats`). Absent where the host has no household. */
+  refreshSeats?(): void;
   /** Every provider change; each thread picks out its own session's. */
   observe(change: AgentProviderChange): void;
   /**

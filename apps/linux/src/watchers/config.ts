@@ -5,11 +5,14 @@
 //                     "prompt": "Watcher run: check the staples list for deals", "enabled": true } ] }
 //
 // `id` names the watcher in the run log and the metrics, `agent` is the registry id of the
-// assistant that does the work, `every` is `<n>m`, `<n>h` or `<n>d` (at least 5 minutes).
+// assistant that does the work, `every` is `<n>m`, `<n>h` or `<n>d` (at least 5 minutes). On a
+// managed household, optional `member` (a username, default the owner) names whose thread of the
+// assistant gets the line.
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import { HouseholdUser } from "@relay/protocol";
 
 export const WATCHER_ID = /^[a-z][a-z0-9-]{0,31}$/;
 export const MIN_EVERY_MS = 5 * 60_000;
@@ -29,6 +32,7 @@ const WatcherEntry = z.object({
   every: z.string().refine((every) => parseEvery(every) !== null, "every is <n>m, <n>h or <n>d, at least 5m"),
   prompt: z.string().trim().min(1).max(4000),
   enabled: z.boolean().optional(),
+  member: HouseholdUser.optional(),
 });
 
 const WatchersFile = z.object({ watchers: z.array(WatcherEntry) });
@@ -40,6 +44,8 @@ export interface WatcherConfig {
   readonly everyMs: number;
   readonly prompt: string;
   readonly enabled: boolean;
+  /** The household member whose thread gets the line; absent: the owner's. */
+  readonly member?: string;
 }
 
 export function watchersPath(agentHome: string): string {
@@ -54,7 +60,7 @@ export function parseWatchers(json: unknown): WatcherConfig[] {
   return parsed.data.watchers.map((entry) => {
     if (seen.has(entry.id)) throw new Error(`watcher ${entry.id} is listed twice`);
     seen.add(entry.id);
-    return { id: entry.id, agent: entry.agent, every: entry.every, everyMs: parseEvery(entry.every) ?? MIN_EVERY_MS, prompt: entry.prompt, enabled: entry.enabled ?? true };
+    return { id: entry.id, agent: entry.agent, every: entry.every, everyMs: parseEvery(entry.every) ?? MIN_EVERY_MS, prompt: entry.prompt, enabled: entry.enabled ?? true, ...(entry.member === undefined ? {} : { member: entry.member }) };
   });
 }
 

@@ -23,10 +23,12 @@ import type { PushTokenSource } from "../push/token-store";
 export interface InboxServiceDeps {
   readonly tokens: PushTokenSource & { unregister(deviceId: string): void };
   readonly sender: PushSender;
-  /** Sends `message` to every authenticated device except the one named (`null`: all of them). */
-  readonly broadcast: (message: ServerMessage, exceptDeviceId: string | null) => void;
+  /** Sends `message` to every authenticated device except the one named (`null`: all of them) that may see session `sessionId` (absent: any). */
+  readonly broadcast: (message: ServerMessage, exceptDeviceId: string | null, sessionId?: string) => void;
   /** Whether `deviceId` has this session open on screen right now; it has the live card, no push. */
   readonly isViewing: (deviceId: string, sessionId: string) => boolean;
+  /** Whether device `deviceId` may hear of session `sessionId` (a household member's devices: only their own sessions); absent: every device. */
+  readonly reaches?: (deviceId: string, sessionId: string | undefined) => boolean;
   readonly log: (line: string) => void;
 }
 
@@ -102,8 +104,8 @@ export function withdrawMessageOf(token: string, id: string): PushMessage {
 
 export class InboxService implements InboxRelaying {
   private readonly items = new Map<string, InboxItem>();
-  /** Ids a notification was pushed for, so closing one withdraws it. */
-  private readonly pushed = new Set<string>();
+  /** Ids a notification was pushed for, with the item's session, so closing one withdraws it from the devices that got it. */
+  private readonly pushed = new Map<string, string | undefined>();
   private readonly claims = new Map<string, { deviceId: string; answer: string }>();
 
   constructor(private readonly deps: InboxServiceDeps) {}
@@ -117,7 +119,7 @@ export class InboxService implements InboxRelaying {
       this.deps.log(`ignored inbox.item from ${deviceId}: only ${ESCALATOR_DEVICE_ID} escalates`);
       return;
     }
-    this.deps.broadcast({ t: "inbox.item", item }, ESCALATOR_DEVICE_ID);
+    this.deps.broadcast({ t: "inbox.item", item }, ESCALATOR_DEVICE_ID, item.sessionId);
     if (item.passive === true) {
       // Nothing to answer, so nothing to replay or withdraw.
       this.push(item, false);
@@ -134,10 +136,11 @@ export class InboxService implements InboxRelaying {
       this.deps.log(`ignored inbox.resolve from ${deviceId}: a phone's answer is derived from its command`);
       return;
     }
+    const sessionId = this.items.get(resolve.id)?.sessionId;
     this.items.delete(resolve.id);
     this.claims.delete(resolve.id);
     const frame: ServerMessage = { t: "inbox.resolve", id: resolve.id, by: "mac", ...(resolve.answer === undefined ? {} : { answer: resolve.answer }) };
-    this.deps.broadcast(frame, ESCALATOR_DEVICE_ID);
+    this.deps.broadcast(frame, ESCALATOR_DEVICE_ID, sessionId);
     this.withdraw(resolve.id);
   }
 
@@ -153,6 +156,7 @@ export class InboxService implements InboxRelaying {
     const id = `${kind}:${requestId}`;
     const claim = this.claims.get(id);
     this.claims.delete(id);
+    const sessionId = this.items.get(id)?.sessionId;
     const stored = this.items.delete(id);
     const byPhone = claim !== undefined && claim.deviceId !== ESCALATOR_DEVICE_ID;
     if (!byPhone && !stored) return;
@@ -164,7 +168,7 @@ export class InboxService implements InboxRelaying {
     };
     // EvaOS hears of a phone's answer so its row reads "answered on iPhone"; it needs no echo of
     // what happened on the Mac.
-    this.deps.broadcast(frame, byPhone ? null : ESCALATOR_DEVICE_ID);
+    this.deps.broadcast(frame, byPhone ? null : ESCALATOR_DEVICE_ID, sessionId);
     this.withdraw(id);
   }
 
@@ -172,16 +176,19 @@ export class InboxService implements InboxRelaying {
     const recipients: { deviceId: string; token: string }[] = [];
     for (const [deviceId, token] of this.deps.tokens.tokens()) {
       if (item.sessionId !== undefined && this.deps.isViewing(deviceId, item.sessionId)) continue;
+      if (this.deps.reaches?.(deviceId, item.sessionId) === false) continue;
       recipients.push({ deviceId, token });
     }
     if (recipients.length === 0) return;
-    if (withdrawable) this.pushed.add(item.id);
+    if (withdrawable) this.pushed.set(item.id, item.sessionId);
     this.send(recipients, (token) => pushMessageOf(token, item));
   }
 
   private withdraw(id: string): void {
-    if (!this.pushed.delete(id)) return;
-    const recipients = [...this.deps.tokens.tokens()].map(([deviceId, token]) => ({ deviceId, token }));
+    if (!this.pushed.has(id)) return;
+    const sessionId = this.pushed.get(id);
+    this.pushed.delete(id);
+    const recipients = [...this.deps.tokens.tokens()].filter(([deviceId]) => this.deps.reaches?.(deviceId, sessionId) !== false).map(([deviceId, token]) => ({ deviceId, token }));
     if (recipients.length === 0) return;
     this.send(recipients, (token) => withdrawMessageOf(token, id));
   }

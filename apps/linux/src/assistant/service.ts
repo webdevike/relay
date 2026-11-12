@@ -17,7 +17,9 @@
 //     prefixed turns that the agent then relays to Isaac in its own words;
 //   - shows another assistant popping into the thread (`relay-guest` rows, `consult.ts`) and a
 //     question another assistant put to this one as a quiet row.
-// `AssistantThreads` holds one service per registry agent and routes requests by agent id.
+// `AssistantThreads` holds one service per registry agent and routes requests by agent id. On a
+// managed household (`accounts/household.ts`) it holds one per agent and account: the service's
+// `id` is then the thread key (`meals`, `meals~jane`), `agentId` the registry id.
 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -29,6 +31,7 @@ import type { PushSender } from "../push/notifier";
 import { pushPreview } from "../push/preview";
 import type { PushTokenSource } from "../push/token-store";
 import { AckFailure, type AgentProvider, type AgentProviderChange, type AskInput, type AskStatus, type AssistantRelaying, type AssistantThread, type ConsultRequest, type ConsultResult } from "../seams";
+import { plainSeat, type ThreadSeat } from "../accounts/household";
 import type { SessionClock } from "../session";
 import type { AskJudge } from "./ask-judge";
 import { type AskStore, MAX_ASK_FROM, MAX_ASK_REPLIES, MAX_ASK_REPLY } from "./ask-store";
@@ -108,6 +111,12 @@ export interface AssistantServiceDeps {
   readonly aiAccount?: () => Promise<boolean | null>;
   /** The host log a failed start points at, for support. */
   readonly logPath?: string | null;
+  /** Whose thread of the agent this is (`Household.seats`); absent: the plain one of a host without a household. */
+  readonly seat?: ThreadSeat;
+  /** Whether device `deviceId` belongs to this thread's account; absent: every device does. Pushes go only where it holds. */
+  readonly reaches?: (deviceId: string) => boolean;
+  /** The refusal (`member_limit_reached`) while this thread's account is at or over its monthly limit; absent or null: it may spend. */
+  readonly spendRefusal?: () => AckFailure | null;
 }
 
 /** "No AI account" as the start fails with it: what failed, what to do, where the log is. */
@@ -235,7 +244,14 @@ interface Starting {
 }
 
 export class AssistantService implements AssistantThread {
+  /** The thread key: the registry id, or `<id>~<user>` for a household member's thread. Sessions, store and asks go by it. */
   readonly id: string;
+  /** The registry id: prime, title, metrics and what clients call the thread. */
+  readonly agentId: string;
+  /** The household member whose thread this is; null for the owner's (and on a host without a household). */
+  readonly member: string | null;
+  /** The account `RELAY_MEMBER` names; null on a host without household accounts. */
+  private readonly user: string | null;
   /** The registry entry as last read; a registry change swaps it in (`configure`). */
   private agent: AssistantAgentConfig;
   /** This agent's job-line prefix (`statusPrefix(title)`). */
@@ -268,7 +284,11 @@ export class AssistantService implements AssistantThread {
   private readonly judging = new Set<string>();
 
   constructor(private readonly deps: AssistantServiceDeps) {
-    this.id = deps.agent.id;
+    const seat = deps.seat ?? plainSeat(deps.agent);
+    this.id = seat.key;
+    this.agentId = deps.agent.id;
+    this.member = seat.member;
+    this.user = seat.user;
     this.agent = deps.agent;
     this.prefix = statusPrefix(deps.agent.title);
   }
@@ -298,7 +318,7 @@ export class AssistantService implements AssistantThread {
    * title, profile or model applies from its next start, its listing and calls change at once.
    */
   configure(agent: AssistantAgentConfig): void {
-    if (agent.id !== this.id) throw new Error(`assistant ${this.id} cannot take the entry of ${agent.id}`);
+    if (agent.id !== this.agentId) throw new Error(`assistant ${this.id} cannot take the entry of ${agent.id}`);
     if (JSON.stringify(agent) === JSON.stringify(this.agent)) return;
     this.agent = agent;
     const prefix = statusPrefix(agent.title);
@@ -448,7 +468,7 @@ export class AssistantService implements AssistantThread {
     const earlier = this.earlier(session === undefined ? null : this.deps.sessionFile(session.id));
     const lastReply = lastReplyOf([...earlier, ...(await this.settled())]);
     return {
-      id: this.id,
+      id: this.agentId,
       title: this.title,
       ...(this.agent.scope === undefined ? {} : { scope: this.agent.scope }),
       ...(this.agent.avatar === undefined ? {} : { avatar: this.agent.avatar }),
@@ -480,6 +500,11 @@ export class AssistantService implements AssistantThread {
   }
 
   private async deliver(text: string, images?: readonly AgentImage[]): Promise<void> {
+    const refusal = this.deps.spendRefusal?.() ?? null;
+    if (refusal !== null) {
+      this.deps.log(`assistant ${this.id}: turn refused: the account is at its monthly limit`);
+      throw refusal;
+    }
     try {
       const session = await this.ensureSession();
       this.deps.log(`assistant ${this.id}: turn to session ${session.id} (${session.status})`);
@@ -488,7 +513,7 @@ export class AssistantService implements AssistantThread {
       relayMetrics.error(error instanceof AckFailure && error.error.code === "agent_launch_failed" ? "agent_launch_failed" : "assistant_turn_failed");
       throw error;
     }
-    relayMetrics.turn(this.id);
+    relayMetrics.turn(this.agentId);
     if (this.turnAcceptedAt === null) {
       this.turnAcceptedAt = this.deps.clock.now();
       // Steered into a run already under way: that run finishing answers it.
@@ -506,7 +531,7 @@ export class AssistantService implements AssistantThread {
     } else if (session.status === "working") {
       this.turnWorking = true;
     } else if (this.turnWorking) {
-      relayMetrics.turnFinished(this.id, (this.deps.clock.now() - accepted) / 1000);
+      relayMetrics.turnFinished(this.agentId, (this.deps.clock.now() - accepted) / 1000);
       this.turnAcceptedAt = null;
       this.turnWorking = false;
     }
@@ -744,7 +769,7 @@ export class AssistantService implements AssistantThread {
     this.waiter = { primed: prime !== null, resolve };
     try {
       await this.deps.launch({
-        env: { RELAY_ASSISTANT: this.id, RELAY_ASSISTANT_TITLE: this.title },
+        env: { RELAY_ASSISTANT: this.id, RELAY_ASSISTANT_TITLE: this.title, ...(this.user === null ? {} : { RELAY_MEMBER: this.user }) },
         label: this.title,
         ...(this.agent.profile === undefined ? {} : { profile: this.agent.profile }),
         ...(this.agent.model === undefined ? {} : { model: this.agent.model }),
@@ -770,7 +795,7 @@ export class AssistantService implements AssistantThread {
     let text: string | null = null;
     if (home !== null) {
       try {
-        text = readFileSync(join(home, primeFile(this.id)), "utf8").trim();
+        text = readFileSync(join(home, primeFile(this.agentId)), "utf8").trim();
       } catch {
         text = null;
       }
@@ -789,15 +814,15 @@ export class AssistantService implements AssistantThread {
     const { text: shown, signin } = splitSignin(raw, false);
     const text = signin === undefined ? withoutDetailsMarker(raw) : shown.trim().length > 0 ? withoutDetailsMarker(shown.trim()) : `Sign in to ${signin.host}`;
     const recipients: { deviceId: string; token: string }[] = [];
-    for (const [deviceId, token] of this.deps.tokens.tokens(this.id)) {
-      if (this.deps.isViewing(deviceId)) continue;
+    for (const [deviceId, token] of this.deps.tokens.tokens(this.agentId)) {
+      if (this.deps.isViewing(deviceId) || this.deps.reaches?.(deviceId) === false) continue;
       recipients.push({ deviceId, token });
     }
     if (recipients.length === 0) return;
     const body = pushPreview(text, MAX_PUSH_BODY);
     // Titled with the assistant's name and stacked per assistant, like a conversation in Messages; the
     // phone's Notification Service Extension (mutableContent) puts the assistant's portrait on it.
-    const message = { title: this.title, body, data: { assistant: true as const, agent: this.id }, threadId: `assistant:${this.id}`, mutableContent: true };
+    const message = { title: this.title, body, data: { assistant: true as const, agent: this.agentId }, threadId: `assistant:${this.agentId}`, mutableContent: true };
     void this.deps.sender.send(recipients.map((recipient) => ({ ...message, to: recipient.token }))).then(
       (outcomes) => {
         outcomes.forEach((outcome, index) => {
@@ -816,12 +841,14 @@ export class AssistantService implements AssistantThread {
 }
 
 export interface AssistantThreadsDeps {
-  /** Sends the refreshed `assistant.agents` frame to every connected phone. */
-  readonly broadcast: (message: ServerMessage) => void;
+  /** Sends the refreshed `assistant.agents` frame to every connected device of household member `member` (null: the owner's, every device of a host without a household). */
+  readonly broadcast: (message: ServerMessage, member: string | null) => void;
   readonly clock: SessionClock;
   readonly log: (line: string) => void;
-  /** Builds the thread of an agent a registry change added; without it `reload` only reconfigures and drops. */
-  readonly create?: (agent: AssistantAgentConfig) => AssistantService;
+  /** Builds the thread of an agent (one of its `seats`) a registry change added; without it `reload` only reconfigures and drops. */
+  readonly create?: (agent: AssistantAgentConfig, seat: ThreadSeat) => AssistantService;
+  /** The threads an agent gets (`Household.seats`); absent: its one plain thread. */
+  readonly seats?: (agent: AssistantAgentConfig) => readonly ThreadSeat[];
   /** Adds an agent to the registry (`AssistantRegistry.create`); without it `create` nacks. */
   readonly register?: (input: unknown) => { readonly id: string; readonly title: string };
   /** Reads or saves an agent's prime.md or thread memory (`handleAssistantFile`); without it `assistant.file.req` answers that the host has no agent home. */
@@ -832,16 +859,20 @@ export interface AssistantThreadsDeps {
 
 /**
  * Every registry agent's thread, in registry order; the first answers requests that name no agent.
+ * On a household an agent has one thread per account it serves (`seats`), the owner's first.
  * With `deps`, it also keeps the phones' agent list live: when an agent's status moves or a reply
- * settles it sends a fresh `assistant.agents` frame, debounced like snapshots and skipped when the
- * list came out the same as the last one sent. `reload` follows registry changes without a restart.
+ * settles it sends a fresh `assistant.agents` frame to each member's devices, debounced like
+ * snapshots and skipped when a member's list came out the same as the last one sent. `reload`
+ * follows registry changes without a restart, `refreshSeats` account changes.
  */
 export class AssistantThreads implements AssistantRelaying {
   private cancelFlush: (() => void) | null = null;
-  /** The last list broadcast, serialized; null before the first and after a request (which makes the next change always go out). */
-  private lastSent: string | null = null;
+  /** The last list broadcast to each member, serialized; cleared by a request (which makes the next change always go out). */
+  private readonly lastSent = new Map<string | null, string>();
   private flushes = 0;
   private current: readonly AssistantService[];
+  /** The registry as last reloaded; null while the threads came only from the constructor. */
+  private registry: readonly AssistantAgentConfig[] | null = null;
   /** One assistant bringing another into its chat (`consult.ts`); null without `deps.post`. */
   private readonly consults: Consults | null;
 
@@ -858,14 +889,15 @@ export class AssistantThreads implements AssistantRelaying {
     return this.current;
   }
 
+  /** Thread `id` (a thread key), or the default when `id` is undefined. */
   thread(id: string | undefined): AssistantService | undefined {
     return id === undefined ? this.current[0] : this.current.find((thread) => thread.id === id);
   }
 
-  /** One listing per thread; a thread whose transcript cannot be read still appears, with its registry entry alone. */
-  async agents(): Promise<AssistantAgent[]> {
-    this.lastSent = null;
-    return this.list();
+  /** One listing per thread of `member` (null: the owner's); a thread whose transcript cannot be read still appears, with its registry entry alone. */
+  async agents(member: string | null = null): Promise<AssistantAgent[]> {
+    this.lastSent.clear();
+    return this.list(member);
   }
 
   file(req: Pick<AssistantFileReq, "agent" | "file" | "op" | "text" | "expectedHash" | "force">): Omit<AssistantFileRes, "t" | "rid"> {
@@ -886,19 +918,23 @@ export class AssistantThreads implements AssistantRelaying {
   }
 
   /**
-   * Takes the registry as it now reads: kept agents get their new entry, new ones a thread, and
-   * agents no longer listed are retired (their live session closed). Every phone gets the new list.
+   * Takes the registry as it now reads: kept threads get their agent's new entry, new agents (and
+   * new seats) a thread, and threads no longer wanted are retired (their live session closed).
+   * Every phone gets the new list.
    */
   reload(agents: readonly AssistantAgentConfig[]): void {
+    this.registry = agents;
     const known = new Map(this.current.map((thread) => [thread.id, thread]));
     const next: AssistantService[] = [];
     for (const agent of agents) {
-      const thread = known.get(agent.id);
-      if (thread !== undefined) {
-        thread.configure(agent);
-        next.push(thread);
-      } else if (this.deps?.create !== undefined) {
-        next.push(this.deps.create(agent));
+      for (const seat of this.deps?.seats?.(agent) ?? [plainSeat(agent)]) {
+        const thread = known.get(seat.key);
+        if (thread !== undefined) {
+          thread.configure(agent);
+          next.push(thread);
+        } else if (this.deps?.create !== undefined) {
+          next.push(this.deps.create(agent, seat));
+        }
       }
     }
     for (const thread of this.current) {
@@ -908,9 +944,19 @@ export class AssistantThreads implements AssistantRelaying {
       });
     }
     this.current = next;
-    this.deps?.log(`assistant threads: ${next.map((thread) => `${thread.title} (${thread.id})`).join(", ")}`);
-    this.lastSent = null;
+    this.deps?.log(`assistant threads: ${next.map((thread) => thread.id).join(", ")}`);
+    this.lastSent.clear();
     this.scheduleBroadcast();
+  }
+
+  /** Rereads who the household is: an account added (or removed) since the threads were built gets (or loses) its threads. */
+  refreshSeats(): void {
+    const registry = this.registry;
+    const seats = this.deps?.seats;
+    if (registry === null || seats === undefined) return;
+    const wanted = registry.flatMap((agent) => seats(agent).map((seat) => seat.key));
+    if (wanted.length === this.current.length && wanted.every((key, at) => this.current[at]?.id === key)) return;
+    this.reload(registry);
   }
 
   /**
@@ -939,14 +985,16 @@ export class AssistantThreads implements AssistantRelaying {
     return Promise.resolve(added);
   }
 
-  private list(): Promise<AssistantAgent[]> {
+  private list(member: string | null): Promise<AssistantAgent[]> {
     return Promise.all(
-      this.threads.map((thread) =>
-        thread.listing().catch((error: unknown): AssistantAgent => {
-          this.deps?.log(`assistant ${thread.id}: listing failed: ${error instanceof Error ? error.message : String(error)}`);
-          return { id: thread.id, title: thread.title };
-        }),
-      ),
+      this.threads
+        .filter((thread) => thread.member === member)
+        .map((thread) =>
+          thread.listing().catch((error: unknown): AssistantAgent => {
+            this.deps?.log(`assistant ${thread.id}: listing failed: ${error instanceof Error ? error.message : String(error)}`);
+            return { id: thread.agentId, title: thread.title };
+          }),
+        ),
     );
   }
 
@@ -956,13 +1004,16 @@ export class AssistantThreads implements AssistantRelaying {
     this.cancelFlush = deps.clock.after(SNAPSHOT_DEBOUNCE_MS, () => {
       this.cancelFlush = null;
       const flush = (this.flushes += 1);
-      void this.list().then((agents) => {
-        // A later flush owns the newer list.
+      const members = [...new Set(this.current.map((thread) => thread.member))];
+      void Promise.all(members.map(async (member) => ({ member, agents: await this.list(member) }))).then((lists) => {
+        // A later flush owns the newer lists.
         if (flush !== this.flushes) return;
-        const key = JSON.stringify(agents);
-        if (key === this.lastSent) return;
-        this.lastSent = key;
-        deps.broadcast({ t: "assistant.agents", agents });
+        for (const { member, agents } of lists) {
+          const key = JSON.stringify(agents);
+          if (key === this.lastSent.get(member)) continue;
+          this.lastSent.set(member, key);
+          deps.broadcast({ t: "assistant.agents", agents }, member);
+        }
       });
     });
   }

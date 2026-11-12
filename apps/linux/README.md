@@ -774,23 +774,50 @@ All keys are optional (`pairing` defaults to `pin`, `bonjour` to true). `src/man
   or 20 per client address in 15 minutes lock that key for 15 minutes (429 `rate_limited` with `retryAfterSec`); a
   bad body is 400 `bad_request`. The client address is the peer's, or the right-most `X-Forwarded-For` hop when the
   peer is inside `trustProxy`. Accounts live in `accounts.json` (0600, argon2id hashes only) and are managed with
-  `relay-linux account add|passwd|remove|list|devices|revoke` (passwords from stdin). `passwd`, `remove` and `revoke`
+  `relay-linux account add <user> [--owner] [--limit <usd>]|passwd|remove|role <user> owner|member|limit <user> <usd>|none|list|devices|revoke`
+  (passwords from stdin; `list` shows each account's role, monthly limit and devices). `passwd`, `remove` and `revoke`
   sign the devices out: their secrets leave devices.json and the running host ends their connections with
   `unknown_device` (loopback `POST /auth/revoke`, bearer token).
 - **Consumer profile** (`profile: "consumer"`): `welcome.features` gains `profile.consumer`, plus
   `profile.consumer.advanced` with `allowAdvanced`.
 - **Metrics** (`metricsPort`): a second listener answering only `GET /metrics` in the Prometheus text format
-  (`src/metrics/`). Counters only, every label from a bounded set: `relay_up`, `relay_start_time_seconds`,
-  `relay_build_info{version}`, `relay_ws_connections`, `relay_clients{platform,version}`,
-  `relay_auth_logins_total{result}`, `relay_errors_total{type}` (protocol error codes, `assistant_turn_failed`,
-  `agent_launch_failed`, `watcher_failed`, `http_5xx`), `relay_assistant_turns_total{assistant}`,
-  `relay_assistant_turn_seconds{assistant}` (turn accepted to reply finished), `relay_assistant_tokens_total{assistant,kind}`,
-  `relay_assistant_cost_usd_total{assistant}`, `relay_watcher_runs_total{watcher,outcome}`,
-  `relay_watcher_last_run_timestamp_seconds{watcher}`, `relay_approvals_total{decision}`. Tokens and cost come from
-  relay-bridge's `usage` frames, which the host asks each session for only while metrics are on (older hosts never
-  see one). No message text, prompt, title or username is ever a label.
+  (`src/metrics/`). Counters only, every label from a small fixed set: `relay_up`, `relay_start_time_seconds`,
+  `relay_build_info{version}`, `relay_ws_connections`, `relay_clients{platform,version}` (version only when it reads
+  `x.y` or `x.y.z`, else `other`), `relay_auth_logins_total{result}`, `relay_errors_total{type}` (protocol error codes,
+  `member_limit_reached` among them, `assistant_turn_failed`, `agent_launch_failed`, `watcher_failed`, `http_5xx`),
+  `relay_assistant_turns_total{assistant}`, `relay_assistant_turn_seconds{assistant}` (turn accepted to reply finished),
+  `relay_assistant_tokens_total{assistant,member,kind}`, `relay_assistant_cost_usd_total{assistant,member}`,
+  `relay_watcher_runs_total{watcher,outcome}`, `relay_watcher_last_run_timestamp_seconds{watcher}`,
+  `relay_approvals_total{decision}`. `assistant` is `meals`, `bulk-deals`, `wish-list` (the stack's own), `custom` for
+  any other, `none` for no assistant; `watcher` is `bulk-deals`, `wish-list` or `custom`; `member` is the household
+  role the cost counts to (`owner`, `member`, `none` without a household). Tokens and cost come from relay-bridge's
+  `usage` frames, which the host asks each session for only while metrics or a household are on (older hosts never
+  see one). No message text, prompt, title, username or user-chosen id is ever a label.
+- **Household** (accounts mode): several accounts share the host and its assistants, each with private threads
+  (`src/accounts/household.ts`). One account is the owner: the one `role: "owner"` in accounts.json, else the oldest
+  (the first `account add`, or `--owner`; once the owner's threads exist the owner can no longer change hands, since
+  that would hand over their chats). Every (assistant, account) pair is its own thread: the owner's keeps the plain id
+  (`meals`, so a household of one and every other host run what they always did), another member's is `meals~jane`,
+  which names its omp session (`RELAY_ASSISTANT`, plus `RELAY_MEMBER=<user>`), `assistants/<key>.json` and its asks.
+  A registry entry with `members: ["jane"]` is a personal assistant: only those accounts get a thread of it. Clients
+  are unchanged: an account device's `assistant.*` requests name the plain id and reach its own thread
+  (`acct-jane-...` asking for `meals` gets `meals~jane`), answered under the plain id; `assistant.agents` lists its own
+  threads. Devices paired another way act as the owner. A device lists, subscribes to and acts on only its own
+  member's sessions (a subagent follows its parent; sessions of no thread are the owner's); another member's session
+  reads as unknown. Pushes, approvals, asks and inbox items reach only the devices of the session's member. Once there
+  is a second account nobody reads the omp transcripts (`sessions.list`, `session.read`, `blob.read` answer empty),
+  and a member who is not the owner gets nothing of reactions, bookmarks, artifacts, activity, Catch Up, queries,
+  assistant files, `agent.start`, `assistant.create`, calls and live calls (those still key by the owner's thread).
+  Spend: every usage report counts to its thread's account (the owner for sessions of no thread) per calendar month
+  (UTC) in `household-usage.json` (0600); a turn into the thread of an account at or over its `monthlyLimitUsd` nacks
+  `member_limit_reached`. The owner's devices may send the `household.usage` command (answered by a `household.usage`
+  frame: month, `managed.household.capUsd`, each account's role, cost and limit; numbers only); others get a nack. An
+  account added while the host runs gets its threads on its devices' first connection; one removed keeps its threads
+  until the next start, unreachable. Assistants run as one unix user, so this is privacy at the protocol layer, not
+  a sandbox.
 - **Watchers**: `<agentHome>/.omp/assistant/watchers.json` `{ "watchers": [{ "id", "agent", "every": "6h", "prompt",
-  "enabled"? }] }` (`every` is `<n>m|<n>h|<n>d`, at least 5m). A watcher that never ran runs 2 minutes after start,
+  "enabled"?, "member"? }] }` (`every` is `<n>m|<n>h|<n>d`, at least 5m; `member` names whose thread of the assistant
+  gets the line on a household, default the owner's). A watcher that never ran runs 2 minutes after start,
   then every `every` from its last start (kept in `watchers/state.json`, so restarts never run it early). A run hands
   the assistant `[Watcher <id>] <prompt>` like `POST /assistant/say`; `watchers/runs.jsonl` records only when and how
   it went. The file is re-read when it changes. `relay-linux watcher list` and `watcher run <id>` use loopback

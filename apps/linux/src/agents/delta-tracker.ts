@@ -21,14 +21,14 @@ export class AgentsDeltaTracker {
     this.current = sessions;
   }
 
-  apply(sessions: readonly AgentSession[]): ServerMessage {
+  apply(sessions: readonly AgentSession[]): Extract<ServerMessage, { t: "agents.delta" }> {
     const previous = new Map(this.current.map((session) => [session.id, session]));
     const newIds = new Set(sessions.map((session) => session.id));
     const upsert = sessions.filter((session) => !sameSession(previous.get(session.id), session));
     const remove = this.current.map((session) => session.id).filter((id) => !newIds.has(id));
     this.currentRev += 1;
     this.current = sessions;
-    const delta: ServerMessage = { t: "agents.delta", rev: this.currentRev };
+    const delta: Extract<ServerMessage, { t: "agents.delta" }> = { t: "agents.delta", rev: this.currentRev };
     if (upsert.length > 0) delta.upsert = upsert;
     if (remove.length > 0) delta.remove = remove;
     return delta;

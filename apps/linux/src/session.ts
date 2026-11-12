@@ -25,6 +25,7 @@ import {
   STATS_FEATURE,
   toHex,
   type AgentApproval,
+  type AgentSession,
   type AgentAsk,
   type AgentMessage,
   type AgentOptions,
@@ -77,6 +78,7 @@ import {
 } from "./seams";
 import type { RoomsRelaying } from "./rooms/relay";
 import { relayMetrics } from "./metrics/relay";
+import { memberSessions, sessionMember, splitThreadKey, threadKey, type Household } from "./accounts/household";
 
 export interface SessionDeps {
   readonly hostName: string;
@@ -148,6 +150,12 @@ export interface SessionDeps {
   readonly accountsOnly?: boolean;
   /** More `welcome.features` this host has (a managed host's consumer profile). */
   readonly extraFeatures?: readonly string[];
+  /**
+   * A managed host's household (`accounts/household.ts`); absent or null: no household, every
+   * device sees every thread and session as it always did. With one, an account device reaches
+   * only its member's threads and sessions (the owner's devices: theirs and the member-less ones).
+   */
+  readonly household?: Pick<Household, "memberOf" | "usage" | "hasMembers"> | null;
 }
 
 /** Clock and scheduling seams so tests drive time deterministically. */
@@ -175,6 +183,20 @@ export function tailSnapshot(snapshot: AssistantSnapshot, rows: number | undefin
   const older = snapshot.messages.length - rows;
   return { ...snapshot, messages: snapshot.messages.slice(older), older };
 }
+
+/**
+ * What a household member who is not the owner never gets: frames of the features that are not
+ * member-aware yet (they key everything by the owner's thread or every session).
+ */
+const MEMBER_WITHHELD: Readonly<Record<string, true>> = {
+  "reactions.snapshot": true,
+  "bookmarks.snapshot": true,
+  "artifacts.snapshot": true,
+  "activity.snapshot": true,
+  "catchup.snapshot": true,
+};
+/** What a household member who is not the owner is told when they reach for one of those features. */
+const OWNER_ONLY = "This is only available to the household owner.";
 
 function noInputDevice(): AckFailure {
   return new AckFailure({
@@ -230,6 +252,8 @@ export class ClientSession {
   private readonly assistantRows = new Map<string, number>();
   /** Set by `stats.get`: this socket shows usage stats and gets every new snapshot. */
   private statsWanted = false;
+  /** The household member this device's account is, once authenticated; null: the owner's (every device of a host without a household). */
+  private viewer: string | null = null;
 
   constructor(
     private readonly sink: FrameSink,
@@ -272,18 +296,50 @@ export class ClientSession {
     return this.phase.kind === "authenticated";
   }
 
-  /** Sends only once authenticated; used by the server for state-topic broadcasts (`mac.state`). */
-  broadcast(message: ServerMessage): void {
-    if (this.phase.kind === "authenticated") this.sink.send(message);
+  /** The household member this device's account is; null: the owner's (every device of a host without a household). */
+  get member(): string | null {
+    return this.viewer;
   }
 
-  /** An assistant thread's frame for this socket: a snapshot cut to the newest rows it asked for. */
+  /** Sends only once authenticated; used by the server for state-topic broadcasts (`mac.state`). A household member who is not the owner never gets the frames of features that are not member-aware. */
+  broadcast(message: ServerMessage): void {
+    if (this.phase.kind !== "authenticated") return;
+    if (this.viewer !== null && MEMBER_WITHHELD[message.t] === true) return;
+    this.sink.send(message);
+  }
+
+  /** An assistant thread's frame for this socket (its `agent` the thread key): a snapshot cut to the newest rows it asked for, under the plain id the device knows. */
   sendAssistant(message: ServerMessage): void {
     if (message.t !== "assistant.snapshot") {
       this.broadcast(message);
       return;
     }
-    this.broadcast({ ...message, snapshot: tailSnapshot(message.snapshot, this.assistantRows.get(message.agent)) });
+    this.broadcast({ ...message, agent: splitThreadKey(message.agent).agent, snapshot: tailSnapshot(message.snapshot, this.assistantRows.get(message.agent)) });
+  }
+
+  /**
+   * The session list moved (`delta`, from `before` to `sessions`). On a household the device hears
+   * only of its own member's sessions, under its own threads' plain ids; elsewhere every change.
+   */
+  agentsDelta(delta: Extract<ServerMessage, { t: "agents.delta" }>, before: readonly AgentSession[], sessions: readonly AgentSession[]): void {
+    if ((this.deps.household ?? null) === null) {
+      this.broadcast(delta);
+      return;
+    }
+    const upsert = memberSessions(delta.upsert ?? [], this.viewer, sessions);
+    const remove = (delta.remove ?? []).filter((id) => {
+      const gone = before.find((session) => session.id === id);
+      return gone !== undefined && sessionMember(gone, before) === this.viewer;
+    });
+    this.broadcast({ t: "agents.delta", rev: delta.rev, ...(upsert.length === 0 ? {} : { upsert }), ...(remove.length === 0 ? {} : { remove }) });
+  }
+
+  /** Whether this device may see session `sessionId`: always without a household; on one, only its member's (an unknown session is the owner's). */
+  sees(sessionId: string): boolean {
+    if ((this.deps.household ?? null) === null) return true;
+    const sessions = this.deps.agents?.sessions ?? [];
+    const session = sessions.find((candidate) => candidate.id === sessionId);
+    return (session === undefined ? null : sessionMember(session, sessions)) === this.viewer;
   }
 
   /** Whether the phone currently has `sessionId`'s conversation open (subscribed on this socket). */
@@ -523,6 +579,7 @@ export class ClientSession {
   }
 
   private handleAuthenticated(deviceId: string, message: ClientMessage): void {
+    if (this.withheld(message)) return;
     switch (message.t) {
       case "input":
         if (this.inputAllowed()) this.deps.input.handle(message.events);
@@ -537,11 +594,16 @@ export class ClientSession {
         this.sink.send({
           t: "agents.snapshot",
           rev: this.deps.agentsTracker.rev,
-          sessions: [...this.deps.agentsTracker.sessions],
+          sessions: this.visibleSessions(),
         });
         break;
       case "agent.subscribe": {
         const { sessionId } = message;
+        // Another household member's session reads as one that does not exist: nothing follows.
+        if (!this.sees(sessionId)) {
+          this.sink.send({ t: "agent.conversation", sessionId, rev: 0, messages: [] });
+          break;
+        }
         this.subscriptions.set(sessionId, 0);
         const lookup = this.deps.agents?.conversation(sessionId) ?? Promise.resolve(null);
         void lookup.then(
@@ -569,7 +631,7 @@ export class ClientSession {
         break;
       case "agent.options": {
         const { sessionId } = message;
-        const lookup = this.deps.agents?.options(sessionId) ?? Promise.resolve(null);
+        const lookup = (this.sees(sessionId) ? this.deps.agents?.options(sessionId) : null) ?? Promise.resolve(null);
         void lookup.then(
           (options) => {
             if (!this.closed)
@@ -583,7 +645,7 @@ export class ClientSession {
       }
       case "agent.image": {
         const { sessionId, id } = message;
-        const lookup = this.deps.agents?.image(sessionId, id) ?? Promise.resolve(null);
+        const lookup = (this.sees(sessionId) ? this.deps.agents?.image(sessionId, id) : null) ?? Promise.resolve(null);
         void lookup.then(
           (image) => {
             if (!this.closed) this.sink.send({ t: "agent.image", sessionId, id, image });
@@ -775,7 +837,7 @@ export class ClientSession {
       }
       case "assistant.get": {
         // An unknown agent, or no agent from an old phone on a host without threads, follows nothing.
-        const thread = this.deps.assistant?.thread(message.agent);
+        const thread = this.memberThread(message.agent);
         if (thread === undefined) {
           if (message.agent !== undefined)
             this.sink.send({
@@ -793,13 +855,13 @@ export class ClientSession {
         void thread.snapshot().then(
           (snapshot) => {
             if (!this.closed)
-              this.sink.send({ t: "assistant.snapshot", agent: thread.id, snapshot: tailSnapshot(snapshot, message.rows) });
+              this.sink.send({ t: "assistant.snapshot", agent: splitThreadKey(thread.id).agent, snapshot: tailSnapshot(snapshot, message.rows) });
           },
           () => {
             if (!this.closed)
               this.sink.send({
                 t: "assistant.snapshot",
-                agent: thread.id,
+                agent: splitThreadKey(thread.id).agent,
                 snapshot: EMPTY_ASSISTANT,
               });
           },
@@ -812,7 +874,7 @@ export class ClientSession {
           this.sink.send({ t: "assistant.agents", agents: [] });
           break;
         }
-        void assistant.agents().then((agents) => {
+        void assistant.agents(this.viewer).then((agents) => {
           if (!this.closed) this.sink.send({ t: "assistant.agents", agents });
         });
         break;
@@ -1105,6 +1167,9 @@ export class ClientSession {
   }
 
   private run(id: string, cmd: Command, deviceId: string): Promise<void> {
+    // Another household member's session reads as one that does not exist.
+    if ("sessionId" in cmd && !this.sees(cmd.sessionId)) return Promise.reject(new AckFailure({ code: "agent_not_found", message: `no session ${cmd.sessionId}` }));
+    if (this.viewer !== null && (cmd.kind === "agent.start" || cmd.kind === "assistant.create")) return Promise.reject(new AckFailure({ code: "invalid_command", message: OWNER_ONLY }));
     switch (cmd.kind) {
       case "text.insert":
         return this.inputAllowed()
@@ -1231,7 +1296,7 @@ export class ClientSession {
         );
       case "assistant.ask.resolve": {
         // An id no longer open acks ok too: another device or the assistant closed it first.
-        const thread = this.deps.assistant?.thread(cmd.agent);
+        const thread = this.memberThread(cmd.agent);
         if (thread === undefined) {
           return Promise.reject(
             new AckFailure({
@@ -1262,24 +1327,117 @@ export class ClientSession {
           )
           .then(() => undefined);
       }
+      case "household.usage": {
+        const household = this.deps.household ?? null;
+        if (household === null) return Promise.reject(new AckFailure({ code: "invalid_command", message: "this host has no household accounts" }));
+        if (this.viewer !== null) return Promise.reject(new AckFailure({ code: "invalid_command", message: OWNER_ONLY }));
+        // The answer goes before the ack; a duplicate of the command gets only the ack again.
+        this.sink.send({ t: "household.usage", id, usage: household.usage() });
+        return Promise.resolve();
+      }
     }
   }
 
   /** Thread `agent` (the default when absent); throws `AckFailure` on a host without threads or for an unknown agent. */
   private assistantThread(agent: string | undefined): AssistantThread {
-    const assistant = this.deps.assistant;
-    if (assistant === null)
+    if (this.deps.assistant === null)
       throw new AckFailure({
         code: "agent_launch_failed",
         message: "this host has no assistant threads",
       });
-    const thread = assistant.thread(agent);
+    const thread = this.memberThread(agent);
     if (thread === undefined)
       throw new AckFailure({
         code: "agent_not_found",
         message: `no assistant ${agent ?? "(default)"} on this host`,
       });
     return thread;
+  }
+
+  /**
+   * This device's thread of assistant `agent` (a plain registry id; the default when absent): on a
+   * household, its member's own thread (`<agent>~<member>`), the owner's the plain one.
+   */
+  private memberThread(agent: string | undefined): AssistantThread | undefined {
+    const assistant = this.deps.assistant;
+    if (assistant === null) return undefined;
+    const member = this.viewer;
+    if (member === null) return assistant.thread(agent);
+    return agent === undefined ? assistant.threads.find((thread) => splitThreadKey(thread.id).member === member) : assistant.thread(threadKey(agent, member));
+  }
+
+  /** The session list as this device may see it (`sees`): every session without a household. */
+  private visibleSessions(): AgentSession[] {
+    const sessions = this.deps.agentsTracker.sessions;
+    return (this.deps.household ?? null) === null ? [...sessions] : memberSessions(sessions, this.viewer);
+  }
+
+  /**
+   * Answers `message` on a household when it reaches for something this device may not have, and
+   * says so (true). The omp transcripts on disk are nobody's once the household has members (they
+   * hold every member's chats); a member who is not the owner also gets nothing of the features
+   * that are not member-aware, nor assistant setup.
+   */
+  private withheld(message: ClientMessage): boolean {
+    const household = this.deps.household ?? null;
+    if (household === null) return false;
+    const transcripts = message.t === "sessions.list" || message.t === "session.read" || message.t === "blob.read";
+    if (this.viewer === null && !(transcripts && household.hasMembers())) return false;
+    switch (message.t) {
+      case "sessions.list":
+        this.sink.send({ t: "sessions.list", files: [] });
+        return true;
+      case "session.read":
+        this.sink.send({ t: "session.chunk", ...(message.profile === undefined ? {} : { profile: message.profile }), ...(message.parent === undefined ? {} : { parent: message.parent }), dir: message.dir, name: message.name, offset: message.offset, data: null, size: 0 });
+        return true;
+      case "blob.read":
+        this.sink.send({ t: "blob.data", hash: message.hash, mime: null, data: null });
+        return true;
+      case "reactions.get":
+      case "reaction.set":
+      case "reaction.clear":
+        this.sink.send({ t: "reactions.snapshot", thread: message.thread, reactions: {} });
+        return true;
+      case "bookmarks.get":
+      case "bookmark.set":
+        this.sink.send({ t: "bookmarks.snapshot", thread: message.thread, messages: [] });
+        return true;
+      case "artifacts.get":
+        this.sink.send({ t: "artifacts.snapshot", thread: message.thread, items: [], tabs: defaultTabs() });
+        return true;
+      case "artifacts.act":
+        this.sink.send({ t: "artifacts.acted", rid: message.rid, ok: false, error: OWNER_ONLY });
+        return true;
+      case "activity.get":
+        this.sink.send({ t: "activity.snapshot", items: [] });
+        return true;
+      case "catchup.list":
+      case "catchup.mark":
+      case "catchup.handoff":
+      case "catchup.bounce":
+        this.sink.send({ t: "catchup.snapshot", ...EMPTY_CATCHUP });
+        return true;
+      case "catchup.note":
+        this.sink.send({ t: "catchup.noted", id: message.id, ok: false });
+        return true;
+      case "render.failed":
+        return true;
+      case "query.req":
+        this.sink.send({ t: "query.res", rid: message.rid, ok: false, error: OWNER_ONLY });
+        return true;
+      case "assistant.file.req":
+        this.sink.send({ t: "assistant.file.res", rid: message.rid, ok: false, code: "invalid", error: OWNER_ONLY });
+        return true;
+      case "call.start":
+        this.sink.send({ t: "call.state", callId: message.callId, agent: message.agent, state: "ended", error: OWNER_ONLY });
+        return true;
+      case "live.start":
+      case "live.resume":
+        this.sink.send({ t: "live.state", callId: message.callId, agent: message.agent, state: "ended", error: OWNER_ONLY, ...(message.t === "live.start" ? { fallback: true } : {}) });
+        return true;
+      default:
+        return false;
+    }
   }
 
   /**
@@ -1336,6 +1494,12 @@ export class ClientSession {
 
   private authenticate(deviceId: string): void {
     this.phase = { kind: "authenticated", deviceId };
+    const household = this.deps.household ?? null;
+    if (household !== null) {
+      this.viewer = household.memberOf(deviceId);
+      // An account added while the host runs gets its threads on its first connection.
+      this.deps.assistant?.refreshSeats?.();
+    }
     const features = [
       ...(this.deps.query === null ? [] : [QUERY_FEATURE]),
       ...(this.deps.files === null ? [] : [FILES_PRESENCE_FEATURE]),
@@ -1357,7 +1521,7 @@ export class ClientSession {
     // Items that opened while this device was away; the escalator itself is the one that sent them.
     if (deviceId !== ESCALATOR_DEVICE_ID) {
       for (const item of this.deps.inbox?.pending() ?? [])
-        this.sink.send({ t: "inbox.item", item });
+        if (item.sessionId === undefined ? this.viewer === null : this.sees(item.sessionId)) this.sink.send({ t: "inbox.item", item });
     }
   }
 
@@ -1369,7 +1533,7 @@ export class ClientSession {
         accessibilityGranted: this.deps.access.granted,
         agentsAvailable: this.deps.agents?.isAvailable ?? false,
       },
-      agents: { rev: this.deps.agentsTracker.rev, sessions: [...this.deps.agentsTracker.sessions] },
+      agents: { rev: this.deps.agentsTracker.rev, sessions: this.visibleSessions() },
     };
   }
 

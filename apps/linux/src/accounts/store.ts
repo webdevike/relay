@@ -18,7 +18,20 @@ export const MAX_PASSWORD = 1024;
 export const ClientPlatform = z.enum(["desktop", "ios", "other"]);
 export type ClientPlatform = z.infer<typeof ClientPlatform>;
 
-const UserRecord = z.object({ hash: z.string().min(1), createdAt: z.number().int().nonnegative() });
+export const AccountRole = z.enum(["owner", "member"]);
+export type AccountRole = z.infer<typeof AccountRole>;
+
+/**
+ * One account. `role` absent reads as `member` (accounts.json from before households); a household
+ * whose accounts name no owner treats its oldest account as the owner (`householdOwner`).
+ * `monthlyLimitUsd`: the most model spend a calendar month of this account's threads may cost.
+ */
+const UserRecord = z.object({
+  hash: z.string().min(1),
+  createdAt: z.number().int().nonnegative(),
+  role: AccountRole.optional(),
+  monthlyLimitUsd: z.number().finite().nonnegative().optional(),
+});
 const DeviceNote = z.object({ user: z.string().min(1), platform: ClientPlatform, createdAt: z.number().int().nonnegative() });
 const AccountsFile = z.object({
   users: z.record(z.string(), UserRecord),
@@ -54,6 +67,15 @@ export function accountOfDevice(deviceId: string): string | null {
   return ACCOUNT_DEVICE.exec(deviceId)?.[1] ?? null;
 }
 
+/**
+ * The household owner among `users`: the oldest account whose role is `owner`, else the oldest
+ * account (ties by name); null when there are none.
+ */
+export function householdOwner(users: Readonly<Record<string, UserRecord>>): string | null {
+  const byAge = Object.keys(users).sort((a, b) => (users[a]?.createdAt ?? 0) - (users[b]?.createdAt ?? 0) || a.localeCompare(b));
+  return byAge.find((name) => users[name]?.role === "owner") ?? byAge[0] ?? null;
+}
+
 export class FileAccountStore {
   constructor(private readonly path: string = defaultAccountsPath()) {}
 
@@ -65,11 +87,34 @@ export class FileAccountStore {
     return Object.keys(this.load().users).sort();
   }
 
-  /** Creates `user` or replaces its hash (a password change keeps `createdAt`). */
+  /** Every account by username, as stored. */
+  records(): Readonly<Record<string, UserRecord>> {
+    return this.load().users;
+  }
+
+  /** Creates `user` or replaces its hash (a password change keeps `createdAt`, role and limit). */
   put(user: string, hash: string, now: number = Date.now()): void {
     const all = this.load();
-    all.users[user] = { hash, createdAt: all.users[user]?.createdAt ?? now };
+    const known = all.users[user];
+    all.users[user] = { ...known, hash, createdAt: known?.createdAt ?? now };
     this.persist(all);
+  }
+
+  /**
+   * Sets `user`'s role and monthly limit (`null` clears the limit; absent fields stay). Making
+   * someone the owner makes every other account a member: a household has one owner. False when
+   * there is no such user.
+   */
+  update(user: string, change: { readonly role?: AccountRole; readonly monthlyLimitUsd?: number | null }): boolean {
+    const all = this.load();
+    const known = all.users[user];
+    if (known === undefined) return false;
+    if (change.role === "owner") for (const [name, record] of Object.entries(all.users)) if (name !== user && record.role === "owner") all.users[name] = { ...record, role: "member" };
+    const role = change.role ?? known.role;
+    const limit = change.monthlyLimitUsd === undefined ? known.monthlyLimitUsd : change.monthlyLimitUsd;
+    all.users[user] = { hash: known.hash, createdAt: known.createdAt, ...(role === undefined ? {} : { role }), ...(limit === null || limit === undefined ? {} : { monthlyLimitUsd: limit }) };
+    this.persist(all);
+    return true;
   }
 
   /** False when there was no such user. Its device notes go too. */

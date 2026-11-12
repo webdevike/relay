@@ -170,7 +170,7 @@ export class AssistantRegistry {
     check(agents, entry);
     this.scaffold(entry, registry.agents);
     this.write({ ...registry, agents });
-    this.deps.log(`assistant registry: created ${entry.title} (${id})`);
+    this.deps.log(`assistant registry: created ${id}`);
     return entry;
   }
 
@@ -215,7 +215,7 @@ export class AssistantRegistry {
     }
     writeAtomic(retiredPath, `${JSON.stringify({ retired: [...retired, { ...entry, retiredAt: new Date(this.deps.now?.() ?? Date.now()).toISOString() }] }, null, 2)}\n`);
     this.write({ ...registry, agents: registry.agents.filter((agent) => agent.id !== id) });
-    this.deps.log(`assistant registry: retired ${entry.title} (${id})`);
+    this.deps.log(`assistant registry: retired ${id}`);
     return entry;
   }
 

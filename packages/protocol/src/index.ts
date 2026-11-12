@@ -650,6 +650,31 @@ export type FileEdit = z.infer<typeof FileEdit>;
 export const CONSUMER_PROFILE_FEATURE = "profile.consumer";
 export const CONSUMER_ADVANCED_FEATURE = "profile.consumer.advanced";
 
+/** A household account's username on a managed host (`account add <user>`). */
+export const HouseholdUser = z.string().regex(/^[a-z0-9][a-z0-9._-]{1,31}$/);
+const usd = z.number().finite().nonnegative();
+/**
+ * A managed household's model spend this calendar month (UTC), for the owner's devices: each
+ * account's cost so far and its monthly limit, and the household cap the gateway enforces. Numbers
+ * only, never message content.
+ */
+export const HouseholdUsage = z.object({
+  /** `YYYY-MM`. */
+  month: z.string().regex(/^\d{4}-\d{2}$/),
+  /** The household cap (host.json `managed.household.capUsd`); absent when the host does not know it. */
+  capUsd: usd.optional(),
+  members: z.array(
+    z.object({
+      user: HouseholdUser,
+      role: z.enum(["owner", "member"]),
+      costUsd: usd,
+      /** Absent: no monthly limit. */
+      limitUsd: usd.optional(),
+    }),
+  ),
+});
+export type HouseholdUsage = z.infer<typeof HouseholdUsage>;
+
 // ---------------------------------------------------------------------------------------------
 // Remote control: agents on the host's Mac drive Relay Desktop on whichever Mac Isaac is using.
 // A desktop on a host whose `welcome.features` has CONTROL_FEATURE says it can be driven
@@ -1632,6 +1657,13 @@ export const Command = z.discriminatedUnion("kind", [
     scope: z.string().trim().max(200).optional(),
     start: z.boolean().optional(),
   }),
+  /**
+   * This month's household spend (managed household hosts): each account's model cost so far and
+   * its monthly limit, and the household cap. Answered by a `household.usage` frame with the
+   * command's id, then the ack. Only the household owner's devices may ask; any other device, or a
+   * host without household accounts, nacks `invalid_command`. Carries no message content.
+   */
+  z.object({ kind: z.literal("household.usage") }),
 ]);
 export type Command = z.infer<typeof Command>;
 
@@ -1649,6 +1681,7 @@ export const AckError = z.object({
     "drop_not_found",
     "gate_unavailable",
     "gate_failed",
+    "member_limit_reached", // a household member's assistant turn while at or over their monthly limit
   ]),
   message: z.string(),
 });
@@ -1955,6 +1988,7 @@ export const ErrorCode = z.enum([
   "protocol", // malformed frame or wrong phase
   "busy", // another pairing is in progress
   "pairing_disabled", // a managed host issues devices only through account sign-in (`POST /auth/login`)
+  "member_limit_reached", // counted as an error type; reaches clients only as a nack code (AckError)
 ]);
 export type ErrorCode = z.infer<typeof ErrorCode>;
 
@@ -2073,6 +2107,8 @@ export const ServerMessage = z.discriminatedUnion("t", [
   }),
   /** Answer to `assistant.agents`: the host's assistant threads in registry order (the first is the default). */
   z.object({ t: z.literal("assistant.agents"), agents: z.array(AssistantAgent) }),
+  /** Answer to the `household.usage` command `id` (sent before its ack): this month's spend per account. */
+  z.object({ t: z.literal("household.usage"), id: nonEmpty, usage: HouseholdUsage }),
   /** A drop was added on either side; also mirrored as a push notification for host-origin drops. */
   z.object({ t: z.literal("drop.new"), drop: Drop }),
   z.object({ t: z.literal("drop.removed"), id: nonEmpty }),

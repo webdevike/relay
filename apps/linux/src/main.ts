@@ -9,6 +9,7 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -20,7 +21,7 @@ import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
-import { ControlResult, Drop, sessionReactionThread, type ServerMessage } from "@relay/protocol";
+import { ControlResult, Drop, sessionReactionThread, type AgentSession, type ServerMessage } from "@relay/protocol";
 import type { LaunchOptions } from "./agents/herdr";
 import { ASR_SCRIPT, AsrWorker, asrPython } from "./meetings/asr";
 import { loadAutoname, MeetingPipeline, type Autoname } from "./meetings/pipeline";
@@ -39,7 +40,8 @@ import { accountCommand } from "./accounts/cli";
 import { argon2Hasher } from "./accounts/login";
 import { FileAccountStore } from "./accounts/store";
 import { installContentFreeConsole } from "./log-scrub";
-import { managedSurfaces } from "./managed";
+import { managedHousehold, managedSurfaces } from "./managed";
+import { sessionMember, type ThreadSeat } from "./accounts/household";
 import { serveMetrics } from "./metrics/http";
 import { relayMetrics } from "./metrics/relay";
 import { AssistantRegistry, type FieldChange } from "./assistant/admin";
@@ -388,6 +390,8 @@ function serve(
   const managed = config?.managed;
   // A managed host's pushes say only what kind of thing happened, never what was said (push/content-free.ts).
   const pushSender: PushSender = managed === undefined ? new ExpoPushSender() : new ContentFreePushSender(new ExpoPushSender());
+  // A managed host in accounts mode is a household: each account gets its own thread of each assistant (accounts/household.ts).
+  const household = managedHousehold(managed, relayConfigDir(), systemClock);
   let registry: readonly AssistantAgentConfig[] = [];
   try {
     if (agentHome !== null) registry = loadRegistry(agentHome);
@@ -512,16 +516,25 @@ function serve(
     sender: pushSender,
     isViewing: (deviceId, sessionId): boolean => server.isViewing(deviceId, sessionId),
     suppressed: (): boolean => server.escalatorConnected(),
+    ...(household === null ? {} : { reaches: (deviceId: string, session: AgentSession): boolean => household.memberOf(deviceId) === sessionMember(session, agents.sessions) }),
     clock: systemClock,
     log,
   });
   const inbox = new InboxService({
     tokens: pushTokens,
     sender: pushSender,
-    broadcast: (message, exceptDeviceId): void => {
-      server.broadcastExcept(message, exceptDeviceId);
+    broadcast: (message, exceptDeviceId, sessionId): void => {
+      server.broadcastExcept(message, exceptDeviceId, sessionId);
     },
     isViewing: (deviceId, sessionId): boolean => server.isViewing(deviceId, sessionId),
+    ...(household === null
+      ? {}
+      : {
+          reaches: (deviceId: string, sessionId: string | undefined): boolean => {
+            const session = sessionId === undefined ? undefined : agents.sessions.find((candidate) => candidate.id === sessionId);
+            return household.memberOf(deviceId) === (session === undefined ? null : sessionMember(session, agents.sessions));
+          },
+        }),
     log,
   });
   // Registry writes (`assistant create|set|retire`, `assistant.create` from a device) and hand edits
@@ -537,9 +550,10 @@ function serve(
         });
   // One judge for every thread: did Isaac's later turns already answer an open ask?
   const askJudge = claudeAskJudge(bunRun, resolveClaude());
-  const thread = (agent: AssistantAgentConfig): AssistantService =>
+  const thread = (agent: AssistantAgentConfig, seat: ThreadSeat): AssistantService =>
     new AssistantService({
       agent,
+      seat,
       agents,
       launch: (options) => agents.launchWith(options),
       sessionFile: (sessionId) => agents.sessionFile(sessionId),
@@ -547,29 +561,37 @@ function serve(
       close: (sessionId) => agents.close(sessionId),
       reconnected: () => agents.reconnected(),
       agentHome,
-      store: new FileAssistantStore(defaultAssistantPath(agent.id)),
-      asks: new AskStore(defaultAsksPath(agent.id)),
+      store: new FileAssistantStore(defaultAssistantPath(seat.key)),
+      asks: new AskStore(defaultAsksPath(seat.key)),
       judgeAsk: askJudge,
       tokens: pushTokens,
       sender: pushSender,
       broadcast: (message): void => {
-        server.broadcastAssistant(agent.id, message);
+        server.broadcastAssistant(seat.key, message);
       },
-      isViewing: (deviceId): boolean => server.isViewingAssistant(deviceId, agent.id),
+      isViewing: (deviceId): boolean => server.isViewingAssistant(deviceId, seat.key),
       clock: systemClock,
       log,
       spawn: spawnFill,
       aiAccount: () => hasAiAccount(ompAccounts(resolveOmp())),
       logPath: hostLogPath(),
+      ...(household === null
+        ? {}
+        : {
+            // Its replies push only to its own account's devices, and its account's monthly limit stops its turns.
+            reaches: (deviceId: string): boolean => household.memberOf(deviceId) === seat.member,
+            spendRefusal: () => (seat.user === null ? null : household.limitReached(seat.user)),
+          }),
     });
-  const assistant = assistantThreads(agentHome, thread, {
-    // The phones' agent list follows status and last-reply changes on its own, without waiting for a request.
-    broadcast: (message): void => {
-      server.broadcastExcept(message, null);
+  const assistant = assistantThreads(agentHome, {
+    // The phones' agent list follows status and last-reply changes on its own, without waiting for a request; each member gets their own.
+    broadcast: (message, member): void => {
+      server.broadcastToMember(message, member);
     },
     clock: systemClock,
     log,
     create: thread,
+    ...(household === null ? {} : { seats: (agent: AssistantAgentConfig) => household.seats(agent) }),
     ...(registryAdmin === null
       ? {}
       : { register: (input: unknown) => registryAdmin.create(input) }),
@@ -940,12 +962,18 @@ function serve(
   log(`live view: VNC bridge to 127.0.0.1:${String(vncPort)} (macOS Screen Sharing)`);
   const version = bundleVersion() ?? pkg.version;
   relayMetrics.build(version);
-  relayMetrics.knownAssistant = (id) => registry.some((agent) => agent.id === id);
   const devices = new FileDeviceStore();
   // Everything a host.json `managed` block adds; without one, all of it stays off (managed.ts).
-  const surfaces = managedSurfaces({ managed, hostName: name, devices, agentHome, assistant, configDir: relayConfigDir(), clock: systemClock, log });
+  const surfaces = managedSurfaces({ managed, hostName: name, devices, agentHome, assistant, household, configDir: relayConfigDir(), clock: systemClock, log });
   const { accounts, login, watchers } = surfaces;
-  agents.reportUsage = surfaces.metricsPort !== null;
+  // Usage reports feed the metrics, and on a household each account's monthly spend.
+  agents.reportUsage = surfaces.metricsPort !== null || household !== null;
+  if (household !== null)
+    agents.usage = (assistant, report): void => {
+      const spender = household.spender(assistant);
+      relayMetrics.usage(assistant, report, spender?.role ?? null);
+      if (spender !== null) household.record(spender.user, report.costUsd);
+    };
   const server: RelayServer = new RelayServer(
     { port, hostName: name, version, vncPort, bind },
     {
@@ -997,6 +1025,7 @@ function serve(
       accountsOnly: surfaces.accountsOnly,
       login,
       extraFeatures: surfaces.extraFeatures,
+      household,
       watchers,
       contentFreeLogs: surfaces.contentFreeLogs,
       ...(accounts === null
@@ -1355,15 +1384,12 @@ function studioService(
 }
 
 /**
- * One thread per agent in `<agentHome>/.omp/assistant/agents.json`, read at start and reloaded on
- * every change (`AssistantRegistry.watch`); null (and logged) when there is no agent home or the
- * registry is missing or invalid at start.
+ * One thread per agent in `<agentHome>/.omp/assistant/agents.json` (on a household, one per agent
+ * and account: `deps.seats`), read at start and reloaded on every change
+ * (`AssistantRegistry.watch`); null (and logged) when there is no agent home or the registry is
+ * missing or invalid at start.
  */
-function assistantThreads(
-  agentHome: string | null,
-  create: (agent: AssistantAgentConfig) => AssistantService,
-  deps: AssistantThreadsDeps,
-): AssistantThreads | null {
+function assistantThreads(agentHome: string | null, deps: AssistantThreadsDeps): AssistantThreads | null {
   if (agentHome === null) {
     log("assistant threads disabled (no --agent-home)");
     return null;
@@ -1375,8 +1401,9 @@ function assistantThreads(
     log(`assistant threads disabled: ${error instanceof Error ? error.message : String(error)}`);
     return null;
   }
-  log(`assistant threads: ${registry.map((agent) => `${agent.title} (${agent.id})`).join(", ")}`);
-  return new AssistantThreads(registry.map(create), deps);
+  const threads = new AssistantThreads([], deps);
+  threads.reload(registry);
+  return threads;
 }
 
 /** serve.json as `serve` left it, or null when no host is running. */
@@ -2665,6 +2692,8 @@ async function main(argv: string[]): Promise<void> {
         print: (line) => {
           console.log(line);
         },
+        // An owner's thread store (`assistants/<id>.json`, a plain id) means the owner's chats exist.
+        ownerThreadsStarted: () => existsSync(defaultAssistantsDir()) && readdirSync(defaultAssistantsDir()).some((name) => /^[a-z][a-z0-9-]*\.json$/.test(name)),
       });
       return;
     case "watcher":

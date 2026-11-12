@@ -6,7 +6,7 @@ import { accountCommand, type AccountCliDeps } from "../src/accounts/cli";
 import { FailureLimiter } from "../src/accounts/limiter";
 import { AccountLogin, type PasswordHasher } from "../src/accounts/login";
 import { cidrContains, clientAddress, parseCidr } from "../src/accounts/proxy";
-import { accountOfDevice, FileAccountStore } from "../src/accounts/store";
+import { accountOfDevice, FileAccountStore, householdOwner } from "../src/accounts/store";
 import { FileDeviceStore } from "../src/device-store";
 import { relayMetrics } from "../src/metrics/relay";
 
@@ -266,6 +266,7 @@ describe("relay-linux account", () => {
     const printed: string[] = [];
     const signedOut: string[][] = [];
     const unregistered: string[] = [];
+    const threads = { started: false };
     const deps: AccountCliDeps = {
       accounts: new FileAccountStore(join(dir, "accounts.json")),
       devices: new FileDeviceStore(join(dir, "devices.json")),
@@ -277,8 +278,9 @@ describe("relay-linux account", () => {
         return Promise.resolve(true);
       },
       print: (line) => printed.push(line),
+      ownerThreadsStarted: () => threads.started,
     };
-    return { dir, deps, printed, signedOut, unregistered };
+    return { dir, deps, printed, signedOut, unregistered, threads };
   }
 
   it("adds an account with a 0600 file and refuses short passwords and bad names", async () => {
@@ -300,7 +302,7 @@ describe("relay-linux account", () => {
     c.deps.devices.save(secret, "acct-jane-x-0123456789abcdef", "iPad (jane-x)");
     c.deps.devices.save(secret, "relay-desktop", "Relay Desktop");
     await accountCommand("list", [], c.deps);
-    expect(c.printed.slice(-2)).toEqual(["jane  1 device(s)", "jane-x  1 device(s)"]);
+    expect(c.printed.slice(-2)).toEqual(["jane  owner  no limit  1 device(s)", "jane-x  member  no limit  1 device(s)"]);
     await accountCommand("passwd", ["jane"], c.deps);
     expect(c.signedOut).toEqual([["acct-jane-0123456789abcdef"]]);
     expect(c.unregistered).toEqual(["acct-jane-0123456789abcdef"]);
@@ -309,5 +311,45 @@ describe("relay-linux account", () => {
     expect(c.deps.accounts.users()).toEqual(["jane"]);
     expect(c.deps.devices.pairedDevices().map((d) => d.id)).toEqual(["relay-desktop"]);
     expect(c.printed.join("\n")).not.toContain("a long enough password");
+  });
+
+  it("makes the first account the owner, takes roles and limits, and keeps both across a password change", async () => {
+    const c = cli();
+    await accountCommand("add", ["dan"], c.deps);
+    await accountCommand("add", ["jane", "--limit", "25"], c.deps);
+    expect(c.printed.slice(-2)).toEqual([expect.stringMatching(/^added dan as the owner/) as string, expect.stringMatching(/^added jane as a member/) as string]);
+    expect(c.deps.accounts.get("jane")?.monthlyLimitUsd).toBe(25);
+    await accountCommand("limit", ["dan", "40.5"], c.deps);
+    await accountCommand("passwd", ["dan"], c.deps);
+    expect(c.deps.accounts.get("dan")).toMatchObject({ monthlyLimitUsd: 40.5 });
+    await accountCommand("limit", ["jane", "none"], c.deps);
+    expect(c.deps.accounts.get("jane")?.monthlyLimitUsd).toBeUndefined();
+    await expect(accountCommand("limit", ["jane", "lots"], c.deps)).rejects.toThrow(/US dollars/);
+    await expect(accountCommand("add", ["bob", "--admin"], c.deps)).rejects.toThrow(/account add <user>/);
+    await expect(accountCommand("role", ["jane", "boss"], c.deps)).rejects.toThrow(/owner. or .member/);
+    await accountCommand("list", [], c.deps);
+    expect(c.printed.slice(-2)).toEqual(["dan  owner  limit $40.50/month  0 device(s)", "jane  member  no limit  0 device(s)"]);
+    // Before any thread exists the owner may still change hands; dan, an owner by age only, then follows jane.
+    await accountCommand("role", ["jane", "owner"], c.deps);
+    expect(householdOwner(c.deps.accounts.records())).toBe("jane");
+    await accountCommand("role", ["dan", "owner"], c.deps);
+    expect(c.deps.accounts.get("jane")?.role).toBe("member");
+    expect(householdOwner(c.deps.accounts.records())).toBe("dan");
+  });
+
+  it("never moves the owner once the owner's threads exist (that would hand over their chats)", async () => {
+    const c = cli();
+    await accountCommand("add", ["dan"], c.deps);
+    await accountCommand("add", ["jane"], c.deps);
+    c.threads.started = true;
+    await expect(accountCommand("role", ["jane", "owner"], c.deps)).rejects.toThrow(/owner cannot change/);
+    await expect(accountCommand("role", ["dan", "member"], c.deps)).rejects.toThrow(/make another account the owner/);
+    await expect(accountCommand("add", ["bob", "--owner"], c.deps)).rejects.toThrow(/owner cannot change/);
+    await expect(accountCommand("remove", ["dan"], c.deps)).rejects.toThrow(/owner cannot change/);
+    expect(c.deps.accounts.users()).toEqual(["dan", "jane"]);
+    // Pinning the owner it already is, or removing a member, is fine.
+    await accountCommand("role", ["dan", "owner"], c.deps);
+    await accountCommand("remove", ["jane"], c.deps);
+    expect(c.deps.accounts.records()).toEqual({ dan: expect.objectContaining({ role: "owner" }) as unknown });
   });
 });

@@ -26,6 +26,8 @@ import { AckFailure, type AgentConfigChange, type AgentProvider, type AgentProvi
 import { relayMetrics } from "../metrics/relay";
 import { destructivePattern } from "./destructive";
 import { closeHerdrPane, launchInHerdr, type LaunchOptions } from "./herdr";
+import type { UsageReport } from "./usage-report";
+import { THREAD_KEY } from "../accounts/household";
 
 const StatusFrame = z.object({
   t: z.literal("status"),
@@ -53,6 +55,8 @@ const StatusFrame = z.object({
 
 const Inbound = z.discriminatedUnion("t", [
   z.object({ t: z.literal("hello") }).merge(AgentSession.omit({ id: true })).extend({
+    /** The thread key (`RELAY_ASSISTANT`): a registry id, `<id>~<user>` for a household member's thread. */
+    assistant: z.string().regex(THREAD_KEY).optional(),
     sessionId: z.string().min(1),
     sessionFile: z.string().min(1).optional(),
     launchId: z.string().min(1).optional(),
@@ -179,10 +183,19 @@ export class OmpBridgeProvider implements AgentProvider {
   readonly id = "omp";
   onChange: ((change: AgentProviderChange) => void) | null = null;
   /**
-   * A managed host with metrics on: each top-level session is asked for `usage` frames (counts
-   * only) and they are counted. Off (every other host), nothing is asked and a stray frame is ignored.
+   * A managed host with metrics or household accounts on: each top-level session is asked for
+   * `usage` frames (counts only) and they go to `usage`. Off (every other host), nothing is asked
+   * and a stray frame is ignored.
    */
   reportUsage = false;
+  /**
+   * Where each usage report goes (with `reportUsage`): the thread key of the session's assistant
+   * (`RELAY_ASSISTANT`, absent for other sessions) and the counts. Default: the metrics, under no
+   * member; a household also attributes it to the thread's account (main.ts).
+   */
+  usage: (assistant: string | undefined, report: UsageReport) => void = (assistant, report) => {
+    relayMetrics.usage(assistant, report, null);
+  };
 
   private readonly connections = new Set<Connection>();
   private cached: AgentSessionT[] = [];
@@ -696,8 +709,8 @@ export class OmpBridgeProvider implements AgentProvider {
         this.setGate(frame.gate);
         return;
       case "usage": {
-        // Attributed to the assistant thread this omp runs (`RELAY_ASSISTANT`), else `none`; a host without metrics ignores it.
-        if (this.reportUsage) relayMetrics.usage(connection.session?.assistant, { input: frame.input, output: frame.output, cacheRead: frame.cacheRead, cacheWrite: frame.cacheWrite, costUsd: frame.costUsd });
+        // Attributed to the assistant thread this omp runs (`RELAY_ASSISTANT`), else `none`; a host without metrics or a household ignores it.
+        if (this.reportUsage) this.usage(connection.session?.assistant, { input: frame.input, output: frame.output, cacheRead: frame.cacheRead, cacheWrite: frame.cacheWrite, costUsd: frame.costUsd });
         return;
       }
     }

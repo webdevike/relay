@@ -55,6 +55,17 @@ describe("managed host additions", () => {
   it("an accounts-mode host's refusal is a valid error frame", () => {
     expect(parseServerMessage(JSON.stringify({ t: "error", code: "pairing_disabled", message: "Sign in with your account" })).ok).toBe(true);
   });
+
+  it("a household's usage command, its answer and the member limit nack are valid frames; a username with ~ is not", () => {
+    expect(parseClientMessage(JSON.stringify({ t: "cmd", id: "u1", cmd: { kind: "household.usage" } })).ok).toBe(true);
+    const usage = { month: "2026-11", capUsd: 60, members: [{ user: "dan", role: "owner", costUsd: 1.25 }, { user: "jane", role: "member", costUsd: 5, limitUsd: 5 }] };
+    expect(parseServerMessage(JSON.stringify({ t: "household.usage", id: "u1", usage })).ok).toBe(true);
+    expect(parseServerMessage(JSON.stringify({ t: "household.usage", id: "u1", usage: { ...usage, month: "November" } })).ok).toBe(false);
+    expect(parseServerMessage(JSON.stringify({ t: "household.usage", id: "u1", usage: { ...usage, members: [{ user: "meals~jane", role: "member", costUsd: 0 }] } })).ok).toBe(false);
+    expect(parseServerMessage(JSON.stringify({ t: "nack", id: "t1", error: { code: "member_limit_reached", message: "You have reached your monthly limit of $5.00." } })).ok).toBe(true);
+    // Clients keep naming the plain registry id; a thread key never travels.
+    expect(parseClientMessage(JSON.stringify({ t: "assistant.get", agent: "meals~jane" })).ok).toBe(false);
+  });
 });
 
 describe("rejections", () => {

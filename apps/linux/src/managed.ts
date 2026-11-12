@@ -1,12 +1,14 @@
 // What a managed host (host.json `managed` present) adds on top of a plain Relay Host, decided in
-// one place: account sign-in instead of PIN pairing, the consumer profile features, the metrics
-// listener, the watchers, no Bonjour when asked, content-free logs. Without the block every one of
-// these is off and the host behaves exactly as it always has.
+// one place: account sign-in instead of PIN pairing, the household of those accounts, the
+// consumer profile features, the metrics listener, the watchers, no Bonjour when asked,
+// content-free logs. Without the block every one of these is off and the host behaves exactly as
+// it always has.
 
 import type { AssistantRelaying } from "./seams";
 import { AckFailure } from "./seams";
+import { Household, threadKey } from "./accounts/household";
 import { AccountLogin, argon2Hasher, type PasswordHasher } from "./accounts/login";
-import { FileAccountStore } from "./accounts/store";
+import { FileAccountStore, householdOwner } from "./accounts/store";
 import type { FileDeviceStore } from "./device-store";
 import { managedFeatures, type ManagedConfig } from "./host-config";
 import type { SessionClock } from "./session";
@@ -14,13 +16,31 @@ import { watchersPath } from "./watchers/config";
 import { WatcherService } from "./watchers/service";
 import { join } from "node:path";
 
+/**
+ * The household of a managed host in accounts mode (`accounts/household.ts`): its accounts.json
+ * and household-usage.json under `configDir`; null for any other host. Built before the assistant
+ * threads, which take their seats from it.
+ */
+export function managedHousehold(managed: ManagedConfig | undefined, configDir: string, clock: SessionClock): Household | null {
+  if (managed?.pairing !== "accounts") return null;
+  const capUsd = managed.household?.capUsd;
+  return new Household({
+    accounts: new FileAccountStore(join(configDir, "accounts.json")),
+    usagePath: join(configDir, "household-usage.json"),
+    ...(capUsd === undefined ? {} : { capUsd }),
+    now: () => clock.now(),
+  });
+}
+
 export interface ManagedSurfacesDeps {
   readonly managed: ManagedConfig | undefined;
   readonly hostName: string;
   readonly devices: FileDeviceStore;
   readonly agentHome: string | null;
   readonly assistant: Pick<AssistantRelaying, "thread"> | null;
-  /** `$XDG_CONFIG_HOME/relay`: accounts.json and watchers/ live here. */
+  /** `managedHousehold(...)`: its accounts sign devices in, its members' threads get watcher lines. */
+  readonly household: Household | null;
+  /** `$XDG_CONFIG_HOME/relay`: watchers/ lives here. */
   readonly configDir: string;
   readonly clock: SessionClock;
   readonly log: (line: string) => void;
@@ -46,7 +66,7 @@ export function managedSurfaces(deps: ManagedSurfacesDeps): ManagedSurfaces {
   const managed = deps.managed;
   if (managed === undefined)
     return { accountsOnly: false, accounts: null, login: null, watchers: null, extraFeatures: [], metricsPort: null, advertise: true, contentFreeLogs: false };
-  const accounts = managed.pairing === "accounts" ? new FileAccountStore(join(deps.configDir, "accounts.json")) : null;
+  const accounts = deps.household?.accounts ?? null;
   const login =
     accounts === null
       ? null
@@ -58,10 +78,11 @@ export function managedSurfaces(deps: ManagedSurfacesDeps): ManagedSurfaces {
       : new WatcherService({
           configPath: watchersPath(deps.agentHome),
           dir: join(deps.configDir, "watchers"),
-          // The same path as `POST /assistant/say`: a line from the assistant's background jobs.
-          deliver: async (agent, text) => {
-            const thread = assistant.thread(agent);
-            if (thread === undefined) throw new AckFailure({ code: "agent_not_found", message: `no assistant ${agent}` });
+          // The same path as `POST /assistant/say`: a line from the assistant's background jobs, into the member's thread.
+          deliver: async (agent, text, member) => {
+            const owner = accounts === null ? null : householdOwner(accounts.records());
+            const thread = assistant.thread(threadKey(agent, member === owner ? null : member));
+            if (thread === undefined) throw new AckFailure({ code: "agent_not_found", message: `no assistant ${agent}${member === null ? "" : ` for ${member}`}` });
             await thread.say(text);
           },
           clock: deps.clock,

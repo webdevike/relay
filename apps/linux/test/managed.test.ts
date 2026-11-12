@@ -9,7 +9,7 @@ import { FileAccountStore } from "../src/accounts/store";
 import { FileDeviceStore } from "../src/device-store";
 import { loadHostConfig, managedFeatures } from "../src/host-config";
 import { installContentFreeConsole, MAX_LINE, scrubLogLine } from "../src/log-scrub";
-import { managedSurfaces } from "../src/managed";
+import { managedHousehold, managedSurfaces } from "../src/managed";
 import { metricsResponse } from "../src/metrics/http";
 import { Counter, escapeLabel, Gauge, Histogram, Registry } from "../src/metrics/registry";
 import { platformLabel, RelayMetrics, relayMetrics, versionLabel } from "../src/metrics/relay";
@@ -118,7 +118,6 @@ describe("metrics exposition", () => {
 
   it("keeps every label inside its bounded set", () => {
     const metrics = new RelayMetrics(5_000);
-    metrics.knownAssistant = (id) => id === "meals";
     metrics.build("0.1.0");
     metrics.connections(() => ({
       sockets: 3,
@@ -127,16 +126,20 @@ describe("metrics exposition", () => {
         { platform: "ios", version: "1.4.2" },
         { platform: "desktop", version: "please buy milk" },
         { platform: "android phone", version: null },
+        { platform: "ios", version: "2026.11.0+b3" },
       ],
     }));
     metrics.turn("meals");
     metrics.turn("Buy the cheap eggs");
+    metrics.turn("grandmas-recipes");
     metrics.turnFinished("meals", 4.2);
     metrics.usage("meals", { input: 10, output: 5, cacheRead: 100, cacheWrite: 0, costUsd: 0.25 }, null);
-    metrics.usage("unknown-assistant", { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, costUsd: 0.01 }, null);
-    metrics.usage("meals~jane", { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, costUsd: 0.5 }, "jane");
+    metrics.usage(undefined, { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, costUsd: 0.01 }, null);
+    metrics.usage("meals~jane", { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, costUsd: 0.5 }, "member");
+    metrics.usage("janes-diary~jane", { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, costUsd: 0.75 }, "member");
     metrics.watcherRun("bulk-deals", "failed", 60_000);
     metrics.watcherRun("Bad Watcher Name", "ok", 60_000);
+    metrics.watcherRun("my-own-watch", "ok", 60_000);
     metrics.approval("requested");
     metrics.login("rate_limited");
     // @ts-expect-error a free-text error type is refused at the type level and at runtime
@@ -147,24 +150,33 @@ describe("metrics exposition", () => {
     expect(text).toContain('relay_build_info{version="0.1.0"} 1');
     expect(text).toContain("relay_ws_connections 3");
     expect(text).toContain('relay_clients{platform="ios",version="1.4.2"} 2');
+    expect(text).toContain('relay_clients{platform="ios",version="other"} 1');
     expect(text).toContain('relay_clients{platform="desktop",version="other"} 1');
     expect(text).toContain('relay_clients{platform="other",version="other"} 1');
     expect(text).toContain('relay_assistant_turns_total{assistant="meals"} 1');
-    expect(text).toContain('relay_assistant_turns_total{assistant="none"} 1');
+    expect(text).toContain('relay_assistant_turns_total{assistant="custom"} 2');
     expect(text).toContain('relay_assistant_turn_seconds_count{assistant="meals"} 1');
     expect(text).toContain('relay_assistant_tokens_total{assistant="meals",member="none",kind="cache_read"} 100');
     expect(text).toContain('relay_assistant_cost_usd_total{assistant="none",member="none"} 0.01');
-    expect(text).toContain('relay_assistant_cost_usd_total{assistant="meals",member="jane"} 0.5');
+    expect(text).toContain('relay_assistant_cost_usd_total{assistant="meals",member="member"} 0.5');
+    expect(text).toContain('relay_assistant_cost_usd_total{assistant="custom",member="member"} 0.75');
     expect(text).toContain('relay_watcher_runs_total{watcher="bulk-deals",outcome="failed"} 1');
-    expect(text).toContain('relay_watcher_runs_total{watcher="other",outcome="ok"} 1');
+    expect(text).toContain('relay_watcher_runs_total{watcher="custom",outcome="ok"} 2');
     expect(text).toContain('relay_watcher_last_run_timestamp_seconds{watcher="bulk-deals"} 60');
     expect(text).toContain('relay_errors_total{type="watcher_failed"} 1');
     expect(text).toContain('relay_approvals_total{decision="requested"} 1');
     expect(text).toContain('relay_auth_logins_total{result="rate_limited"} 1');
-    for (const free of ["milk", "cheap eggs", "user's message", "android", "Bad Watcher"]) expect(text).not.toContain(free);
+    for (const free of ["milk", "cheap eggs", "user's message", "android", "Bad Watcher", "grandmas", "janes-diary", "jane", "my-own-watch", "2026.11"]) expect(text).not.toContain(free);
     // Every label value is a bounded token: no spaces, quotes or free text.
     for (const match of text.matchAll(/="([^"]*)"/g)) expect(match[1]).toMatch(/^[0-9A-Za-z.+_-]+$/);
-    expect(versionLabel("2026.11.0+b3")).toBe("2026.11.0+b3");
+    // Only the assistant and watcher ids the stack ships, the household roles and plain versions are label values.
+    for (const [, name, value] of text.matchAll(/(assistant|watcher|member|version)="([^"]*)"/g)) {
+      if (name === "version") expect(value).toMatch(/^(\d+\.\d+(\.\d+)?|other)$/);
+      else if (name === "member") expect(["owner", "member", "none"]).toContain(value);
+      else expect(["meals", "bulk-deals", "wish-list", "custom", "none"]).toContain(value);
+    }
+    expect(versionLabel("2026.11.0+b3")).toBe("other");
+    expect(versionLabel("1.4")).toBe("1.4");
     expect(versionLabel("x".repeat(33))).toBe("other");
     expect(platformLabel("ios")).toBe("ios");
   });
@@ -212,14 +224,12 @@ describe("bridge usage reports", () => {
   const cost = (): number => Number(/relay_assistant_cost_usd_total\{assistant="bulk-deals",member="none"\} ([\d.]+)/.exec(relayMetrics.render())?.[1] ?? "0");
 
   it("asks a session for usage only with metrics on, and counts it under the session's assistant", () => {
-    relayMetrics.knownAssistant = (id) => id === "bulk-deals";
     const on = bridge(true);
     expect(on.written).toEqual([{ t: "usage", id: expect.any(String) as string, on: true }]);
     const before = cost();
     on.send({ t: "usage", input: 10, output: 20, cacheRead: 0, cacheWrite: 0, costUsd: 0.5 });
     on.send({ t: "usage", input: -1, output: 20, cacheRead: 0, cacheWrite: 0, costUsd: 9 }); // malformed: dropped
     expect(cost()).toBeCloseTo(before + 0.5);
-    relayMetrics.knownAssistant = () => true;
   });
 
   it("without metrics asks for nothing and quietly ignores a stray usage frame", () => {
@@ -406,22 +416,26 @@ describe("content-free logs (managed mode)", () => {
 describe("a host without the managed block", () => {
   function surfaces(managed: Parameters<typeof managedSurfaces>[0]["managed"]) {
     const dir = mkdtempSync(join(tmpdir(), "relay-surfaces-"));
+    const clock = new FakeClock();
+    const household = managedHousehold(managed, dir, clock);
     const result = managedSurfaces({
       managed,
       hostName: "Home",
       devices: new FileDeviceStore(join(dir, "devices.json")),
       agentHome: dir,
       assistant: { thread: () => undefined },
+      household,
       configDir: dir,
-      clock: new FakeClock(),
+      clock,
       log: () => undefined,
     });
-    return { dir, result };
+    return { dir, result, household };
   }
 
   it("exposes none of the new surfaces", () => {
-    const { dir, result } = surfaces(undefined);
+    const { dir, result, household } = surfaces(undefined);
     expect(result).toEqual({ accountsOnly: false, accounts: null, login: null, watchers: null, extraFeatures: [], metricsPort: null, advertise: true, contentFreeLogs: false });
+    expect(household).toBeNull();
     expect(existsSync(join(dir, "accounts.json"))).toBe(false);
     expect(existsSync(join(dir, "watchers"))).toBe(false);
     // No write guard claims the managed routes either: they stay plain 404s like any unknown path.

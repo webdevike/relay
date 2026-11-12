@@ -7,7 +7,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { AssistantAgentId, AssistantPortrait } from "@relay/protocol";
+import { AssistantAgentId, AssistantPortrait, HouseholdUser } from "@relay/protocol";
 import { z } from "zod";
 
 /** The registry, under the agent home. */
@@ -35,6 +35,12 @@ export interface AssistantAgentConfig {
   readonly avatar?: string;
   /** The registry's designed portrait (an object `avatar`), drawn instead of the notionists `avatar` by clients that know it. */
   readonly portrait?: AssistantPortrait;
+  /**
+   * A household's personal assistant: only these accounts (usernames) get a thread of it and see
+   * it listed. Absent: a household assistant, one thread per account. Ignored on a host without
+   * household accounts.
+   */
+  readonly members?: readonly string[];
 }
 
 /** The registry file as validated: what `loadRegistry` reads and what `admin.ts` writes. */
@@ -51,6 +57,7 @@ export const Registry = z
           voice: z.string().trim().min(1).optional(),
           liveVoice: z.string().trim().min(1).optional(),
           avatar: z.union([z.string().trim().min(1), AssistantPortrait]).optional(),
+          members: z.array(HouseholdUser).min(1).optional(),
         }),
       )
       .min(1),
@@ -76,7 +83,7 @@ export function loadRegistry(agentHome: string): readonly AssistantAgentConfig[]
   if (!parsed.success) {
     throw new Error(`invalid ${path}: ${parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ")}`);
   }
-  return parsed.data.agents.map(({ id, title, scope, profile, model, voice, liveVoice, avatar }) => {
+  return parsed.data.agents.map(({ id, title, scope, profile, model, voice, liveVoice, avatar, members }) => {
     const trimmed = scope?.trim();
     return {
       id,
@@ -87,6 +94,7 @@ export function loadRegistry(agentHome: string): readonly AssistantAgentConfig[]
       ...(voice === undefined ? {} : { voice }),
       ...(liveVoice === undefined ? {} : { liveVoice }),
       ...(avatar === undefined ? {} : typeof avatar === "string" ? { avatar } : { avatar: avatar.seed, portrait: avatar }),
+      ...(members === undefined ? {} : { members }),
     };
   });
 }

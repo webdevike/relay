@@ -36,6 +36,8 @@ type FakeThread = ConsultThread & { status: Status | null; rows: AssistantMessag
 function fakeThread(id: string, title: string, status: Status | null): FakeThread {
   return {
     id,
+    agentId: id,
+    member: null,
     title,
     color: id === "penny" ? "#22aa66" : undefined,
     status,

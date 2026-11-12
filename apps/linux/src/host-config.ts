@@ -7,7 +7,8 @@
 //     "features": { "reviews": false, "voiceLocal": false, "catchup": false, "studio": false },
 //     "bind": "0.0.0.0",                     // optional; the address the listeners bind
 //     "managed": { "pairing": "accounts", "bonjour": false, "profile": "consumer",
-//                  "allowAdvanced": false, "metricsPort": 9464, "trustProxy": ["172.30.0.0/24"] } }
+//                  "allowAdvanced": false, "metricsPort": 9464, "trustProxy": ["172.30.0.0/24"],
+//                  "household": { "capUsd": 60 } } }
 //
 // Without `managed` the host is unmanaged and behaves exactly as before.
 
@@ -30,6 +31,8 @@ const ManagedFile = z
     /** Prometheus text on `GET /metrics` of a second listener on this port; absent: no listener. */
     metricsPort: z.number().int().min(1).max(65535).optional(),
     trustProxy: z.array(z.string().min(1)).default([]),
+    /** The household's monthly model spend cap the gateway enforces; the host only reports it to the owner (`household.usage`). */
+    household: z.object({ capUsd: z.number().finite().nonnegative().optional() }).strict().optional(),
   })
   .strict();
 
@@ -52,6 +55,7 @@ export interface ManagedConfig {
   readonly allowAdvanced: boolean;
   readonly metricsPort?: number;
   readonly trustProxy: readonly Cidr[];
+  readonly household?: { readonly capUsd?: number };
 }
 
 export interface HostConfig {
@@ -113,6 +117,7 @@ function managedConfig(file: z.infer<typeof ManagedFile>, path: string): Managed
     allowAdvanced: file.allowAdvanced,
     ...(file.metricsPort === undefined ? {} : { metricsPort: file.metricsPort }),
     trustProxy,
+    ...(file.household === undefined ? {} : { household: file.household.capUsd === undefined ? {} : { capUsd: file.household.capUsd } }),
   };
 }
 

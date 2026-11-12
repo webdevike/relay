@@ -20,6 +20,7 @@
 import { randomBytes } from "node:crypto";
 import { foldGuestWork, untagged, type AgentSession, type AssistantMessage, type GuestAgent, type GuestEntry } from "@relay/protocol";
 import { firstLine } from "../agents/transcript";
+import { threadKey } from "../accounts/household";
 import { AckFailure, type AgentProviderChange, type ConsultRequest, type ConsultResult } from "../seams";
 import type { SessionClock } from "../session";
 
@@ -39,7 +40,12 @@ export const CONSULT_TURN = /^\[Asked by .+? in .+?'s chat\] /;
 
 /** What the consult needs of an assistant thread (`AssistantService`). */
 export interface ConsultThread {
+  /** The thread key (`AssistantService.id`). */
   readonly id: string;
+  /** The registry id: what guest rows and work links name. */
+  readonly agentId: string;
+  /** The household member whose thread this is; A brings in B's thread of the same member. */
+  readonly member: string | null;
   readonly title: string;
   /** The agent's accent (`#rrggbb`), when its portrait has one. */
   readonly color: string | undefined;
@@ -66,6 +72,8 @@ export interface ConsultDeps {
 interface Job {
   readonly id: string;
   readonly from: string;
+  /** B's thread key. */
+  readonly to: string;
   readonly agent: GuestAgent;
   readonly title: string;
   readonly startedAt: number;
@@ -110,15 +118,17 @@ export class Consults {
   async consult(request: ConsultRequest): Promise<ConsultResult> {
     const threads = this.deps.threads();
     const a = threads.find((thread) => thread.id === request.from);
-    const b = threads.find((thread) => thread.id === request.agent);
     if (a === undefined) throw invalid(`unknown assistant ${request.from}`);
-    if (b === undefined) throw invalid(`unknown assistant ${request.agent}; try one of ${threads.map((thread) => thread.id).join(", ")}`);
+    // A household member's assistant brings in that member's thread of B, never another member's.
+    const reachable = threads.filter((thread) => thread.member === a.member);
+    const b = reachable.find((thread) => thread.agentId === request.agent);
+    if (b === undefined) throw invalid(`unknown assistant ${request.agent}; try one of ${reachable.map((thread) => thread.agentId).join(", ")}`);
     if (a.id === b.id) throw invalid(`${a.title} cannot consult itself`);
     const question = request.question.trim();
     if (question === "" || question.length > MAX_QUESTION) throw invalid(`question must be 1 to ${String(MAX_QUESTION)} characters`);
     const session = a.current();
     if (session === undefined) throw new AckFailure({ code: "agent_not_found", message: `${a.title} has no live session to bring ${b.title} into` });
-    const agent: GuestAgent = { id: b.id, title: b.title, ...(b.color === undefined ? {} : { color: b.color }) };
+    const agent: GuestAgent = { id: b.agentId, title: b.title, ...(b.color === undefined ? {} : { color: b.color }) };
     const joined = await this.deps.post(session.id, `${b.title} joined the chat`, { kind: "join", agent });
     if (!joined) throw new AckFailure({ code: "agent_cannot_respond", message: `${a.title}'s relay-bridge extension predates guests; restart ${a.title}'s omp session to update it` });
     const busy = b.current()?.status === "working";
@@ -131,9 +141,9 @@ export class Consults {
     }
     const titled = (request.title ?? "").trim() || firstLine(question);
     const title = titled.length > MAX_WORK_TITLE ? `${titled.slice(0, MAX_WORK_TITLE - 1).trimEnd()}…` : titled;
-    const job: Job = { id: this.deps.newId?.() ?? randomBytes(6).toString("hex"), from: a.id, agent, title, startedAt, phase: "quick", answer: null, cancel: null, posted: Promise.resolve(), seen: false, checking: false, again: false };
+    const job: Job = { id: this.deps.newId?.() ?? randomBytes(6).toString("hex"), from: a.id, to: b.id, agent, title, startedAt, phase: "quick", answer: null, cancel: null, posted: Promise.resolve(), seen: false, checking: false, again: false };
     this.jobs.set(job.id, job);
-    this.deps.log(`assistant ${a.id}: consulting ${b.id}${busy ? " (busy)" : ""}${request.work === true ? " (work)" : ""}: ${title}`);
+    this.deps.log(`assistant ${a.id}: consulting ${b.id} as ${job.id}${busy ? " (busy)" : ""}${request.work === true ? " (work)" : ""}`);
     if (request.work === true || busy) return this.toWork(job, null);
     const { promise, resolve } = Promise.withResolvers<ConsultResult>();
     job.answer = resolve;
@@ -169,7 +179,7 @@ export class Consults {
   private async timeout(job: Job): Promise<void> {
     if (job.phase !== "quick" || !this.jobs.has(job.id)) return;
     job.phase = "work";
-    const b = this.deps.threads().find((thread) => thread.id === job.agent.id);
+    const b = this.deps.threads().find((thread) => thread.id === job.to);
     const said = b === undefined ? [] : await this.repliesSince(b, job.startedAt);
     const ack = said.at(-1) ?? null;
     job.answer?.(await this.toWork(job, ack));
@@ -226,7 +236,7 @@ export class Consults {
   /** Where B stands: settled with a reply after the question finishes the job (as the answer, or the card's result). */
   private async step(job: Job): Promise<void> {
     if (!this.jobs.has(job.id)) return;
-    const b = this.deps.threads().find((thread) => thread.id === job.agent.id);
+    const b = this.deps.threads().find((thread) => thread.id === job.to);
     const session = b?.current();
     if (b === undefined || session === undefined) {
       if (job.phase === "work" && job.seen) await this.finish(job, "failed", `${job.agent.title}'s session ended`);
@@ -299,7 +309,7 @@ export class Consults {
             const guest = row.guest;
             const work = guest?.work;
             if (guest?.kind !== "work" || work?.state !== "working" || this.jobs.has(work.id) || this.outbox.some((item) => item.details.work?.id === work.id)) continue;
-            const job: Job = { id: work.id, from: thread.id, agent: guest.agent, title: work.title, startedAt: work.startedAt, phase: "work", answer: null, cancel: null, posted: Promise.resolve(), seen: false, checking: false, again: false };
+            const job: Job = { id: work.id, from: thread.id, to: threadKey(guest.agent.id, thread.member), agent: guest.agent, title: work.title, startedAt: work.startedAt, phase: "work", answer: null, cancel: null, posted: Promise.resolve(), seen: false, checking: false, again: false };
             this.jobs.set(job.id, job);
             this.deps.log(`assistant ${thread.id}: watching ${guest.agent.id} again for work ${work.id}`);
             void this.check(job);

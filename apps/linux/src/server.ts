@@ -88,6 +88,7 @@ import { ClientSession } from "./session";
 import { authorizeVnc, VncBridge, VncTickets } from "./vnc";
 import { z } from "zod";
 import { LOGIN_PATH, type AccountLogin } from "./accounts/login";
+import type { Household } from "./accounts/household";
 import { relayMetrics, type ClientSample } from "./metrics/relay";
 import { handleWatchersRequest, isWatchersPath } from "./watchers/http";
 import type { WatcherService } from "./watchers/service";
@@ -198,6 +199,8 @@ export interface ServerDeps {
   readonly login?: AccountLogin | null;
   /** More `welcome.features` (a managed host's consumer profile). */
   readonly extraFeatures?: readonly string[];
+  /** A managed host's household (`accounts/household.ts`): each account device reaches only its member's threads and sessions; absent or null, every device sees everything as today. */
+  readonly household?: Pick<Household, "memberOf" | "usage" | "hasMembers"> | null;
   /** The watchers behind `/watchers`; absent or null answers 404. */
   readonly watchers?: WatcherService | null;
   /** The app a device signed in from (`POST /auth/login`), for the clients metric; null when unknown. */
@@ -688,11 +691,23 @@ export class RelayServer {
     }
   }
 
-  /** Sends `message` to every authenticated device except `exceptDeviceId` (`null`: all of them). */
-  broadcastExcept(message: ServerMessage, exceptDeviceId: string | null): void {
+  /**
+   * Sends `message` to every authenticated device except `exceptDeviceId` (`null`: all of them);
+   * with `sessionId`, only to the devices whose household member may see that session.
+   */
+  broadcastExcept(message: ServerMessage, exceptDeviceId: string | null, sessionId?: string): void {
     for (const ws of this.sockets) {
       const session = ws.data.session;
-      if (session !== null && session.deviceId !== exceptDeviceId) session.broadcast(message);
+      if (session === null || session.deviceId === exceptDeviceId) continue;
+      if (sessionId !== undefined && !session.sees(sessionId)) continue;
+      session.broadcast(message);
+    }
+  }
+
+  /** Sends `message` to every authenticated device of household member `member` (null: the owner's, every device of a host without a household). */
+  broadcastToMember(message: ServerMessage, member: string | null): void {
+    for (const ws of this.sockets) {
+      if (ws.data.session?.member === member) ws.data.session.broadcast(message);
     }
   }
 
@@ -725,8 +740,9 @@ export class RelayServer {
     this.deps.files?.observe(change);
     if (change.kind === "sessions") {
       const sessions = this.deps.agents?.sessions ?? [];
+      const before = this.agentsTracker.sessions;
       const delta = this.agentsTracker.apply(sessions);
-      for (const ws of this.sockets) ws.data.session?.broadcast(delta);
+      for (const ws of this.sockets) ws.data.session?.agentsDelta(delta, before, sessions);
       this.deps.notifier?.observe(sessions);
       return;
     }
@@ -953,6 +969,7 @@ export class RelayServer {
         rooms: this.rooms,
         accountsOnly: this.deps.accountsOnly ?? false,
         extraFeatures: this.deps.extraFeatures ?? [],
+        household: this.deps.household ?? null,
       },
       (closed) => {
         const reason = closed.closeReason;
