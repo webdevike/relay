@@ -191,6 +191,9 @@ export interface LaunchOptions {
   readonly ompArgs?: readonly string[];
 }
 
+/** Launches this process has made: keeps herdr agent names unique when two start in the same millisecond. */
+let launches = 0;
+
 /**
  * Creates a workspace for `home` (labelled `label`, else after `home`, so several read "Eva",
  * "Eva", "Eva" in herdr's list until omp titles the pane) and starts omp in its root pane. `prompt`, when given,
@@ -218,7 +221,9 @@ export async function launchInHerdr(home: string, log: (line: string) => void, o
       WorkspaceCreated,
       await herdr(["workspace", "create", "--cwd", home, "--label", label, ...env, "--no-focus"]),
     ).root_pane.pane_id;
-    const name = `relay-${Date.now().toString(36)}`;
+    // Unique per launch: threads resumed together after a restart start within the same millisecond.
+    launches += 1;
+    const name = `relay-${Date.now().toString(36)}-${launches.toString(36)}`;
     const ompArgs = [
       ...(options.profile === undefined ? [] : ["--profile", options.profile, ...profileIntegrations()]),
       ...(options.model === undefined ? [] : ["--model", options.model]),
