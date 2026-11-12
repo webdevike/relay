@@ -29,16 +29,21 @@ export type LoginFetch = (url: string, init: RequestInit) => Promise<Response>;
 const SECRET_HEX = /^[0-9a-f]{64}$/i;
 const LOGIN_TIMEOUT_MS = 15_000;
 
-/** A bare `relay.example.com` means https; `host:port` and `https://host[:port]` are taken as typed. */
+/**
+ * Sign-in always uses https: a bare `relay.example.com` and `host:port` are both taken as https
+ * (`host:port` keeps its port), and `https://host[:port]` as typed. An explicit `http://` is refused.
+ */
 export function parseServerAddress(raw: string): DiscoveredService | null {
   const value = raw.trim();
   if (value === "") return null;
-  return parseManualHost(value) ?? (value.includes("://") ? null : parseManualHost(`https://${value}`));
+  return parseManualHost(value.includes("://") ? value : `https://${value}`);
 }
 
-/** `https://host[:port]` (or `http://` for a plain `host:port`) the login request goes to. */
+const HTTP_SCHEME = /^http:\/\//i;
+
+/** `https://host[:port]/auth/login`, the login request's URL; the password never goes over plain http. */
 export function loginUrl(service: DiscoveredService): string {
-  return `${httpBase(authorityOf(service.host, service.port), service.secure === true)}/auth/login`;
+  return `${httpBase(authorityOf(service.host, service.port), true)}/auth/login`;
 }
 
 /** The JSON body of the login request; the platform is always the phone's. */
@@ -91,6 +96,9 @@ export function interpretLogin(service: DiscoveredService, status: number, body:
 
 /** Sends the login request and interprets the answer. Network trouble and timeouts become a friendly message. */
 export async function signIn(input: LoginInput, fetchImpl: LoginFetch = fetch): Promise<LoginOutcome> {
+  if (HTTP_SCHEME.test(input.server.trim())) {
+    return failure("address", "Signing in needs a secure address, so http:// is not allowed. Use https:// or just the server name, for example relay.example.com.");
+  }
   const service = parseServerAddress(input.server);
   if (service === null) return failure("address", "Enter the server address, for example relay.example.com.");
   if (input.username.trim() === "" || input.password === "") return failure("credentials", "Enter your username and password.");
@@ -99,12 +107,18 @@ export async function signIn(input: LoginInput, fetchImpl: LoginFetch = fetch): 
     controller.abort();
   }, LOGIN_TIMEOUT_MS);
   try {
+    // `redirect: "error"` stops the platform following any redirect with the password; the check
+    // below also refuses a response that reports it came from a non-https URL.
     const response = await fetchImpl(loginUrl(service), {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: loginBody(input),
       signal: controller.signal,
+      redirect: "error",
     });
+    if (response.url !== "" && !response.url.toLowerCase().startsWith("https://")) {
+      return failure("network", "The server tried to move the sign-in to an insecure address, so it was stopped.");
+    }
     const body: unknown = await response.json().catch(() => null);
     return interpretLogin(service, response.status, body);
   } catch {

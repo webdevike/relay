@@ -27,7 +27,7 @@ function checkName(name: string): void {
  * EvaFs: it never touches the Eva checkout.
  */
 export function createConfigStore(configDir: string): ConfigStore {
-  fs.mkdirSync(configDir, { recursive: true })
+  fs.mkdirSync(configDir, { recursive: true, mode: 0o700 })
   return {
     dir: configDir,
     readJson<T>(name: string, fallback: T): T {
@@ -66,7 +66,8 @@ export function createConfigStore(configDir: string): ConfigStore {
     writeJson(name: string, value: unknown, mode?: number): void {
       checkName(name)
       const tmp = path.join(configDir, `.${name}.${process.pid}.tmp`)
-      fs.writeFileSync(tmp, JSON.stringify(value, null, 2))
+      // The mode applies at creation, so a secret is never briefly readable under the umask's default.
+      fs.writeFileSync(tmp, JSON.stringify(value, null, 2), mode === undefined ? undefined : { mode })
       if (mode !== undefined) fs.chmodSync(tmp, mode)
       fs.renameSync(tmp, path.join(configDir, name))
     },

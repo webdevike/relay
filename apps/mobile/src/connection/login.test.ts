@@ -16,11 +16,11 @@ function reply(status: number, body: unknown): Mock<LoginFetch> {
 }
 
 describe("parseServerAddress", () => {
-  it("treats a bare name as https and keeps host:port and https:// as typed", () => {
+  it("treats a bare name and host:port as https and keeps https:// as typed", () => {
     expect(parseServerAddress("relay.example.com")).toMatchObject({ name: "https://relay.example.com", port: 443, secure: true });
     expect(parseServerAddress(" https://relay.example.com:8443/ ")).toMatchObject({ port: 8443, secure: true });
-    expect(parseServerAddress("192.168.1.20:7817")).toMatchObject({ name: "192.168.1.20:7817", port: 7817 });
-    expect(parseServerAddress("192.168.1.20:7817")?.secure).toBeUndefined();
+    expect(parseServerAddress("192.168.1.20:7817")).toMatchObject({ name: "https://192.168.1.20:7817", port: 7817, secure: true });
+    expect(parseServerAddress("relay.example.com:8443")).toMatchObject({ host: "relay.example.com", port: 8443, secure: true });
   });
 
   it("rejects empty and unusable input", () => {
@@ -29,10 +29,10 @@ describe("parseServerAddress", () => {
 });
 
 describe("loginUrl and loginBody", () => {
-  it("posts to https for a secure host and http for a plain one", () => {
+  it("always posts to https, including for host:port and IPv6", () => {
     expect(loginUrl(parseServerAddress("relay.example.com") ?? never())).toBe("https://relay.example.com:443/auth/login");
-    expect(loginUrl(parseServerAddress("10.0.0.5:7817") ?? never())).toBe("http://10.0.0.5:7817/auth/login");
-    expect(loginUrl(parseServerAddress("[fd7a::1]:7817") ?? never())).toBe("http://[fd7a::1]:7817/auth/login");
+    expect(loginUrl(parseServerAddress("10.0.0.5:7817") ?? never())).toBe("https://10.0.0.5:7817/auth/login");
+    expect(loginUrl(parseServerAddress("[fd7a::1]:7817") ?? never())).toBe("https://[fd7a::1]:7817/auth/login");
   });
 
   it("sends the contract's body with platform ios and a lowercase username", () => {
@@ -111,6 +111,7 @@ describe("signIn", () => {
     expect(await signIn(input, down)).toMatchObject({ kind: "error", reason: "network" });
     const untouched = vi.fn<LoginFetch>();
     expect(await signIn({ ...input, server: "http://x" }, untouched)).toMatchObject({ reason: "address" });
+    expect(await signIn({ ...input, server: "HTTP://relay.example.com:7817" }, untouched)).toMatchObject({ reason: "address", message: expect.stringContaining("http://") });
     expect(await signIn({ ...input, password: "" }, untouched)).toMatchObject({ reason: "credentials" });
     expect(untouched).not.toHaveBeenCalled();
   });
@@ -118,6 +119,20 @@ describe("signIn", () => {
   it("survives a non-JSON error body", async () => {
     const html = vi.fn<LoginFetch>(() => Promise.resolve(new Response("<html>bad gateway</html>", { status: 502 })));
     expect(await signIn(input, html)).toMatchObject({ kind: "error", reason: "server" });
+  });
+
+  it("never sends the password over http: host:port goes to https and redirects are refused", async () => {
+    const fetchImpl = reply(401, {});
+    await signIn({ ...input, server: "10.0.0.5:7817" }, fetchImpl);
+    const [url, init] = fetchImpl.mock.calls[0] ?? [];
+    expect(url).toBe("https://10.0.0.5:7817/auth/login");
+    expect(init?.redirect).toBe("error");
+    const downgraded = vi.fn<LoginFetch>(() => {
+      const response = new Response("{}", { status: 200 });
+      Object.defineProperty(response, "url", { value: "http://evil.example/auth/login" });
+      return Promise.resolve(response);
+    });
+    expect(await signIn(input, downgraded)).toMatchObject({ kind: "error", reason: "network" });
   });
 });
 
