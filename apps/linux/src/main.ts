@@ -593,6 +593,8 @@ function serve(
     log,
     create: thread,
     ...(household === null ? {} : { seats: (agent: AssistantAgentConfig) => household.seats(agent) }),
+    // A managed host's server restarts leave threads down; a client connecting brings its member's back.
+    ...(managed === undefined ? {} : { wakeOnList: true }),
     ...(registryAdmin === null
       ? {}
       : { register: (input: unknown) => registryAdmin.create(input) }),

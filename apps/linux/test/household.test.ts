@@ -138,7 +138,7 @@ const MEALS: AssistantAgentConfig = { id: "meals", title: "Meals" };
 const DIARY: AssistantAgentConfig = { id: "diary", title: "Diary", members: ["jane"] };
 
 /** One host with household accounts dan (owner) and jane (member), the meals and diary assistants, and the devices of both. */
-function household(options: { accounts?: boolean } = {}) {
+function household(options: { accounts?: boolean; wakeOnList?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "relay-household-"));
   dirs.push(dir);
   const clock = new FakeClock();
@@ -209,7 +209,7 @@ function household(options: { accounts?: boolean } = {}) {
     if (broadcasts.some(([, to]) => to === null) && broadcasts.some(([, to]) => to === "jane")) listed.resolve();
   };
   // `create` reads `threads` only once a launch runs, after this line.
-  const threads = new AssistantThreads([], { broadcast, clock, log: () => undefined, create, seats: (agent) => home.seats(agent) });
+  const threads = new AssistantThreads([], { broadcast, clock, log: () => undefined, create, seats: (agent) => home.seats(agent), ...(options.wakeOnList === true ? { wakeOnList: true } : {}) });
   threads.reload([MEALS, DIARY]);
   const tracker = new AgentsDeltaTracker();
   /** The host's omp dir: `<omp>/agent/sessions/<project dir>/<name>.jsonl`, blobs in `<omp>/agent/blobs`. */
@@ -323,6 +323,32 @@ describe("household threads", () => {
     expect(h.threads.thread("meals~sam")).toBeUndefined();
     h.connect(SAM_PHONE);
     expect(h.threads.threads.map((thread) => thread.id)).toEqual(["meals", "meals~jane", "meals~sam", "diary~jane"]);
+  });
+
+  it("on a managed host, a member's client asking for the list resumes only that member's remembered threads", async () => {
+    for (const wakeOnList of [false, true]) {
+      const h = household({ wakeOnList });
+      // After a server restart: jane's and dan's Meals were talked to (their stores remember a transcript), jane's Diary never was.
+      const remember = (key: string): string => {
+        const file = join(h.dir, "omp", `${key}.jsonl`);
+        mkdirSync(join(file, ".."), { recursive: true });
+        writeFileSync(file, "");
+        new FileAssistantStore(join(h.dir, "assistants", `${key}.json`)).save({ history: [], sessionFile: file });
+        return file;
+      };
+      const janesMeals = remember("meals~jane");
+      remember("meals");
+      const jane = h.connect(JANE_PHONE);
+      jane.session.receive({ t: "assistant.agents" });
+      await jane.sink.next((message) => message.t === "assistant.agents");
+      // The resume runs after the list answers (it awaits reconnected omps first).
+      const tick = Promise.withResolvers<void>();
+      setImmediate(tick.resolve);
+      await tick.promise;
+      expect(h.launches.map((launch) => [launch.env?.["RELAY_ASSISTANT"], launch.resume, launch.prompt])).toEqual(
+        wakeOnList ? [["meals~jane", janesMeals, undefined]] : [],
+      );
+    }
   });
 });
 

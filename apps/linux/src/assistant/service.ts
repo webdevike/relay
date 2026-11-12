@@ -693,6 +693,20 @@ export class AssistantService implements AssistantThread {
     return entry;
   }
 
+  /**
+   * Resumes the thread's remembered transcript when nothing runs it: a desktop opens a thread only
+   * from a live session, and a server restart leaves those down. Never starts a new thread, so a
+   * thread nobody has talked to costs nothing.
+   */
+  wake(): void {
+    if (this.deps.agentHome === null || this.starting !== null || this.current() !== undefined) return;
+    const remembered = this.deps.store.load()?.sessionFile;
+    if (remembered === undefined || !existsSync(remembered)) return;
+    this.ensureSession().catch((error: unknown) => {
+      this.deps.log(`assistant ${this.id}: could not resume: ${error instanceof Error ? error.message : String(error)}`);
+    });
+  }
+
   private ensureSession(): Promise<AgentSession> {
     const live = this.current();
     if (live !== undefined) return Promise.resolve(live);
@@ -855,6 +869,8 @@ export interface AssistantThreadsDeps {
   readonly file?: (req: Pick<AssistantFileReq, "agent" | "file" | "op" | "text" | "expectedHash" | "force">) => Omit<AssistantFileRes, "t" | "rid">;
   /** What `consult` needs: posting a guest row into a session's chat (the bridge's `guest`) and the human's name; without it `consult` nacks. */
   readonly guests?: Pick<ConsultDeps, "post" | "human">;
+  /** A managed host: asking for the agent list (every client connection does) resumes the asker's remembered threads (`AssistantService.wake`). */
+  readonly wakeOnList?: boolean;
 }
 
 /**
@@ -897,6 +913,7 @@ export class AssistantThreads implements AssistantRelaying {
   /** One listing per thread of `member` (null: the owner's); a thread whose transcript cannot be read still appears, with its registry entry alone. */
   async agents(member: string | null = null): Promise<AssistantAgent[]> {
     this.lastSent.clear();
+    if (this.deps?.wakeOnList === true) for (const thread of this.current) if (thread.member === member) thread.wake();
     return this.list(member);
   }
 
