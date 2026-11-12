@@ -126,9 +126,10 @@ import {
   toolPath,
   type HostConfig,
 } from "./host-config";
+import { ContentFreePushSender } from "./push/content-free";
 import { ExpoPushSender } from "./push/expo";
 import { InboxService } from "./inbox/service";
-import { AttentionNotifier } from "./push/notifier";
+import { AttentionNotifier, type PushSender } from "./push/notifier";
 import { FilePushTokenStore } from "./push/token-store";
 import { REVOKE_PATH, RelayServer } from "./server";
 import { DEFAULT_VNC_PORT } from "./vnc";
@@ -385,6 +386,8 @@ function serve(
   bind: string,
 ): void {
   const managed = config?.managed;
+  // A managed host's pushes say only what kind of thing happened, never what was said (push/content-free.ts).
+  const pushSender: PushSender = managed === undefined ? new ExpoPushSender() : new ContentFreePushSender(new ExpoPushSender());
   let registry: readonly AssistantAgentConfig[] = [];
   try {
     if (agentHome !== null) registry = loadRegistry(agentHome);
@@ -506,7 +509,7 @@ function serve(
   // `isViewing` only runs once sessions change, long after `server` below is initialised.
   const notifier = new AttentionNotifier({
     tokens: pushTokens,
-    sender: new ExpoPushSender(),
+    sender: pushSender,
     isViewing: (deviceId, sessionId): boolean => server.isViewing(deviceId, sessionId),
     suppressed: (): boolean => server.escalatorConnected(),
     clock: systemClock,
@@ -514,7 +517,7 @@ function serve(
   });
   const inbox = new InboxService({
     tokens: pushTokens,
-    sender: new ExpoPushSender(),
+    sender: pushSender,
     broadcast: (message, exceptDeviceId): void => {
       server.broadcastExcept(message, exceptDeviceId);
     },
@@ -548,7 +551,7 @@ function serve(
       asks: new AskStore(defaultAsksPath(agent.id)),
       judgeAsk: askJudge,
       tokens: pushTokens,
-      sender: new ExpoPushSender(),
+      sender: pushSender,
       broadcast: (message): void => {
         server.broadcastAssistant(agent.id, message);
       },
@@ -866,7 +869,7 @@ function serve(
         threadId: `meeting:${id}`,
       }));
       if (messages.length > 0)
-        void new ExpoPushSender().send(messages).catch((error: unknown) => {
+        void pushSender.send(messages).catch((error: unknown) => {
           log(`meetings push failed: ${error instanceof Error ? error.message : String(error)}`);
         });
     },
@@ -1017,7 +1020,7 @@ function serve(
   if (stats !== null) setTimeout(() => void stats.refresh(), STATS_WARMUP_MS).unref();
   if (canvas !== null) {
     // The server's own hook pushes `canvas.rooms` to the devices; a new live room also invites the phones.
-    const invitations = new CanvasInvitations({ tokens: pushTokens, sender: new ExpoPushSender(), log });
+    const invitations = new CanvasInvitations({ tokens: pushTokens, sender: pushSender, log });
     invitations.seed(canvas.list());
     const broadcast = canvas.onChange;
     canvas.onChange = () => {
