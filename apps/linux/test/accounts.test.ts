@@ -151,6 +151,56 @@ describe("POST /auth/login", () => {
     }
     expect((await direct.login.handle(post(good, { "x-forwarded-for": "1.2.3.4" }), "203.0.113.50")).status).toBe(429);
   });
+
+  /** One turn of the event loop: lets the sign-ins started so far reach their verify. */
+  const tick = (): Promise<void> => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    setImmediate(resolve);
+    return promise;
+  };
+
+  /** A verify that waits until `release`, like a request landing inside one slow argon2 call. */
+  function heldVerify(hasher: FakeHasher): (() => void)[] {
+    const releases: (() => void)[] = [];
+    hasher.verify = (password, hash) => {
+      const { promise, resolve } = Promise.withResolvers<boolean>();
+      releases.push(() => resolve(hash === `hash:${password}`));
+      return promise;
+    };
+    return releases;
+  }
+
+  it("counts guesses still being verified, so a concurrent burst gets at most 5 tries on a username", async () => {
+    const h = setup();
+    const releases = heldVerify(h.hasher);
+    const pending: Promise<Response>[] = [];
+    for (let i = 0; i < 30; i += 1) {
+      pending.push(h.login.handle(post({ ...good, password: `wrong ${String(i)} guess` }), `10.1.0.${String(i + 1)}`));
+      await tick();
+    }
+    for (let release = releases.shift(); release !== undefined; release = releases.shift()) {
+      release();
+      await tick();
+    }
+    const statuses = await Promise.all(pending.map(async (response) => (await response).status));
+    expect(statuses.filter((status) => status === 401).length).toBeLessThanOrEqual(5);
+    expect(statuses.filter((status) => status === 429).length).toBeGreaterThanOrEqual(25);
+    expect(h.devices.pairedDevices()).toEqual([]);
+  });
+
+  it("issues no device when the account is removed or re-passworded while its password is verified", async () => {
+    for (const change of ["remove", "passwd"] as const) {
+      const h = setup();
+      const releases = heldVerify(h.hasher);
+      const pending = h.login.handle(post(good), "10.0.0.1");
+      await tick();
+      if (change === "remove") h.accounts.remove("jane");
+      else h.accounts.put("jane", "hash:a brand new password");
+      releases.shift()?.();
+      expect((await pending).status).toBe(401);
+      expect(h.devices.pairedDevices()).toEqual([]);
+    }
+  });
 });
 
 describe("trustProxy", () => {
@@ -179,6 +229,21 @@ describe("trustProxy", () => {
 });
 
 describe("FailureLimiter", () => {
+  it("counts attempts in flight toward the limit until they end", () => {
+    const limiter = new FailureLimiter({ limit: 3, windowMs: 1000, lockMs: 5000, now: () => 0 });
+    limiter.fail("k");
+    limiter.begin("k");
+    expect(limiter.lockedFor("k")).toBe(0);
+    limiter.begin("k");
+    expect(limiter.lockedFor("k")).toBeGreaterThan(0); // 1 failure + 2 in flight reaches 3
+    limiter.end("k", false);
+    expect(limiter.lockedFor("k")).toBe(0);
+    limiter.end("k", true);
+    expect(limiter.lockedFor("k")).toBe(0); // 2 failures, none in flight
+    limiter.fail("k");
+    expect(limiter.lockedFor("k")).toBe(5000);
+  });
+
   it("locks at the limit inside the window and forgets failures outside it", () => {
     let now = 0;
     const limiter = new FailureLimiter({ limit: 3, windowMs: 1000, lockMs: 5000, now: () => now });

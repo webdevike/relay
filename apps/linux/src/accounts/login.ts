@@ -5,8 +5,11 @@
 //
 // A wrong password and an unknown user answer the same 401 after the same work (an unknown user
 // is verified against a dummy hash). Five failures for a username, or twenty from one client
-// address, inside 15 minutes lock that key for 15 minutes. The password and the secret are never
-// logged.
+// address, inside 15 minutes lock that key for 15 minutes; attempts still being verified count
+// toward those limits, and at most `MAX_VERIFYING` passwords are verified at once, so a burst of
+// concurrent guesses gets 429s rather than extra tries or unbounded argon2 work. A device is only
+// issued if the account still has the hash that was verified (a password change or removal that
+// lands mid-verify wins). The password and the secret are never logged.
 
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
@@ -19,6 +22,8 @@ import { ClientPlatform, MAX_PASSWORD, newAccountDeviceId, USERNAME, type FileAc
 export const LOGIN_PATH = "/auth/login";
 const MAX_BODY_BYTES = 8 * 1024;
 const WINDOW_MS = 15 * 60_000;
+/** Password verifications running at once across all sign-ins; past it a sign-in is asked to retry. */
+export const MAX_VERIFYING = 4;
 
 /** Bun.password in the host; a cheap stand-in in tests (vitest runs under Node). */
 export interface PasswordHasher {
@@ -75,6 +80,7 @@ export class AccountLogin {
   private readonly byUser: FailureLimiter;
   private readonly byAddress: FailureLimiter;
   private dummyHash: Promise<string> | null = null;
+  private verifying = 0;
 
   constructor(private readonly deps: AccountLoginDeps) {
     this.byUser = new FailureLimiter({ limit: 5, windowMs: WINDOW_MS, lockMs: WINDOW_MS, now: deps.now });
@@ -102,7 +108,7 @@ export class AccountLogin {
     const address = clientAddress(remote, request.headers.get("x-forwarded-for"), this.deps.trustProxy);
     const userKey = `user:${user}`;
     const addressKey = `ip:${address}`;
-    const locked = Math.max(this.byUser.lockedFor(userKey), this.byAddress.lockedFor(addressKey));
+    const locked = Math.max(this.byUser.lockedFor(userKey), this.byAddress.lockedFor(addressKey), this.verifying >= MAX_VERIFYING ? 1000 : 0);
     if (locked > 0) {
       const retryAfterSec = Math.ceil(locked / 1000);
       relayMetrics.login("rate_limited");
@@ -110,11 +116,21 @@ export class AccountLogin {
       return answer(429, { error: "rate_limited", retryAfterSec }, { "retry-after": String(retryAfterSec) });
     }
     const record = USERNAME.test(user) ? this.deps.accounts.get(user) : undefined;
-    // An unknown user costs the same argon2 verify as a known one.
-    const verified = await this.deps.hasher.verify(body.password, record?.hash ?? (await this.dummy()));
-    if (record === undefined || !verified) {
-      this.byUser.fail(userKey);
-      this.byAddress.fail(addressKey);
+    this.byUser.begin(userKey);
+    this.byAddress.begin(addressKey);
+    this.verifying += 1;
+    let verified = false;
+    try {
+      // An unknown user costs the same argon2 verify as a known one.
+      verified = await this.deps.hasher.verify(body.password, record?.hash ?? (await this.dummy()));
+    } finally {
+      this.verifying -= 1;
+    }
+    // The account as it is now: removed or re-passworded while the verify ran means no device.
+    const ok = record !== undefined && verified && this.deps.accounts.get(user)?.hash === record.hash;
+    this.byUser.end(userKey, !ok);
+    this.byAddress.end(addressKey, !ok);
+    if (!ok) {
       relayMetrics.login("invalid");
       this.deps.log("login failed invalid_credentials");
       return answer(401, { error: "invalid_credentials" });

@@ -30,7 +30,7 @@ describe("ContentFreePushSender (managed host)", () => {
     await new ContentFreePushSender(sender).send(messages);
     expect(JSON.stringify(sent)).not.toContain(CANARY);
     expect(sent.map((message) => [message.title, message.body])).toEqual([
-      ["Meals", "New message"],
+      ["Relay", "New message"],
       ["Relay", "Something needs your attention"],
       ["Relay", "Something needs your answer"],
       ["Relay", "Meeting update"],

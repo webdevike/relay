@@ -132,8 +132,9 @@ describe("metrics exposition", () => {
     metrics.turn("meals");
     metrics.turn("Buy the cheap eggs");
     metrics.turnFinished("meals", 4.2);
-    metrics.usage("meals", { input: 10, output: 5, cacheRead: 100, cacheWrite: 0, costUsd: 0.25 });
-    metrics.usage("unknown-assistant", { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, costUsd: 0.01 });
+    metrics.usage("meals", { input: 10, output: 5, cacheRead: 100, cacheWrite: 0, costUsd: 0.25 }, null);
+    metrics.usage("unknown-assistant", { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, costUsd: 0.01 }, null);
+    metrics.usage("meals~jane", { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, costUsd: 0.5 }, "jane");
     metrics.watcherRun("bulk-deals", "failed", 60_000);
     metrics.watcherRun("Bad Watcher Name", "ok", 60_000);
     metrics.approval("requested");
@@ -151,8 +152,9 @@ describe("metrics exposition", () => {
     expect(text).toContain('relay_assistant_turns_total{assistant="meals"} 1');
     expect(text).toContain('relay_assistant_turns_total{assistant="none"} 1');
     expect(text).toContain('relay_assistant_turn_seconds_count{assistant="meals"} 1');
-    expect(text).toContain('relay_assistant_tokens_total{assistant="meals",kind="cache_read"} 100');
-    expect(text).toContain('relay_assistant_cost_usd_total{assistant="none"} 0.01');
+    expect(text).toContain('relay_assistant_tokens_total{assistant="meals",member="none",kind="cache_read"} 100');
+    expect(text).toContain('relay_assistant_cost_usd_total{assistant="none",member="none"} 0.01');
+    expect(text).toContain('relay_assistant_cost_usd_total{assistant="meals",member="jane"} 0.5');
     expect(text).toContain('relay_watcher_runs_total{watcher="bulk-deals",outcome="failed"} 1');
     expect(text).toContain('relay_watcher_runs_total{watcher="other",outcome="ok"} 1');
     expect(text).toContain('relay_watcher_last_run_timestamp_seconds{watcher="bulk-deals"} 60');
@@ -207,7 +209,7 @@ describe("bridge usage reports", () => {
     for (const frame of written) send({ t: "result", id: frame["id"], ok: true, value: true });
     return { send, written, logs };
   }
-  const cost = (): number => Number(/relay_assistant_cost_usd_total\{assistant="bulk-deals"\} ([\d.]+)/.exec(relayMetrics.render())?.[1] ?? "0");
+  const cost = (): number => Number(/relay_assistant_cost_usd_total\{assistant="bulk-deals",member="none"\} ([\d.]+)/.exec(relayMetrics.render())?.[1] ?? "0");
 
   it("asks a session for usage only with metrics on, and counts it under the session's assistant", () => {
     relayMetrics.knownAssistant = (id) => id === "bulk-deals";
@@ -345,6 +347,8 @@ describe("content-free logs (managed mode)", () => {
     expect(scrubLogLine(`mail ${CANARY}@example.com`)).toBe("mail …@…");
     expect(scrubLogLine("watcher deals: failed (agent_launch_failed)")).toBe("watcher deals: failed (…)");
     expect(scrubLogLine("2026-11-12T10:00:00.000Z login ok jane acct-jane-0123456789abcdef")).toBe("2026-11-12T10:00:00.000Z login ok jane acct-jane-0123456789abcdef");
+    expect(scrubLogLine(`TypeError: ${CANARY} is not a function`)).toBe("TypeError: …");
+    expect(scrubLogLine(`at x: SomeException: ${CANARY}`)).toBe("at x: SomeException: …");
     expect(scrubLogLine("x".repeat(500))?.length).toBe(MAX_LINE);
   });
 

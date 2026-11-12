@@ -31,6 +31,8 @@ const REDACT: readonly [RegExp, string][] = [
   [/\([^()]*\)/g, "(…)"],
   [/\b(heard|said|text|prompt|reply|answer|question|message)(\s*[:=]\s*|\s+).*$/i, "$1 …"],
   [/\b(failed|error|refused|rejected)\s*:\s.*$/i, "$1: …"],
+  // `TypeError: <message>`, `SyntaxError: ...`, `SomeException: ...`: the message may be anything.
+  [/\b([A-Za-z]*(?:Error|Exception))\s*:\s.*$/, "$1: …"],
 ];
 
 /** `line` without content; null when the whole line is content and must not be logged. */

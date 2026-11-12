@@ -1,8 +1,8 @@
 // Content-free pushes for a managed host (host.json `managed` present). A push leaves the server
 // through Expo and Apple, which the household never agreed to show what it says or asks, so every
-// visible title and body is replaced with a fixed line naming only what kind of thing happened.
-// An assistant's push keeps its title: that is the assistant's configured name ("Meals"), not
-// content. Tap routing (`data`), grouping and silent pushes pass through unchanged.
+// visible title and body is replaced with fixed lines naming only what kind of thing happened. The
+// title is always "Relay": assistant names are user-chosen and can name a private subject. Tap
+// routing (`data`), grouping and silent pushes pass through unchanged.
 
 import type { PushData, PushMessage, PushOutcome, PushSender } from "./notifier";
 
@@ -22,12 +22,7 @@ export function neutralBody(data: PushData): string {
 /** `message` with no content in what the lock screen shows; a silent push is returned as is. */
 export function contentFree(message: PushMessage): PushMessage {
   if (message.title === undefined && message.body === undefined) return message;
-  const assistant = "assistant" in message.data;
-  return {
-    ...message,
-    title: assistant && message.title !== undefined ? message.title : NEUTRAL_TITLE,
-    body: neutralBody(message.data),
-  };
+  return { ...message, title: NEUTRAL_TITLE, body: neutralBody(message.data) };
 }
 
 export class ContentFreePushSender implements PushSender {

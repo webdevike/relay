@@ -801,8 +801,8 @@ All keys are optional (`pairing` defaults to `pin`, `bonjour` to true). `src/man
   tokens and email addresses become `…`; anything after a content key (`text`, `prompt`, `reply`...) or an error
   marker (`failed:`) is cut; lines stop at 200 characters. Devices are named by id.
 - **Content-free pushes**: a push goes out through Expo and Apple, so its title and body are fixed lines naming only
-  what happened (`src/push/content-free.ts`): an assistant reply shows the assistant's name and "New message", every
-  other push "Relay" with "Something needs your attention" and the like. Tap routing and silent pushes are unchanged.
+  what happened (`src/push/content-free.ts`): the title is always "Relay" (assistant names are user-chosen), the
+  body "New message", "Something needs your attention" and the like. Tap routing and silent pushes are unchanged.
 - `--bind ADDR` (or host.json `bind`) sets the listen address of both listeners; default `0.0.0.0` on every host.
 
 ## Differences from the Mac app
