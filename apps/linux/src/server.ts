@@ -200,7 +200,7 @@ export interface ServerDeps {
   /** More `welcome.features` (a managed host's consumer profile). */
   readonly extraFeatures?: readonly string[];
   /** A managed host's household (`accounts/household.ts`): each account device reaches only its member's threads and sessions; absent or null, every device sees everything as today. */
-  readonly household?: Pick<Household, "memberOf" | "usage" | "hasMembers"> | null;
+  readonly household?: Pick<Household, "memberOf" | "usage" | "transcriptOwner"> | null;
   /** The watchers behind `/watchers`; absent or null answers 404. */
   readonly watchers?: WatcherService | null;
   /** The app a device signed in from (`POST /auth/login`), for the clients metric; null when unknown. */

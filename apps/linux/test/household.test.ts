@@ -4,9 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ESCALATOR_DEVICE_ID, ServerMessage, type AgentMessage, type AgentSession, type ClientMessage, type InboxItem } from "@relay/protocol";
-import { Household, memberSessions, sessionMember, threadKey, type ThreadSeat } from "../src/accounts/household";
+import { Household, memberSessions, sessionMember, threadKey, transcriptSessionId, type ThreadSeat } from "../src/accounts/household";
 import { FileAccountStore } from "../src/accounts/store";
 import { AgentsDeltaTracker } from "../src/agents/delta-tracker";
+import { SessionFiles } from "../src/agents/session-files";
 import type { LaunchOptions } from "../src/agents/herdr";
 import { AskStore } from "../src/assistant/ask-store";
 import type { AssistantAgentConfig } from "../src/assistant/registry";
@@ -147,7 +148,7 @@ function household(options: { accounts?: boolean } = {}) {
     accounts.put("jane", "hash:jane", 2);
     accounts.update("jane", { monthlyLimitUsd: 5 });
   }
-  const home = new Household({ accounts, usagePath: join(dir, "household-usage.json"), capUsd: 60, now: () => clock.now() });
+  const home = new Household({ accounts, usagePath: join(dir, "household-usage.json"), threadsDir: join(dir, "assistants"), capUsd: 60, now: () => clock.now() });
   const agents = provider();
   const launches: LaunchOptions[] = [];
   const tokens = new Map([
@@ -211,6 +212,15 @@ function household(options: { accounts?: boolean } = {}) {
   const threads = new AssistantThreads([], { broadcast, clock, log: () => undefined, create, seats: (agent) => home.seats(agent) });
   threads.reload([MEALS, DIARY]);
   const tracker = new AgentsDeltaTracker();
+  /** The host's omp dir: `<omp>/agent/sessions/<project dir>/<name>.jsonl`, blobs in `<omp>/agent/blobs`. */
+  const omp = join(dir, "omp");
+  const sessionFiles = new SessionFiles(omp, () => clock.now());
+  /** Writes omp transcript `path` (`<name>.jsonl`, or `<session stem>/<subagent>.jsonl`) under the project dir. */
+  function transcript(path: string, text: string): void {
+    const file = join(omp, "agent", "sessions", "--data-family--", path);
+    mkdirSync(join(file, ".."), { recursive: true });
+    writeFileSync(file, `${JSON.stringify({ type: "message", text })}\n`);
+  }
 
   /** A device's connection, signed in with its HMAC secret. */
   function connect(deviceId: string): { session: ClientSession; sink: Sink } {
@@ -245,7 +255,7 @@ function household(options: { accounts?: boolean } = {}) {
       artifacts: null,
       activity: null,
       canvas: null,
-      sessionFiles: { list: () => [{ dir: "d", name: "secret.jsonl" }] } as unknown as SessionDeps["sessionFiles"],
+      sessionFiles,
       studio: null,
       reviews: null,
       query: null,
@@ -270,7 +280,7 @@ function household(options: { accounts?: boolean } = {}) {
     return socket.sink.next((message) => (message.t === "ack" || message.t === "nack") && message.id === id);
   }
 
-  return { dir, clock, accounts, home, agents, launches, tokens, pushes, sender, threads, tracker, broadcasts, listed: listed.promise, connect, command };
+  return { dir, clock, accounts, home, agents, launches, tokens, pushes, sender, threads, tracker, broadcasts, listed: listed.promise, connect, command, omp, transcript };
 }
 
 describe("household threads", () => {
@@ -374,11 +384,82 @@ describe("household privacy", () => {
     jane.session.agentsDelta(delta, before, h.agents.sessions);
     expect(dan.sink.of("agents.delta").at(-1)).toEqual({ t: "agents.delta", rev: delta.rev });
     expect(jane.sink.of("agents.delta").at(-1)?.upsert?.map((s) => s.id)).toEqual(["s-jane-2"]);
-    // The omp transcripts on disk hold both members' chats: nobody reads them once there are members.
-    for (const socket of [dan, jane]) {
+  });
+
+  it("opens each member's own thread on the desktop: their transcripts, subagent files and images, never the other's", () => {
+    const h = withSessions();
+    const hash = (n: number): string => n.toString(16).padStart(64, "0");
+    const image = (n: number): string => `blob:sha256:${hash(n)}`;
+    // The live sessions' transcripts (`<stamp>_<omp session id>.jsonl`), a subagent of each thread,
+    // an earlier context of jane's thread (only her thread store names it), and dan's old chat.
+    h.transcript("2026-11-12T09-00-00_s-meals.jsonl", `pasta for dan ${image(1)}`);
+    h.transcript("2026-11-12T09-00-00_s-meals/0-Scout.jsonl", "dan's scout");
+    h.transcript("2026-11-12T09-00-00_s-meals~jane.jsonl", `tacos for jane ${image(2)}`);
+    h.transcript("2026-11-12T09-00-00_s-meals~jane/0-Scout.jsonl", `jane's scout ${image(4)}`);
+    h.transcript("2026-11-12T09-30-00_s-jane-helper.jsonl", "jane's helper");
+    h.transcript("2026-11-12T09-40-00_s-watch.jsonl", "watcher work");
+    h.transcript("2026-11-01T08-00-00_old-jane.jsonl", "jane's last month");
+    h.transcript("2026-10-01T08-00-00_old-dan.jsonl", "dan's last month");
+    const sessionsDir = join(h.omp, "agent", "sessions", "--data-family--");
+    new FileAssistantStore(join(h.dir, "assistants", "meals~jane.json")).save({ history: [join(sessionsDir, "2026-11-01T08-00-00_old-jane.jsonl")], sessionFile: join(sessionsDir, "2026-11-12T09-00-00_s-meals~jane.jsonl") });
+    mkdirSync(join(h.omp, "agent", "blobs"), { recursive: true });
+    for (const n of [1, 2, 3, 4]) writeFileSync(join(h.omp, "agent", "blobs", hash(n)), Buffer.from([0x89, 0x50, 0x4e, 0x47, n]));
+    const dan = h.connect(DAN_PHONE);
+    const jane = h.connect(JANE_PHONE);
+
+    // What the desktop does with `agent:meals`: the session the welcome lists for the thread
+    // (`kind: "assistant"`, `assistant: "meals"`), then the transcript `sessions.list` names for it.
+    // The host answers transcript frames at once.
+    const opened = (socket: { session: ClientSession; sink: Sink }) => {
+      const thread = socket.sink.of("welcome")[0]?.state.agents.sessions.find((s) => s.kind === "assistant" && s.assistant === "meals");
       socket.session.receive({ t: "sessions.list" });
-      expect(socket.sink.of("sessions.list").at(-1)).toEqual({ t: "sessions.list", files: [] });
+      const files = socket.sink.of("sessions.list").at(-1)?.files ?? [];
+      return { thread: thread?.id, file: files.find((file) => transcriptSessionId(file.name) === thread?.id), names: files.map((file) => file.name).sort() };
+    };
+    const dans = opened(dan);
+    expect(dans.thread).toBe("s-meals");
+    expect(dans.file?.name).toBe("2026-11-12T09-00-00_s-meals.jsonl");
+    expect(dans.file?.subs?.map((sub) => sub.name)).toEqual(["0-Scout.jsonl"]);
+    expect(dans.names).toEqual(["2026-10-01T08-00-00_old-dan.jsonl", "2026-11-12T09-00-00_s-meals.jsonl", "2026-11-12T09-40-00_s-watch.jsonl"]);
+    const janes = opened(jane);
+    expect(janes.thread).toBe("s-meals~jane");
+    expect(janes.file?.name).toBe("2026-11-12T09-00-00_s-meals~jane.jsonl");
+    expect(janes.names).toEqual(["2026-11-01T08-00-00_old-jane.jsonl", "2026-11-12T09-00-00_s-meals~jane.jsonl", "2026-11-12T09-30-00_s-jane-helper.jsonl"]);
+
+    // `session.read` of a transcript and of a subagent file: each member reads their own only.
+    const read = (socket: { session: ClientSession; sink: Sink }, name: string, parent?: string): string | null => {
+      socket.session.receive({ t: "session.read", dir: "--data-family--", name, offset: 0, ...(parent === undefined ? {} : { parent }) });
+      const chunk = socket.sink.of("session.chunk").at(-1);
+      expect([chunk?.name, chunk?.parent]).toEqual([name, parent]);
+      const data = chunk?.data ?? null;
+      return data === null ? null : Buffer.from(data, "base64").toString();
+    };
+    expect(read(dan, "2026-11-12T09-00-00_s-meals.jsonl")).toContain("pasta for dan");
+    expect(read(jane, "2026-11-12T09-00-00_s-meals~jane.jsonl")).toContain("tacos for jane");
+    expect(read(jane, "0-Scout.jsonl", "2026-11-12T09-00-00_s-meals~jane")).toContain("jane's scout");
+    for (const [socket, name, parent] of [
+      [jane, "2026-11-12T09-00-00_s-meals.jsonl"],
+      [jane, "2026-10-01T08-00-00_old-dan.jsonl"],
+      [jane, "2026-11-12T09-40-00_s-watch.jsonl"],
+      [jane, "0-Scout.jsonl", "2026-11-12T09-00-00_s-meals"],
+      [dan, "2026-11-12T09-00-00_s-meals~jane.jsonl"],
+      [dan, "2026-11-01T08-00-00_old-jane.jsonl"],
+      [dan, "2026-11-12T09-30-00_s-jane-helper.jsonl"],
+      [dan, "0-Scout.jsonl", "2026-11-12T09-00-00_s-meals~jane"],
+    ] as const) {
+      expect(read(socket, name, parent)).toBeNull();
     }
+
+    // `blob.read`: an image a member's own transcript shows; the owner also one no member's shows.
+    const blob = (socket: { session: ClientSession; sink: Sink }, n: number): boolean => {
+      socket.session.receive({ t: "blob.read", hash: hash(n) });
+      const answer = socket.sink.of("blob.data").at(-1);
+      expect(answer?.hash).toBe(hash(n));
+      return answer?.data !== null;
+    };
+    expect([1, 2, 3, 4].map((n) => blob(dan, n))).toEqual([true, false, true, false]);
+    expect([1, 2, 3, 4].map((n) => blob(jane, n))).toEqual([false, true, false, true]);
+    for (const socket of [dan, jane]) for (const message of socket.sink.sent) expect(ServerMessage.safeParse(message).success).toBe(true);
   });
 
   it("pushes a thread's replies, a waiting session and an inbox item only to its own member's devices", async () => {
@@ -511,8 +592,9 @@ describe("a host without a household", () => {
     expect(await h.command(phone, "t1", { kind: "assistant.turn", agent: "meals", text: "hi" })).toEqual({ t: "ack", id: "t1" });
     expect(h.launches).toEqual([]);
     expect(h.agents.replies).toEqual([["s-meals", "hi"]]);
+    h.transcript("2026-11-12T09-00-00_s-other.jsonl", "anyone's");
     phone.session.receive({ t: "sessions.list" });
-    expect(phone.sink.of("sessions.list").at(-1)?.files).toHaveLength(1);
+    expect(phone.sink.of("sessions.list").at(-1)?.files.map((file) => file.name)).toEqual(["2026-11-12T09-00-00_s-other.jsonl"]);
     expect(await h.command(phone, "u1", { kind: "household.usage" })).toMatchObject({ t: "nack", error: { code: "invalid_command" } });
     // The delta goes out exactly as the tracker made it.
     const before = h.agents.sessions;
@@ -530,7 +612,8 @@ describe("a host without a household", () => {
     const home = new Household({ accounts, usagePath: join(dir, "usage.json"), now: () => 0 });
     expect(home.seats(MEALS)).toEqual([{ key: "meals", member: null, user: "dan" }]);
     expect(home.memberOf(DAN_PHONE)).toBeNull();
-    expect(home.hasMembers()).toBe(false);
+    // Without a member's thread store or live session, every transcript is the owner's.
+    expect(home.transcriptOwner([session("s-meals", { kind: "assistant", assistant: "meals" })])("2026-11-12T09-00-00_s-meals.jsonl")).toBeNull();
     expect(threadKey("meals", null)).toBe("meals");
   });
 

@@ -119,6 +119,39 @@ export class SessionFiles {
     }
     return null;
   }
+  /**
+   * Whether a transcript `keep` takes (by its top-level file name; a subagent's by its session's)
+   * names blob `hash` (omp writes an image as `blob:sha256:<hash>`): which chats a blob shows in.
+   */
+  mentions(hash: string, keep: (name: string) => boolean): boolean {
+    if (!HASH.test(hash)) return false;
+    const token = `sha256:${hash}`;
+    const names = (path: string): boolean => {
+      if (lstat(path)?.isFile() !== true) return false;
+      try {
+        return readFileSync(path).includes(token);
+      } catch {
+        // Gone between the listing and the read.
+        return false;
+      }
+    };
+    // A session's subagent folder, its subagents' own folders below.
+    const folder = (path: string, depth: number): boolean =>
+      depth > 0 &&
+      entries(path).some((entry) => segment(entry.name) && (entry.isDirectory() ? folder(join(path, entry.name), depth - 1) : entry.isFile() && entry.name.endsWith(".jsonl") && names(join(path, entry.name))));
+    for (const profile of this.profiles()) {
+      const sessionsDir = join(this.agentDir(profile), "sessions");
+      for (const dir of entries(sessionsDir)) {
+        if (!dir.isDirectory() || !segment(dir.name)) continue;
+        for (const file of entries(join(sessionsDir, dir.name))) {
+          if (!file.isFile() || !segment(file.name) || !file.name.endsWith(".jsonl") || !keep(file.name)) continue;
+          const path = join(sessionsDir, dir.name, file.name);
+          if (names(path) || folder(path.slice(0, -".jsonl".length), 8)) return true;
+        }
+      }
+    }
+    return false;
+  }
   /** The transcript of omp session `id` (`<stamp>_<id>.jsonl`) in any store; null when none exists. */
   fileForSessionId(id: string): SessionLocation | null {
     const suffix = `_${id}.jsonl`;

@@ -155,7 +155,7 @@ export interface SessionDeps {
    * device sees every thread and session as it always did. With one, an account device reaches
    * only its member's threads and sessions (the owner's devices: theirs and the member-less ones).
    */
-  readonly household?: Pick<Household, "memberOf" | "usage" | "hasMembers"> | null;
+  readonly household?: Pick<Household, "memberOf" | "usage" | "transcriptOwner"> | null;
 }
 
 /** Clock and scheduling seams so tests drive time deterministically. */
@@ -656,13 +656,21 @@ export class ClientSession {
         );
         break;
       }
-      case "sessions.list":
-        this.sink.send({ t: "sessions.list", files: this.deps.sessionFiles?.list() ?? [] });
+      case "sessions.list": {
+        const mine = this.ownTranscripts();
+        const files = this.deps.sessionFiles?.list() ?? [];
+        this.sink.send({ t: "sessions.list", files: mine === null ? files : files.filter((file) => mine(file.name)) });
         break;
+      }
       case "session.read": {
         const { profile, dir, parent, name, offset } = message;
+        const mine = this.ownTranscripts();
+        // A subagent's file is its session's: the top-level transcript its first folder is the stem of.
+        const top = parent === undefined ? name : `${parent.split("/")[0] ?? ""}.jsonl`;
         const chunk =
-          this.deps.sessionFiles?.read(profile, dir, name, offset, message.limit, parent) ?? null;
+          mine === null || mine(top)
+            ? (this.deps.sessionFiles?.read(profile, dir, name, offset, message.limit, parent) ?? null)
+            : null;
         const echo = {
           ...(profile === undefined ? {} : { profile }),
           ...(parent === undefined ? {} : { parent }),
@@ -679,10 +687,19 @@ export class ClientSession {
         break;
       }
       case "blob.read": {
-        const blob = this.deps.sessionFiles?.blob(message.hash) ?? null;
+        const { hash } = message;
+        const files = this.deps.sessionFiles;
+        const mine = this.ownTranscripts();
+        // On a household a device gets a blob one of its own transcripts shows; the owner's devices
+        // also every blob no member's transcript shows.
+        const visible =
+          mine === null ||
+          (files !== null &&
+            ((this.viewer === null && !files.mentions(hash, (name) => !mine(name))) || files.mentions(hash, mine)));
+        const blob = visible ? (files?.blob(hash) ?? null) : null;
         this.sink.send({
           t: "blob.data",
-          hash: message.hash,
+          hash,
           mime: blob?.mime ?? null,
           data: blob?.data ?? null,
         });
@@ -1373,26 +1390,26 @@ export class ClientSession {
   }
 
   /**
+   * Whether an omp transcript (its top-level file name) is this device's to read: on a household,
+   * its member's threads' (`Household.transcriptOwner`; the owner's devices: every one no member's
+   * thread holds), since the files on disk hold every member's chats. Null without a household:
+   * every transcript is.
+   */
+  private ownTranscripts(): ((name: string) => boolean) | null {
+    const household = this.deps.household ?? null;
+    if (household === null) return null;
+    const owner = household.transcriptOwner(this.deps.agents?.sessions ?? []);
+    return (name) => owner(name) === this.viewer;
+  }
+
+  /**
    * Answers `message` on a household when it reaches for something this device may not have, and
-   * says so (true). The omp transcripts on disk are nobody's once the household has members (they
-   * hold every member's chats); a member who is not the owner also gets nothing of the features
-   * that are not member-aware, nor assistant setup.
+   * says so (true): a member who is not the owner gets nothing of the features that are not
+   * member-aware, nor assistant setup. (Transcripts are scoped where they are read: `ownTranscripts`.)
    */
   private withheld(message: ClientMessage): boolean {
-    const household = this.deps.household ?? null;
-    if (household === null) return false;
-    const transcripts = message.t === "sessions.list" || message.t === "session.read" || message.t === "blob.read";
-    if (this.viewer === null && !(transcripts && household.hasMembers())) return false;
+    if ((this.deps.household ?? null) === null || this.viewer === null) return false;
     switch (message.t) {
-      case "sessions.list":
-        this.sink.send({ t: "sessions.list", files: [] });
-        return true;
-      case "session.read":
-        this.sink.send({ t: "session.chunk", ...(message.profile === undefined ? {} : { profile: message.profile }), ...(message.parent === undefined ? {} : { parent: message.parent }), dir: message.dir, name: message.name, offset: message.offset, data: null, size: 0 });
-        return true;
-      case "blob.read":
-        this.sink.send({ t: "blob.data", hash: message.hash, mime: null, data: null });
-        return true;
       case "reactions.get":
       case "reaction.set":
       case "reaction.clear":

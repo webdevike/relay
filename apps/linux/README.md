@@ -804,9 +804,13 @@ All keys are optional (`pairing` defaults to `pin`, `bonjour` to true). `src/man
   (`acct-jane-...` asking for `meals` gets `meals~jane`), answered under the plain id; `assistant.agents` lists its own
   threads. Devices paired another way act as the owner. A device lists, subscribes to and acts on only its own
   member's sessions (a subagent follows its parent; sessions of no thread are the owner's); another member's session
-  reads as unknown. Pushes, approvals, asks and inbox items reach only the devices of the session's member. Once there
-  is a second account nobody reads the omp transcripts (`sessions.list`, `session.read`, `blob.read` answer empty),
-  and a member who is not the owner gets nothing of reactions, bookmarks, artifacts, activity, Catch Up, queries,
+  reads as unknown. Pushes, approvals, asks and inbox items reach only the devices of the session's member. The omp
+  transcripts on disk hold every member's chats, so they are scoped the same way: `sessions.list` lists, and
+  `session.read` reads, only the transcripts of the device's member (a file is a member's when their thread's
+  `assistants/<key>.json` names it, live or an earlier context, or when it records one of their live sessions; a
+  subagent's file is its session's; the owner gets every other one), and `blob.read` answers only a blob one of those
+  transcripts names (the owner's devices also every blob no member's transcript names). A member who is not the owner
+  gets nothing of reactions, bookmarks, artifacts, activity, Catch Up, queries,
   assistant files, `agent.start`, `assistant.create`, calls and live calls (those still key by the owner's thread).
   Spend: every usage report counts to its thread's account (the owner for sessions of no thread) per calendar month
   (UTC) in `household-usage.json` (0600); a turn into the thread of an account at or over its `monthlyLimitUsd` nacks

@@ -8,16 +8,19 @@
 //
 // A device belongs to the account in its id (`acct-<user>-<hex>`); a device paired another way acts
 // as the owner. A member sees only their own threads' sessions; the owner sees theirs and every
-// session that belongs to no member. Spend: each thread's model cost counts to its account, per
-// calendar month (UTC), in `<configDir>/household-usage.json`; a turn into the thread of an account
-// at or over its `monthlyLimitUsd` is refused.
+// session that belongs to no member. The omp transcripts on disk go the same way (`transcriptOwner`):
+// a member reads only their threads' transcripts, the owner every one no member's thread holds.
+// Spend: each thread's model cost counts to its account, per calendar month (UTC), in
+// `<configDir>/household-usage.json`; a turn into the thread of an account at or over its
+// `monthlyLimitUsd` is refused.
 
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import type { AgentSession, HouseholdUsage } from "@relay/protocol";
 import { z } from "zod";
 import { relayMetrics, type MemberRole } from "../metrics/relay";
 import { AckFailure } from "../seams";
+import { FileAssistantStore } from "../assistant/store";
 import { accountOfDevice, householdOwner, type FileAccountStore } from "./store";
 
 /** A thread key as the bridge reports it: a registry id, then `~<username>` for a member's thread. */
@@ -68,6 +71,12 @@ export function memberSessions(sessions: readonly AgentSession[], member: string
   return sessions.filter((session) => sessionMember(session, all) === member).map((session) => (session.assistant?.includes("~") === true ? { ...session, assistant: splitThreadKey(session.assistant).agent } : session));
 }
 
+/** The omp session id a transcript's file name carries: the end of `<stamp>_<id>.jsonl`. */
+export function transcriptSessionId(name: string): string {
+  const stem = name.endsWith(".jsonl") ? name.slice(0, -".jsonl".length) : name;
+  return stem.slice(stem.lastIndexOf("_") + 1);
+}
+
 const MONTH = /^\d{4}-\d{2}$/;
 const UsageFile = z.record(z.string().regex(MONTH), z.record(z.string(), z.number().finite().nonnegative()));
 type UsageFile = z.infer<typeof UsageFile>;
@@ -78,6 +87,8 @@ export interface HouseholdDeps {
   readonly usagePath: string;
   /** host.json `managed.household.capUsd`: the cap the gateway enforces, reported to the owner. */
   readonly capUsd?: number;
+  /** `<configDir>/assistants`: the thread stores (`assistant/store.ts`) whose transcripts say whose a file is; absent: none. */
+  readonly threadsDir?: string;
   readonly now: () => number;
 }
 
@@ -109,11 +120,6 @@ export class Household {
         const member = user === owner ? null : user;
         return { key: threadKey(agent.id, member), member, user };
       });
-  }
-
-  /** Whether an account besides the owner exists: from then on the omp transcripts on disk hold more than one person's chats. */
-  hasMembers(): boolean {
-    return Object.keys(this.deps.accounts.records()).length > 1;
   }
 
   /**
@@ -162,6 +168,39 @@ export class Household {
           return { user, role: user === owner ? "owner" : "member", costUsd: spent[user] ?? 0, ...(limit === undefined ? {} : { limitUsd: limit }) };
         }),
     };
+  }
+
+  /**
+   * Whose omp transcript top-level file `name` (`<stamp>_<id>.jsonl`) is, as `transcriptOwner`
+   * returns it for the live `sessions`: the member whose thread store names it (its live file or an
+   * earlier context's, so a thread retired since still counts), else the member of the live session
+   * it records; null (the owner's) for every other transcript.
+   */
+  transcriptOwner(sessions: readonly AgentSession[]): (name: string) => string | null {
+    const recorded = this.memberTranscripts();
+    const live = new Map(sessions.map((session) => [session.id, session]));
+    return (name) => {
+      const member = recorded.get(name);
+      if (member !== undefined) return member;
+      const session = live.get(transcriptSessionId(name));
+      return session === undefined ? null : sessionMember(session, sessions);
+    };
+  }
+
+  /** Every transcript file name a member's thread store (`<threadsDir>/<agent>~<user>.json`) holds, with that member. */
+  private memberTranscripts(): Map<string, string> {
+    const out = new Map<string, string>();
+    const dir = this.deps.threadsDir;
+    if (dir === undefined || !existsSync(dir)) return out;
+    for (const file of readdirSync(dir)) {
+      if (!file.endsWith(".json")) continue;
+      const member = splitThreadKey(file.slice(0, -".json".length)).member;
+      if (member === null) continue;
+      const record = new FileAssistantStore(join(dir, file)).load();
+      if (record === null) continue;
+      for (const path of [...record.history, ...(record.sessionFile === undefined ? [] : [record.sessionFile])]) out.set(basename(path), member);
+    }
+    return out;
   }
 
   private month(): string {

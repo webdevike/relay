@@ -18,8 +18,9 @@ import { join } from "node:path";
 
 /**
  * The household of a managed host in accounts mode (`accounts/household.ts`): its accounts.json
- * and household-usage.json under `configDir`; null for any other host. Built before the assistant
- * threads, which take their seats from it.
+ * and household-usage.json under `configDir`, and the thread stores in `assistants/` (where
+ * `defaultAssistantPath` keeps them) that say whose transcripts are whose; null for any other
+ * host. Built before the assistant threads, which take their seats from it.
  */
 export function managedHousehold(managed: ManagedConfig | undefined, configDir: string, clock: SessionClock): Household | null {
   if (managed?.pairing !== "accounts") return null;
@@ -27,6 +28,7 @@ export function managedHousehold(managed: ManagedConfig | undefined, configDir: 
   return new Household({
     accounts: new FileAccountStore(join(configDir, "accounts.json")),
     usagePath: join(configDir, "household-usage.json"),
+    threadsDir: join(configDir, "assistants"),
     ...(capUsd === undefined ? {} : { capUsd }),
     now: () => clock.now(),
   });
