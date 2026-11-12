@@ -752,6 +752,56 @@ Slack prompt, the Linear queries, the Guide prompt or the Astra seed goes in bot
 from here. A test host with its own `XDG_CONFIG_HOME` also moves `gh`'s login (`~/.config/gh`): run it with
 `GH_CONFIG_DIR=$HOME/.config/gh`.
 
+## Managed mode (host.json `managed`)
+
+A host run for someone else (a family's own server in Docker, behind an HTTPS proxy) adds a `managed` block to
+`$XDG_CONFIG_HOME/relay/host.json`. Without the block nothing below exists: no sign-in route, no metrics listener,
+no watchers, PIN and tailnet pairing and Bonjour as always, logs untouched.
+
+```json
+"bind": "0.0.0.0",
+"managed": { "pairing": "accounts", "bonjour": false, "profile": "consumer", "allowAdvanced": false,
+             "metricsPort": 9464, "trustProxy": ["172.30.0.0/24"] }
+```
+
+All keys are optional (`pairing` defaults to `pin`, `bonjour` to true). `src/managed.ts` decides what turns on.
+
+- **Accounts** (`pairing: "accounts"`). `pair.request` is refused with `error pairing_disabled` (no PIN, no tailnet
+  pass); devices come only from `POST /auth/login` `{ username, password, deviceName, platform: "desktop"|"ios"|"other",
+  appVersion? }`, which answers `{ deviceId: "acct-<user>-<16 hex>", secretHex, hostName }` and saves the device in
+  devices.json as `<deviceName> (<user>)`. After that the app speaks the normal `hello`/`challenge`/`auth`. A wrong
+  password and an unknown user both get 401 `invalid_credentials` after the same argon2 work; 5 failures per username
+  or 20 per client address in 15 minutes lock that key for 15 minutes (429 `rate_limited` with `retryAfterSec`); a
+  bad body is 400 `bad_request`. The client address is the peer's, or the right-most `X-Forwarded-For` hop when the
+  peer is inside `trustProxy`. Accounts live in `accounts.json` (0600, argon2id hashes only) and are managed with
+  `relay-linux account add|passwd|remove|list|devices|revoke` (passwords from stdin). `passwd`, `remove` and `revoke`
+  sign the devices out: their secrets leave devices.json and the running host ends their connections with
+  `unknown_device` (loopback `POST /auth/revoke`, bearer token).
+- **Consumer profile** (`profile: "consumer"`): `welcome.features` gains `profile.consumer`, plus
+  `profile.consumer.advanced` with `allowAdvanced`.
+- **Metrics** (`metricsPort`): a second listener answering only `GET /metrics` in the Prometheus text format
+  (`src/metrics/`). Counters only, every label from a bounded set: `relay_up`, `relay_start_time_seconds`,
+  `relay_build_info{version}`, `relay_ws_connections`, `relay_clients{platform,version}`,
+  `relay_auth_logins_total{result}`, `relay_errors_total{type}` (protocol error codes, `assistant_turn_failed`,
+  `agent_launch_failed`, `watcher_failed`, `http_5xx`), `relay_assistant_turns_total{assistant}`,
+  `relay_assistant_turn_seconds{assistant}` (turn accepted to reply finished), `relay_assistant_tokens_total{assistant,kind}`,
+  `relay_assistant_cost_usd_total{assistant}`, `relay_watcher_runs_total{watcher,outcome}`,
+  `relay_watcher_last_run_timestamp_seconds{watcher}`, `relay_approvals_total{decision}`. Tokens and cost come from
+  relay-bridge's `usage` frames, which the host asks each session for only while metrics are on (older hosts never
+  see one). No message text, prompt, title or username is ever a label.
+- **Watchers**: `<agentHome>/.omp/assistant/watchers.json` `{ "watchers": [{ "id", "agent", "every": "6h", "prompt",
+  "enabled"? }] }` (`every` is `<n>m|<n>h|<n>d`, at least 5m). A watcher that never ran runs 2 minutes after start,
+  then every `every` from its last start (kept in `watchers/state.json`, so restarts never run it early). A run hands
+  the assistant `[Watcher <id>] <prompt>` like `POST /assistant/say`; `watchers/runs.jsonl` records only when and how
+  it went. The file is re-read when it changes. `relay-linux watcher list` and `watcher run <id>` use loopback
+  `GET /watchers` and `POST /watchers/run?id=` (bearer token).
+- **No Bonjour** (`bonjour: false`): nothing is advertised and avahi/dns-sd need not be installed.
+- **Content-free logs**: stdout and stderr are what `docker logs` gives the operator, so every console line goes
+  through `src/log-scrub.ts`: transcript and speech-worker lines are dropped; quoted text, parenthesized text, reply
+  tokens and email addresses become `…`; anything after a content key (`text`, `prompt`, `reply`...) or an error
+  marker (`failed:`) is cut; lines stop at 200 characters. Devices are named by id.
+- `--bind ADDR` (or host.json `bind`) sets the listen address of both listeners; default `0.0.0.0` on every host.
+
 ## Differences from the Mac app
 
 - No tray/menu UI; the terminal is the UI.

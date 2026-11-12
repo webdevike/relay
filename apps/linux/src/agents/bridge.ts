@@ -4,12 +4,15 @@
 //
 //   extension -> host   hello (full session info) | status | messages { append } |
 //                       result { id, ok, error?, value? } | gate.status { gate } |
-//                       approval.request { id, toolName, command, reason? } | approval.resolved { id }
+//                       approval.request { id, toolName, command, reason? } | approval.resolved { id } |
+//                       usage { input, output, cacheRead, cacheWrite, costUsd } (agents/usage-report.ts; only
+//                       after the host asked for it)
 //   host -> extension   conversation { id } | reply { id, text, submit, images? } | note { id, text } |
 //                       options { id } | image { id, imageId } | configure { id, ...change } | abort { id } |
 //                       end { id } | gate { id, action, target?, reason?, photo? } | approval { id, approvalId, allow } |
 //                       canvas { id, content, details } (a live canvas row: `relay-canvas` custom message) |
-//                       guest { id, content, details } (another assistant in the chat: `relay-guest` custom message)
+//                       guest { id, content, details } (another assistant in the chat: `relay-guest` custom message) |
+//                       usage { id, on } (a managed host with metrics on wants `usage` frames)
 //
 // Sessions are validated with zod at this boundary: a misbehaving extension version can only
 // produce a logged parse error, never a malformed frame on the phone's WebSocket.
@@ -20,6 +23,7 @@ import type { Socket, SocketHandler } from "bun";
 import { AgentAccount, AgentAskQuestion, AgentBackgroundJob, AgentGoal, type AgentApproval, type ApprovalConfirmation, AgentImage, AgentMessage, AgentOptions, AgentSession, AgentStatus, GateStatus, type AgentAsk, type AgentAskAnswer, type AgentImage as AgentImageT, type AgentSession as AgentSessionT, type CanvasEntry as CanvasEntryT, type GuestEntry as GuestEntryT, type AgentMessage as AgentMessageT, type AgentOptions as AgentOptionsT, type GateStatus as GateStatusT } from "@relay/protocol";
 import { z } from "zod";
 import { AckFailure, type AgentConfigChange, type AgentProvider, type AgentProviderChange, type GateCommand } from "../seams";
+import { relayMetrics } from "../metrics/relay";
 import { destructivePattern } from "./destructive";
 import { closeHerdrPane, launchInHerdr, type LaunchOptions } from "./herdr";
 
@@ -69,10 +73,19 @@ const Inbound = z.discriminatedUnion("t", [
   z.object({ t: z.literal("approval.resolved"), id: z.string().min(1) }),
   /** Each top-level session polls the gate CLI and reports what it read; `null` when the CLI is missing or failing. */
   z.object({ t: z.literal("gate.status"), gate: GateStatus.nullable() }),
+  /** Token counts and cost of one model response, for the metrics (agents/usage-report.ts); numbers only. */
+  z.object({
+    t: z.literal("usage"),
+    input: z.number().finite().nonnegative(),
+    output: z.number().finite().nonnegative(),
+    cacheRead: z.number().finite().nonnegative(),
+    cacheWrite: z.number().finite().nonnegative(),
+    costUsd: z.number().finite().nonnegative(),
+  }),
 ]);
 type Inbound = z.infer<typeof Inbound>;
 
-type RequestKind = "conversation" | "reply" | "note" | "options" | "image" | "configure" | "abort" | "end" | "ask" | "approval" | "gate" | "canvas" | "guest";
+type RequestKind = "conversation" | "reply" | "note" | "options" | "image" | "configure" | "abort" | "end" | "ask" | "approval" | "gate" | "canvas" | "guest" | "usage";
 
 /** The error code a rejected request maps to; the extension's message is passed through. */
 const failureCode: Record<RequestKind, AckFailure["error"]["code"]> = {
@@ -89,6 +102,7 @@ const failureCode: Record<RequestKind, AckFailure["error"]["code"]> = {
   gate: "gate_failed",
   canvas: "agent_cannot_respond",
   guest: "agent_cannot_respond",
+  usage: "internal",
 };
 
 const REQUEST_TIMEOUT_MS = 5000;
@@ -164,6 +178,11 @@ export function defaultSocketPath(): string {
 export class OmpBridgeProvider implements AgentProvider {
   readonly id = "omp";
   onChange: ((change: AgentProviderChange) => void) | null = null;
+  /**
+   * A managed host with metrics on: each top-level session is asked for `usage` frames (counts
+   * only) and they are counted. Off (every other host), nothing is asked and a stray frame is ignored.
+   */
+  reportUsage = false;
 
   private readonly connections = new Set<Connection>();
   private cached: AgentSessionT[] = [];
@@ -357,6 +376,7 @@ export class OmpBridgeProvider implements AgentProvider {
       throw new AckFailure({ code: "biometric_required", message: `${pending.destructive ?? "this call"} needs Face ID or the desktop to approve` });
     }
     await this.request(connection, "approval", { approvalId, allow });
+    relayMetrics.approval(allow ? "allowed" : "denied");
   }
 
   pendingApproval(sessionId: string): AgentApproval | null {
@@ -573,6 +593,8 @@ export class OmpBridgeProvider implements AgentProvider {
         connection.sessionFile = frame.sessionFile ?? null;
         this.log(`agent session ${frame.sessionId} (${frame.title}) ${frame.status}${frame.account === undefined ? "" : ` on ${frame.account.profile}${frame.account.email === undefined ? "" : ` (${frame.account.email})`}`}`);
         this.publish();
+        // An extension that predates usage reports answers the request with an empty ok and sends none.
+        if (this.reportUsage && frame.parentId === undefined) void this.request(connection, "usage", { on: true }).catch(() => undefined);
         return;
       }
       case "status": {
@@ -656,6 +678,8 @@ export class OmpBridgeProvider implements AgentProvider {
           ...(destructive === null ? {} : { destructive }),
           requiresBiometric: destructive !== null,
         };
+        // The same approval reported again while it is still pending counts once.
+        if (this.pendingApprovals.get(connection.session.id)?.id !== frame.id) relayMetrics.approval("requested");
         this.pendingApprovals.set(connection.session.id, approval);
         this.onChange?.({ kind: "approval", sessionId: connection.session.id, approval });
         return;
@@ -671,6 +695,11 @@ export class OmpBridgeProvider implements AgentProvider {
         connection.gate = frame.gate;
         this.setGate(frame.gate);
         return;
+      case "usage": {
+        // Attributed to the assistant thread this omp runs (`RELAY_ASSISTANT`), else `none`; a host without metrics ignores it.
+        if (this.reportUsage) relayMetrics.usage(connection.session?.assistant, { input: frame.input, output: frame.output, cacheRead: frame.cacheRead, cacheWrite: frame.cacheWrite, costUsd: frame.costUsd });
+        return;
+      }
     }
   }
 

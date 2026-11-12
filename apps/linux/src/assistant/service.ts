@@ -37,6 +37,7 @@ import { CONSULT_TURN, type ConsultDeps, Consults } from "./consult";
 import { splitReplies } from "./replies";
 import { type FillSpawn, runFill } from "./signin";
 import type { AssistantStore } from "./store";
+import { relayMetrics } from "../metrics/relay";
 import { splitVoiceTurn, withoutDetailsMarker } from "./voice";
 
 /** A turn from the host's jobs rather than from Isaac, for agent `title`; the thread shows it as a `status` row (and hides the agent's silent answer to it). */
@@ -248,6 +249,10 @@ export class AssistantService implements AssistantThread {
   private persisted: string | null = null;
   /** Set once a stray omp on the remembered transcript set off a resume; cleared when the thread is live again. */
   private strayHandled = false;
+  /** When the oldest turn not yet answered was accepted, for the turn-latency metric; null when none waits. */
+  private turnAcceptedAt: number | null = null;
+  /** Whether the session has been working since `turnAcceptedAt`: the reply is finished once it stops. */
+  private turnWorking = false;
   private primeCache: string | null | undefined;
   /** Parsed, filtered earlier transcripts by file, with their asking rows (`toAssistantMessages`); stale once the file's mtime or size moves. */
   private readonly transcripts = new Map<string, { mtimeMs: number; size: number; messages: AssistantMessage[]; asking: Map<string, string | undefined> }>();
@@ -475,9 +480,36 @@ export class AssistantService implements AssistantThread {
   }
 
   private async deliver(text: string, images?: readonly AgentImage[]): Promise<void> {
-    const session = await this.ensureSession();
-    this.deps.log(`assistant ${this.id}: turn to session ${session.id} (${session.status})`);
-    await this.deps.agents.reply(session.id, text, true, images);
+    try {
+      const session = await this.ensureSession();
+      this.deps.log(`assistant ${this.id}: turn to session ${session.id} (${session.status})`);
+      await this.deps.agents.reply(session.id, text, true, images);
+    } catch (error) {
+      relayMetrics.error(error instanceof AckFailure && error.error.code === "agent_launch_failed" ? "agent_launch_failed" : "assistant_turn_failed");
+      throw error;
+    }
+    relayMetrics.turn(this.id);
+    if (this.turnAcceptedAt === null) {
+      this.turnAcceptedAt = this.deps.clock.now();
+      // Steered into a run already under way: that run finishing answers it.
+      this.turnWorking = this.current()?.status === "working";
+    }
+  }
+
+  /** Turn latency: a turn waiting since `turnAcceptedAt` is answered once the session stops working (it ended: not counted). */
+  private timeTurn(session: AgentSession | undefined): void {
+    const accepted = this.turnAcceptedAt;
+    if (accepted === null) return;
+    if (session === undefined || session.status === "ended") {
+      this.turnAcceptedAt = null;
+      this.turnWorking = false;
+    } else if (session.status === "working") {
+      this.turnWorking = true;
+    } else if (this.turnWorking) {
+      relayMetrics.turnFinished(this.id, (this.deps.clock.now() - accepted) / 1000);
+      this.turnAcceptedAt = null;
+      this.turnWorking = false;
+    }
   }
 
   say(text: string): Promise<void> {
@@ -528,6 +560,7 @@ export class AssistantService implements AssistantThread {
       const key = session === undefined ? null : `${session.id} ${session.status}`;
       if (key === this.seen) return false;
       this.seen = key;
+      this.timeTurn(session);
       if (session !== undefined) {
         const waiter = this.waiter;
         if (waiter !== null && (!waiter.primed || session.status === "working")) {

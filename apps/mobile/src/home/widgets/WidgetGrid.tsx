@@ -44,6 +44,8 @@ import { Button } from "@/ui/Button";
 import { impactHaptic, tapHaptic } from "@/lib/haptics";
 import { useHomeApps } from "@/home/apps";
 import { useSettingsStore } from "@/state/settings";
+import { useConnectionStore } from "@/state/connection";
+import { widgetsForProfile } from "@/lib/profile";
 import { spacing, useColors } from "@/theme";
 import { IconButton } from "@/ui/IconButton";
 import { PageDots } from "@/ui/PageControls";
@@ -61,7 +63,7 @@ import {
   type WidgetSlot,
 } from "./layout";
 import { SIZE_LABEL, WIDGET_REGISTRY } from "./registry";
-import { editWidgets, runWidgetAction, useWidgetUi, type WidgetAction } from "./ui";
+import { editWidgets, runWidgetAction, useWidgetUi, visibleHomeWidgets, type WidgetAction } from "./ui";
 import type { WidgetA11y } from "./WidgetParts";
 
 const MENU_HOLD_MS = 400;
@@ -434,7 +436,9 @@ export interface WidgetGridProps {
 
 export function WidgetGrid({ viewportHeight }: WidgetGridProps) {
   const router = useRouter();
-  const widgets = useSettingsStore((state) => state.homeWidgets);
+  const consumer = useConnectionStore((state) => state.consumer);
+  const stored = useSettingsStore((state) => state.homeWidgets);
+  const widgets = useMemo(() => widgetsForProfile(stored, consumer), [stored, consumer]);
   const editing = useWidgetUi((state) => state.editing);
   const holding = useWidgetUi((state) => state.holding);
   const setUi = useWidgetUi((state) => state.set);
@@ -506,7 +510,7 @@ export function WidgetGrid({ viewportHeight }: WidgetGridProps) {
   );
 
   const hover = useCallback((dragId: string, targetId: string) => {
-    const base = draft.current ?? useSettingsStore.getState().homeWidgets;
+    const base = draft.current ?? visibleHomeWidgets();
     const to = base.findIndex((w) => w.id === targetId);
     if (to === -1) return;
     const next = moveWidget(base, dragId, to);
@@ -525,7 +529,7 @@ export function WidgetGrid({ viewportHeight }: WidgetGridProps) {
   const cross = useCallback(
     (dragId: string, delta: -1 | 1) => {
       const current = latest.current;
-      const base = draft.current ?? useSettingsStore.getState().homeWidgets;
+      const base = draft.current ?? visibleHomeWidgets();
       const next = moveToPage(base, current.pages, dragId, delta);
       draft.current = null;
       setPreview(null);

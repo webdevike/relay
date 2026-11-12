@@ -5,6 +5,8 @@
  */
 import { create } from "zustand";
 import { useSettingsStore } from "@/state/settings";
+import { useConnectionStore } from "@/state/connection";
+import { hiddenWidgets, widgetsForProfile } from "@/lib/profile";
 import { impactHaptic, selectHaptic } from "@/lib/haptics";
 import {
   removeWidget,
@@ -44,10 +46,20 @@ export const useWidgetUi = create<WidgetUiStore>((set) => ({
   },
 }));
 
-/** Applies a layout change to the persisted widget list. */
+/** The persisted widgets this host's profile shows (all of them unless it is a consumer host). */
+export function visibleHomeWidgets(): HomeWidget[] {
+  return widgetsForProfile(useSettingsStore.getState().homeWidgets, useConnectionStore.getState().consumer);
+}
+
+/**
+ * Applies a layout change to the persisted widget list. On a consumer host the change sees only the
+ * widgets that profile shows; the hidden ones stay stored for any other host.
+ */
 export function editWidgets(change: (widgets: readonly HomeWidget[]) => HomeWidget[]): void {
   const settings = useSettingsStore.getState();
-  settings.set({ homeWidgets: change(settings.homeWidgets) });
+  const consumer = useConnectionStore.getState().consumer;
+  const next = change(visibleHomeWidgets());
+  settings.set({ homeWidgets: [...next, ...hiddenWidgets(settings.homeWidgets, consumer)] });
 }
 
 /** What the long-press menu and VoiceOver's actions can do to one widget. */

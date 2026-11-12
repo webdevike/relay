@@ -43,6 +43,20 @@ describe("fixtures", () => {
   });
 });
 
+describe("managed host additions", () => {
+  it("hello takes an optional appVersion up to 64 characters, and older hellos still parse", () => {
+    const hello = { t: "hello", v: 1, deviceId: "d", deviceName: "n", platform: "ios" };
+    expect(parseClientMessage(JSON.stringify(hello)).ok).toBe(true);
+    const versioned = parseClientMessage(JSON.stringify({ ...hello, appVersion: "1.4.2" }));
+    expect(versioned.ok && versioned.value.t === "hello" ? versioned.value.appVersion : null).toBe("1.4.2");
+    expect(parseClientMessage(JSON.stringify({ ...hello, appVersion: "x".repeat(65) })).ok).toBe(false);
+  });
+
+  it("an accounts-mode host's refusal is a valid error frame", () => {
+    expect(parseServerMessage(JSON.stringify({ t: "error", code: "pairing_disabled", message: "Sign in with your account" })).ok).toBe(true);
+  });
+});
+
 describe("rejections", () => {
   it("rejects wrong protocol version, malformed pin, empty input batch, and cross-direction frames", () => {
     expect(

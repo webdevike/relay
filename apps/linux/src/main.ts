@@ -18,6 +18,7 @@ import { randomBytes } from "node:crypto";
 import { homedir, hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { ControlResult, Drop, sessionReactionThread, type ServerMessage } from "@relay/protocol";
 import type { LaunchOptions } from "./agents/herdr";
@@ -34,6 +35,13 @@ import { hasAiAccount, hostLogPath, ompAccounts } from "./assistant/ai-account";
 import { handleAssistantFile } from "./assistant/files";
 import type { FoundAsk, ListedAsk } from "./assistant/http";
 import type { ConsultResult } from "./seams";
+import { accountCommand } from "./accounts/cli";
+import { argon2Hasher } from "./accounts/login";
+import { FileAccountStore } from "./accounts/store";
+import { installContentFreeConsole } from "./log-scrub";
+import { managedSurfaces } from "./managed";
+import { serveMetrics } from "./metrics/http";
+import { relayMetrics } from "./metrics/relay";
 import { AssistantRegistry, type FieldChange } from "./assistant/admin";
 import { defaultSocketPath, OmpBridgeProvider } from "./agents/bridge";
 import { openBridgeLink, SubagentFileMirrors } from "./agents/subagent-mirrors";
@@ -122,7 +130,7 @@ import { ExpoPushSender } from "./push/expo";
 import { InboxService } from "./inbox/service";
 import { AttentionNotifier } from "./push/notifier";
 import { FilePushTokenStore } from "./push/token-store";
-import { RelayServer } from "./server";
+import { REVOKE_PATH, RelayServer } from "./server";
 import { DEFAULT_VNC_PORT } from "./vnc";
 import { ClipboardWatcher, systemPaste, systemWatch } from "./drops/clipboard";
 import { CodexRunner, ompCodexToken } from "./studio/codex";
@@ -151,12 +159,14 @@ import { roomsControlRequest, roomsOutput } from "./control/rooms-cli";
 
 const USAGE = `relay-linux <command>
 
-  Defaults for serve come from ~/.config/relay/host.json ({agentHome, name, port, human?,
-  features?}) when it exists; the flags below win over it.
-  serve [--port N] [--name NAME] [--agent-home DIR] [--no-clipboard] [--boards DIR] [--vnc-port N]
-        [--canvases DIR]
+  Defaults for serve come from ~/.config/relay/host.json ({agentHome, name, port, bind?, human?,
+  features?, managed?}) when it exists; the flags below win over it. A \`managed\` block makes it a
+  managed host (accounts sign-in, metrics, watchers, content-free logs: see the README).
+  serve [--port N] [--bind ADDR] [--name NAME] [--agent-home DIR] [--no-clipboard] [--boards DIR]
+        [--vnc-port N] [--canvases DIR]
                                    run the host (default command); --agent-home is where a
                                    session started from the phone opens (default: $HOME);
+                                   --bind is the address to listen on (default 0.0.0.0);
                                    --no-clipboard stops desktop copies from becoming drops;
                                    --boards (or $RELAY_BOARDS_DIR) stores live dashboards
                                    there (default: boards disabled). Calls to the assistants use
@@ -187,6 +197,15 @@ const USAGE = `relay-linux <command>
                                    refuses every post (a test host)
   devices                          list paired phones
   forget <deviceId>                remove a paired phone
+  account add <user>               managed host: add a household account; the password (at least
+                                   10 characters) is read from stdin, never from the command line
+  account passwd <user>            new password from stdin; signs out that account's devices
+  account remove <user>            remove the account and sign out its devices
+  account list                     accounts with their device counts
+  account devices [<user>]         devices signed in with an account
+  account revoke <deviceId>        sign out one device
+  watcher list                     the running host's watchers (watchers.json) with last and next run
+  watcher run <id>                 run one watcher now
   share <text | url | path> ...    add to the drop box of the running host: one existing file
                                    goes as a file, anything else as text; \`share -\` or no
                                    arguments reads stdin. A video (mp4/webm/mov) is capped at
@@ -363,7 +382,9 @@ function serve(
   vncPort: number,
   canvasDir: string | null,
   config: HostConfig | null,
+  bind: string,
 ): void {
+  const managed = config?.managed;
   let registry: readonly AssistantAgentConfig[] = [];
   try {
     if (agentHome !== null) registry = loadRegistry(agentHome);
@@ -914,8 +935,16 @@ function serve(
   const hostToken = randomBytes(32).toString("hex");
   const control = featureOn(config, "control", true) ? new ControlRelay(hostToken, systemClock, log) : null;
   log(`live view: VNC bridge to 127.0.0.1:${String(vncPort)} (macOS Screen Sharing)`);
+  const version = bundleVersion() ?? pkg.version;
+  relayMetrics.build(version);
+  relayMetrics.knownAssistant = (id) => registry.some((agent) => agent.id === id);
+  const devices = new FileDeviceStore();
+  // Everything a host.json `managed` block adds; without one, all of it stays off (managed.ts).
+  const surfaces = managedSurfaces({ managed, hostName: name, devices, agentHome, assistant, configDir: relayConfigDir(), clock: systemClock, log });
+  const { accounts, login, watchers } = surfaces;
+  agents.reportUsage = surfaces.metricsPort !== null;
   const server: RelayServer = new RelayServer(
-    { port, hostName: name, version: bundleVersion() ?? pkg.version, vncPort },
+    { port, hostName: name, version, vncPort, bind },
     {
       input: new TrackpadInputSink(poster),
       text: new KeyboardInjector(poster, typer),
@@ -931,7 +960,7 @@ function serve(
       },
       images,
       agents,
-      devices: new FileDeviceStore(),
+      devices,
       push: pushTokens,
       drops,
       boards,
@@ -962,6 +991,22 @@ function serve(
       skills,
       canvasPage: () => CANVAS_PAGE,
       pairing: new PinFilePairingUI(new TerminalPairingUI(), pairingPinPath(), PAIRING_TIMEOUT_MS),
+      accountsOnly: surfaces.accountsOnly,
+      login,
+      extraFeatures: surfaces.extraFeatures,
+      watchers,
+      contentFreeLogs: surfaces.contentFreeLogs,
+      ...(accounts === null
+        ? {}
+        : {
+            platformOf: (deviceId: string) => {
+              try {
+                return accounts.platformOf(deviceId);
+              } catch {
+                return null;
+              }
+            },
+          }),
       log,
     },
   );
@@ -999,7 +1044,12 @@ function serve(
   mkdirSync(dirname(infoPath), { recursive: true, mode: 0o700 });
   writeFileSync(infoPath, JSON.stringify({ port: boundPort, pid: process.pid, controlToken: hostToken }), { mode: 0o600 });
   chmodSync(infoPath, 0o600);
-  log(`listening on ws://0.0.0.0:${boundPort}/relay as "${name}"`);
+  log(`listening on ws://${bind}:${boundPort}/relay as "${name}"`);
+  if (login !== null) log("pairing: accounts only (POST /auth/login; no PIN pairing)");
+  const metricsServer = surfaces.metricsPort === null ? null : serveMetrics(surfaces.metricsPort, bind, () => relayMetrics.render());
+  if (metricsServer !== null) log(`metrics on http://${bind}:${String(metricsServer.port)}/metrics`);
+  watchers?.start();
+  const stopWatchersWatch = watchers?.watch() ?? null;
   log(
     `agent bridge listening on ${defaultSocketPath()} (omp sessions register via omp-extension/relay-bridge.ts)`,
   );
@@ -1014,9 +1064,13 @@ function serve(
       : `boards stored in ${boardsDir}`,
   );
 
-  const advertiser = new BonjourAdvertiser(name, boundPort, log);
-  advertiser.start();
-  log(`advertising _relay._tcp via ${advertiser.tool}`);
+  // A managed host may run where nothing should advertise it (a server in a container): `managed.bonjour: false`.
+  const advertiser = surfaces.advertise ? new BonjourAdvertiser(name, boundPort, log) : null;
+  if (advertiser === null) log("not advertising (managed.bonjour is false)");
+  else {
+    advertiser.start();
+    log(`advertising _relay._tcp via ${advertiser.tool}`);
+  }
 
   clipboard?.start();
   catchup?.start();
@@ -1045,7 +1099,10 @@ function serve(
     clipboard?.stop();
     rmSync(infoPath, { force: true });
     rmSync(pairingPinPath(), { force: true });
-    advertiser.stop();
+    advertiser?.stop();
+    void metricsServer?.stop(true);
+    watchers?.stop();
+    stopWatchersWatch?.();
     canvas?.stop();
     activity?.stop();
     subagentMirrors.stop();
@@ -2291,6 +2348,99 @@ async function board(positionals: string[]): Promise<void> {
   console.log(JSON.stringify(JSON.parse(text), null, 2));
 }
 
+/**
+ * One line of stdin: the password for `account add|passwd`. Typed at a terminal it is not echoed;
+ * piped, the first line counts. Never taken from argv.
+ */
+async function readPassword(): Promise<string> {
+  const tty = process.stdin.isTTY;
+  if (tty) {
+    process.stderr.write("Password: ");
+    Bun.spawnSync(["stty", "-echo"], { stdin: "inherit" });
+  }
+  try {
+    const reader = createInterface({ input: process.stdin, terminal: false });
+    const { promise, resolve } = Promise.withResolvers<string>();
+    reader.once("line", resolve);
+    reader.once("close", () => {
+      resolve("");
+    });
+    const line = await promise;
+    reader.close();
+    return line.replace(/\r$/, "");
+  } finally {
+    if (tty) {
+      Bun.spawnSync(["stty", "echo"], { stdin: "inherit" });
+      process.stderr.write("\n");
+    }
+  }
+}
+
+/** Ends the live connections of signed-out devices on the running host; false when none is running. */
+async function signOutLive(deviceIds: string[]): Promise<boolean> {
+  if (readServeInfo() === null && process.env["RELAY_HOST_URL"] === undefined) return false;
+  try {
+    const response = await hostFetch(`${hostUrl()}${REVOKE_PATH}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ deviceIds }),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+const WatchersReply = z.object({
+  watchers: z.array(
+    z.object({
+      id: z.string(),
+      agent: z.string(),
+      every: z.string(),
+      enabled: z.boolean(),
+      running: z.boolean(),
+      lastRun: z.number().nullable(),
+      nextRun: z.number().nullable(),
+    }),
+  ),
+});
+const WatcherRunReply = z.object({
+  watcher: z.string(),
+  startedAt: z.number(),
+  finishedAt: z.number(),
+  outcome: z.enum(["ok", "failed"]),
+  error: z.string().optional(),
+});
+
+/** `watcher list|run <id>`: the running host's watchers (`/watchers`). */
+async function watcherCommand(verb: string | undefined, args: string[]): Promise<void> {
+  if (verb === "list") {
+    const { watchers } = WatchersReply.parse(await hostJson(await hostFetch(`${hostUrl()}/watchers`), "watcher list"));
+    if (watchers.length === 0) {
+      console.log("no watchers");
+      return;
+    }
+    const at = (ms: number | null): string => (ms === null ? "-" : new Date(ms).toISOString());
+    for (const w of watchers)
+      console.log(`${w.id}  ${w.agent}  every ${w.every}${w.enabled ? "" : " (off)"}${w.running ? " (running)" : ""}  last ${at(w.lastRun)}  next ${at(w.nextRun)}`);
+    return;
+  }
+  if (verb === "run") {
+    const id = args[0];
+    if (id === undefined) throw new Error("watcher run: missing <id>");
+    const response = await hostFetch(`${hostUrl()}/watchers/run?id=${encodeURIComponent(id)}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+    const run = WatcherRunReply.parse(await hostJson(response, "watcher run"));
+    console.log(`${run.watcher}: ${run.outcome}${run.error === undefined ? "" : ` (${run.error})`} in ${String(run.finishedAt - run.startedAt)} ms`);
+    if (run.outcome === "failed") process.exit(1);
+    return;
+  }
+  throw new Error("watcher: try `watcher list` or `watcher run <id>`");
+}
+
 async function main(argv: string[]): Promise<void> {
   const { values, positionals } = parseArgs({
     args: argv,
@@ -2341,6 +2491,7 @@ async function main(argv: string[]): Promise<void> {
       answer: { type: "string" },
       help: { type: "boolean", short: "h", default: false },
       device: { type: "string" },
+      bind: { type: "string" },
     },
   });
   const command = positionals[0] ?? "serve";
@@ -2351,6 +2502,8 @@ async function main(argv: string[]): Promise<void> {
   switch (command) {
     case "serve": {
       const config = loadHostConfig();
+      // A managed host's logs are an operator export: no content in them (log-scrub.ts).
+      if (config?.managed !== undefined) installContentFreeConsole();
       const portText = values.port ?? String(config?.port ?? 0);
       const port = Number.parseInt(portText, 10);
       if (!Number.isInteger(port) || port < 0 || port > 65535)
@@ -2377,6 +2530,7 @@ async function main(argv: string[]): Promise<void> {
         vncPort,
         values.canvases ?? defaultCanvases,
         config,
+        values.bind ?? config?.bind ?? "0.0.0.0",
       );
       return;
     }
@@ -2496,6 +2650,22 @@ async function main(argv: string[]): Promise<void> {
       return;
     case "react":
       await react(values.agent, positionals.slice(1), values.message, values.clear);
+      return;
+    case "account":
+      await accountCommand(positionals[1], positionals.slice(2), {
+        accounts: new FileAccountStore(),
+        devices: new FileDeviceStore(),
+        pushTokens: new FilePushTokenStore(),
+        hasher: argon2Hasher,
+        readPassword,
+        signOut: signOutLive,
+        print: (line) => {
+          console.log(line);
+        },
+      });
+      return;
+    case "watcher":
+      await watcherCommand(positionals[1], positionals.slice(2));
       return;
     case "rooms":
       await roomsCommand(positionals[1], positionals.slice(2), values.device);

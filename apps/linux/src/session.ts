@@ -76,6 +76,7 @@ import {
   type VncAccess,
 } from "./seams";
 import type { RoomsRelaying } from "./rooms/relay";
+import { relayMetrics } from "./metrics/relay";
 
 export interface SessionDeps {
   readonly hostName: string;
@@ -143,6 +144,10 @@ export interface SessionDeps {
   readonly renderFailures?: RenderFailureReporting | null;
   /** Rooms of the connected Relay Desktops; absent or null ignores `rooms.*` and leaves the feature out of `welcome.features`. */
   readonly rooms?: RoomsRelaying | null;
+  /** A managed host in accounts mode (host.json `managed.pairing: "accounts"`): devices come only from `POST /auth/login`, so `pair.request` is refused (no PIN, no tailnet pass). */
+  readonly accountsOnly?: boolean;
+  /** More `welcome.features` this host has (a managed host's consumer profile). */
+  readonly extraFeatures?: readonly string[];
 }
 
 /** Clock and scheduling seams so tests drive time deterministically. */
@@ -213,6 +218,8 @@ export class ClientSession {
   /** Set when the host ended the connection with an `error` frame: the code and message it sent. */
   private failure: string | null = null;
   private name: string | null = null;
+  /** The app version the device's `hello` gave; null from older apps. */
+  private version: string | null = null;
   /** Per-conversation rev for `agent.messages`, keyed by the subscribed session id. */
   private readonly subscriptions = new Map<string, number>();
   /** Set by `board.subscribe`; only subscribed sockets get `board.delta`. */
@@ -241,6 +248,20 @@ export class ClientSession {
 
   get closeReason(): string | null {
     return this.failure;
+  }
+
+  /** The app version from the device's `hello`; null until then or from an app that does not send one. */
+  get appVersion(): string | null {
+    return this.version;
+  }
+
+  /**
+   * The device was signed out on the host (its account's password changed, the account or device
+   * was removed): the connection ends with `unknown_device`, so the app forgets its secret and
+   * asks to sign in again.
+   */
+  revoke(): void {
+    if (!this.closed) this.fail("unknown_device", "This device was signed out");
   }
 
   get deviceId(): string | null {
@@ -395,6 +416,7 @@ export class ClientSession {
       return;
     }
     this.name = message.deviceName;
+    this.version = message.appVersion ?? null;
     const secret = this.deps.devices.secret(message.deviceId);
     if (secret !== null) {
       const nonce = toHex(randomBytes(32));
@@ -436,6 +458,11 @@ export class ClientSession {
   ): void {
     if (message.t !== "pair.request") {
       this.fail("protocol", "expected pair.request");
+      return;
+    }
+    // A managed host issues devices only through account sign-in.
+    if (this.deps.accountsOnly === true) {
+      this.fail("pairing_disabled", "Sign in with your account");
       return;
     }
     // Tailscale already authenticated this peer as a device on Isaac's tailnet: no PIN.
@@ -1031,6 +1058,7 @@ export class ClientSession {
       await this.run(id, cmd, deviceId);
       return { t: "ack", id };
     } catch (error) {
+      if (cmd.kind === "agent.start" && error instanceof AckFailure && error.error.code === "agent_launch_failed") relayMetrics.error("agent_launch_failed");
       return error instanceof AckFailure
         ? { t: "nack", id, error: error.error }
         : {
@@ -1319,6 +1347,7 @@ export class ClientSession {
       ...((this.deps.rooms ?? null) === null ? [] : [ROOMS_FEATURE, ROOMS_RESUME_FEATURE, ROOMS_CHAT_FEATURE, ROOMS_DECIDE_FEATURE]),
       // Snapshots carry guest rows (another assistant popped into a thread) with their entry.
       ...(this.deps.assistant?.consult === undefined ? [] : [ASSISTANT_GUESTS_FEATURE]),
+      ...(this.deps.extraFeatures ?? []),
     ];
     this.sink.send({
       t: "welcome",
@@ -1375,6 +1404,7 @@ export class ClientSession {
     this.deps.rooms?.drop(this.sink);
     this.closed = true;
     this.failure = `${code}: ${message}`;
+    relayMetrics.error(code);
     this.sink.send({ t: "error", code, message });
     this.sink.close();
     this.onClose(this);

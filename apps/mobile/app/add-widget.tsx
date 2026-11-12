@@ -19,6 +19,8 @@ import {
 } from "@/home/widgets/layout";
 import { SIZE_LABEL, WIDGET_REGISTRY } from "@/home/widgets/registry";
 import { editWidgets, useWidgetUi } from "@/home/widgets/ui";
+import { useConnectionStore } from "@/state/connection";
+import { widgetKindsForProfile } from "@/lib/profile";
 import { spacing, useColors } from "@/theme";
 
 export default function AddWidget() {
@@ -28,6 +30,7 @@ export default function AddWidget() {
   // Content is inset by `spacing.xl` on each side.
   const width = screen.width - spacing.xl * 2;
   const appRows = useHomeApps().length;
+  const consumer = useConnectionStore((state) => state.consumer);
   // Home keeps jiggle mode while this sheet is up; closing it hands focus back normally.
   useEffect(
     () => () => {
@@ -41,7 +44,7 @@ export default function AddWidget() {
       <Text variant="title" style={styles.heading}>
         Add Widget
       </Text>
-      {WIDGET_KINDS.map((kind) => {
+      {widgetKindsForProfile(WIDGET_KINDS, consumer).map((kind) => {
         const spec = WIDGET_REGISTRY[kind];
         const { Body } = spec;
         return (

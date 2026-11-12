@@ -645,6 +645,11 @@ export const FileEdit = z.object({
 });
 export type FileEdit = z.infer<typeof FileEdit>;
 
+// A managed host (host.json `managed.profile: "consumer"`) for a non-technical household: the apps
+// show the simple consumer layout; with `managed.allowAdvanced` the advanced pages stay reachable.
+export const CONSUMER_PROFILE_FEATURE = "profile.consumer";
+export const CONSUMER_ADVANCED_FEATURE = "profile.consumer.advanced";
+
 // ---------------------------------------------------------------------------------------------
 // Remote control: agents on the host's Mac drive Relay Desktop on whichever Mac Isaac is using.
 // A desktop on a host whose `welcome.features` has CONTROL_FEATURE says it can be driven
@@ -1659,6 +1664,8 @@ export const ClientHello = z.object({
   deviceId: nonEmpty,
   deviceName: nonEmpty,
   platform: z.literal("ios"),
+  /** The app's version (`1.4.2`), for the host's counters; absent from older apps. */
+  appVersion: z.string().max(64).optional(),
 });
 
 /** A file in a transcript's subagent folder: a subagent's transcript (`.jsonl`) or its result note (`.md`). */
@@ -1947,6 +1954,7 @@ export const ErrorCode = z.enum([
   "auth_failed",
   "protocol", // malformed frame or wrong phase
   "busy", // another pairing is in progress
+  "pairing_disabled", // a managed host issues devices only through account sign-in (`POST /auth/login`)
 ]);
 export type ErrorCode = z.infer<typeof ErrorCode>;
 

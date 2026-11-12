@@ -30,6 +30,8 @@ export interface ConnectionState {
   activeHostId: string | null;
   /** Compatible Bonjour services, fresh only while a host picker is browsing. */
   discovered: DiscoveredService[];
+  /** The connected host's `welcome.features` has `profile.consumer`: developer surfaces are hidden. */
+  consumer: boolean;
   set: (partial: Partial<Omit<ConnectionState, "set">>) => void;
 }
 
@@ -44,6 +46,7 @@ export const useConnectionStore = create<ConnectionState>((set) => ({
   hosts: [],
   activeHostId: null,
   discovered: [],
+  consumer: false,
   set: (partial) => {
     set(partial);
   },

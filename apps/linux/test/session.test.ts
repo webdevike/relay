@@ -19,7 +19,7 @@ import {
   type InboxItem,
   type InputEvent,
   type KeyName,
-  type ServerMessage,
+  ServerMessage,
 } from "@relay/protocol";
 import { AgentsDeltaTracker } from "../src/agents/delta-tracker";
 import type { SessionFiles } from "../src/agents/session-files";
@@ -189,6 +189,8 @@ interface HarnessOptions {
   meetings?: MeetingsRelaying;
   control?: ControlRelaying;
   renderFailures?: RenderFailureReporting;
+  accountsOnly?: boolean;
+  extraFeatures?: readonly string[];
 }
 
 function harness(options: HarnessOptions = {}): Harness {
@@ -253,6 +255,8 @@ function harness(options: HarnessOptions = {}): Harness {
     meetings: options.meetings ?? null,
     control: options.control ?? null,
     renderFailures: options.renderFailures ?? null,
+    ...(options.accountsOnly === undefined ? {} : { accountsOnly: options.accountsOnly }),
+    ...(options.extraFeatures === undefined ? {} : { extraFeatures: options.extraFeatures }),
   };
   const sink = new RecordingSink();
   const clock = new FakeClock();
@@ -340,6 +344,47 @@ describe("pairing", () => {
     lan.session.receive(hello);
     lan.session.receive({ t: "pair.request" });
     expect(lan.sink.last()).toEqual({ t: "pair.pending" });
+  });
+});
+
+describe("managed accounts mode", () => {
+  it("refuses pair.request with pairing_disabled (no PIN, no tailnet pass) and closes", () => {
+    for (const remoteAddress of ["192.168.1.20", "::ffff:100.79.119.8"]) {
+      const h = harness({ accountsOnly: true, remoteAddress });
+      h.session.receive(hello);
+      expect(h.sink.last()).toEqual({ t: "unpaired" });
+      h.session.receive({ t: "pair.request" });
+      expect(h.sink.last()).toEqual({ t: "error", code: "pairing_disabled", message: "Sign in with your account" });
+      expect(ServerMessage.safeParse(h.sink.last()).success).toBe(true);
+      expect(h.sink.closed).toBe(true);
+      expect(h.pins).toEqual([]);
+      expect(h.devices.secret("phone-1")).toBeNull();
+    }
+  });
+
+  it("leaves PIN pairing as it was when accounts mode is off", () => {
+    const h = harness({ accountsOnly: false });
+    expect(pair(h)).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("still authenticates a device issued by sign-in, adds the managed features and keeps the app version", () => {
+    const first = harness();
+    const secret = pair(first);
+    const h = harness({ accountsOnly: true, devices: first.devices, extraFeatures: ["profile.consumer"] });
+    h.session.receive({ ...hello, appVersion: "1.4.2" });
+    const challenge = h.sink.last();
+    if (challenge.t !== "challenge") throw new Error("expected challenge");
+    h.session.receive({ t: "auth", proof: createHmac("sha256", Buffer.from(secret, "hex")).update(challenge.nonce).digest("hex") });
+    expect(h.sink.last()).toMatchObject({ t: "welcome", features: ["profile.consumer"] });
+    expect(h.session.appVersion).toBe("1.4.2");
+  });
+
+  it("ends a signed-out device's connection with unknown_device", () => {
+    const h = harness();
+    pair(h);
+    h.session.revoke();
+    expect(h.sink.last()).toEqual({ t: "error", code: "unknown_device", message: "This device was signed out" });
+    expect(h.sink.closed).toBe(true);
   });
 });
 

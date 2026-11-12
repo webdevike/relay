@@ -60,6 +60,12 @@ describe("canvas frames", () => {
     });
   });
 
+  it("opens the room over https on a secure host", () => {
+    const secureRoute = createCanvasFrameRouter(useCanvasStore.getState(), () => "relay.example.com:443", () => true);
+    secureRoute({ t: "canvas.access", slug: "artifacts", path: "/canvas/artifacts/?token=t1", token: "t1", expiresAt: 5_000 });
+    expect(accessOf("artifacts")).toEqual({ kind: "ready", url: "https://relay.example.com:443/canvas/artifacts/?token=t1", expiresAt: 5_000 });
+  });
+
   it("drops access that arrives after the socket went away", () => {
     useCanvasStore.getState().setAccess("artifacts", { kind: "asking" });
     authority = null;

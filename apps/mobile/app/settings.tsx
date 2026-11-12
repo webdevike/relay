@@ -12,6 +12,7 @@ import { useConnectionStore } from "@/state/connection";
 import { useSettingsStore, type AppearanceChoice, type PointerSpeed, type Recognizer } from "@/state/settings";
 import { actions } from "@/state/actions";
 import { MANUAL_HOST_PLACEHOLDER, parseManualHost } from "@/connection/manual-host";
+import { MANAGED_LOGIN } from "@/connection/managed-login";
 import { browseHosts } from "@/connection";
 import { setAssistantMuted, setNotificationsEnabled } from "@/notifications";
 import { warmVoz } from "@/dictation/actor";
@@ -60,7 +61,10 @@ function HostsSection() {
     router.push("/pairing");
   };
   const add = () => {
-    const next = draft.trim();
+    const typed = draft.trim();
+    const parsed = parseManualHost(typed);
+    // An `https://` address is saved in its one canonical form; a plain `host:port` as typed.
+    const next = parsed?.secure === true ? parsed.name : typed;
     if (next === "" || invalid) return;
     setDraft("");
     if (hosts.some((host) => host.id === next)) actions.switchHost(next);
@@ -119,6 +123,19 @@ function HostsSection() {
           <Separator />
         </View>
       ))}
+      {MANAGED_LOGIN ? (
+        <>
+          <Row
+            title="Sign in to a Relay server"
+            subtitle="Use a username and password"
+            leading={<SymbolView name="person.crop.circle.badge.checkmark" size={22} tintColor={colors.textMuted} />}
+            onPress={() => {
+              router.push("/sign-in");
+            }}
+          />
+          <Separator />
+        </>
+      ) : null}
       <View style={{ paddingHorizontal: spacing.xl, paddingVertical: spacing.md, gap: spacing.sm }}>
         <TextInput
           value={draft}
@@ -142,7 +159,7 @@ function HostsSection() {
         />
         <Text variant="caption" color={invalid ? "danger" : "textMuted"}>
           {invalid
-            ? "Enter host:port, for example 192.168.1.20:7817."
+            ? `Enter host:port${MANAGED_LOGIN ? " or https://host" : ""}, for example 192.168.1.20:7817.`
             : "Use host:port for a Linux host or to connect over Tailscale."}
         </Text>
       </View>

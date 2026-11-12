@@ -20,6 +20,7 @@ import { useReviewsStore } from "@/state/reviews";
 import { recordingTitle, useMeetingsStore } from "@/state/meetings";
 import { useRoomsStore } from "@/state/rooms";
 import { roomLive } from "@/rooms/model";
+import { appsForProfile } from "@/lib/profile";
 
 export interface HomeApp {
   key: string;
@@ -74,7 +75,8 @@ export function useHomeApps(): HomeApp[] {
     mac === null
       ? "Waiting for a host"
       : `${macName ?? "Host"} v${mac.version}, input ${mac.accessibilityGranted ? "ready" : "unavailable"}`;
-  return [
+  const consumer = useConnectionStore((state) => state.consumer);
+  return appsForProfile([
     {
       key: "assistants",
       symbol: "bubble.left.and.text.bubble.right.fill",
@@ -196,5 +198,5 @@ export function useHomeApps(): HomeApp[] {
       ...(mac !== null && !mac.accessibilityGranted ? { badge: "!" as const } : {}),
       href: "/settings",
     },
-  ];
+  ], consumer);
 }

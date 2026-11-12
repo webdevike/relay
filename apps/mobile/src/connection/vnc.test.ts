@@ -39,6 +39,10 @@ describe("viewer messages", () => {
     expect(vncUrl("[fd7a::1]:7817", "t")).toBe("ws://[fd7a::1]:7817/vnc?ticket=t");
   });
 
+  it("uses wss for a secure host", () => {
+    expect(vncUrl("relay.example.com:443", "t", true)).toBe("wss://relay.example.com:443/vnc?ticket=t");
+  });
+
   it("parses page events and rejects anything else", () => {
     expect(parseVncEvent('{"type":"credentials","types":["username","password"]}')).toEqual({ type: "credentials", types: ["username", "password"] });
     expect(parseVncEvent('{"type":"disconnected","clean":false}')).toEqual({ type: "disconnected", clean: false });

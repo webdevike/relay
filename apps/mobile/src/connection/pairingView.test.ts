@@ -54,6 +54,22 @@ describe("pairingView", () => {
     expect(pairingView({ ...base, status: "authenticating", expired: true })).toMatchObject({ busy: true, error: null });
   });
 
+  it("sends an accounts-mode host's pairing_disabled to Sign in, not the PIN screen", () => {
+    expect(pairingView({ ...base, status: "offline", lastError: "Sign in with your account", managedLogin: true })).toEqual({
+      message: "Sam's MacBook uses accounts.",
+      busy: false,
+      error: "Sign in with your account",
+      restart: false,
+      signIn: true,
+    });
+  });
+
+  it("without the managed login flag, pairing_disabled reads like any other error", () => {
+    const view = pairingView({ ...base, status: "offline", lastError: "Sign in with your account" });
+    expect(view.signIn).toBeUndefined();
+    expect(view).toMatchObject({ restart: true, error: "Sign in with your account" });
+  });
+
   it("falls back to 'your Mac' with no host name", () => {
     expect(pairingView({ ...base, hostName: null }).message).toBe("Looking for your Mac…");
   });

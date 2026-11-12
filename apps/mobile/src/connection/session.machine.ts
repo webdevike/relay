@@ -42,7 +42,7 @@ export type SessionState =
 type StoreUpdate = Partial<Omit<ConnectionState, "set">>;
 
 export type SessionEffect =
-  | { readonly type: "connect"; readonly host: string; readonly port: number }
+  | { readonly type: "connect"; readonly host: string; readonly port: number; readonly secure?: boolean }
   | { readonly type: "send"; readonly message: ClientMessage }
   | { readonly type: "startDiscovery" }
   | { readonly type: "stopDiscovery" }
@@ -55,7 +55,7 @@ export type SessionEvent =
   | { type: "socket.opened" }
   /** The socket in use ended (the driver drops the end of a socket a newer one already replaced). */
   | { type: "socket.closed" }
-  | { type: "discovery.found"; service: DiscoveredService; pairedSecretHex: string | null }
+  | { type: "discovery.found"; service: DiscoveredService; pairedSecretHex: string | null; pairedDeviceId?: string | null }
   | { type: "app.active" }
   | { type: "app.background" }
   | { type: "pairing.start" }
@@ -81,6 +81,8 @@ export interface SessionMachineInput {
   readonly deviceId: string;
   readonly getDeviceName: () => string;
   readonly random?: (() => number) | undefined;
+  /** Sent in `hello` so the host can count client versions; omitted when unknown. */
+  readonly appVersion?: string | undefined;
 }
 
 export interface SessionContext {
@@ -88,7 +90,10 @@ export interface SessionContext {
   readonly getDeviceName: () => string;
   readonly random: () => number;
   secretHex: string | null;
-  candidate: { host: string; port: number } | null;
+  candidate: { host: string; port: number; secure?: boolean } | null;
+  /** The device id the target host issued at sign-in; `hello` uses it in place of `deviceId`. */
+  hostDeviceId: string | null;
+  readonly appVersion: string | undefined;
   /** Reconnect attempts since the last welcome; picks the backoff delay. */
   attempts: number;
   /** The app is in the background; set until the next `app.active`. */
@@ -185,7 +190,14 @@ export const sessionMachine = setup({
     emitConnect: enqueueActions(({ context, enqueue }) => {
       if (context.candidate === null) return;
       enqueue.emit(effect({ type: "storeUpdate", partial: { status: "connecting" } }));
-      enqueue.emit(effect({ type: "connect", host: context.candidate.host, port: context.candidate.port }));
+      enqueue.emit(
+        effect({
+          type: "connect",
+          host: context.candidate.host,
+          port: context.candidate.port,
+          ...(context.candidate.secure === true ? { secure: true } : {}),
+        }),
+      );
     }),
     emitBackoff: enqueueActions(({ context, enqueue }) => {
       enqueue.emit(effect({ type: "storeUpdate", partial: { status: "reconnecting" } }));
@@ -211,6 +223,8 @@ export const sessionMachine = setup({
     random: input.random ?? Math.random,
     secretHex: null,
     candidate: null,
+    hostDeviceId: null,
+    appVersion: input.appVersion,
     attempts: 0,
     backgrounded: false,
     awaitingPong: false,
@@ -283,10 +297,25 @@ export const sessionMachine = setup({
           actions: enqueueActions(({ event, enqueue }) => {
             assertEvent(event, "discovery.found");
             const { service } = event;
-            enqueue.assign({ candidate: { host: service.host, port: service.port }, secretHex: event.pairedSecretHex });
+            enqueue.assign({
+              candidate: {
+                host: service.host,
+                port: service.port,
+                ...(service.secure === true ? { secure: true } : {}),
+              },
+              secretHex: event.pairedSecretHex,
+              hostDeviceId: event.pairedDeviceId ?? null,
+            });
             enqueue.emit(effect({ type: "stopDiscovery" }));
             enqueue.emit(effect({ type: "storeUpdate", partial: { status: "connecting", macName: service.name } }));
-            enqueue.emit(effect({ type: "connect", host: service.host, port: service.port }));
+            enqueue.emit(
+              effect({
+                type: "connect",
+                host: service.host,
+                port: service.port,
+                ...(service.secure === true ? { secure: true } : {}),
+              }),
+            );
           }),
         },
       },
@@ -301,9 +330,11 @@ export const sessionMachine = setup({
               message: {
                 t: "hello",
                 v: PROTOCOL_VERSION,
-                deviceId: context.deviceId,
+                deviceId: context.hostDeviceId ?? context.deviceId,
                 deviceName: context.getDeviceName(),
                 platform: "ios",
+                // Only secure (managed) hosts hear the app version; a legacy host gets today's exact hello.
+                ...(context.appVersion === undefined || context.candidate?.secure !== true ? {} : { appVersion: context.appVersion }),
               },
             }),
           ),

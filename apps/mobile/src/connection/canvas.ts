@@ -5,10 +5,15 @@
  */
 import type { ClientMessage, ServerMessage } from "@relay/protocol";
 import { usableAccess, type CanvasAccessState, type CanvasStore } from "@/state/canvas";
+import { httpBase } from "./manual-host";
 
 export type CanvasFrameRouter = (message: ServerMessage) => void;
 
-export function createCanvasFrameRouter(store: Pick<CanvasStore, "setRooms" | "setAccess">, authority: () => string | null): CanvasFrameRouter {
+export function createCanvasFrameRouter(
+  store: Pick<CanvasStore, "setRooms" | "setAccess">,
+  authority: () => string | null,
+  secure: () => boolean = () => false,
+): CanvasFrameRouter {
   // Every other frame belongs to the session machine, the command queue or another router.
   return (message) => {
     if (message.t === "canvas.rooms") {
@@ -18,7 +23,7 @@ export function createCanvasFrameRouter(store: Pick<CanvasStore, "setRooms" | "s
       // The socket went away before the answer: the next welcome's open asks again.
       if (host === null) return;
       const path = message.path.startsWith("/") ? message.path : `/${message.path}`;
-      store.setAccess(message.slug, { kind: "ready", url: `http://${host}${path}`, expiresAt: message.expiresAt });
+      store.setAccess(message.slug, { kind: "ready", url: `${httpBase(host, secure())}${path}`, expiresAt: message.expiresAt });
     } else if (message.t === "canvas.unavailable") {
       store.setAccess(message.slug, { kind: "unavailable", reason: message.reason });
     }

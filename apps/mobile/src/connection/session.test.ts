@@ -324,3 +324,44 @@ describe("SessionMachine heartbeat", () => {
     expect(m.currentState).toBe("backoff");
   });
 });
+
+describe("SessionMachine managed (https) host", () => {
+  it("connects secure, says hello with the device id the host issued and the app version", async () => {
+    const m = new SessionMachine({ sha256, deviceId: "device-1", getDeviceName: () => "iPhone", random: noJitter, appVersion: "1.4.0" });
+    const secure: DiscoveredService = { name: "https://relay.example.com", host: "relay.example.com", port: 443, secure: true, txt: { v: "1" } };
+    await m.handle({ type: "appActive" }, 0);
+    const found = await m.handle(
+      { type: "serviceFound", service: secure, pairedSecretHex: "aa", pairedDeviceId: "acct-mom-0123456789abcdef" },
+      10,
+    );
+    expect(found).toContainEqual({ type: "connect", host: "relay.example.com", port: 443, secure: true });
+    const opened = await m.handle({ type: "socketOpen" }, 20);
+    expect(opened).toEqual([
+      {
+        type: "send",
+        message: { t: "hello", v: 1, deviceId: "acct-mom-0123456789abcdef", deviceName: "iPhone", platform: "ios", appVersion: "1.4.0" },
+      },
+    ]);
+  });
+
+  it("a reconnect keeps connecting secure", async () => {
+    const m = machine();
+    const secure: DiscoveredService = { name: "https://relay.example.com", host: "relay.example.com", port: 443, secure: true, txt: { v: "1" } };
+    await m.handle({ type: "appActive" }, 0);
+    await m.handle({ type: "serviceFound", service: secure, pairedSecretHex: "aa", pairedDeviceId: "acct-x" }, 10);
+    await m.handle({ type: "socketOpen" }, 20);
+    await m.handle({ type: "socketClosed" }, 30);
+    const retry = await m.handle({ type: "timer" }, 600);
+    expect(retry).toContainEqual({ type: "connect", host: "relay.example.com", port: 443, secure: true });
+  });
+});
+
+describe("SessionMachine legacy host hello", () => {
+  it("sends exactly today's hello (no appVersion) to a plain host:port host", async () => {
+    const m = new SessionMachine({ sha256, deviceId: "device-1", getDeviceName: () => "iPhone", random: noJitter, appVersion: "1.4.0" });
+    await m.handle({ type: "appActive" }, 0);
+    await m.handle({ type: "serviceFound", service, pairedSecretHex: null }, 10);
+    const opened = await m.handle({ type: "socketOpen" }, 20);
+    expect(opened).toEqual([{ type: "send", message: { t: "hello", v: 1, deviceId: "device-1", deviceName: "iPhone", platform: "ios" } }]);
+  });
+});

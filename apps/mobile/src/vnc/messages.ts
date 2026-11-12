@@ -5,6 +5,7 @@
  */
 import { z } from "zod";
 import { VNC_PATH } from "@relay/protocol";
+import { wsBase } from "@/connection/manual-host";
 
 /** Screen Sharing's own login: a macOS account (ARD auth) or just the VNC password (`username` ""). */
 export interface VncCredentials {
@@ -52,7 +53,7 @@ export function vncCommandScript(command: VncCommand): string {
   return `window.relayVnc(${JSON.stringify(command)});true;`;
 }
 
-/** The bridge URL for `ticket` on the host at `authority` (`host:port`, IPv6 bracketed). */
-export function vncUrl(authority: string, ticket: string): string {
-  return `ws://${authority}${VNC_PATH}?ticket=${encodeURIComponent(ticket)}`;
+/** The bridge URL for `ticket` on the host at `authority` (`host:port`, IPv6 bracketed); `wss` when `secure`. */
+export function vncUrl(authority: string, ticket: string, secure = false): string {
+  return `${wsBase(authority, secure)}${VNC_PATH}?ticket=${encodeURIComponent(ticket)}`;
 }

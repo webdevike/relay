@@ -7,7 +7,7 @@
  * it keeps driving the widget's gesture (moving on starts jiggle mode with the widget in hand).
  * A tap outside, or VoiceOver's escape, closes it.
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
 import { BlurView } from "expo-blur";
 import { SymbolView, type SFSymbol } from "expo-symbols";
@@ -22,6 +22,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Text } from "@/ui/Text";
 import { useScreenReader } from "@/lib/useScreenReader";
 import { useSettingsStore } from "@/state/settings";
+import { useConnectionStore } from "@/state/connection";
+import { widgetsForProfile } from "@/lib/profile";
 import { spacing, useColors, useScheme, withAlpha } from "@/theme";
 import { WIDGET_SIZE_LIST, WIDGET_SIZES, type HomeWidget, type WidgetSize } from "./layout";
 import { SIZE_LABEL, WIDGET_REGISTRY } from "./registry";
@@ -238,7 +240,9 @@ function Overlay({
 /** Home renders this as the last child of its root view so it covers the whole screen. */
 export function WidgetMenu() {
   const target = useWidgetUi((state) => state.menu);
-  const widgets = useSettingsStore((state) => state.homeWidgets);
+  const stored = useSettingsStore((state) => state.homeWidgets);
+  const consumer = useConnectionStore((state) => state.consumer);
+  const widgets = useMemo(() => widgetsForProfile(stored, consumer), [stored, consumer]);
   if (target === null) return null;
   const index = widgets.findIndex((w) => w.id === target.id);
   const widget = widgets[index];

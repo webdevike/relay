@@ -55,6 +55,8 @@ import { BackgroundJobs, ENDED_JOB_LINGER_MS, type BackgroundJob } from "../src/
 // And omp's goal mode: what the phone shows of it, and the `/goal` forms it can send.
 import { AskGate } from "../src/agents/ask-hold";
 import { goalFromEntries, goalOf, phoneGoalCommand, sameGoal, type Goal } from "../src/agents/goal";
+// And the usage counts of each model response (`usage` frames for the host's metrics).
+import { usageReportOf, type UsageFrame } from "../src/agents/usage-report";
 
 type Model = NonNullable<ExtensionContext["model"]>;
 type ThinkingLevel = Parameters<ExtensionAPI["setThinkingLevel"]>[0];
@@ -358,7 +360,9 @@ type Outbound =
   | { t: "approval.request"; id: string; toolName: string; command: string; reason?: string }
   | { t: "approval.resolved"; id: string }
   // What the habit gate CLI reports (validated by the host); null when the CLI is missing or failing.
-  | { t: "gate.status"; gate: unknown };
+  | { t: "gate.status"; gate: unknown }
+  // Token counts and cost of one model response, for the host's metrics; numbers only (usage-report.ts).
+  | UsageFrame;
 
 type Inbound =
   | { t: "conversation"; id: string }
@@ -366,6 +370,8 @@ type Inbound =
   // A quiet note from the host (Isaac's reactions): context for the next turn, never shown, never a turn.
   | { t: "note"; id: string; text: string }
   | { t: "options"; id: string }
+  // The host keeps metrics and wants `usage` frames (counts only); an older host never sends this.
+  | { t: "usage"; id: string; on: boolean }
   | { t: "image"; id: string; imageId: string }
   | { t: "configure"; id: string; title?: string; model?: { provider: string; id: string }; thinkingLevel?: string }
   | { t: "abort"; id: string }
@@ -987,6 +993,8 @@ export default function relayBridge(pi: ExtensionAPI): void {
     if (socket === null || socket.destroyed || !socket.writable) return;
     socket.write(`${JSON.stringify(frame)}\n`);
   };
+  /** Set by the host's `usage` request: only a host with metrics on asks, so older hosts never see a `usage` frame. */
+  let reportUsage = false;
 
   const sendStatus = (): void => {
     const frame: Outbound = { t: "status", status, lastActivity, lastActivityAt, ...settings(), ...activity() };
@@ -1157,6 +1165,10 @@ export default function relayBridge(pi: ExtensionAPI): void {
         }
         return undefined;
       }
+      case "usage":
+        // The host keeps metrics: report each model response's counts (`message_end` below).
+        reportUsage = frame.on;
+        return true;
       case "note":
         // `nextTurn` without `triggerTurn`: idle, it joins the context without starting a turn; mid-turn,
         // it waits for the next one. `true` tells the host this bridge knows notes (older ones answer
@@ -1408,6 +1420,8 @@ export default function relayBridge(pi: ExtensionAPI): void {
     buffer = "";
     next.setNoDelay(true);
     next.on("connect", () => {
+      // A new connection may reach another host: it asks again if it wants usage reports.
+      reportUsage = false;
       send({ t: "hello", ...current, ...PROCESS, status, lastActivity, lastActivityAt, ...(LAUNCH_ID === undefined ? {} : { launchId: LAUNCH_ID }) });
       // A host that restarted while a tool waits for approval learns of it again.
       for (const pending of pendingApprovals.values()) send(pending.frame);
@@ -1700,6 +1714,9 @@ export default function relayBridge(pi: ExtensionAPI): void {
       const refs = imageRefsOf(images, message.content);
       if (refs.length > 0) appended.push({ id: nextId(), role: "tool", text: "", at, tool: { name: message.toolName, summary: "" }, images: refs });
     } else if (message.role === "assistant") {
+      // Counts only, never content: what this response cost, for the host's metrics.
+      const usage = reportUsage ? usageReportOf(message) : null;
+      if (usage !== null) send(usage);
       const text = textOf(message.content);
       if (streaming !== null) {
         streaming.text = text;

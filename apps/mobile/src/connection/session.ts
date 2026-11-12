@@ -24,7 +24,12 @@ export type SessionInput =
   | { readonly type: "server"; readonly message: ServerMessage }
   | { readonly type: "socketOpen" }
   | { readonly type: "socketClosed" }
-  | { readonly type: "serviceFound"; readonly service: DiscoveredService; readonly pairedSecretHex: string | null }
+  | {
+      readonly type: "serviceFound";
+      readonly service: DiscoveredService;
+      readonly pairedSecretHex: string | null;
+      readonly pairedDeviceId?: string | null;
+    }
   | { readonly type: "appActive" }
   | { readonly type: "appBackground" }
   | { readonly type: "startPairing" }
@@ -36,6 +41,7 @@ export interface SessionDeps {
   readonly deviceId: string;
   readonly getDeviceName: () => string;
   readonly random?: () => number;
+  readonly appVersion?: string;
 }
 
 function eventOf(input: SessionInput, now: number): SessionEvent | null {
@@ -47,7 +53,12 @@ function eventOf(input: SessionInput, now: number): SessionEvent | null {
     case "socketClosed":
       return { type: "socket.closed" };
     case "serviceFound":
-      return { type: "discovery.found", service: input.service, pairedSecretHex: input.pairedSecretHex };
+      return {
+        type: "discovery.found",
+        service: input.service,
+        pairedSecretHex: input.pairedSecretHex,
+        pairedDeviceId: input.pairedDeviceId ?? null,
+      };
     case "appActive":
       return { type: "app.active" };
     case "appBackground":
@@ -71,7 +82,7 @@ export class SessionMachine {
       },
     });
     this.actor = createActor(machine, {
-      input: { deviceId: deps.deviceId, getDeviceName: deps.getDeviceName, random: deps.random },
+      input: { deviceId: deps.deviceId, getDeviceName: deps.getDeviceName, random: deps.random, appVersion: deps.appVersion },
     }).start();
   }
 

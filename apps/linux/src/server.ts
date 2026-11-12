@@ -86,6 +86,34 @@ import type {
 } from "./seams";
 import { ClientSession } from "./session";
 import { authorizeVnc, VncBridge, VncTickets } from "./vnc";
+import { z } from "zod";
+import { LOGIN_PATH, type AccountLogin } from "./accounts/login";
+import { relayMetrics, type ClientSample } from "./metrics/relay";
+import { handleWatchersRequest, isWatchersPath } from "./watchers/http";
+import type { WatcherService } from "./watchers/service";
+
+/** Loopback route the account CLI calls after signing devices out, so their live connections end at once. */
+export const REVOKE_PATH = "/auth/revoke";
+const RevokeBody = z.object({ deviceIds: z.array(z.string().min(1)).max(1000) });
+
+/** Counts a 5xx answer (or a handler that threw, which Bun answers 500) in `relay_errors_total{type="http_5xx"}`. */
+function countServerErrors(answer: Response | undefined | Promise<Response>): Response | undefined | Promise<Response> {
+  const count = (response: Response): Response => {
+    if (response.status >= 500) relayMetrics.error("http_5xx");
+    return response;
+  };
+  if (answer instanceof Promise)
+    return answer.then(count, (error: unknown) => {
+      relayMetrics.error("http_5xx");
+      throw error;
+    });
+  return answer === undefined ? undefined : count(answer);
+}
+
+/** The app behind a device id that did not sign in through an account: Relay Desktop's own ids, else a phone. */
+function platformOfDevice(deviceId: string): string {
+  return deviceId.startsWith("relay-desktop") ? "desktop" : "ios";
+}
 
 export interface ServerConfig {
   /** 0 picks an ephemeral port, like the Mac app. */
@@ -94,6 +122,8 @@ export interface ServerConfig {
   readonly version: string;
   /** The Mac's VNC server (Screen Sharing) on 127.0.0.1; the live view's `VNC_PATH` bridges to it. */
   readonly vncPort: number;
+  /** The address to listen on; default 0.0.0.0. */
+  readonly bind?: string;
 }
 
 export interface ServerDeps {
@@ -162,6 +192,18 @@ export interface ServerDeps {
   /** The canvas web client's HTML, served at `/canvas/<slug>/`. */
   readonly canvasPage: () => string;
   readonly pairing: PairingUI;
+  /** Managed accounts mode: `pair.request` is refused; devices come from `login`. */
+  readonly accountsOnly?: boolean;
+  /** `POST /auth/login` of a managed host in accounts mode; absent or null answers it 404. */
+  readonly login?: AccountLogin | null;
+  /** More `welcome.features` (a managed host's consumer profile). */
+  readonly extraFeatures?: readonly string[];
+  /** The watchers behind `/watchers`; absent or null answers 404. */
+  readonly watchers?: WatcherService | null;
+  /** The app a device signed in from (`POST /auth/login`), for the clients metric; null when unknown. */
+  readonly platformOf?: (deviceId: string) => string | null;
+  /** A managed host: log lines name devices by id, never by the name a person gave them. */
+  readonly contentFreeLogs?: boolean;
   readonly log: (line: string) => void;
 }
 
@@ -257,6 +299,7 @@ export class RelayServer {
   /** Returns the bound port. */
   start(): number {
     if (this.server !== null) throw new Error("already started");
+    relayMetrics.connections(() => this.clientCounts());
     const drops = this.deps.drops;
     if (drops !== null) {
       drops.onChange = (change) => {
@@ -277,12 +320,7 @@ export class RelayServer {
         for (const ws of this.sockets) ws.data.session?.boardChanged(delta);
       };
     }
-    const server = Bun.serve<SocketData>({
-      port: this.config.port,
-      hostname: "0.0.0.0",
-      // Blob uploads from the CLI go through the body limit below.
-      maxRequestBodySize: MAX_DROP_BYTES + 1024,
-      fetch: (request, srv) => {
+    const route = (request: Request, srv: Server<SocketData>): Response | undefined | Promise<Response> => {
         const path = new URL(request.url).pathname;
         if (path === WS_PATH) {
           if (
@@ -370,8 +408,14 @@ export class RelayServer {
           });
           return upgraded ? undefined : new Response("websocket upgrade required", { status: 426 });
         }
+        // Managed surfaces exist only on a managed host; every other host answers them 404 as before.
+        const login = this.deps.login ?? null;
+        const watchers = this.deps.watchers ?? null;
+        const revokes = this.deps.accountsOnly === true;
+        if (path === LOGIN_PATH && login !== null) return login.handle(request, srv.requestIP(request)?.address ?? "");
         const remote = srv.requestIP(request)?.address ?? "";
-        const writeBody = request.method === "GET" || request.method === "HEAD" ? null : loopbackWriteBody(path);
+        const managedWrite = (path === "/watchers/run" && watchers !== null) || (path === REVOKE_PATH && revokes) ? "json" : null;
+        const writeBody = request.method === "GET" || request.method === "HEAD" ? null : (managedWrite ?? loopbackWriteBody(path));
         if (writeBody !== null) {
           const refused = guardWrite(request, remote, this.deps.hostToken, writeBody);
           if (refused !== null) return refused;
@@ -433,10 +477,22 @@ export class RelayServer {
           return handleCatchUpBounce(this.deps.catchup, request, remote);
         if (path === "/reactions/agent")
           return handleAgentReaction(this.deps.reactions, this.deps.assistant, request, remote);
+        if (path === REVOKE_PATH && revokes) return this.handleRevoke(request);
+        if (isWatchersPath(path) && watchers !== null) {
+          // A run waits for the assistant to take the line, which may start it first (up to its 30 s).
+          srv.timeout(request, 120);
+          return handleWatchersRequest(watchers, request, path, remote, this.deps.hostToken);
+        }
         if (path.startsWith("/control/"))
           return handleControlRequest(this.deps.control, request, path, remote);
         return new Response("not found", { status: 404 });
-      },
+    };
+    const server = Bun.serve<SocketData>({
+      port: this.config.port,
+      hostname: this.config.bind ?? "0.0.0.0",
+      // Blob uploads from the CLI go through the body limit below.
+      maxRequestBodySize: MAX_DROP_BYTES + 1024,
+      fetch: (request, srv) => countServerErrors(route(request, srv)),
       websocket: {
         // The phone pings every 5 s; anything quieter than a minute is a dead peer.
         idleTimeout: 60,
@@ -542,6 +598,39 @@ export class RelayServer {
     this.ingestSockets.clear();
     void this.server?.stop(true);
     this.server = null;
+  }
+
+  /** Open relay sockets and the authenticated devices on them, for the metrics. */
+  private clientCounts(): { sockets: number; clients: ClientSample[] } {
+    const clients: ClientSample[] = [];
+    for (const ws of this.sockets) {
+      const session = ws.data.session;
+      if (session === null || !session.isAuthenticated || session.deviceId === null) continue;
+      clients.push({ platform: this.deps.platformOf?.(session.deviceId) ?? platformOfDevice(session.deviceId), version: session.appVersion });
+    }
+    return { sockets: this.sockets.size, clients };
+  }
+
+  /** Ends the live connections of devices that were signed out (`relay-linux account passwd|remove|revoke`); returns how many. */
+  disconnectDevices(deviceIds: ReadonlySet<string>): number {
+    let closed = 0;
+    for (const ws of [...this.sockets]) {
+      const deviceId = ws.data.session?.deviceId ?? null;
+      if (deviceId === null || !deviceIds.has(deviceId)) continue;
+      ws.data.session?.revoke();
+      closed += 1;
+    }
+    return closed;
+  }
+
+  /** `POST /auth/revoke` `{ deviceIds }` (loopback, bearer: guardWrite): closes those devices' connections. */
+  private async handleRevoke(request: Request): Promise<Response> {
+    if (request.method !== "POST") return Response.json({ error: "method not allowed" }, { status: 405 });
+    const parsed = RevokeBody.safeParse(await request.json().catch(() => null));
+    if (!parsed.success) return Response.json({ error: "expected { deviceIds: string[] }" }, { status: 400 });
+    const closed = this.disconnectDevices(new Set(parsed.data.deviceIds));
+    if (closed > 0) this.deps.log(`signed out ${String(closed)} live connection(s)`);
+    return Response.json({ closed });
   }
 
   get connectedDevices(): ConnectedDevice[] {
@@ -862,11 +951,13 @@ export class RelayServer {
         control: this.deps.control,
         renderFailures: this.deps.renderFailures ?? null,
         rooms: this.rooms,
+        accountsOnly: this.deps.accountsOnly ?? false,
+        extraFeatures: this.deps.extraFeatures ?? [],
       },
       (closed) => {
         const reason = closed.closeReason;
         this.deps.log(
-          `disconnected ${closed.deviceName ?? ws.remoteAddress}${reason === null ? "" : ` (${reason})`}`,
+          `disconnected ${(this.deps.contentFreeLogs === true ? closed.deviceId : closed.deviceName) ?? ws.remoteAddress}${reason === null ? "" : ` (${reason})`}`,
         );
       },
     );

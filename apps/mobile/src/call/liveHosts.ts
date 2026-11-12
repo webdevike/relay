@@ -6,7 +6,7 @@
  */
 import { WS_PATH } from "@relay/protocol";
 import type { PairedHost } from "@/connection/hosts";
-import { parseManualHost } from "@/connection/manual-host";
+import { authorityOf, parseManualHost, wsBase } from "@/connection/manual-host";
 
 /** Same shape as `LiveCallHost` in modules/live-call (kept free of native imports for tests). */
 export interface LiveHostEntry {
@@ -20,6 +20,8 @@ export interface LiveHostEntry {
 export interface LiveHostsInput {
   /** `host:port` of the socket that just authenticated (IPv6 bracketed), if any. */
   authority: string | null;
+  /** Whether the connected authority is behind HTTPS (`wss`). */
+  authoritySecure?: boolean;
   /** The saved host that authority belongs to. */
   activeId: string | null;
   hosts: readonly PairedHost[];
@@ -27,27 +29,28 @@ export interface LiveHostsInput {
   deviceName: string;
 }
 
-export function liveCallHosts({ authority, activeId, hosts, deviceId, deviceName }: LiveHostsInput): LiveHostEntry[] {
+export function liveCallHosts({ authority, authoritySecure = false, activeId, hosts, deviceId, deviceName }: LiveHostsInput): LiveHostEntry[] {
   const out: LiveHostEntry[] = [];
-  const add = (address: string | null, host: PairedHost): void => {
+  const add = (address: string | null, host: PairedHost, secure: boolean): void => {
     if (address === null || address === "" || host.secretHex === "") return;
-    const url = `ws://${address}${WS_PATH}`;
+    const url = `${wsBase(address, secure)}${WS_PATH}`;
     if (out.some((entry) => entry.url === url)) return;
-    out.push({ url, deviceId, deviceName: deviceName.trim() === "" ? "iPhone" : deviceName, secretHex: host.secretHex, name: host.name });
+    out.push({ url, deviceId: host.deviceId ?? deviceId, deviceName: deviceName.trim() === "" ? "iPhone" : deviceName, secretHex: host.secretHex, name: host.name });
   };
   const active = hosts.find((host) => host.id === activeId);
   const ordered = active === undefined ? hosts : [active, ...hosts.filter((host) => host !== active)];
-  if (active !== undefined) add(authority, active);
+  if (active !== undefined) add(authority, active, authoritySecure || active.secure === true);
   for (const host of ordered) {
-    add(host.address, host);
-    add(manualAuthority(host.id), host);
+    add(host.address, host, host.secure === true);
+    const manual = manualAuthority(host.id);
+    if (manual !== null) add(manual.authority, host, manual.secure || host.secure === true);
   }
   return out;
 }
 
-/** A typed `host:port` id as an authority; null for a Bonjour service name. */
-function manualAuthority(id: string): string | null {
+/** A typed `host:port` or `https://` id as an authority; null for a Bonjour service name. */
+function manualAuthority(id: string): { authority: string; secure: boolean } | null {
   const manual = parseManualHost(id);
   if (manual === null) return null;
-  return `${manual.host.includes(":") ? `[${manual.host}]` : manual.host}:${String(manual.port)}`;
+  return { authority: authorityOf(manual.host, manual.port), secure: manual.secure === true };
 }

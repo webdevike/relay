@@ -41,6 +41,24 @@ describe("liveCallHosts", () => {
     expect(hosts).toEqual([{ url: "ws://[fd7a::1]:7899/relay", deviceId: "dev-1", deviceName: "iPhone", secretHex: "dd", name: "v6" }]);
   });
 
+  it("uses wss for secure hosts and the device id a sign-in issued", () => {
+    const managed: PairedHost = {
+      id: "https://relay.example.com",
+      name: "Family",
+      address: "relay.example.com:443",
+      secretHex: "ee",
+      secure: true,
+      deviceId: "acct-mom-0123456789abcdef",
+    };
+    expect(liveCallHosts({ ...base, authority: null, activeId: managed.id, hosts: [managed] })).toEqual([
+      { url: "wss://relay.example.com:443/relay", deviceId: "acct-mom-0123456789abcdef", deviceName: "Isaac's iPhone", secretHex: "ee", name: "Family" },
+    ]);
+    const bare: PairedHost = { id: "https://relay.example.com", name: "Family", address: "", secretHex: "ee" };
+    expect(liveCallHosts({ ...base, authority: "relay.example.com:443", authoritySecure: true, activeId: bare.id, hosts: [bare] }).map((host) => host.url)).toEqual([
+      "wss://relay.example.com:443/relay",
+    ]);
+  });
+
   it("is empty with nothing paired", () => {
     expect(liveCallHosts({ ...base, authority: null, activeId: null, hosts: [] })).toEqual([]);
   });

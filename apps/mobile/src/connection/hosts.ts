@@ -15,6 +15,10 @@ export interface PairedHost {
   /** `host:port` last connected to, for display; empty until the first connection. */
   readonly address: string;
   readonly secretHex: string;
+  /** Reached over HTTPS/WSS (a server entered as `https://host`); absent means plain `ws://`. */
+  readonly secure?: boolean;
+  /** The device id this host issued at sign-in; absent means the phone's own device id. */
+  readonly deviceId?: string;
 }
 
 /** A paired host as screens see it: the secret never leaves the connection module. */
@@ -85,7 +89,9 @@ function isPairedHost(value: unknown): value is PairedHost {
     typeof record["id"] === "string" &&
     typeof record["name"] === "string" &&
     typeof record["address"] === "string" &&
-    typeof record["secretHex"] === "string"
+    typeof record["secretHex"] === "string" &&
+    (record["secure"] === undefined || typeof record["secure"] === "boolean") &&
+    (record["deviceId"] === undefined || typeof record["deviceId"] === "string")
   );
 }
 

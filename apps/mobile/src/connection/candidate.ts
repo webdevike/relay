@@ -7,6 +7,8 @@ export interface DiscoveredService {
   readonly name: string;
   readonly host: string;
   readonly port: number;
+  /** Reached over TLS (`https://` host); absent for Bonjour services and plain `host:port`. */
+  readonly secure?: boolean;
   readonly txt: Record<string, string>;
 }
 

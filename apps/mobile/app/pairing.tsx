@@ -8,6 +8,7 @@ import { radii, spacing, useColors } from "@/theme";
 import { useConnectionStore } from "@/state/connection";
 import { actions } from "@/state/actions";
 import { PAIRING_DEADLINE_MS, pairingView } from "@/connection/pairingView";
+import { MANAGED_LOGIN } from "@/connection/managed-login";
 
 const PIN_LENGTH = 6;
 
@@ -23,7 +24,7 @@ export default function Pairing() {
   // Each attempt gets PAIRING_DEADLINE_MS to reach the host and show a code before the screen says why not.
   const [attempt, setAttempt] = useState(0);
   const [expired, setExpired] = useState(false);
-  const view = pairingView({ status, pairing, lastError, hostName: macName ?? activeHostId, expired });
+  const view = pairingView({ status, pairing, lastError, hostName: macName ?? activeHostId, expired, managedLogin: MANAGED_LOGIN });
 
   useEffect(() => {
     if (status === "connected") router.dismissAll();
@@ -96,7 +97,16 @@ export default function Pairing() {
           <Banner
             tone="danger"
             message={view.error}
-            {...(pairing.failure === "wrong_pin" ? {} : { actionLabel: "Try again", onAction: retry })}
+            {...(view.signIn === true
+              ? {
+                  actionLabel: "Sign in",
+                  onAction: () => {
+                    router.replace("/sign-in");
+                  },
+                }
+              : pairing.failure === "wrong_pin"
+                ? {}
+                : { actionLabel: "Try again", onAction: retry })}
           />
         )}
       </View>

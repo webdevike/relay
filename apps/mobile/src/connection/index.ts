@@ -31,6 +31,8 @@ import {
   type StudioOp,
   type StudioResult,
 } from "@relay/protocol";
+import Constants from "expo-constants";
+import { isConsumerProfile } from "@/lib/profile";
 import { useConnectionStore } from "@/state/connection";
 import { useAgentsStore } from "@/state/agents";
 import { useDropsStore } from "@/state/drops";
@@ -81,8 +83,8 @@ import { beginCanvasAccess, canvasWelcomeFrames, createCanvasFrameRouter } from 
 import { allowedTarget, mayDiscover, parseOnlyHost } from "./only-host";
 import * as identity from "./identity";
 import { Discovery, type DiscoveredService } from "./discovery";
-import { NO_HOSTS, removeHost, upsertHost, type PairedHosts } from "./hosts";
-import { parseManualHost } from "./manual-host";
+import { NO_HOSTS, removeHost, upsertHost, type PairedHost, type PairedHosts } from "./hosts";
+import { authorityOf, httpBase, parseManualHost, wsBase } from "./manual-host";
 import { RelaySocket } from "./socket";
 import { SessionMachine, type Effect } from "./session";
 import { CommandQueue, type CommandReport } from "./commands";
@@ -112,6 +114,10 @@ let retryTimer: number | undefined;
  * overwrites it.
  */
 let hostAuthority: string | null = null;
+/** Whether the connected host is reached over TLS (`https://` host: `wss` socket, `https` pages). */
+let hostSecure = false;
+/** Sent in `hello` (the protocol caps it at 64 characters) and in `POST /auth/login`. */
+const appVersion = typeof Constants.expoConfig?.version === "string" ? Constants.expoConfig.version.slice(0, 64) : undefined;
 /** Whether the connected host's `welcome.features` has `render.report`; set on every welcome. */
 let hostTakesRenders = false;
 /**
@@ -159,7 +165,7 @@ const routeAgentFrame = createAgentFrameRouter(useAgentsStore.getState(), (messa
   socket.send(encode(message)),
 );
 const routeDropFrame = createDropFrameRouter(useDropsStore.getState());
-const routeVncFrame = createVncFrameRouter(useVncStore.getState(), () => hostAuthority);
+const routeVncFrame = createVncFrameRouter(useVncStore.getState(), () => hostAuthority, () => hostSecure);
 const routeBoardFrame = createBoardFrameRouter(useBoardsStore.getState());
 const routeGateFrame = createGateFrameRouter(useGateStore.getState());
 const routeUsageFrame = createUsageFrameRouter(useUsageStore.getState());
@@ -172,7 +178,7 @@ const routeBookmarkFrame = createBookmarkFrameRouter(useBookmarksStore.getState(
   socket.send(encode({ t: "bookmark.set", thread, message: key, on: true }));
 });
 const routeArtifactFrame = createArtifactFrameRouter(useArtifactsStore.getState(), pendingActs);
-const routeCanvasFrame = createCanvasFrameRouter(useCanvasStore.getState(), () => hostAuthority);
+const routeCanvasFrame = createCanvasFrameRouter(useCanvasStore.getState(), () => hostAuthority, () => hostSecure);
 const routeStudioFrame = createStudioFrameRouter(useStudioStore.getState(), pendingStudio);
 const routeRoomsFrame = createRoomsFrameRouter(useRoomsStore.getState(), pendingRooms);
 const routeReviewsFrame = createReviewsFrameRouter(useReviewsStore.getState(), pendingReviews);
@@ -299,6 +305,7 @@ function handleFrame(data: string): void {
   if (message.t === "welcome") {
     commandQueue.onReconnect((m) => socket.send(encode(m)));
     hostTakesRenders = hostTakesRenderReports(message.features);
+    useConnectionStore.getState().set({ consumer: isConsumerProfile(message.features) });
     imagesInFlight.clear();
     // The host owns the drop history; the phone never trusts its copy across a (re)connection.
     socket.send(encode({ t: "drop.list" }));
@@ -394,8 +401,9 @@ async function applyEffects(effects: Effect[]): Promise<void> {
     switch (effect.type) {
       case "connect":
         debug("session", "connect", effect.host, effect.port);
-        hostAuthority = `${effect.host.includes(":") ? `[${effect.host}]` : effect.host}:${effect.port}`;
-        socket.open(`ws://${hostAuthority}${WS_PATH}`);
+        hostAuthority = authorityOf(effect.host, effect.port);
+        hostSecure = effect.secure === true;
+        socket.open(`${wsBase(hostAuthority, hostSecure)}${WS_PATH}`);
         break;
       case "send":
         socket.send(encode(effect.message));
@@ -417,6 +425,7 @@ async function applyEffects(effects: Effect[]): Promise<void> {
             type: "serviceFound",
             service: manual,
             pairedSecretHex: hosts.hosts.find((host) => host.id === target)?.secretHex ?? null,
+            pairedDeviceId: hosts.hosts.find((host) => host.id === target)?.deviceId ?? null,
           });
         }
         break;
@@ -439,7 +448,13 @@ async function applyEffects(effects: Effect[]): Promise<void> {
         const name =
           hosts.hosts.find((host) => host.id === id)?.name ?? currentCandidate?.name ?? id;
         await persistHosts({
-          ...upsertHost(hosts, { id, name, address: hostAuthority ?? "", secretHex: effect.hex }),
+          ...upsertHost(hosts, {
+            id,
+            name,
+            address: hostAuthority ?? "",
+            secretHex: effect.hex,
+            ...(hostSecure ? { secure: true } : {}),
+          }),
           activeId: id,
         });
         break;
@@ -491,6 +506,7 @@ function syncLiveCallHosts(): void {
   const connected = useConnectionStore.getState().status === "connected";
   configureLiveCall({
     authority: connected ? hostAuthority : null,
+    authoritySecure: connected && hostSecure,
     activeId: target,
     hosts: hosts.hosts,
     deviceId,
@@ -537,6 +553,7 @@ async function resetSession(): Promise<void> {
     sha256,
     deviceId,
     getDeviceName: () => useSettingsStore.getState().deviceName,
+    ...(appVersion === undefined ? {} : { appVersion }),
   });
   await dispatch({ type: "appActive" });
 }
@@ -590,6 +607,17 @@ async function forgetHost(id: string): Promise<void> {
   const next = removeHost(hosts, id);
   await persistHosts(next);
   if (id === target) await retarget(next.activeId);
+}
+
+/** The phone's name and app version, for `POST /auth/login`. Not its device id: the host issues one. */
+export function loginClientInfo(): { deviceName: string; appVersion: string | undefined } {
+  return { deviceName: useSettingsStore.getState().deviceName, appVersion };
+}
+
+/** Saves a host the user signed in to (its issued secret and device id), makes it active and connects. */
+export async function saveSignedInHost(host: PairedHost): Promise<void> {
+  await persistHosts({ ...upsertHost(hosts, host), activeId: host.id });
+  await retarget(host.id);
 }
 
 /**
@@ -1016,7 +1044,7 @@ export function requestCanvasAccess(slug: string): void {
  */
 export function hostBaseUrl(): string | null {
   if (useConnectionStore.getState().status !== "connected" || hostAuthority === null) return null;
-  return `http://${hostAuthority}`;
+  return httpBase(hostAuthority, hostSecure);
 }
 
 /** Ephemeral; the host keeps the token per device, so this is re-sent on every connection. */

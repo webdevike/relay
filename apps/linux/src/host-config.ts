@@ -4,28 +4,66 @@
 //
 //   { "agentHome": "/Users/jane/Relay", "name": "Jane's Mac Studio", "port": 7817,
 //     "human": "Jane",                       // optional; else the owner in `name`, else the macOS full name
-//     "features": { "reviews": false, "voiceLocal": false, "catchup": false, "studio": false } }
+//     "features": { "reviews": false, "voiceLocal": false, "catchup": false, "studio": false },
+//     "bind": "0.0.0.0",                     // optional; the address the listeners bind
+//     "managed": { "pairing": "accounts", "bonjour": false, "profile": "consumer",
+//                  "allowAdvanced": false, "metricsPort": 9464, "trustProxy": ["172.30.0.0/24"] } }
+//
+// Without `managed` the host is unmanaged and behaves exactly as before.
 
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { CONSUMER_ADVANCED_FEATURE, CONSUMER_PROFILE_FEATURE } from "@relay/protocol";
 import { z } from "zod";
+import { parseCidr, type Cidr } from "./accounts/proxy";
+
+/** host.json's `managed` block: a customer's server the operator runs (apps/linux README, Managed mode). */
+const ManagedFile = z
+  .object({
+    /** `accounts`: devices only come from `POST /auth/login`; `pin` (the default): today's pairing. */
+    pairing: z.enum(["accounts", "pin"]).default("pin"),
+    /** false: no mDNS advertising at all (and no failure when avahi/dns-sd is missing). */
+    bonjour: z.boolean().default(true),
+    profile: z.literal("consumer").optional(),
+    allowAdvanced: z.boolean().default(false),
+    /** Prometheus text on `GET /metrics` of a second listener on this port; absent: no listener. */
+    metricsPort: z.number().int().min(1).max(65535).optional(),
+    trustProxy: z.array(z.string().min(1)).default([]),
+  })
+  .strict();
 
 const HostConfigFile = z.object({
   agentHome: z.string().min(1).optional(),
   name: z.string().min(1).optional(),
   port: z.number().int().min(0).max(65535).optional(),
+  /** The address the main and metrics listeners bind (default 0.0.0.0); `--bind` wins. */
+  bind: z.string().min(1).optional(),
   human: z.string().min(1).optional(),
   features: z.record(z.string(), z.unknown()).optional(),
+  managed: ManagedFile.optional(),
 });
+
+/** host.json's `managed` block with its defaults filled in: a customer's server run by the operator. */
+export interface ManagedConfig {
+  readonly pairing: "accounts" | "pin";
+  readonly bonjour: boolean;
+  readonly profile?: "consumer";
+  readonly allowAdvanced: boolean;
+  readonly metricsPort?: number;
+  readonly trustProxy: readonly Cidr[];
+}
 
 export interface HostConfig {
   readonly agentHome?: string;
   readonly name?: string;
   readonly port?: number;
+  readonly bind?: string;
   readonly human?: string;
   /** Only the explicit booleans of `features`. */
   readonly features: Readonly<Record<string, boolean>>;
+  /** Absent: the host behaves exactly as an unmanaged one. */
+  readonly managed?: ManagedConfig;
 }
 
 export function relayConfigDir(): string {
@@ -55,9 +93,33 @@ export function loadHostConfig(path: string = hostConfigPath()): HostConfig | nu
     ...(parsed.agentHome === undefined ? {} : { agentHome: expandHome(parsed.agentHome) }),
     ...(parsed.name === undefined ? {} : { name: parsed.name }),
     ...(parsed.port === undefined ? {} : { port: parsed.port }),
+    ...(parsed.bind === undefined ? {} : { bind: parsed.bind }),
     ...(parsed.human === undefined ? {} : { human: parsed.human }),
     features,
+    ...(parsed.managed === undefined ? {} : { managed: managedConfig(parsed.managed, path) }),
   };
+}
+
+function managedConfig(file: z.infer<typeof ManagedFile>, path: string): ManagedConfig {
+  const trustProxy = file.trustProxy.map((entry) => {
+    const cidr = parseCidr(entry);
+    if (cidr === null) throw new Error(`${path} is not valid: managed.trustProxy entry ${JSON.stringify(entry)} is not a CIDR`);
+    return cidr;
+  });
+  return {
+    pairing: file.pairing,
+    bonjour: file.bonjour,
+    ...(file.profile === undefined ? {} : { profile: file.profile }),
+    allowAdvanced: file.allowAdvanced,
+    ...(file.metricsPort === undefined ? {} : { metricsPort: file.metricsPort }),
+    trustProxy,
+  };
+}
+
+/** `welcome.features` a managed host adds: the consumer profile, and its advanced pages when allowed. */
+export function managedFeatures(managed: ManagedConfig | undefined): string[] {
+  if (managed?.profile !== "consumer") return [];
+  return managed.allowAdvanced ? [CONSUMER_PROFILE_FEATURE, CONSUMER_ADVANCED_FEATURE] : [CONSUMER_PROFILE_FEATURE];
 }
 
 /**

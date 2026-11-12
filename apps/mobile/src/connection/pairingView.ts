@@ -17,6 +17,8 @@ export interface PairingViewInput {
   readonly hostName: string | null;
   /** `PAIRING_DEADLINE_MS` has passed since this attempt started. */
   readonly expired: boolean;
+  /** Account sign-in is built into this bundle (`EXPO_PUBLIC_MANAGED_LOGIN=1`); off, `pairing_disabled` reads like any error. */
+  readonly managedLogin?: boolean;
 }
 
 export interface PairingView {
@@ -27,6 +29,8 @@ export interface PairingView {
   readonly error: string | null;
   /** The error is fixed by starting over (a fresh connection), not by retyping the PIN. */
   readonly restart: boolean;
+  /** The host issues devices only through account sign-in: offer the Sign in screen instead of a retry. */
+  readonly signIn?: true;
 }
 
 const ENTER_PIN = "Enter the 6-digit code shown on your Mac.";
@@ -38,10 +42,13 @@ const failureMessage: Record<PairFailure, string> = {
   too_many_attempts: "Too many attempts. Wait a moment and try again.",
 };
 
+/** What a managed host says (`pairing_disabled`) when a phone asks to pair instead of signing in. */
+export const PAIRING_DISABLED_MESSAGE = "Sign in with your account";
+
 export const NOT_FOUND =
   "No Relay found on your network. Make sure Relay is open on your Mac, or enter the address it shows in Settings > Add by address.";
 
-export function pairingView({ status, pairing, lastError, hostName, expired }: PairingViewInput): PairingView {
+export function pairingView({ status, pairing, lastError, hostName, expired, managedLogin = false }: PairingViewInput): PairingView {
   const name = hostName ?? "your Mac";
   if (status === "authenticating" || status === "connected") {
     return { message: "Finishing pairing…", busy: true, error: null, restart: false };
@@ -67,6 +74,9 @@ export function pairingView({ status, pairing, lastError, hostName, expired }: P
       };
     }
     return { message: `Asking ${name} for a code…`, busy: true, error: null, restart: false };
+  }
+  if (managedLogin && status === "offline" && lastError === PAIRING_DISABLED_MESSAGE) {
+    return { message: `${name} uses accounts.`, busy: false, error: PAIRING_DISABLED_MESSAGE, restart: false, signIn: true };
   }
   if (status === "offline" && lastError !== null) {
     return { message: `Can't pair with ${name}.`, busy: false, error: lastError, restart: true };
