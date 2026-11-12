@@ -834,6 +834,11 @@ All keys are optional (`pairing` defaults to `pin`, `bonjour` to true). `src/man
 - **Content-free pushes**: a push goes out through Expo and Apple, so its title and body are fixed lines naming only
   what happened (`src/push/content-free.ts`): the title is always "Relay" (assistant names are user-chosen), the
   body "New message", "Something needs your attention" and the like. Tap routing and silent pushes are unchanged.
+- **Threads come back on connect**: a server restart leaves assistant threads down, and a desktop opens a thread only
+  from its live session, so `assistant.agents` (every client sends it on connecting) resumes the asker's threads that
+  remember a transcript. It never starts a new thread, so one nobody talked to costs nothing.
+- **No ask judge**: the Claude CLI that reads whether a later turn answered an open ask is not run (it needs a Claude
+  subscription); exact answers, answer tags and the turn count still close asks.
 - `--bind ADDR` (or host.json `bind`) sets the listen address of both listeners; default `0.0.0.0` on every host.
 
 ## Differences from the Mac app
