@@ -4,6 +4,9 @@ import * as path from 'node:path'
 import { REMOTE_FILE, relayConfigDir, type RelayRemote } from './relay/device'
 import { ownBuild } from './update/packaged'
 
+/** Opt-in file for the managed-server sign-in (`{"enabled": true}`), read at launch. */
+export const MANAGED_CLIENT_FILE = 'managed-client.json'
+
 export interface Env {
   evaRoot: string
   ompBin: string
@@ -65,10 +68,16 @@ export interface Env {
    */
   relayDir: string | null
   /**
-   * A Relay Host on another Mac to connect to instead, paired with a PIN: EVAOS_RELAY_REMOTE
-   * (`host:port`) wins over `host` in `<configDir>/relay-remote.json`; null for the local host.
+   * A Relay Host elsewhere to connect to instead: another Mac paired with a PIN (`host:port`), or a
+   * managed server signed in to from Settings > Connections (`https://host[:port]`).
+   * EVAOS_RELAY_REMOTE wins over `host` in `<configDir>/relay-remote.json`; null for the local host.
    */
   relayRemote: RelayRemote | null
+  /**
+   * Opt-in (off by default): Settings > Connections offers "Sign in to your Relay server" for a
+   * managed server. EVAOS_MANAGED_LOGIN=1, or `{"enabled": true}` in `<configDir>/managed-client.json`.
+   */
+  managedLogin: boolean
   /**
    * Chrome DevTools Protocol port on 127.0.0.1 so Eva can drive the running app with Playwright.
    * Live default 9339 for the stable app and 9340 for Relay Dev (Arc 9222, eva-browser 9292,
@@ -394,6 +403,10 @@ export function resolveEnv(input: ResolveEnvInput): Env {
       env.EVAOS_RELAY_REMOTE ||
         readJsonFile<{ host?: unknown }>(path.join(configDir, REMOTE_FILE))?.host,
     ),
+    managedLogin:
+      env.EVAOS_MANAGED_LOGIN === '1' ||
+      readJsonFile<{ enabled?: unknown }>(path.join(configDir, MANAGED_CLIENT_FILE))?.enabled ===
+        true,
     evaRoot,
     profile,
     setupComplete,
@@ -438,17 +451,29 @@ export function sharedAgentDir(fromEnv: string | undefined, homedir: string): st
   return fromEnv
 }
 
-/** `host:port` as mobile's `parseManualHost` takes it (IPv6 bracketed); throws when unusable. */
+/**
+ * The remote Relay Host: `https://host[:port]` (a managed server, port 443 by default; a trailing
+ * `/` is fine, nothing else after the authority) or legacy `host:port` as mobile's
+ * `parseManualHost` takes it (plain ws/http). IPv6 bracketed. Throws when unusable.
+ */
 export function parseRelayRemote(raw: unknown): RelayRemote | null {
   if (raw === undefined || raw === '') return null
+  const text = typeof raw === 'string' ? raw.trim() : null
+  const secure = text !== null && /^https:\/\//i.test(text)
   const match =
-    typeof raw === 'string' ? /^\s*(\[[0-9a-f:]+\]|[^\s:[\]]+):(\d{1,5})\s*$/i.exec(raw) : null
-  const port = Number(match?.[2])
+    text === null
+      ? null
+      : secure
+        ? /^https:\/\/(\[[0-9a-f:]+\]|[^\s:/?#@[\]]+)(?::(\d{1,5}))?\/?$/i.exec(text)
+        : /^(\[[0-9a-f:]+\]|[^\s:[\]]+):(\d{1,5})$/i.exec(text)
+  const port = secure && match?.[2] === undefined ? 443 : Number(match?.[2])
   if (!match || port < 1 || port > 65535) {
-    throw new Error(`The Relay remote host must be host:port, got ${String(raw)}`)
+    throw new Error(
+      `The Relay remote host must be https://host[:port] or host:port, got ${String(raw)}`,
+    )
   }
-  const host = match[1]!
-  return { host: host.startsWith('[') ? host.slice(1, -1) : host, port }
+  const host = secure ? match[1]!.toLowerCase() : match[1]!
+  return { host: host.startsWith('[') ? host.slice(1, -1) : host, port, secure }
 }
 
 function readJsonFile<T>(file: string): T | null {

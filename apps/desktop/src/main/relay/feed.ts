@@ -294,7 +294,17 @@ const WelcomeSchema = z.object({
 })
 const MacStateSchema = z.object({ mac: HostSchema.optional().catch(undefined) })
 const DeltaSchema = z.object({ rev, upsert: list, remove: list })
-const ErrorSchema = z.object({ message: z.string().catch('unknown error') })
+const ErrorSchema = z.object({
+  message: z.string().catch('unknown error'),
+  code: z.string().optional().catch(undefined),
+})
+/**
+ * A server that signs devices in with accounts turned this app away: its sign-in was revoked
+ * (`unknown_device`, or `unpaired` on hello) or it refuses PIN pairing (`pairing_disabled`).
+ */
+export const SIGN_IN_AGAIN = 'Sign in with your account again in Settings, Connections.'
+/** Error codes of an accounts-mode host that mean this app's sign-in no longer counts. */
+const SIGNED_OUT_CODES: Record<string, true> = { unknown_device: true, pairing_disabled: true }
 const MessageSchema = z.object({
   id: text,
   role: text,
@@ -510,9 +520,19 @@ export function proof(secret: Uint8Array, nonce: string): string {
   return createHmac('sha256', secret).update(nonce).digest('hex')
 }
 
-/** The handshake's first frame. Relay's handshake only knows phones. */
-export function hello(deviceId = DEVICE_ID): Frame {
-  return { t: 'hello', v: 1, deviceId, deviceName: DEVICE_NAME, platform: 'ios' }
+/**
+ * The handshake's first frame. Relay's handshake only knows phones. `appVersion` (protocol hello,
+ * at most 64 characters) lets the host count clients by version; older hosts ignore it.
+ */
+export function hello(deviceId = DEVICE_ID, appVersion?: string): Frame {
+  return {
+    t: 'hello',
+    v: 1,
+    deviceId,
+    deviceName: DEVICE_NAME,
+    platform: 'ios',
+    ...(appVersion ? { appVersion: appVersion.slice(0, 64) } : {}),
+  }
 }
 
 /**
@@ -531,12 +551,14 @@ export class Feed {
   private boards = new Map<string, Board>()
 
   /**
-   * `secret` is null for a remote host not paired yet; `pairs` (remote only) answers `unpaired`
-   * with a PIN pairing instead of giving up.
+   * `secret` is null for a remote host not paired yet. `pairing` says how a remote host's
+   * `unpaired` is answered: `pin` pairs with the PIN from its log, `account` (a server behind
+   * HTTPS that issues devices at sign-in) ends the connection asking to sign in again, `none`
+   * (the local host) gives up.
    */
   constructor(
     private secret: Uint8Array | null,
-    private readonly pairs = false,
+    private readonly pairing: 'none' | 'pin' | 'account' = 'none',
   ) {}
 
   /**
@@ -551,11 +573,16 @@ export class Feed {
     const f = parsed.data
     switch (f.t) {
       case 'challenge':
-        if (!this.secret) throw new RelayRefused(LOST_SECRET)
+        if (!this.secret) {
+          throw new RelayRefused(this.pairing === 'account' ? SIGN_IN_AGAIN : LOST_SECRET)
+        }
         replies.push({ t: 'auth', proof: proof(this.secret, ChallengeSchema.parse(f).nonce) })
         break
       case 'unpaired':
-        if (!this.pairs) throw new RelayRefused("Relay doesn't list this app as a paired device.")
+        if (this.pairing === 'account') throw new RelayRefused(SIGN_IN_AGAIN)
+        if (this.pairing === 'none') {
+          throw new RelayRefused("Relay doesn't list this app as a paired device.")
+        }
         replies.push({ t: 'pair.request' })
         break
       case 'pair.pending':
@@ -806,8 +833,13 @@ export class Feed {
         })
         break
       }
-      case 'error':
-        throw new RelayRefused(`Relay: ${ErrorSchema.parse(f).message}`)
+      case 'error': {
+        const e = ErrorSchema.parse(f)
+        if (this.pairing === 'account' && SIGNED_OUT_CODES[e.code ?? ''] === true) {
+          throw new RelayRefused(SIGN_IN_AGAIN)
+        }
+        throw new RelayRefused(`Relay: ${e.message}`)
+      }
       default:
         break
     }

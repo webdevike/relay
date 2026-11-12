@@ -145,7 +145,7 @@ describe('studio frames', () => {
   })
 
   it('parses state (dropping what does not parse), jobs, removals, library, segments and answers', () => {
-    const feed = new Feed(null, false)
+    const feed = new Feed(null)
     expect(
       feed.receive({
         t: 'studio.state',

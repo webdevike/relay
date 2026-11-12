@@ -9,6 +9,7 @@ import {
   parseBoard,
   parseSession,
   proof,
+  SIGN_IN_AGAIN,
 } from './feed'
 
 const session = (id: string, status: string, extra: Record<string, unknown> = {}) => ({
@@ -173,6 +174,40 @@ describe('Relay feed', () => {
     ]) {
       expect(feed.receive(frame)).toEqual({ replies: [], events: [] })
     }
+  })
+
+  it('asks an account server to sign in again instead of pairing with a PIN', () => {
+    const account = (secret: Buffer | null) => new Feed(secret, 'account')
+    expect(() => account(Buffer.alloc(32)).receive({ t: 'unpaired' })).toThrow(SIGN_IN_AGAIN)
+    expect(() => account(null).receive({ t: 'challenge', nonce: 'n' })).toThrow(SIGN_IN_AGAIN)
+    for (const code of ['unknown_device', 'pairing_disabled']) {
+      expect(() =>
+        account(Buffer.alloc(32)).receive({
+          t: 'error',
+          code,
+          message: 'Sign in with your account',
+        }),
+      ).toThrow(SIGN_IN_AGAIN)
+    }
+    // Other errors and PIN hosts keep their own wording.
+    expect(() =>
+      account(Buffer.alloc(32)).receive({ t: 'error', code: 'rate_limited', message: 'slow' }),
+    ).toThrow('Relay: slow')
+    expect(new Feed(null, 'pin').receive({ t: 'unpaired' }).replies).toEqual([
+      { t: 'pair.request' },
+    ])
+    expect(() =>
+      new Feed(null, 'pin').receive({ t: 'error', code: 'unknown_device', message: 'gone' }),
+    ).toThrow('Relay: gone')
+  })
+
+  it('says its version in hello only when it has one', () => {
+    expect(hello('acct-bob-1', '1.2.3')).toMatchObject({
+      deviceId: 'acct-bob-1',
+      appVersion: '1.2.3',
+    })
+    expect(hello('x')).not.toHaveProperty('appVersion')
+    expect(hello('x', 'v'.repeat(80))).toMatchObject({ appVersion: 'v'.repeat(64) })
   })
 
   it('subscribes to boards on welcome, keeps them by title and asks again after a gap', () => {

@@ -12,6 +12,7 @@ import { openFromNav } from '../navigation/open-in-app'
 import { navTargetOf, type ClickMods } from '../navigation/open-target'
 import { NAV_PAGES } from '../pages/page-meta'
 import { STARTER_SLUGS, useProfile } from '../pages/profile'
+import { consumerAllows, consumerNav, useRelayRemote } from '../pages/nav-gate'
 import { activePlace, useTabs } from '../tabs/tabs-store'
 import { brandTooltip, useAbout } from '../about/build-info'
 import { ScrollArea } from '../ui/ScrollArea'
@@ -65,6 +66,8 @@ export function MainNav() {
   const error = useSidebarData((s) => s.error)
   const boards = useBoards((s) => s.data?.boards ?? null)
   const profile = useProfile()
+  // A consumer host (profile.consumer) shows only Assistants and Settings.
+  const consumer = useRelayRemote(consumerNav)
   const chatRows = useListStore((s) => s.list?.rows ?? null)
   const prefs = {
     badgeStyle: useSidebarPrefs((s) => s.badgeStyle),
@@ -109,15 +112,17 @@ export function MainNav() {
   const mainItems = useMemo(
     () =>
       inOrder(
-        MAIN.filter((n) => profile === 'eva' || STARTER_SLUGS[n.slug]).map((n): Item => ({
-          id: n.slug,
-          title: n.title,
-          icon: n.icon,
-          page: n.page,
-        })),
+        MAIN.filter((n) => !consumer || consumerAllows(n.page))
+          .filter((n) => profile === 'eva' || STARTER_SLUGS[n.slug])
+          .map((n): Item => ({
+            id: n.slug,
+            title: n.title,
+            icon: n.icon,
+            page: n.page,
+          })),
         prefs.order['main'],
       ),
-    [profile, prefs.order],
+    [consumer, profile, prefs.order],
   )
   const dashItems = useMemo(
     () =>
@@ -135,8 +140,9 @@ export function MainNav() {
       ),
     [boards, prefs.order],
   )
+  const dashboards = consumer ? [] : dashItems
 
-  const sections: Record<SectionId, Item[]> = { main: mainItems, dashboards: dashItems }
+  const sections: Record<SectionId, Item[]> = { main: mainItems, dashboards }
   /** Rows drawn in a section: shown by their own visibility, and the section by its own. */
   const drawn = (id: SectionId): Item[] => {
     const rows = sections[id].filter((i) => isShown(prefs.visibility[i.id], badgeOf(i.id) > 0))
@@ -215,7 +221,7 @@ export function MainNav() {
       items: mainRows.map((item): Entry => ({ kind: 'nav', item })),
     })
   }
-  if (prefs.favorites.length > 0) {
+  if (prefs.favorites.length > 0 && !consumer) {
     groups.push({
       id: FAVORITES_ID,
       label: 'Favorites',

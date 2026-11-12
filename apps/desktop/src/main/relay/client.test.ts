@@ -23,9 +23,10 @@ import {
   relayConfigDir,
   remoteDeviceId,
   remoteSecretStore,
+  remoteUrl,
   servePort,
 } from './device'
-import { DEVICE_ID, proof } from './feed'
+import { DEVICE_ID, SIGN_IN_AGAIN, proof } from './feed'
 
 const dirs: string[] = []
 function configDir(port: number | null): string {
@@ -655,10 +656,17 @@ describe('Relay device files', () => {
 describe('RelayClient with a remote host', () => {
   beforeEach(() => vi.useFakeTimers())
 
-  function remote(stored: Uint8Array | null = null, pins: (string | null)[] = []) {
-    const host = {
+  function remote(
+    stored: Uint8Array | null = null,
+    pins: (string | null)[] = [],
+    at: { host: string; port: number; secure: boolean } = {
       host: '100.85.157.127',
       port: 7817,
+      secure: false,
+    },
+  ) {
+    const host = {
+      ...at,
       deviceId: 'relay-desktop-laptop',
       stored,
       asked: [] as boolean[],
@@ -691,6 +699,88 @@ describe('RelayClient with a remote host', () => {
     expect(relay.urls).toEqual(['ws://100.85.157.127:7817/relay'])
     expect(relay.frames()[0]).toMatchObject({ t: 'hello', deviceId: 'relay-desktop-laptop' })
     expect(client.canvasOrigin()).toBe('http://100.85.157.127:7817')
+    client.stop()
+  })
+
+  it('dials a server behind HTTPS over wss and says its version in hello', async () => {
+    const { client, relay } = remote(Buffer.alloc(32, 5), [], {
+      host: 'relay.example.com',
+      port: 443,
+      secure: true,
+    })
+    expect(client.canvasOrigin()).toBe('https://relay.example.com')
+    client.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(relay.urls).toEqual(['wss://relay.example.com/relay'])
+    client.stop()
+    const versioned = new RelayClient({
+      configDir: null,
+      appVersion: '1.2.3',
+      remote: {
+        host: 'relay.example.com',
+        port: 8443,
+        secure: true,
+        deviceId: 'acct-bob-0123456789abcdef',
+        secret: () => Buffer.alloc(32, 5),
+        save: () => {},
+        askPin: async () => null,
+      },
+      dial: relay.dial,
+      retryMs: 10,
+    })
+    versioned.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(relay.urls.at(-1)).toBe('wss://relay.example.com:8443/relay')
+    expect(relay.frames().at(-1)).toMatchObject({
+      t: 'hello',
+      deviceId: 'acct-bob-0123456789abcdef',
+      appVersion: '1.2.3',
+    })
+    expect(versioned.canvasOrigin()).toBe('https://relay.example.com:8443')
+    versioned.stop()
+  })
+
+  it("keeps today's hello (no version) for a host:port Mac", async () => {
+    const relay = new FakeRelay()
+    const legacy = new RelayClient({
+      configDir: null,
+      appVersion: '1.2.3',
+      remote: {
+        host: '100.85.157.127',
+        port: 7817,
+        secure: false,
+        deviceId: 'relay-desktop-laptop',
+        secret: () => Buffer.alloc(32, 5),
+        save: () => {},
+        askPin: async () => null,
+      },
+      dial: relay.dial,
+      retryMs: 10,
+    })
+    legacy.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(relay.frames()[0]).toEqual({
+      t: 'hello',
+      v: 1,
+      deviceId: 'relay-desktop-laptop',
+      deviceName: 'Relay Desktop',
+      platform: 'ios',
+    })
+    legacy.stop()
+  })
+
+  it('asks to sign in again instead of pairing when an account server turns it away', async () => {
+    const { client, relay, host } = remote(Buffer.alloc(32, 5), ['123456'], {
+      host: 'relay.example.com',
+      port: 443,
+      secure: true,
+    })
+    client.start()
+    await vi.advanceTimersByTimeAsync(0)
+    relay.say({ t: 'unpaired' })
+    expect(relay.frames().some((f) => f.t === 'pair.request')).toBe(false)
+    expect(client.down()).toBe(SIGN_IN_AGAIN)
+    expect(host.asked).toEqual([])
     client.stop()
   })
 
@@ -759,7 +849,7 @@ describe('remote pairing config', () => {
   it('keeps the secret per host:port in app config, keeping the host setting', () => {
     const config = createConfigStore(configDir(null))
     config.writeJson(REMOTE_FILE, { host: '100.85.157.127:7817' })
-    const store = remoteSecretStore(config, { host: '100.85.157.127', port: 7817 })
+    const store = remoteSecretStore(config, { host: '100.85.157.127', port: 7817, secure: false })
     expect(store.secret()).toBeNull()
     store.save(Buffer.alloc(32, 3))
     expect(config.readJson(REMOTE_FILE, {})).toEqual({
@@ -770,8 +860,31 @@ describe('remote pairing config', () => {
     // The file holds the secret: owner read/write only.
     expect(fs.statSync(path.join(config.dir, REMOTE_FILE)).mode & 0o777).toBe(0o600)
     // Another host is not paired by this one's secret.
-    expect(remoteSecretStore(config, { host: 'mini', port: 7817 }).secret()).toBeNull()
+    expect(
+      remoteSecretStore(config, { host: 'mini', port: 7817, secure: false }).secret(),
+    ).toBeNull()
     expect(remoteDeviceId('laptop')).toBe('relay-desktop-laptop')
+  })
+
+  it('keeps the device id an account login issued, through a later save', () => {
+    const config = createConfigStore(configDir(null))
+    const remote = { host: 'relay.example.com', port: 443, secure: true }
+    config.writeJson(REMOTE_FILE, {
+      host: 'https://relay.example.com',
+      paired: { id: 'relay.example.com:443', secretHex: '01'.repeat(32), deviceId: 'acct-bob-1' },
+    })
+    const store = remoteSecretStore(config, remote)
+    expect(store.pairedDeviceId()).toBe('acct-bob-1')
+    expect(Buffer.from(store.secret()!)).toEqual(Buffer.alloc(32, 1))
+    store.save(Buffer.alloc(32, 2))
+    expect(config.readJson(REMOTE_FILE, {})).toEqual({
+      host: 'https://relay.example.com',
+      paired: { id: 'relay.example.com:443', secretHex: '02'.repeat(32), deviceId: 'acct-bob-1' },
+    })
+    expect(remoteSecretStore(config, { ...remote, port: 8443 }).pairedDeviceId()).toBeNull()
+    expect(remoteUrl(remote)).toBe('https://relay.example.com')
+    expect(remoteUrl({ ...remote, port: 8443 })).toBe('https://relay.example.com:8443')
+    expect(remoteUrl({ host: 'fd7a::1', port: 7817, secure: false })).toBe('[fd7a::1]:7817')
   })
 
   it('parses host:port like the phone, and refuses anything else', () => {
@@ -779,10 +892,43 @@ describe('remote pairing config', () => {
     expect(parseRelayRemote(' 100.85.157.127:7817 ')).toEqual({
       host: '100.85.157.127',
       port: 7817,
+      secure: false,
     })
-    expect(parseRelayRemote('[fd7a::1]:7817')).toEqual({ host: 'fd7a::1', port: 7817 })
+    expect(parseRelayRemote('[fd7a::1]:7817')).toEqual({
+      host: 'fd7a::1',
+      port: 7817,
+      secure: false,
+    })
     for (const bad of ['mini', 'mini:0', 'mini:70000', 7817]) {
       expect(() => parseRelayRemote(bad)).toThrow()
+    }
+  })
+
+  it('parses https://host[:port], 443 by default', () => {
+    expect(parseRelayRemote('https://Relay.Example.com')).toEqual({
+      host: 'relay.example.com',
+      port: 443,
+      secure: true,
+    })
+    expect(parseRelayRemote('https://relay.example.com:8443/')).toEqual({
+      host: 'relay.example.com',
+      port: 8443,
+      secure: true,
+    })
+    expect(parseRelayRemote('https://[fd7a::1]:9443')).toEqual({
+      host: 'fd7a::1',
+      port: 9443,
+      secure: true,
+    })
+    for (const bad of [
+      'http://relay.example.com',
+      'https://',
+      'https://relay.example.com/path',
+      'https://user@relay.example.com',
+      'https://relay.example.com:0',
+      'wss://relay.example.com',
+    ]) {
+      expect(() => parseRelayRemote(bad), bad).toThrow()
     }
   })
 })

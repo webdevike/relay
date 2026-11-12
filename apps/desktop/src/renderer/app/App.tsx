@@ -11,6 +11,7 @@ import { startTabs } from '../tabs/tabs-store'
 import { startSidebar } from '../sidebar/sidebar-store'
 import { startHabits } from '../habits/habit-store'
 import { useProfile } from '../pages/profile'
+import { startNavGate, startRelayRemote } from '../pages/nav-gate'
 import { startReload } from '../reload/reload'
 import { NewTodoModal } from '../todo/NewTodoModal'
 import { startNewTodo } from '../todo/new-todo-store'
@@ -82,6 +83,15 @@ export function App() {
   }, [])
   // Main's notifications stay quiet for the chats this window shows; a click opens its chat.
   useEffect(() => startNotificationBridge(), [])
+  // The Relay server's status and, on a consumer host, the trimmed nav's page gate.
+  useEffect(() => {
+    const stopRemote = startRelayRemote()
+    const stopGate = startNavGate()
+    return () => {
+      stopRemote()
+      stopGate()
+    }
+  }, [])
   const profile = useProfile()
   // The habit gate is Isaac's: a starter home never polls it or shows its break screen.
   useEffect(() => (profile === 'eva' ? startHabits() : undefined), [profile])

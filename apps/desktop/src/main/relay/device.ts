@@ -79,10 +79,15 @@ export function deviceSecret(configDir: string, now: () => number = Date.now): B
   return secret
 }
 
-/** A Relay Host on another Mac (over Tailscale), from `relay-remote.json` or EVAOS_RELAY_REMOTE. */
+/**
+ * A Relay Host on another machine, from `relay-remote.json` or EVAOS_RELAY_REMOTE: another Mac over
+ * Tailscale (`host:port`, plain ws/http) or a managed server behind HTTPS (`https://host[:port]`,
+ * `secure`, wss/https).
+ */
 export interface RelayRemote {
   host: string
   port: number
+  secure: boolean
 }
 
 /** The app config file naming the remote host and holding its pairing. */
@@ -93,30 +98,67 @@ export function remoteAuthority(r: RelayRemote): string {
   return r.host.includes(':') ? `[${r.host}]:${r.port}` : `${r.host}:${r.port}`
 }
 
+/** The remote host's HTTP origin (`https://...` when secure) and its WebSocket base (`wss://...`). */
+export function remoteOrigins(r: RelayRemote): { http: string; ws: string } {
+  if (r.secure) {
+    const http = remoteUrl(r)
+    return { http, ws: `wss://${http.slice('https://'.length)}` }
+  }
+  const authority = remoteAuthority(r)
+  return { http: `http://${authority}`, ws: `ws://${authority}` }
+}
+
+/**
+ * The address `relay-remote.json` keeps and Settings shows: `https://host` (port only when not 443)
+ * for a server behind HTTPS, else the legacy `host:port`.
+ */
+export function remoteUrl(r: RelayRemote): string {
+  if (!r.secure) return remoteAuthority(r)
+  const host = r.host.includes(':') ? `[${r.host}]` : r.host
+  return r.port === 443 ? `https://${host}` : `https://${host}:${r.port}`
+}
+
 /** This Mac's id on a remote host: unlike the local one, several Macs may pair with one host. */
 export function remoteDeviceId(hostname: string): string {
   return `${DEVICE_ID}-${hostname}`
 }
 
-const PairedSchema = z.object({ id: z.string(), secretHex: DeviceSchema.shape.secretHex })
+const PairedSchema = z.object({
+  id: z.string(),
+  secretHex: DeviceSchema.shape.secretHex,
+  /** The device id an account login was issued (`acct-<user>-<hex>`); absent after a PIN pairing. */
+  deviceId: z.string().min(1).max(128).optional(),
+})
 
 /**
- * The secret a PIN pairing gave this app for `remote`, kept in app config as mobile's `PairedHost`
- * (`{id: 'host:port', secretHex}`). The host's own `devices.json` is never touched.
+ * The pairing this app holds for `remote`, kept in app config as mobile's `PairedHost`
+ * (`{id: 'host:port', secretHex}`, plus `deviceId` when an account login issued it). The host's
+ * own `devices.json` is never touched.
  */
 export function remoteSecretStore(config: ConfigStore, remote: RelayRemote) {
   const id = remoteAuthority(remote)
+  const paired = () => {
+    const p = PairedSchema.safeParse(config.readJson<{ paired?: unknown }>(REMOTE_FILE, {}).paired)
+    return p.success && p.data.id === id ? p.data : null
+  }
   return {
     secret(): Uint8Array | null {
-      const p = PairedSchema.safeParse(
-        config.readJson<{ paired?: unknown }>(REMOTE_FILE, {}).paired,
-      )
-      return p.success && p.data.id === id ? Buffer.from(p.data.secretHex, 'hex') : null
+      const p = paired()
+      return p === null ? null : Buffer.from(p.secretHex, 'hex')
+    },
+    /** The device id the login issued for this host, null when this Mac uses its own. */
+    pairedDeviceId(): string | null {
+      return paired()?.deviceId ?? null
     },
     save(secret: Uint8Array): void {
-      const paired = { id, secretHex: Buffer.from(secret).toString('hex') }
+      const deviceId = paired()?.deviceId
+      const next = {
+        id,
+        secretHex: Buffer.from(secret).toString('hex'),
+        ...(deviceId === undefined ? {} : { deviceId }),
+      }
       // The file holds the pairing secret: owner-only, like Relay's own devices.json.
-      config.writeJson(REMOTE_FILE, { ...config.readForMerge(REMOTE_FILE), paired }, 0o600)
+      config.writeJson(REMOTE_FILE, { ...config.readForMerge(REMOTE_FILE), paired: next }, 0o600)
     },
   }
 }

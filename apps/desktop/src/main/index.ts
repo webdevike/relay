@@ -39,6 +39,7 @@ import { startStatusReader } from './relay/artifacts-status'
 import { registerRoomsIpc, roomsAgentDeps } from './rooms/rooms-ipc'
 import { roomsRunners } from './rooms/rooms-agent'
 import { startRoomsBridge } from './relay/rooms-bridge'
+import { registerRelayRemoteIpc } from './relay/remote-ipc'
 import { registerFilesIpc } from './files/files-ipc'
 import { registerFilesPresenceIpc } from './files/presence-ipc'
 import { registerTerminalIpc } from './terminal/terminal-ipc'
@@ -270,6 +271,18 @@ function bootstrap(): void {
       })
       registerTestHook('update', update)
       registerAboutIpc(ctx, chat.hostInfo)
+      // Signing in to (or out of) a Relay server takes effect at the next launch: relaunch now,
+      // unsaved edits asking first. e2e never calls it; it relaunches the app itself.
+      registerRelayRemoteIpc(ctx, chat.connection, () => {
+        if (restarting || quitting) return
+        restarting = true
+        void guard.guardedClose().then((ok) => {
+          restarting = false
+          if (!ok) return
+          app.relaunch()
+          app.quit()
+        })
+      })
       if (app.isPackaged) {
         packagedUpdater = createPackagedUpdater({
           configDir: env.configDir,

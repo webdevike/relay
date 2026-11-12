@@ -1,4 +1,4 @@
-import { Anchor, Button } from '@mantine/core'
+import { Anchor, Button, Switch } from '@mantine/core'
 import { useState, type MouseEvent } from 'react'
 import { shortBuild, type UpdateCheckStatus } from '@evaos/contract'
 import { micahCredit } from '@relay/portrait-motion'
@@ -6,6 +6,7 @@ import { formatStamp, hostLabel, useAbout } from '../about/build-info'
 import { useAssistants } from '../assistants/assistants-store'
 import { invoke } from '../ipc'
 import { openLink } from '../navigation/open-link'
+import { advancedOffered, useRelayRemote } from '../pages/nav-gate'
 
 /** A credit's link: opens in the browser panel like a chat link. */
 function CreditLink({ href, children }: { href: string; children: string }) {
@@ -93,6 +94,35 @@ function BuildCard() {
 }
 
 /**
+ * A consumer host that allows it (`profile.consumer.advanced`) lets the full nav come back; any
+ * other host never shows this row.
+ */
+function AdvancedPagesCard() {
+  const offered = useRelayRemote(advancedOffered)
+  const on = useRelayRemote((s) => s?.showAdvanced ?? false)
+  if (!offered) return null
+  return (
+    <div className="eva-settings-card">
+      <label className="eva-settings-row">
+        <span className="eva-settings-label">
+          <span className="eva-settings-label-title">Show advanced pages</span>
+          <span className="eva-settings-label-help">
+            Adds Chat, Skills, Jobs and the other tools to the sidebar.
+          </span>
+        </span>
+        <Switch
+          size="md"
+          data-testid="settings-show-advanced"
+          aria-label="Show advanced pages"
+          checked={on}
+          onChange={(e) => void invoke('relay.remote.setAdvanced', { on: e.currentTarget.checked })}
+        />
+      </label>
+    </div>
+  )
+}
+
+/**
  * The running build and host, then the credit for third-party art the app shows: every assistant
  * the registry draws with Micah; no credit card while none is.
  */
@@ -103,6 +133,7 @@ export function AboutSection() {
   return (
     <>
       <BuildCard />
+      <AdvancedPagesCard />
       {micah === null ? null : (
         <div className="eva-settings-card">
           <div className="eva-settings-row eva-settings-row-static" data-testid="settings-credits">

@@ -82,7 +82,16 @@ export * from './skills'
 export * from './computer'
 
 export * from './result'
-export { AppInfoSchema, type AppInfo, AppAboutSchema, type AppAbout } from './app'
+export {
+  AppInfoSchema,
+  type AppInfo,
+  AppAboutSchema,
+  type AppAbout,
+  RelayRemoteStatusSchema,
+  type RelayRemoteStatus,
+  RelayRemoteLoginResultSchema,
+  type RelayRemoteLoginResult,
+} from './app'
 export {
   type SavedTabs,
   type SavedTheme,

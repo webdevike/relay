@@ -1,4 +1,5 @@
 import * as os from 'node:os'
+import { app } from 'electron'
 import type { MainContext } from '../context'
 import { emit, handle } from '../ipc/handle'
 import { createReplyRegistry } from '../quit-guard'
@@ -10,6 +11,7 @@ import {
   type RelayArtifacts,
   type RelayCanvas,
   type RelayFeatures,
+  type RelayDown,
   type RelayFrames,
   type RelayHostInfo,
   type RelayLink,
@@ -44,11 +46,13 @@ export function startRelay(
   RelayStudio &
   RelayQueries &
   RelayHostInfo &
+  RelayDown &
   RelayRender {
   const remote = ctx.env.relayRemote
   if (remote !== null || ctx.env.relayDir !== null) {
     const client = new RelayClient({
       configDir: ctx.env.relayDir,
+      appVersion: app.getVersion(),
       ...(remote && { remote: remoteHost(ctx, remote) }),
     })
     client.start()
@@ -81,10 +85,12 @@ function remoteHost(ctx: MainContext, remote: RelayRemote): RemoteHost {
     pins.resolve(id, pin)
     return {}
   })
+  const store = remoteSecretStore(ctx.config, remote)
   return {
     ...remote,
-    ...remoteSecretStore(ctx.config, remote),
-    deviceId: remoteDeviceId(os.hostname()),
+    ...store,
+    // An account login issued this Mac its own id on the host; a PIN pairing uses the hostname's.
+    deviceId: store.pairedDeviceId() ?? remoteDeviceId(os.hostname()),
     askPin: (retry) =>
       pins.request<string | null>(
         (id) => emit(ctx, 'relay.pin.request', { id, retry }),

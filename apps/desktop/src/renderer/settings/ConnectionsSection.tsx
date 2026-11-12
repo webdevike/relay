@@ -4,7 +4,9 @@ import { LinearKeySchema, type Connection } from '@evaos/contract'
 import { placeOf } from '@evaos/shell-core'
 import { openPlace } from '../navigation/navigate'
 import { openLink } from '../navigation/open-link'
+import { useRelayRemote } from '../pages/nav-gate'
 import { connect, disconnect, startConnections, useConnections } from './connections-store'
+import { RelayServerSignIn } from './RelayServerSignIn'
 
 const STATUS: Record<Connection['status'], { label: string; color: string }> = {
   connected: { label: 'Connected', color: 'green' },
@@ -60,7 +62,12 @@ function ConnectAction({ row }: { row: Connection }) {
   if (row.id === 'linear') return <LinearKeyForm />
   if (row.id === 'relay-host') {
     return (
-      <Button size="xs" variant="default" onClick={() => openPlace(placeOf('setup'))}>
+      <Button
+        size="xs"
+        variant="default"
+        data-testid="connection-relay-host-setup"
+        onClick={() => openPlace(placeOf('setup'))}
+      >
         Run setup
       </Button>
     )
@@ -113,7 +120,13 @@ function ConnectionRow({ row }: { row: Connection }) {
   const focused = useConnections((s) => s.focus === row.id)
   const note = useConnections((s) => s.notes[row.id])
   const status = STATUS[row.status]
-  const showConnect = row.canAdd && (row.status !== 'connected' || focused || row.id === 'linear')
+  // With the managed sign-in switched on, the Relay Host row signs in to a Relay server in its
+  // own panel (RelayServerSignIn) instead of offering setup.
+  const managedLogin = useRelayRemote((s) => s?.loginEnabled === true)
+  const showConnect =
+    !(managedLogin && row.id === 'relay-host') &&
+    row.canAdd &&
+    (row.status !== 'connected' || focused || row.id === 'linear')
   return (
     <div
       className="eva-settings-row eva-settings-row-static eva-conn-row"
@@ -141,6 +154,7 @@ function ConnectionRow({ row }: { row: Connection }) {
             {note}
           </Text>
         ) : null}
+        {managedLogin && row.id === 'relay-host' ? <RelayServerSignIn /> : null}
       </span>
       <Group gap="xs" wrap="nowrap" className="eva-conn-actions">
         {showConnect ? <ConnectAction row={row} /> : null}

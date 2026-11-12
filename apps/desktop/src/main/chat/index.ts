@@ -24,8 +24,10 @@ import type {
   RelayActivity,
   RelayArtifacts,
   RelayCanvas,
+  RelayDown,
   RelayFeatures,
   RelayFrames,
+  RelayHostInfo,
   RelaySource,
   RelayStudio,
 } from '../relay/client'
@@ -77,6 +79,8 @@ export interface ChatHandles {
   frames: RelayFrames & RelayFeatures
   /** The connected Relay Host's name and version, null while not connected. */
   hostInfo(): { name: string; version: string } | null
+  /** The Relay connection itself: up or down (and why), the host and its features. */
+  connection: RelaySource & RelayFeatures & RelayHostInfo & RelayDown
   /** Desktop notifications: the update flow tells it about a build that is ready. */
   notifier: Notifier
 }
@@ -285,5 +289,6 @@ export function registerChat(ctx: MainContext, queue: WriteQueue): ChatHandles {
     mini,
     frames: relay,
     hostInfo: () => relay.host(),
+    connection: relay,
   }
 }

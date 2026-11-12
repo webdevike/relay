@@ -57,7 +57,7 @@ import {
 import {
   bearer,
   deviceSecret,
-  remoteAuthority,
+  remoteOrigins,
   servePort,
   serveToken,
   type RelayRemote,
@@ -154,6 +154,11 @@ export interface RelayLink extends RelaySource {
 /** The Relay Host this app is connected to, as its `welcome` named it (null while not connected). */
 export interface RelayHostInfo {
   host(): { name: string; version: string } | null
+}
+
+/** Why the connection is down (a sentence), null while connected or before the first attempt ends. */
+export interface RelayDown {
+  down(): string | null
 }
 
 /** Live widgets' data (board tiles, canvas `ui` cards): the host's read-only query tools. */
@@ -343,6 +348,8 @@ export interface RelayClientOptions {
   configDir: string | null
   /** A Relay Host on another Mac, dialed instead of the local one. */
   remote?: RemoteHost
+  /** This app's version, said in `hello` (the host counts clients by version). */
+  appVersion?: string
   dial?: Dial
   /** Test seam: this app's paired secret. */
   secret?: (configDir: string) => Uint8Array
@@ -356,7 +363,7 @@ export interface RelayClientOptions {
   fetch?: (url: string, init: RequestInit) => Promise<Response>
 }
 
-/** A Relay Host on another Mac: paired with a PIN, never through its `devices.json`. */
+/** A remote Relay Host: paired with a PIN or an account login, never through its `devices.json`. */
 export interface RemoteHost extends RelayRemote {
   deviceId: string
   /** The secret a pairing gave this app for this host, null before the first. */
@@ -385,6 +392,7 @@ export class RelayClient
     RelayStudio,
     RelayQueries,
     RelayHostInfo,
+    RelayDown,
     RelayRender
 {
   private readonly dial: Dial
@@ -696,15 +704,17 @@ export class RelayClient
 
   canvasOrigin(): string | null {
     if (this.origin !== null) return this.origin
-    const target = this.target()
-    return target === null ? null : `http://${target}`
+    return this.origins()?.http ?? null
   }
 
-  /** `host:port` to dial: the remote host, else the local one's port from `serve.json`. */
-  private target(): string | null {
-    if (this.o.remote) return remoteAuthority(this.o.remote)
+  /**
+   * Where to dial: the remote host (wss/https when it is behind HTTPS), else the local one's port
+   * from `serve.json` over plain ws/http.
+   */
+  private origins(): { http: string; ws: string } | null {
+    if (this.o.remote) return remoteOrigins(this.o.remote)
     const port = this.o.configDir === null ? null : servePort(this.o.configDir)
-    return port === null ? null : `127.0.0.1:${port}`
+    return port === null ? null : { http: `http://127.0.0.1:${port}`, ws: `ws://127.0.0.1:${port}` }
   }
 
   openCanvas(slug: string): Promise<CanvasAccess> {
@@ -837,11 +847,11 @@ export class RelayClient
   private async connect(): Promise<void> {
     this.retryTimer = undefined
     const attempt = ++this.attempt
-    const target = this.target()
+    const target = this.origins()
     if (target === null) return this.fail(NOT_RUNNING)
     let socket: RelaySocket
     try {
-      socket = await this.dial(`ws://${target}/relay`, {
+      socket = await this.dial(`${target.ws}/relay`, {
         message: (text) => {
           if (attempt === this.attempt) this.receive(text)
         },
@@ -864,9 +874,11 @@ export class RelayClient
       return this.fail(`Couldn't add this app to Relay's devices: ${(e as Error).message}`)
     }
     this.socket = socket
-    this.origin = `http://${target}`
-    this.feed = new Feed(secret, remote !== undefined)
-    this.send(hello(remote?.deviceId))
+    this.origin = target.http
+    // A server behind HTTPS issues devices at sign-in and never pairs with a PIN.
+    this.feed = new Feed(secret, remote === undefined ? 'none' : remote.secure ? 'account' : 'pin')
+    // Only a managed (https) server hears the version; every other host gets today's hello.
+    this.send(hello(remote?.deviceId, remote?.secure ? this.o.appVersion : undefined))
   }
 
   private receive(text: string): void {
@@ -1041,7 +1053,12 @@ export class RelayClient
   /** Ends the connection (if any), drops the list and retries after a pause. */
   private fail(reason: string): void {
     this.drop(reason)
+    const changed = reason !== this.reason
     this.reason = reason
+    // A managed server's new reason while already down (its sign-in revoked) is news to Settings;
+    // every other host keeps signaling list changes only.
+    if (this.o.remote?.secure && this.list === null && changed)
+      for (const cb of this.listeners) cb()
     this.setList(null)
     this.setBoards(null)
     this.setCanvasRooms(null)
@@ -1119,6 +1136,7 @@ export class StaticRelay
     RelayStudio,
     RelayQueries,
     RelayHostInfo,
+    RelayDown,
     RelayRender
 {
   private list: ReadonlyMap<string, RelaySession> | null = null
@@ -1134,6 +1152,11 @@ export class StaticRelay
 
   /** Never connected, so no host. */
   host(): null {
+    return null
+  }
+
+  /** Never dials, so never down for a reason. */
+  down(): null {
     return null
   }
 
