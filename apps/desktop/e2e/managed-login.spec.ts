@@ -212,6 +212,9 @@ base('signs in to a managed Relay server and an assistant answers', async () => 
       const replies = log.locator('[data-role=assistant]')
       const before = await replies.count()
       const box = shell.locator('[data-testid=chat-pane] [data-testid=composer-input]')
+      // The household's model is the server's: no picker for the family.
+      await expect(box).toBeVisible()
+      await expect(shell.locator('[data-testid=chat-pane] [data-testid=composer-model]')).toHaveCount(0)
       await box.fill(MANAGED_PROMPT)
       await box.press('Enter')
       await expect(log).toContainText(MANAGED_PROMPT, { timeout: 30_000 })

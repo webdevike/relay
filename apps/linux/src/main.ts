@@ -548,8 +548,9 @@ function serve(
           cli: Bun.main.endsWith(".ts") ? `bun "${Bun.main}"` : `"${process.execPath}"`,
           log,
         });
-  // One judge for every thread: did Isaac's later turns already answer an open ask?
-  const askJudge = claudeAskJudge(bunRun, resolveClaude());
+  // One judge for every thread: did Isaac's later turns already answer an open ask? Not on a managed
+  // host: it runs the Claude CLI (a subscription, absent there); exact answers and tags still close asks.
+  const askJudge = managed === undefined ? claudeAskJudge(bunRun, resolveClaude()) : null;
   const thread = (agent: AssistantAgentConfig, seat: ThreadSeat): AssistantService =>
     new AssistantService({
       agent,
@@ -563,7 +564,7 @@ function serve(
       agentHome,
       store: new FileAssistantStore(defaultAssistantPath(seat.key)),
       asks: new AskStore(defaultAsksPath(seat.key)),
-      judgeAsk: askJudge,
+      ...(askJudge === null ? {} : { judgeAsk: askJudge }),
       tokens: pushTokens,
       sender: pushSender,
       broadcast: (message): void => {

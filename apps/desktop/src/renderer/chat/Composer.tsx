@@ -49,6 +49,7 @@ import {
 import './composer/composer.css'
 import { DISMISS_PRIORITY, useDismissable } from '../hotkeys/dismiss'
 import { notifications } from '@mantine/notifications'
+import { consumerNav, useRelayRemote } from '../pages/nav-gate'
 
 const ABORT_WINDOW_MS = 500
 const STOP_TOAST_ID = 'composer-stop-hint'
@@ -139,6 +140,8 @@ export function Composer({
   boxRef.current = box
   const text = box.text
   const computer = box.computer
+  // A consumer host (profile.consumer): no command, agent or skill hints for the family.
+  const consumer = useRelayRemote(consumerNav)
   const setText = (next: string | ((cur: string) => string)): void =>
     setBox((b) => ({
       key: b.key,
@@ -576,7 +579,9 @@ export function Composer({
                 ? 'Session is not running. Resume it to send a message.'
                 : computer
                   ? 'What should Computer do?'
-                  : 'Ask anything, / for commands, @ for agents, Computer and skills'
+                  : consumer
+                    ? 'Message your assistant'
+                    : 'Ask anything, / for commands, @ for agents, Computer and skills'
             }
             disabled={disabled}
             value={text}

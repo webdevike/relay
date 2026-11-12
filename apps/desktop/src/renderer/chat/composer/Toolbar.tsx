@@ -4,6 +4,7 @@ import { ContextRing } from './ContextRing'
 import { ModelPicker } from './ModelPicker'
 import type { LaunchControls } from './useLaunchState'
 import { useChatStore } from '../chat-store'
+import { consumerNav, useRelayRemote } from '../../pages/nav-gate'
 
 /**
  * Native wrapping toolbar: attach and account at the left; context, model and
@@ -28,6 +29,8 @@ export function Toolbar({
   const stopped = useChatStore((s) => s.panes[paneId]?.stopped ?? false)
   const off = disabled || stopped || launch.busy
   const { state } = launch
+  // A consumer host (profile.consumer) picks the model and account for the household: no pickers.
+  const consumer = useRelayRemote(consumerNav)
   // omp only reports the window on some turns; until it does, use the model catalog's.
   const current = state?.model ?? null
   const window =
@@ -41,19 +44,21 @@ export function Toolbar({
       <div className="eva-composer-toolbar">
         <div className="eva-composer-tools">
           {attach}
-          {state && state.unsent && state.harness === 'omp' ? (
+          {!consumer && state && state.unsent && state.harness === 'omp' ? (
             <AccountPicker state={state} disabled={off} onChange={(p) => void launch.apply(p)} />
           ) : null}
         </div>
         <div className="eva-composer-actions">
           <ContextRing tokens={tokens} window={window} />
-          <ModelPicker
-            state={state}
-            defaultThinking={launch.defaultThinking}
-            models={launch.models}
-            disabled={off}
-            onChange={(p) => void launch.apply(p)}
-          />
+          {consumer ? null : (
+            <ModelPicker
+              state={state}
+              defaultThinking={launch.defaultThinking}
+              models={launch.models}
+              disabled={off}
+              onChange={(p) => void launch.apply(p)}
+            />
+          )}
           {children}
         </div>
       </div>
