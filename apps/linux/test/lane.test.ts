@@ -21,6 +21,7 @@ import {
   SCAN_BYTES,
   WALK_DEPTH,
 } from "../src/assistant/lane";
+import { LANE_PROC_ENV } from "../src/assistant/lane-procs";
 import { readOwnedLedger } from "../src/assistant/lane-store";
 import type { SessionHolder } from "../src/assistant/session-lease";
 import { AckFailure, type AgentProviderChange, IndeterminateAck } from "../src/seams";
@@ -346,7 +347,8 @@ function rig(o: {
       const child = OmpChild.spawn({
         ...spawnOptions,
         argv: ["bun", FAKE, `--log=${log}`, ...flags],
-        env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin" },
+        // The lane's process token reaches the fake as omp passes it on to its externals (r9 beyond the tree).
+        env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", ...(spawnOptions.env[LANE_PROC_ENV] === undefined ? {} : { [LANE_PROC_ENV]: spawnOptions.env[LANE_PROC_ENV] }) },
         timings: o.timings ?? { eofMs: 600, termMs: 600, killMs: 600 },
       });
       let stuck = o.stuckCloses ?? 0;
@@ -919,6 +921,26 @@ describe("child exit", { timeout: 20_000 }, () => {
     await r.lanes.submit("polaris", "again", "user");
     expect(r.spawns).toHaveLength(2);
     expect(r.alerts().filter((alert) => alert.kind === "orphan_unverified")).toEqual([]);
+  });
+
+  it("r9 beyond the tree: background work an ordinary tool call left (`sh -c 'cmd &'`, adopted by launchd outside omp's tree, carrying the lane's token) is stopped by the backout's close, and returned only once it is gone", async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "lane-orphans-")));
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: [`--orphans=${dir}`, "--prompt-result"] });
+    await r.lanes.submit("polaris", "hi", "user");
+    await drain(r, 0);
+    await until(() => existsSync(join(dir, "node.pid")));
+    const orphan = Number(readFileSync(join(dir, "node.pid"), "utf8"));
+    await until(() => execFileSync("/bin/ps", ["-o", "ppid=", "-p", String(orphan)], { encoding: "utf8" }).trim() === "1");
+    const first = r.spawns[0] as Spawned;
+    const backout = await r.lanes.backout("polaris", true);
+    const survived = alive(orphan);
+    if (survived) process.kill(orphan, "SIGKILL");
+    expect(backout.result).toBe("returned");
+    expect(survived).toBe(false);
+    expect(alive(first.child.identity.pid)).toBe(false);
+    expect(r.alerts().filter((alert) => alert.kind === "orphan_unverified")).toEqual([]);
+    expect(first.env[LANE_PROC_ENV]).toMatch(/^[0-9a-f]{32}$/);
+    rmSync(dir, { recursive: true, force: true });
   });
 
   it("Sol B2 / Astra 6b: a forced backout over an unconfirmed input shows its recovery row, quoting it and naming its picture, never advising a blind resend", async () => {

@@ -27,7 +27,12 @@
 //   --goal-exists        RPC `goal`: a goal is active (`create` is refused, as omp does; other ops answer it)
 //   --commands=<json>    `get_available_commands` answers `{ commands: <json> }`
 //   --models=<json>      `get_available_models` answers `{ models: <json> }`
+//   --orphans=<dir>      at start, as an ordinary tool call that leaves background work: `sh -c '<bun> -e … &'` in
+//                        its own session (omp's externals are), so the bun is adopted by launchd in a group with no
+//                        live leader; it inherits this process's environment (a lane's `RELAY_LANE_PROC` token
+//                        included). Its pid goes to <dir>/node.pid.
 
+import { spawn } from "node:child_process";
 import { appendFileSync } from "node:fs";
 
 const flags = new Map<string, string>();
@@ -57,6 +62,11 @@ if (flags.has("hello")) frame({ type: "ready" });
 if (flags.has("emit-garbage")) out("this is not json\n");
 if (flags.has("emit-ui")) frame({ type: "extension_ui_request", id: "ui-1", method: "confirm", title: "Run it?", message: "ok?" });
 if (flags.has("emit-oversized")) out(`${"x".repeat(num("emit-oversized", 0))}\n`);
+if (flags.has("orphans")) {
+  const dir = flags.get("orphans") as string;
+  const script = `'${process.execPath}' -e 'setTimeout(() => {}, 600000)' >/dev/null 2>&1 & echo $! > '${dir}/node.tmp' && mv '${dir}/node.tmp' '${dir}/node.pid'`;
+  spawn("/bin/sh", ["-c", script], { detached: true, stdio: "ignore" }).unref();
+}
 
 let openUi: string | null = null;
 

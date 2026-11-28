@@ -134,7 +134,8 @@ const lanes: Lanes = new Lanes({
     const child = OmpChild.spawn({
       ...spawnOptions,
       argv: [BUN, ...(mode === "serve" ? [FAKE_SHELL, `--external-pid=${externalFile}`] : [FAKE]), "--ignore-eof", "--prompt-result", '--state={"isSettled":true,"queuedMessageCount":0,"isStreaming":false}'],
-      env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin" },
+      // The lane's process token reaches the fake as omp passes it on (r9 beyond the tree).
+      env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", RELAY_LANE_PROC: spawnOptions.env["RELAY_LANE_PROC"] ?? "" },
       timings: { eofMs: 5_000, termMs: 600, killMs: 600 },
     });
     const launchDir = spawnOptions.argv[spawnOptions.argv.indexOf("--session-dir") + 1] as string;

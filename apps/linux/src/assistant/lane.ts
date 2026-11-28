@@ -49,7 +49,7 @@ import { type AvailableCommand, capabilities, classifySlash } from "./lane-slash
 import { herdrStore, type LastRollover, type LaneRead, type LaneRecord, LaneStore, laneFromHerdr, OWNED_LEDGER, type OwnedRead, readOwnedLedger, saveHerdrDurably, setOwned, withHistory } from "./lane-store";
 import type { SessionHolder } from "./session-lease";
 import { type LaneAlertKind, laneAlert } from "./lane-alert";
-import { LaneProcs, type LaneProcsDeps, type Orphan } from "./lane-procs";
+import { LANE_PROC_ENV, LaneProcs, type LaneProcsDeps, type Orphan } from "./lane-procs";
 import { type TransferLock, takeTransferLock } from "./transfer-lock";
 
 /** How long a launched child has to say hello. */
@@ -165,13 +165,13 @@ export interface LanesDeps {
 /**
  * A seed's record-then-spawn (D1): the record's tag `fd` for the seed's fd 3; `spawned` with its pid right
  * after the spawn; `stop` reaps its tree (its timeout, an abort; true once all of it is seen gone); `ended`
- * once its own handle saw it exit by itself or after `stop` succeeded.
+ * once its own handle saw it exit by itself or after `stop` succeeded (it sweeps the seed's token first).
  */
 export interface SeedHold {
   readonly fd: number;
   readonly spawned: (pid: number) => void;
   readonly stop: (pid: number) => Promise<boolean>;
-  readonly ended: () => void;
+  readonly ended: () => Promise<unknown>;
 }
 
 /** What a bridge hello says about itself, as the gate needs it. */
@@ -740,7 +740,7 @@ class Lane {
     const argv = [...config.seed, "--agent", this.id, "--title", this.title, "--from", from, ...("out" in target ? ["--out", target.out] : ["--append", target.append, "--id", target.id])];
     const run = this.lanes.deps.runSeed ?? runSeed;
     const procs = this.lanes.procs;
-    let tag: { readonly fd: number };
+    let tag: { readonly fd: number; readonly token: string };
     try {
       tag = procs.intent(this.id, launchId, "seed");
     } catch (error) {
@@ -755,14 +755,14 @@ class Lane {
     const seed = { spawned: false };
     let ran: { code: number | null; out: string };
     try {
-      ran = await run(argv, env, timeoutMs, signal, {
+      ran = await run(argv, { ...env, [LANE_PROC_ENV]: tag.token }, timeoutMs, signal, {
         fd: tag.fd,
         spawned: (pid) => {
           letGo();
           seed.spawned = true;
           procs.spawned(this.id, launchId, "seed", pid);
         },
-        stop: (pid) => procs.reapTree(pid),
+        stop: (pid) => procs.reapTree(pid, tag.token),
         ended: () => procs.ended(this.id, launchId, "seed"),
       });
     } finally {
@@ -880,7 +880,7 @@ class Lane {
     mkdirSync(deps.logDir, { recursive: true });
     const registerMs = within(LANE_REGISTER_MS, "spawn");
     // Record-then-spawn (C2): the child is in the lane's process record, and holds its tag, before anything else can happen.
-    let tag: { readonly fd: number };
+    let tag: { readonly fd: number; readonly token: string };
     try {
       tag = this.lanes.procs.intent(this.id, launchId, "child");
     } catch (error) {
@@ -890,7 +890,7 @@ class Lane {
     try {
       child = spawn({
         argv,
-        env,
+        env: { ...env, [LANE_PROC_ENV]: tag.token },
         cwd: deps.agentHome,
         launchId,
         stderrPath: join(deps.logDir, `omp-${this.id}-${launchId}.stderr`),
@@ -1408,9 +1408,10 @@ class Lane {
       const procs = this.lanes.procs;
       const log = this.lanes.deps.log;
       const { pid, launchId } = child.identity;
+      const token = procs.token(this.id, launchId, "child");
       let verified = child.alive();
       if (verified) {
-        const below = await procs.reapBelow(pid);
+        const below = await procs.reapBelow(pid, false, token);
         if (!below.ok) {
           verified = false;
           log(`assistant ${this.id}: the work of omp ${String(pid)} could not be reaped before its close (${below.reason}); it is not recorded as ended`);
@@ -1421,7 +1422,7 @@ class Lane {
       const settled = closing.then(() => true);
       while (child.alive() && !(await Promise.race([settled, sleep(CLOSE_WATCH_MS).then(() => false)]))) {
         if (!child.alive()) break;
-        const below = await procs.reapBelow(pid, true);
+        const below = await procs.reapBelow(pid, true, token);
         if (below.ok) {
           if (below.killed.length > 0) log(`assistant ${this.id}: stopped ${below.killed.join(", ")} under omp ${String(pid)} while it closed`);
         } else if (!below.gone && child.alive()) {
@@ -1430,7 +1431,7 @@ class Lane {
         }
       }
       const result = await closing;
-      if (verified && !child.alive()) procs.ended(this.id, launchId, "child");
+      if (verified && !child.alive()) await procs.ended(this.id, launchId, "child");
       return result;
     })().finally(() => this.stops.delete(child));
     state.done = done;
@@ -1752,7 +1753,7 @@ async function runSeed(argv: string[], env: Record<string, string>, timeoutMs: n
   await Promise.race([closed.promise, sleep(SEED_DRAIN_MS)]);
   proc.stdout?.destroy();
   proc.stderr?.destroy();
-  if (stopping === null || (await stopping)) hold?.ended();
+  if (stopping === null || (await stopping)) await hold?.ended();
   return { code, out: Buffer.concat(chunks).toString("utf8") };
 }
 

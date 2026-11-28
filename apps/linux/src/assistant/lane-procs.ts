@@ -29,12 +29,19 @@
 // The record lives outside every lane dir (`.procs` is no assistant id), so writing it never makes a lane
 // dir look newer than a hand-back (the rollover job and `holdOrphans` read lane-dir mtimes).
 //
-// Residual: a process whose parent exited while it kept running before the reap (`bash -c 'cmd &'`, a
-// daemon's double fork) has left the tree and is not found; only the candidate list may name it. Ordinary
-// foreground tool work and the embedded shell's own `&` jobs stay in the tree. Process environments are not
-// readable for other processes on macOS, and omp's externals do not inherit the tag (fd 3 is closed on spawn).
+// Beyond the tree (r9 integration): every recorded process is spawned with `RELAY_LANE_PROC=<token>` (a
+// random token per entry, written in the intent), which omp passes to every external and every external
+// passes on. A process whose environment carries a recorded token is that entry's work wherever it now
+// hangs (`bash -c 'cmd &'` leaves `cmd` adopted by launchd; a daemon's double fork): it is frozen and
+// killed with the tree. macOS does not show other processes the environment of a platform binary
+// (`/bin/sleep`), so one more rule fails closed: a process of this uid adopted by launchd (ppid 1) in a
+// group with no live leader (the signature of `bash -c 'cmd &'`), started at or after the entry, whose
+// environment cannot be read, might be the entry's work: the proof (and the orderly close's `ended`)
+// refuses, names it and never signals it; the operator clears it with `attest`. Such a process that left
+// the tree, cannot be read and leads its own group (a platform binary that double-forked) is the residual.
 
 import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { closeSync, constants, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -50,12 +57,17 @@ export interface ProcEntry {
   readonly pid?: number;
   /** `ps -o lstart=` of `pid` (C locale, UTC, whitespace collapsed). */
   readonly start?: string;
+  /** The value of `RELAY_LANE_PROC` the process was spawned with (absent in records of a base-era host). */
+  readonly token?: string;
   /** When the spawning host saw it exit after an orderly close (or the operator attested it, `attestedAt`), ISO. */
   readonly ended?: string;
   readonly attestedAt?: string;
 }
 
 export type ProcSignal = "SIGSTOP" | "SIGCONT" | "SIGKILL";
+
+/** The environment variable every recorded process (and all it starts) carries its entry's token in. */
+export const LANE_PROC_ENV = "RELAY_LANE_PROC";
 
 export interface LaneProcsDeps {
   /** `<sessionsRoot>/.procs`. */
@@ -92,6 +104,8 @@ const POLL_MS = 100;
 const TOOL_MS = 5_000;
 /** The only environment `ps` runs with: the same process always reads the same, whatever the host's locale or zone. */
 const PS_ENV = { LC_ALL: "C", TZ: "UTC0" } as const;
+/** An entry's token: 128 random bits, hex. */
+const TOKEN = /^[0-9a-f]{32}$/;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 interface Row {
@@ -147,7 +161,7 @@ export class LaneProcs {
     try {
       const parsed = JSON.parse(text) as { v?: unknown; procs?: unknown };
       if (parsed.v !== 1 || !Array.isArray(parsed.procs)) throw new Error("not a v1 record");
-      const raw = parsed.procs as { launchId?: unknown; role?: unknown; at?: unknown; pid?: unknown; start?: unknown; ended?: unknown }[];
+      const raw = parsed.procs as { launchId?: unknown; role?: unknown; at?: unknown; pid?: unknown; start?: unknown; token?: unknown; ended?: unknown }[];
       for (const entry of raw)
         if (
           typeof entry.launchId !== "string" ||
@@ -155,6 +169,7 @@ export class LaneProcs {
           typeof entry.at !== "string" ||
           (entry.pid !== undefined && !Number.isInteger(entry.pid)) ||
           (entry.start !== undefined && typeof entry.start !== "string") ||
+          (entry.token !== undefined && (typeof entry.token !== "string" || !TOKEN.test(entry.token))) ||
           (entry.ended !== undefined && typeof entry.ended !== "string")
         )
           throw new Error("an entry is malformed");
@@ -203,13 +218,21 @@ export class LaneProcs {
   }
 
   /**
-   * Before a spawn: the entry is durable and the tag file open. The caller passes `fd` to the spawned
-   * process (its fd 3) and closes its own copy after the spawn. Throws (nothing recorded) when it cannot.
+   * Before a spawn: the entry, with its token, is durable and the tag file open. The caller passes `fd` to
+   * the spawned process (its fd 3) and `token` in its environment (`LANE_PROC_ENV`), and closes its own
+   * copy of `fd` after the spawn. Throws (nothing recorded) when it cannot.
    */
-  intent(id: string, launchId: string, role: ProcRole): { readonly fd: number } {
-    const entry: ProcEntry = { launchId, role, at: new Date().toISOString() };
+  intent(id: string, launchId: string, role: ProcRole): { readonly fd: number; readonly token: string } {
+    const token = randomBytes(16).toString("hex");
+    const entry: ProcEntry = { launchId, role, at: new Date().toISOString(), token };
     this.update(id, (entries) => [...entries.filter((other) => key(other) !== key(entry)), entry]);
-    return { fd: openSync(this.tag(id, entry), constants.O_RDONLY | constants.O_CREAT, 0o600) };
+    return { fd: openSync(this.tag(id, entry), constants.O_RDONLY | constants.O_CREAT, 0o600), token };
+  }
+
+  /** The token entry (`launchId`, `role`) of `id` was spawned with; undefined when the record cannot say. */
+  token(id: string, launchId: string, role: ProcRole): string | undefined {
+    const read = this.read(id);
+    return read.ok ? read.entries.find((entry) => entry.launchId === launchId && entry.role === role)?.token : undefined;
   }
 
   /** Right after the spawn: its pid now (durable), its start time once `ps` reports it. A failed write is logged: the intent still finds it. */
@@ -234,15 +257,44 @@ export class LaneProcs {
 
   /**
    * The spawning host saw its own process exit, after an orderly close or (a seed) by itself or after its
-   * tree was reaped: the entry is marked `ended` (durable), so the next proof needs no listing for it.
+   * tree was reaped. What still carries the entry's token (work that left the tree) is reaped first; then
+   * the entry is marked `ended` (durable), so the next proof needs no listing for it. Not marked (the
+   * lane's next proof refuses it) when that sweep fails, or a process remains the listing cannot tell from
+   * the entry's work (`unprovable`). True once marked.
    */
-  ended(id: string, launchId: string, role: ProcRole): void {
+  async ended(id: string, launchId: string, role: ProcRole): Promise<boolean> {
+    const fail = (why: string): false => {
+      this.deps.log(`assistant ${id}: ${role} ${launchId} is not recorded as ended (${why}); the lane's next proof refuses it`);
+      return false;
+    };
+    const read = this.read(id);
+    if (!read.ok) return fail(read.reason);
+    const entry = read.entries.find((other) => other.launchId === launchId && other.role === role);
+    if (entry === undefined) return fail("its entry is not in the record");
+    try {
+      let rows = await this.rows();
+      let envs = await this.envs();
+      const tokens = entry.token === undefined ? [] : [entry.token];
+      const left = carriers(rows, envs, tokens);
+      if (left.length > 0) {
+        const reaped = await this.reap(left.map((row) => row.pid), rows, null, tokens);
+        if (!reaped.ok) return fail(reaped.reason);
+        this.deps.log(`assistant ${id}: stopped ${reaped.killed.join(", ")}: work ${role} ${launchId} left outside its tree`);
+        rows = reaped.rows;
+        envs = await this.envs();
+      }
+      const doubt = unprovable(rows, envs, sinceOf(entry));
+      if (doubt.length > 0) return fail(`the listing cannot tell these from its work: ${named(doubt)}`);
+    } catch (error) {
+      return fail((error as Error).message);
+    }
     const at = new Date().toISOString();
     try {
-      this.update(id, (entries) => entries.map((entry) => (entry.launchId === launchId && entry.role === role && entry.ended === undefined ? { ...entry, ended: at } : entry)));
+      this.update(id, (entries) => entries.map((other) => (other.launchId === launchId && other.role === role && other.ended === undefined ? { ...other, ended: at } : other)));
     } catch (error) {
-      this.deps.log(`assistant ${id}: could not record that ${role} ${launchId} ended (${(error as Error).message}); the next proof refuses it`);
+      return fail(`the record could not be written: ${(error as Error).message}`);
     }
+    return true;
   }
 
   /** The spawn threw: no process exists for this intent. */
@@ -302,6 +354,8 @@ export class LaneProcs {
       }
       rows = await this.rows();
       const roots: number[] = [];
+      const tokens: string[] = [];
+      const leading: ProcEntry[] = [];
       const unaccounted: { readonly entry: ProcEntry; readonly why: string }[] = [];
       for (const entry of open) {
         const label = `its ${entry.role} of launch ${entry.launchId}`;
@@ -309,7 +363,7 @@ export class LaneProcs {
           const row = rows.get(entry.pid);
           if (live(row) && row.start === normalStart(entry.start)) {
             roots.push(entry.pid);
-            accounted.add(key(entry));
+            leading.push(entry);
           } else
             unaccounted.push({
               entry,
@@ -321,7 +375,7 @@ export class LaneProcs {
         const holders = (await this.holders(this.tag(id, entry))).filter((pid) => pid !== process.pid && live(rows?.get(pid)));
         if (holders.length > 0 && (entry.pid === undefined || holders.includes(entry.pid))) {
           roots.push(...holders);
-          accounted.add(key(entry));
+          leading.push(entry);
         } else
           unaccounted.push({
             entry,
@@ -331,18 +385,28 @@ export class LaneProcs {
                 : `${label}: pid ${String(entry.pid)} has no recorded start time and does not hold its tag`,
           });
       }
-      const reaped = roots.length === 0 ? { ok: true as const, killed: [], rows } : await this.reap(roots, rows, null);
+      // A live leader's work is its tree and whatever carries its token.
+      for (const entry of leading) if (entry.token !== undefined) tokens.push(entry.token);
+      const reaped = roots.length === 0 ? { ok: true as const, killed: [], rows } : await this.reap(roots, rows, null, tokens);
       if (!reaped.ok) return { ok: false, reason: reaped.reason, candidates: [] };
       rows = reaped.rows;
+      const envs = await this.envs();
+      // A reaped leader's entry is proven only when nothing remains the listing cannot tell from its work;
+      // otherwise it stays (its leader now gone with no recorded end) for the operator to attest.
+      const doubt = leading.length === 0 ? [] : unprovable(rows, envs, Math.min(...leading.map(sinceOf)));
+      if (doubt.length === 0) for (const entry of leading) accounted.add(key(entry));
       this.drop(id, accounted);
-      if (unaccounted.length === 0) return { ok: true, stopped: reaped.killed };
-      const since = Math.min(...unaccounted.map(({ entry }) => Math.floor(Date.parse(entry.at) / 1000) * 1000));
-      const candidates = orphans(rows, since);
-      const named = candidates.length === 0 ? "none" : candidates.map((orphan) => `${String(orphan.pid)} (${orphan.command}, started ${orphan.start})`).join(", ");
+      if (unaccounted.length === 0 && doubt.length === 0) return { ok: true, stopped: reaped.killed };
+      const left = [...unaccounted.map(({ entry }) => entry), ...(doubt.length === 0 ? [] : leading)];
+      const candidates = merged(orphans(rows, Math.min(...left.map(sinceOf))), doubt, carriers(rows, envs, left.flatMap((entry) => (entry.token === undefined ? [] : [entry.token]))).map(orphan));
+      const whys = [
+        ...unaccounted.map(({ why }) => why),
+        ...(doubt.length === 0 ? [] : [`its work was stopped, but the listing cannot tell ${named(doubt)} from what it may have left (adopted by launchd in a group with no live leader, environment unreadable)`]),
+      ];
       return {
         ok: false,
-        reason: `${unaccounted.map(({ why }) => why).join("; ")}; candidate orphans: ${named}`,
-        unaccounted: unaccounted.map(({ entry }) => key(entry)),
+        reason: `${whys.join("; ")}; candidate orphans: ${candidates.length === 0 ? "none" : named(candidates)}`,
+        unaccounted: left.map(key),
         candidates,
       };
     } catch (error) {
@@ -351,29 +415,30 @@ export class LaneProcs {
   }
 
   /**
-   * The host's own live child `leader` (its spawn handle has not seen it exit): its descendants are reaped
-   * while it is frozen, then it is thawed; it is never killed here. `ifAny`: nothing is signalled when the
-   * first listing shows no descendant (the polls while its close ladder runs). `gone`: the leader was not
-   * listed alive (it is exiting), so nothing below it could be looked at.
+   * The host's own live child `leader` (its spawn handle has not seen it exit): its descendants, and what
+   * carries its `token` outside its tree, are reaped while it is frozen, then it is thawed; it is never
+   * killed here. `ifAny`: nothing is signalled (and no environment read) when the first listing shows no
+   * descendant (the polls while its close ladder runs; `ended` sweeps the token after its exit). `gone`:
+   * the leader was not listed alive (it is exiting), so nothing below it could be looked at.
    */
-  async reapBelow(leader: number, ifAny = false): Promise<{ readonly ok: true; readonly killed: readonly number[] } | { readonly ok: false; readonly reason: string; readonly gone: boolean }> {
+  async reapBelow(leader: number, ifAny = false, token?: string): Promise<{ readonly ok: true; readonly killed: readonly number[] } | { readonly ok: false; readonly reason: string; readonly gone: boolean }> {
     try {
       const rows = await this.rows();
       if (!live(rows.get(leader))) return { ok: false, reason: `${String(leader)} is not running`, gone: true };
       if (ifAny && ![...rows.values()].some((row) => row.ppid === leader && live(row))) return { ok: true, killed: [] };
-      const reaped = await this.reap([leader], rows, leader);
+      const reaped = await this.reap([leader], rows, leader, token === undefined ? [] : [token]);
       return reaped.ok ? { ok: true, killed: reaped.killed } : { ...reaped, gone: false };
     } catch (error) {
       return { ok: false, reason: (error as Error).message, gone: false };
     }
   }
 
-  /** The host's own live process `root` (a seed it must stop) and everything below it: frozen, then killed. True once all are seen gone. */
-  async reapTree(root: number): Promise<boolean> {
+  /** The host's own live process `root` (a seed it must stop), everything below it and what carries its `token`: frozen, then killed. True once all are seen gone. */
+  async reapTree(root: number, token?: string): Promise<boolean> {
     try {
       const rows = await this.rows();
       if (!live(rows.get(root))) return false;
-      const reaped = await this.reap([root], rows, null);
+      const reaped = await this.reap([root], rows, null, token === undefined ? [] : [token]);
       if (!reaped.ok) this.deps.log(`lane procs: the tree of ${String(root)} could not be reaped (${reaped.reason})`);
       return reaped.ok;
     } catch (error) {
@@ -383,12 +448,13 @@ export class LaneProcs {
   }
 
   /**
-   * Freeze, then kill: the closure of `roots` (by ppid, in `first`) is stopped until a listing shows no new
-   * member and every member stopped; then every member except `spare` is killed and seen gone; `spare`
-   * (frozen with the rest) is thawed whatever happens. Refuses (signalling nothing more) when the tree would
-   * include the host or one of its ancestors, does not settle within `FREEZE_ROUNDS`, or outlives SIGKILL.
+   * Freeze, then kill: the closure of `roots` and of every process carrying one of `tokens` (by ppid, in
+   * the listings taken each round) is stopped until a listing shows no new member and every member
+   * stopped; then every member except `spare` is killed and seen gone; `spare` (frozen with the rest) is
+   * thawed whatever happens. Refuses (signalling nothing more) when the tree would include the host or one
+   * of its ancestors, does not settle within `FREEZE_ROUNDS`, or outlives SIGKILL.
    */
-  private async reap(roots: readonly number[], first: Rows, spare: number | null): Promise<{ readonly ok: true; readonly killed: readonly number[]; readonly rows: Rows } | { readonly ok: false; readonly reason: string }> {
+  private async reap(roots: readonly number[], first: Rows, spare: number | null, tokens: readonly string[] = []): Promise<{ readonly ok: true; readonly killed: readonly number[]; readonly rows: Rows } | { readonly ok: false; readonly reason: string }> {
     const host = lineage(first, process.pid);
     // Each member with the start time it was first seen with: a pid listed later with another one is gone.
     const members = new Map<number, string>();
@@ -401,6 +467,7 @@ export class LaneProcs {
     try {
       for (let round = 0; ; round += 1) {
         for (const [pid, start] of members) if (!same(rows.get(pid), start)) members.delete(pid);
+        if (tokens.length > 0) for (const row of carriers(rows, await this.envs(), tokens)) if (!members.has(row.pid)) members.set(row.pid, row.start);
         // Grow by ppid to a fixed point: Map order keeps parents ahead of their children.
         for (let grew = true; grew; ) {
           grew = false;
@@ -460,6 +527,30 @@ export class LaneProcs {
     return rows;
   }
 
+  /**
+   * Each listed process's environment as `ps -E` appends it to its command line (the `-E` listing minus
+   * the plain one); null when it cannot be read (other users', platform binaries'), is empty, or the two
+   * listings disagree (the process changed in between).
+   */
+  private async envs(): Promise<Map<number, string | null>> {
+    const [plain, full] = await Promise.all([this.ps(["-A", "-ww", "-o", "pid=,command="]), this.ps(["-A", "-E", "-ww", "-o", "pid=,command="])]);
+    const lines = (out: string): Map<number, string> => {
+      const map = new Map<number, string>();
+      for (const line of out.split("\n")) {
+        const match = /^\s*(\d+) (.*)$/.exec(line);
+        if (match !== null) map.set(Number(match[1]), match[2] as string);
+      }
+      return map;
+    };
+    const bare = lines(plain);
+    const out = new Map<number, string | null>();
+    for (const [pid, command] of lines(full)) {
+      const base = bare.get(pid);
+      out.set(pid, base !== undefined && command.length > base.length && command.startsWith(base) ? command.slice(base.length) : null);
+    }
+    return out;
+  }
+
   private ps(args: string[]): Promise<string> {
     const { promise, resolve, reject } = Promise.withResolvers<string>();
     execFile(this.deps.ps ?? "/bin/ps", args, { env: { ...PS_ENV }, timeout: TOOL_MS, killSignal: "SIGKILL", maxBuffer: 16 * 1024 * 1024 }, (error, stdout) => {
@@ -514,6 +605,11 @@ function startMs(start: string): number {
   return Date.UTC(Number(year), index, Number(day), h, m, s);
 }
 
+/** A row as the operator sees it. */
+function orphan(row: Row): Orphan {
+  return { pid: row.pid, pgid: row.pgid, start: row.start, command: row.command };
+}
+
 /**
  * Read-only candidates for work an unaccounted entry may have left: this uid's processes adopted by launchd
  * (ppid 1), started at or after `since`, whose group has no live leader (`bash -c 'cmd &'`) or that lead
@@ -521,7 +617,46 @@ function startMs(start: string): number {
  */
 function orphans(rows: Rows, since: number): Orphan[] {
   const uid = process.getuid?.() ?? -1;
+  return [...rows.values()].filter((row) => live(row) && row.ppid === 1 && row.uid === uid && startMs(row.start) >= since && (row.pgid === row.pid || !live(rows.get(row.pgid)))).map(orphan);
+}
+
+/** Live processes (never the host) whose environment carries one of `tokens` as `LANE_PROC_ENV`. */
+function carriers(rows: Rows, envs: ReadonlyMap<number, string | null>, tokens: readonly string[]): Row[] {
+  if (tokens.length === 0) return [];
+  const marks = tokens.map((token) => ` ${LANE_PROC_ENV}=${token} `);
+  const out: Row[] = [];
+  for (const [pid, env] of envs) {
+    const row = rows.get(pid);
+    if (env !== null && pid !== process.pid && live(row) && marks.some((mark) => `${env} `.includes(mark))) out.push(row);
+  }
+  return out;
+}
+
+/**
+ * What a listing cannot tell from an entry's work: this uid's processes adopted by launchd (ppid 1) in a
+ * group with no live leader (`bash -c 'cmd &'`), not started before `since`, whose environment it cannot
+ * read (a token would otherwise have said whose they are). A start time that does not read counts.
+ */
+function unprovable(rows: Rows, envs: ReadonlyMap<number, string | null>, since: number): Orphan[] {
+  const uid = process.getuid?.() ?? -1;
   return [...rows.values()]
-    .filter((row) => live(row) && row.ppid === 1 && row.uid === uid && startMs(row.start) >= since && (row.pgid === row.pid || !live(rows.get(row.pgid))))
-    .map((row) => ({ pid: row.pid, pgid: row.pgid, start: row.start, command: row.command }));
+    .filter((row) => live(row) && row.ppid === 1 && row.uid === uid && row.pgid !== row.pid && !live(rows.get(row.pgid)) && !(startMs(row.start) < since) && (envs.get(row.pid) ?? null) === null)
+    .map(orphan);
+}
+
+/** When an entry was written, to `lstart`'s second; 0 (everything since the epoch) when it does not read. */
+function sinceOf(entry: ProcEntry): number {
+  const at = Date.parse(entry.at);
+  return Number.isNaN(at) ? 0 : Math.floor(at / 1000) * 1000;
+}
+
+/** Candidate lists joined, each pid once. */
+function merged(...lists: (readonly Orphan[])[]): Orphan[] {
+  const out = new Map<number, Orphan>();
+  for (const list of lists) for (const one of list) if (!out.has(one.pid)) out.set(one.pid, one);
+  return [...out.values()];
+}
+
+function named(list: readonly Orphan[]): string {
+  return list.map((one) => `${String(one.pid)} (${one.command}, started ${one.start})`).join(", ");
 }
