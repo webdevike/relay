@@ -673,16 +673,20 @@ describe("OmpChild close ladder", () => {
     expect(await child.close("quiet")).toMatchObject({ outcome: "exit_error", code: 4 });
   });
 
-  it("a stuck ladder is not cached: the next close runs again and reports the observed exit", async () => {
-    // The first group SIGKILL is swallowed: to the ladder that is exactly a child that outlived SIGKILL.
+  it("D1: the ladder signals the child's pid, never its group; a stuck ladder is not cached: the next close runs again and reports the observed exit", async () => {
+    // The first SIGKILL to the child is swallowed: to the ladder that is exactly a child that outlived SIGKILL.
     let swallowKill = true;
+    let target = 0;
+    const targets: number[] = [];
     const realKill = process.kill.bind(process);
     const kill = vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
-      if (pid < 0 && signal === "SIGKILL" && swallowKill) return true;
+      if (signal === "SIGTERM" || signal === "SIGKILL") targets.push(pid);
+      if (pid === target && signal === "SIGKILL" && swallowKill) return true;
       return realKill(pid, signal);
     });
     onTestFinished(() => kill.mockRestore());
     const { child } = start(["--ignore-eof", "--ignore-term"], { timings: { eofMs: 50, termMs: 50, killMs: 100 } });
+    target = child.identity.pid;
     // Its SIGTERM handler is installed once it answers; a SIGTERM before that would end it as `forced`.
     expect(await child.getState()).not.toBeNull();
     const first = await child.close("operator");
@@ -693,6 +697,7 @@ describe("OmpChild close ladder", () => {
     expect(second.outcome).toBe("forced");
     expect(second.signal).toBe("SIGKILL");
     expect(isAlive(child.identity.pid)).toBe(false);
+    expect(targets).toEqual([target, target, target, target]);
   });
 
   it("never signals once the spawn handle reported the exit", async () => {
@@ -700,6 +705,6 @@ describe("OmpChild close ladder", () => {
     child.send({ type: "fake_exit", code: 0 });
     await child.exited;
     expect((await child.close("force")).outcome).toBe("clean");
-    expect(logs.some((l) => l.includes("sent to group"))).toBe(false);
+    expect(logs.some((l) => l.includes(" sent"))).toBe(false);
   });
 });

@@ -6,6 +6,9 @@
 //     `force` stops only the lane's own child when it is not quiet). A backout still running at its
 //     answer deadline answers `pending` and goes on, holding the transfer lock until its last write.
 //   - `POST /assistant/lane/release` `{ agent }`: clears `held` once no child lives.
+//   - `POST /assistant/lane/procs-checked` `{ agent }`: the operator's clearance of a held lane's process
+//     record entries that have no live leader and no recorded end (D1): marks them ended, never signals,
+//     answers the candidate orphans; refused otherwise.
 //   - `POST /assistant/rollover` `{ agent, since, deadlineMs? }`: the managed lane's nightly rollover
 //     (`since` = the window start, ISO, the window's identity; `deadlineMs` = the job's remaining budget,
 //     default 25 s): `rolled`, `pending`, `failed`, `fresh`, `busy`, `held` or `not_managed` (C2).
@@ -23,6 +26,7 @@ export function isLanePath(path: string): boolean {
     path === "/assistant/lanes" ||
     path === "/assistant/lane" ||
     path === "/assistant/lane/release" ||
+    path === "/assistant/lane/procs-checked" ||
     path === "/assistant/rollover" ||
     path === "/assistant/quiesce"
   );
@@ -81,6 +85,12 @@ export async function handleLanes(lanes: Lanes | null, request: Request, remote:
       if (read instanceof Response) return read;
       const out = await lanes.release(read.agent);
       return Response.json(out, { status: out.result === "released" ? 200 : 409 });
+    }
+    if (path === "/assistant/lane/procs-checked") {
+      const read = await body(request, AgentBody, "{ agent }");
+      if (read instanceof Response) return read;
+      const out = await lanes.procsChecked(read.agent);
+      return Response.json(out, { status: out.result === "checked" ? 200 : 409 });
     }
     // /assistant/rollover
     const read = await body(request, RolloverBody, "{ agent, since, deadlineMs? }");

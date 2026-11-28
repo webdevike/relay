@@ -286,6 +286,9 @@ const USAGE = `relay-linux <command>
   assistant lanes                  the running host's managed lanes (JSON)
   assistant lane-release --agent <id>
                                    clear a managed lane's hold once no child of it runs
+  assistant lane-procs-checked --agent <id>
+                                   after checking its candidate orphans: record a held lane's
+                                   unaccounted processes as ended (signals nothing)
   canvas start [<slug>] [--title "New board"] [--prompt "what this session is for"]
                                    from an omp session: start a live canvas on board <slug> (an
                                    EvaOS board; a new one when it does not exist or no slug is
@@ -1814,11 +1817,12 @@ async function assistantSay(agent: string | undefined, positionals: string[]): P
 
 /**
  * `assistant lane --agent <id> --backend omp|herdr [--force]` (`POST /assistant/lane`), `assistant lanes`
- * (`GET /assistant/lanes`), `assistant lane-release --agent <id>` (`POST /assistant/lane/release`).
+ * (`GET /assistant/lanes`), `assistant lane-release --agent <id>` (`POST /assistant/lane/release`),
+ * `assistant lane-procs-checked --agent <id>` (`POST /assistant/lane/procs-checked`).
  * Prints the host's JSON answer; exits 1 unless the host answered 2xx.
  */
 async function assistantLane(
-  verb: "lane" | "lanes" | "lane-release",
+  verb: "lane" | "lanes" | "lane-release" | "lane-procs-checked",
   options: { agent: string | undefined; backend: string | undefined; force: boolean },
 ): Promise<void> {
   let response: Response;
@@ -1831,7 +1835,7 @@ async function assistantLane(
       verb === "lane"
         ? { agent: options.agent, backend: options.backend, ...(options.force ? { force: true } : {}) }
         : { agent: options.agent };
-    response = await hostFetch(`${hostUrl()}/assistant/${verb === "lane" ? "lane" : "lane/release"}`, {
+    response = await hostFetch(`${hostUrl()}/assistant/${verb === "lane" ? "lane" : verb === "lane-release" ? "lane/release" : "lane/procs-checked"}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
@@ -3057,7 +3061,7 @@ async function main(argv: string[]): Promise<void> {
         await assistantSay(values.agent, positionals.slice(2));
         return;
       }
-      if (verb === "lane" || verb === "lanes" || verb === "lane-release") {
+      if (verb === "lane" || verb === "lanes" || verb === "lane-release" || verb === "lane-procs-checked") {
         await assistantLane(verb, { agent: values.agent, backend: values.backend, force: values.force });
         return;
       }

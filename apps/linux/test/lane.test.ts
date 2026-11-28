@@ -889,17 +889,36 @@ describe("one unconfirmed input (Sol B2 / Astra 6)", { timeout: 20_000 }, () => 
 });
 
 describe("child exit", { timeout: 20_000 }, () => {
-  it("names the turn it was still working on, and the next turn launches a fresh child in a new dir", async () => {
+  it("names the turn it was still working on; r9 D1: a child that exited on its own is not ended, so the next turn is refused (orphan_unverified, held) until the operator's procs-checked and release, then launches a fresh child in a new dir", async () => {
     const r = rig({ lanes: { polaris: { v: 1, history: [] } } });
     await r.lanes.submit("polaris", "do the thing", "user");
     const first = r.spawns[0] as Spawned;
     process.kill(first.child.identity.pid, "SIGKILL");
     await until(() => r.lanes.listing()[0]?.state === "idle");
     expect(r.rows.at(-1)?.text).toContain("stopped while working on your message “do the thing”. Check what completed before sending it again");
+    expect((await refusal(r.lanes.submit("polaris", "again", "user"))).message).toContain("could not be proven stopped");
+    expect(r.spawns).toHaveLength(1);
+    expect(r.alerts().some((alert) => alert.kind === "orphan_unverified" && alert.detail.includes("lane-procs-checked"))).toBe(true);
+    expect((await r.lanes.procsChecked("polaris")).result).toBe("checked");
+    expect((await r.lanes.release("polaris")).result).toBe("released");
     await r.lanes.submit("polaris", "again", "user");
     const second = r.spawns[1] as Spawned;
     expect(second.launchId).not.toBe(first.launchId);
     expect(second.launchDir).not.toBe(first.launchDir);
+  });
+
+  it("r9 D1: an orderly close records the child ended (its own handle saw the exit), so the next launch needs no clearance", async () => {
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: ["--prompt-result"] });
+    await r.lanes.submit("polaris", "hi", "user");
+    await drain(r, 0);
+    const first = r.spawns[0] as Spawned;
+    expect((await r.lanes.close("polaris"))?.ok).toBe(true);
+    expect(alive(first.child.identity.pid)).toBe(false);
+    const record = JSON.parse(readFileSync(join(r.sessionsRoot, ".procs", "polaris.json"), "utf8")) as { procs: unknown };
+    expect(record.procs).toEqual([expect.objectContaining({ launchId: first.launchId, role: "child", ended: expect.any(String) })]);
+    await r.lanes.submit("polaris", "again", "user");
+    expect(r.spawns).toHaveLength(2);
+    expect(r.alerts().filter((alert) => alert.kind === "orphan_unverified")).toEqual([]);
   });
 
   it("Sol B2 / Astra 6b: a forced backout over an unconfirmed input shows its recovery row, quoting it and naming its picture, never advising a blind resend", async () => {
@@ -929,7 +948,10 @@ describe("child exit", { timeout: 20_000 }, () => {
     expect(readFileSync(join(dir, "photo-1.png"))).toEqual(Buffer.from(PNG.data, "base64"));
     expect(readFileSync(join(dir, "photo-2.jpeg"))).toEqual(Buffer.from(JPG.data, "base64"));
     expect(readdirSync(dir).sort()).toEqual(["message.txt", "photo-1.png", "photo-2.jpeg"]);
-    // Nothing was replayed: the next turn launches fresh with only its own text.
+    // Nothing was replayed: once the operator cleared the unaccounted exit (D1), the next turn launches fresh with only its own text.
+    expect((await refusal(r.lanes.submit("polaris", "next", "user"))).message).toContain("could not be proven stopped");
+    expect((await r.lanes.procsChecked("polaris")).result).toBe("checked");
+    expect((await r.lanes.release("polaris")).result).toBe("released");
     await r.lanes.submit("polaris", "next", "user");
     expect(prompts(r, 1)).toEqual(["PRIME polaris", "next"]);
   });
@@ -1291,11 +1313,14 @@ describe("backout", { timeout: 20_000 }, () => {
     expect(r.lanes.managed("polaris")).toBe(false);
   });
 
-  it("returns a lane whose child died", async () => {
+  it("returns a lane whose child died, once the operator cleared its unaccounted exit (r9 D1)", async () => {
     const r = rig({ lanes: { polaris: { v: 1, history: [] } } });
     await r.lanes.submit("polaris", "hi", "user");
     process.kill((r.spawns[0] as Spawned).child.identity.pid, "SIGKILL");
     await until(() => r.lanes.listing()[0]?.state === "idle");
+    expect((await r.lanes.backout("polaris", false)).result).toBe("failed");
+    expect(existsSync(join(r.assistantsDir, "polaris.lane.json"))).toBe(true);
+    expect((await r.lanes.procsChecked("polaris")).result).toBe("checked");
     expect((await r.lanes.backout("polaris", false)).result).toBe("returned");
   });
 
