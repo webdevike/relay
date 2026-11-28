@@ -15,7 +15,7 @@
 
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, unlinkSync } from "node:fs";
 import { open, readdir, readFile, stat } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import type { AgentApproval, AgentAsk, AgentAskAnswer, AgentSession, AgentSkill, ApprovalConfirmation, AssistantMessage } from "@relay/protocol";
@@ -43,7 +43,7 @@ import {
   laneMachine,
 } from "./lane.machine";
 import { type AvailableCommand, capabilities, classifySlash } from "./lane-slash";
-import { herdrStore, type LastRollover, type LaneRead, type LaneRecord, LaneStore, laneFromHerdr, withHistory } from "./lane-store";
+import { herdrStore, type LastRollover, type LaneRead, type LaneRecord, LaneStore, laneFromHerdr, saveHerdrDurably, withHistory } from "./lane-store";
 import { type LaneAlertKind, laneAlert } from "./lane-alert";
 import { type TransferLock, takeTransferLock } from "./transfer-lock";
 
@@ -77,6 +77,8 @@ export const SHUTDOWN_MS = 3_000;
 export const GATE_DRAIN_MS = LANE_DELIVER_MS + 2_000;
 /** How long flip waits for omps that outlived a host restart to reconnect before it trusts the bridge's listing. */
 export const FLIP_RECONNECT_MS = 10_000;
+/** How long `POST /assistant/lane` waits for a backout's answer before reporting it pending (inside the route's 60 s idle timeout); the backout itself goes on, lock held. */
+export const BACKOUT_ANSWER_MS = 55_000;
 
 export interface LaneAgent {
   readonly id: string;
@@ -110,6 +112,11 @@ export interface LanesDeps {
   readonly closePane: (paneId: string) => Promise<"closed" | "unknown">;
   /** Every pane herdr knows that runs an agent (`herdr agent list`, bounded); rejects when herdr cannot say. */
   readonly herdrPanes: () => Promise<readonly { readonly paneId: string; readonly agent: string }[]>;
+  /**
+   * Pids holding omp session `sessionId`'s write lease (omp://session.md; `session-lease.ts`): the
+   * flip's positive owner check on the recorded transcript. Rejects when it cannot tell.
+   */
+  readonly sessionHolders: (sessionId: string) => Promise<readonly number[]>;
   /** Resolves once omps that outlived a host restart have had time to reconnect (the bridge's `reconnected`). */
   readonly reconnected: () => Promise<void>;
   /** The herdr-lane thread of `id` has a start, a delivery or a close in flight (flip waits for none). */
@@ -137,6 +144,8 @@ export interface LanesDeps {
   readonly runSeed?: (argv: string[], env: Record<string, string>, timeoutMs: number, signal?: AbortSignal) => Promise<{ code: number | null; out: string }>;
   /** Test seam: the longest wait for omp's admission of one input (default `LANE_DELIVER_MS`). */
   readonly admitMs?: number;
+  /** Test seam: how long a backout's answer waits before it says pending (default `BACKOUT_ANSWER_MS`). */
+  readonly backoutAnswerMs?: number;
 }
 
 /** What a bridge hello says about itself, as the gate needs it. */
@@ -350,6 +359,8 @@ class Lane {
   private readonly running = new Map<string, LaneInputItem>();
   /** The running launch (seed, spawn, hello, prime) until it has settled; backout joins it before handing the lane back. */
   private launchRun: Promise<unknown> | null = null;
+  /** The transcript whose hand-back recap this host already appended to thread.md: a resumed backout does not append it again. */
+  private handedBack: string | null = null;
   /** What the last launch's seed did, for the rollover's answer: `recapped`, `nothing to recap`. */
   private lastRecap: string | null = null;
   /** The rollover this host started last: its window, and its answer once the op ended (`noteRollover`). */
@@ -478,13 +489,16 @@ class Lane {
   /**
    * One lane-file update, fallible without leaving the lane (Astra 4): a write or rename that fails is
    * an operator alert (`persist_failed`) and `false`, never an exception out of an actor or a callback.
-   * A file that does not parse is left alone (it already holds the lane after a restart).
+   * A file deleted under the lane is rewritten from the host's copy with the update; one that does not
+   * parse, or is gone with no copy, is not updated and that is a failure too (Astra SF): the caller
+   * keeps its hold in memory until a later write lands (release).
    */
   private persist(what: string, update: (record: LaneRecord) => LaneRecord): boolean {
     const read = this.lanes.store.read(this.id);
-    if (read.kind !== "ok") return true;
+    const base = read.kind === "ok" ? read.record : read.kind === "absent" ? this.lanes.store.remembered(this.id) : null;
     try {
-      this.lanes.store.write(this.id, update(read.record));
+      if (base === null) throw new Error(read.kind === "invalid" ? `it does not parse: ${read.reason}` : "it is missing and the host has no copy of it");
+      this.lanes.store.write(this.id, update(base));
       return true;
     } catch (error) {
       this.lanes.alert(
@@ -555,29 +569,37 @@ class Lane {
     );
   }
 
-  /** The host-owned recap a launch primes from (C4): written only by this host's seed. */
-  private recapPath(): string {
-    return join(this.lanes.deps.sessionsRoot, this.id, "recap.md");
+  /**
+   * The host-owned recap launch `launchId` primes from (C4): one file per launch, outside every lane
+   * dir (`.recaps` is no assistant id), so a seed orphaned by a dead host can neither overwrite the
+   * next launch's recap nor make the lane dir look newer than a later hand-back.
+   */
+  private recapPath(launchId: string): string {
+    return join(this.lanes.deps.sessionsRoot, ".recaps", `${this.id}-${launchId}.md`);
   }
 
   /**
    * Runs `child-env.json`'s seed (`recap.ts`) on transcript `from`, bounded by `timeoutMs`; throws on
    * any failure. `out`: a managed launch's recap file (C4: `--out`, never thread.md), answering its
-   * text, or null when the transcript had nothing to recap. `thread`: the backout's hand-back to the
-   * herdr lane, which keeps today's thread.md recap. Aborting `signal` kills it; the call still waits for its exit.
+   * text (the file is then removed), or null when the transcript had nothing to recap. `append`: the
+   * backout's hand-back recap, one section appended to the herdr lane's thread.md (contract 3: never
+   * a rewrite, so human notes written meanwhile stay). An already aborted `signal` runs nothing;
+   * aborting it later kills the seed, and the call still waits for its exit.
    */
   async seed(
     config: ChildEnvConfig,
     env: Record<string, string>,
     from: string,
-    target: { readonly out: string } | { readonly thread: string },
+    target: { readonly out: string } | { readonly append: string },
     timeoutMs: number,
     signal?: AbortSignal,
   ): Promise<string | null> {
-    const argv = [...config.seed, "--agent", this.id, "--title", this.title, "--from", from, ...("out" in target ? ["--out", target.out] : ["--thread", target.thread])];
+    const cancelled = (): boolean => signal?.aborted === true;
+    if (cancelled()) throw new Error("launch cancelled");
+    const argv = [...config.seed, "--agent", this.id, "--title", this.title, "--from", from, ...("out" in target ? ["--out", target.out] : ["--append", target.append])];
     const run = this.lanes.deps.runSeed ?? runSeed;
     const { code, out } = await run(argv, env, timeoutMs, signal);
-    if (signal?.aborted === true) throw new Error("launch cancelled");
+    if (cancelled()) throw new Error("launch cancelled");
     const refused = (why: string): AckFailure =>
       new AckFailure({
         code: "agent_launch_failed",
@@ -586,12 +608,18 @@ class Lane {
     if (code !== 0) throw refused(`recap exit ${String(code)}: ${out.trim().slice(0, 200)}`);
     const lines = out.split("\n").map((line) => line.trim());
     if (lines.includes("nothing to recap")) return null;
-    if (!("out" in target)) return "";
     if (!lines.some((line) => line.startsWith("{") && line.includes('"ok":true'))) throw refused(`recap gave no result: ${out.trim().slice(0, 200)}`);
+    if (!("out" in target)) return "";
     try {
       return readFileSync(target.out, "utf8").trim();
     } catch (error) {
       throw refused(`recap file unreadable: ${errorText(error)}`);
+    } finally {
+      try {
+        unlinkSync(target.out);
+      } catch {
+        // never written (or already gone)
+      }
     }
   }
 
@@ -636,7 +664,7 @@ class Lane {
     if (record === null) throw new AckFailure({ code: "agent_launch_failed", message: `${this.title}'s lane file is unreadable` });
     // The newest transcript with a turn in it: a launch that never got a message has nothing to recap.
     const source = await newestWithMessages([record.sessionFile, ...[...record.history].reverse()]);
-    const recap = source === undefined ? null : await this.seed(config, env, source, { out: this.recapPath() }, within(LANE_SEED_MS, "recap"), signal);
+    const recap = source === undefined ? null : await this.seed(config, env, source, { out: this.recapPath(launchId) }, within(LANE_SEED_MS, "recap"), signal);
     this.lastRecap = recap === null ? "nothing to recap" : "recapped";
     if (signal.aborted) throw new Error("launch cancelled");
     const launchDir = join(deps.sessionsRoot, this.id, launchId);
@@ -1094,6 +1122,9 @@ class Lane {
    * child still running here (held: its close or a failed launch's cleanup did not end it) is stopped
    * only by an explicit `--force` (Sol SF): without it the backout answers busy, nothing changed. A
    * child that outlives the ladder fails the backout: the lane stays on omp, held, child kept.
+   * Resolves (`returned`) only once the herdr record with the whole history and the lane file's
+   * tombstone are both durably written (Sol B4 / Astra 6); any failure rejects and holds the lane, and
+   * the next backout resumes from what is on disk (its recap is not appended twice).
    */
   private async returnToHerdr(force: boolean): Promise<string> {
     const deps = this.lanes.deps;
@@ -1113,26 +1144,33 @@ class Lane {
       if (child.alive())
         throw new Error(`omp ${String(child.identity.pid)} is still running after its close (${closed.outcome}); ${this.title} stays on omp, run the backout again`);
     } else notes.push("no child");
-    const read = this.lanes.store.read(this.id);
-    const herdr = herdrStore(deps.assistantsDir, this.id);
-    const record = read.kind === "ok" ? read.record : laneFromHerdr(herdr.load());
+    const record = this.handbackRecord();
     const last = await newestWithMessages([record.sessionFile, ...[...record.history].reverse()]);
-    // The herdr lane primes from thread.md: the hand-back keeps today's recap there (C4: legacy recap unchanged).
+    // The herdr lane primes from thread.md: the hand-back appends one recap section to it (contract 3), never rewrites it.
     let recap: "recapped" | "nothing to recap" | { failed: string } = "nothing to recap";
-    if (last !== undefined) {
+    if (last !== undefined && this.handedBack === last) recap = "recapped";
+    else if (last !== undefined) {
       try {
         const config = await this.childEnv();
-        const out = await this.seed(config, this.env(config, "backout"), last, { thread: join(deps.agentHome, "work", "eva", "agents", this.id, "thread.md") }, LANE_SEED_MS);
+        const out = await this.seed(config, this.env(config, "backout"), last, { append: join(deps.agentHome, "work", "eva", "agents", this.id, "thread.md") }, LANE_SEED_MS);
         recap = out === null ? "nothing to recap" : "recapped";
+        if (out !== null) this.handedBack = last;
       } catch (error) {
         recap = { failed: error instanceof AckFailure ? error.error.message : errorText(error) };
       }
     }
     notes.push(typeof recap === "string" ? recap : `recap failed: ${recap.failed}`);
     const history = withHistory(record.history.filter((file) => isFile(file)), isFile(record.sessionFile) ? record.sessionFile : undefined);
-    herdr.save({ history });
-    const moved = this.lanes.store.retire(this.id, new Date(deps.now()));
-    notes.push(`lane file ${moved ?? "absent"}`);
+    saveHerdrDurably(deps.assistantsDir, this.id, { history });
+    const tombstone = this.lanes.store.retire(this.id, new Date(deps.now()), record);
+    if (tombstone.restored) {
+      notes.push(`lane file was missing; tombstone ${tombstone.path} written from the host's copy`);
+      this.lanes.alert(
+        this.id,
+        "marker_restored",
+        `${this.id}.lane.json vanished during the switch back; its tombstone was written from the host's copy and the launch dirs, so a restart and the rollover job see it handed back. Find out what deleted it.`,
+      );
+    } else notes.push(`lane file ${tombstone.path}`);
     deps.log(`assistant ${this.id}: returned to herdr: ${notes.join("; ")}`);
     deps.row(
       this.id,
@@ -1148,6 +1186,25 @@ class Lane {
       ),
     );
     return notes.join("; ");
+  }
+
+  /**
+   * The record a hand-back starts from: the lane file, or, when it vanished or does not parse during
+   * the transfer, the host's last copy of it (else the herdr record's pre-flip history), never the
+   * herdr record alone; either way with every launch transcript on disk under this lane's dir, so no
+   * managed-era transcript is left out of the herdr history.
+   */
+  private handbackRecord(): LaneRecord {
+    const deps = this.lanes.deps;
+    const read = this.lanes.store.read(this.id);
+    const base = read.kind === "ok" ? read.record : (this.lanes.store.remembered(this.id) ?? laneFromHerdr(herdrStore(deps.assistantsDir, this.id).load()));
+    let launches: string[] = [];
+    try {
+      launches = launchTranscripts(join(deps.sessionsRoot, this.id));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    return { ...base, history: launches.reduce((history, file) => withHistory(history, file), base.history) };
   }
 
   /** Request on the own child (abort, set_model, …); refused when there is none. */
@@ -1291,6 +1348,8 @@ class StillRunning extends Error {
 async function runSeed(argv: string[], env: Record<string, string>, timeoutMs: number, signal?: AbortSignal): Promise<{ code: number | null; out: string }> {
   const [cmd, ...args] = argv;
   if (cmd === undefined) return { code: null, out: "empty seed argv" };
+  // An abort that came before the spawn runs nothing (a listener added now would never fire).
+  if (signal?.aborted === true) return { code: null, out: "cancelled before it ran" };
   const proc = Bun.spawn([cmd, ...args], { env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
   const kill = (): void => proc.kill("SIGKILL");
   const timer = setTimeout(kill, timeoutMs);
@@ -1320,10 +1379,10 @@ export class RememberingLaneStore extends LaneStore {
     this.last.set(id, record);
   }
 
-  override retire(id: string, at: Date): string | null {
-    const moved = super.retire(id, at);
+  override retire(id: string, at: Date, record?: LaneRecord): { readonly path: string; readonly restored: boolean } {
+    const tombstone = super.retire(id, at, record);
     this.last.delete(id);
-    return moved;
+    return tombstone;
   }
 
   remembered(id: string): LaneRecord | null {
@@ -1355,16 +1414,16 @@ function lastReturned(assistantsDir: string, id: string): number | null {
   return latest;
 }
 
-/** Transcripts of every launch under lane dir `dir`, oldest first. */
+/** Transcripts of every launch under lane dir `dir`, oldest first: real directories and regular `.jsonl` files only (no link is followed). */
 function launchTranscripts(dir: string): string[] {
   const files: { file: string; at: number }[] = [];
   for (const launch of readdirSync(dir)) {
     const launchDir = join(dir, launch);
-    if (statSync(launchDir, { throwIfNoEntry: false })?.isDirectory() !== true) continue;
+    if (lstatSync(launchDir, { throwIfNoEntry: false })?.isDirectory() !== true) continue;
     for (const name of readdirSync(launchDir)) {
       if (!name.endsWith(".jsonl")) continue;
       const file = join(launchDir, name);
-      const st = statSync(file, { throwIfNoEntry: false });
+      const st = lstatSync(file, { throwIfNoEntry: false });
       if (st?.isFile() === true) files.push({ file, at: st.mtimeMs });
     }
   }
@@ -1379,6 +1438,8 @@ export class Lanes {
   private sealedAll = false;
   /** The mutation gate: writes admitted and not yet settled, per assistant (`admit`). */
   private readonly writes = new Map<string, number>();
+  /** Every admitted, unsettled write by its concrete connection and that connection's transcript at admission, labelled or not (`ledger`). */
+  private readonly sessionWrites = new Set<{ readonly sessionId: string; readonly file: string | null }>();
   /** A lane-ending operation running per assistant (`exclusive`): new writes are refused meanwhile. */
   private readonly fences = new Map<string, { readonly why: string }>();
   private readonly drainWaiters = new Map<string, Set<() => void>>();
@@ -1392,6 +1453,10 @@ export class Lanes {
   private readonly alerted = new Set<string>();
   /** Transcripts an own child reported whose header names another session (alerted once each). */
   private readonly foreignFiles = new Set<string>();
+  /** Alerts raised recently, for `laneAlert`'s dedup (contract 7). */
+  private readonly recentAlerts = new Map<string, number>();
+  /** child-env.json's verdict as last parsed, keyed by its stat, so ownership lookups do not re-read it each time. */
+  private config: { readonly key: string; readonly verdict: { readonly ok: true; readonly lanes: readonly string[] } | { readonly ok: false; readonly reason: string } } | null = null;
 
   constructor(readonly deps: LanesDeps) {
     this.store = new RememberingLaneStore(deps.assistantsDir);
@@ -1405,14 +1470,64 @@ export class Lanes {
     return agent !== undefined && agent.external !== true;
   }
 
+  /**
+   * The canary interlock for ownership (contract 2; Sol B1, Astra 1): `eligible` when child-env.json
+   * parses and lists `id`; `excluded` when it parses and does not (a lane file or launch dir for `id`
+   * is then a stray: alerted, ignored, the lane stays herdr); `unknown` when child-env.json is missing
+   * or does not parse (a marker then holds that lane, never herdr). Only creating a lane asks: a lane
+   * already loaded keeps its authority until it is backed out, whatever the config says later.
+   */
+  private eligibility(id: string): { readonly kind: "eligible" | "excluded" } | { readonly kind: "unknown"; readonly reason: string } {
+    const path = this.deps.childEnvPath;
+    let key: string;
+    try {
+      const st = statSync(path);
+      key = `${String(st.ino)}:${String(st.size)}:${String(st.mtimeMs)}`;
+    } catch (error) {
+      return { kind: "unknown", reason: (error as NodeJS.ErrnoException).code === "ENOENT" ? "child-env.json is missing" : `child-env.json is unreadable (${errorText(error)})` };
+    }
+    if (this.config?.key !== key) {
+      let verdict: NonNullable<Lanes["config"]>["verdict"];
+      try {
+        const parsed = parseChildEnv(JSON.parse(readFileSync(path, "utf8")));
+        verdict = parsed.ok ? { ok: true, lanes: parsed.config.lanes } : { ok: false, reason: `child-env.json ${parsed.reason}` };
+      } catch (error) {
+        verdict = { ok: false, reason: `child-env.json is unreadable (${errorText(error)})` };
+      }
+      this.config = { key, verdict };
+    }
+    const { verdict } = this.config;
+    if (!verdict.ok) return { kind: "unknown", reason: verdict.reason };
+    return { kind: verdict.lanes.includes(id) ? "eligible" : "excluded" };
+  }
+
+  /** A lane file or launch dir for an assistant child-env.json does not enable: the operator hears of it; nothing is renamed, held or routed. */
+  private stray(id: string, what: string): void {
+    const title = this.deps.agent(id)?.title ?? id;
+    this.alert(
+      id,
+      "stray_marker",
+      `${what} exists for ${title}, which child-env.json does not enable for omp lanes; ignored, ${title} stays on its terminal (herdr). Remove it, or enable ${title} and restart the host.`,
+    );
+  }
+
   private load(id: string, heldInMemory?: string): Lane | undefined {
     if (!this.runnable(id)) {
       if (this.store.exists(id)) this.deps.log(`assistant ${id}: ${id}.lane.json ignored: not a registry assistant the host runs (external or unknown)`);
       return undefined;
     }
+    const gate = this.eligibility(id);
+    if (gate.kind === "excluded") {
+      if (this.store.exists(id)) this.stray(id, `${id}.lane.json`);
+      return undefined;
+    }
     const read = this.store.read(id);
     if (read.kind === "absent" && heldInMemory === undefined) return undefined;
-    const held = read.kind === "invalid" ? `lane file unreadable: ${read.reason}` : read.kind === "ok" ? (read.record.held?.reason ?? null) : (heldInMemory ?? null);
+    // A marker while the config cannot say: that lane holds (it keeps recovery authority), it never falls through to herdr.
+    const unconfigured = gate.kind === "unknown" ? `${gate.reason}; held until it is fixed and the lane is released` : null;
+    const held =
+      read.kind === "invalid" ? `lane file unreadable: ${read.reason}` : read.kind === "ok" ? (read.record.held?.reason ?? unconfigured) : (heldInMemory ?? null);
+    if (held !== null && held === unconfigured) this.alert(id, "held", `${unconfigured} (nothing is sent to it meanwhile)`);
     const lane = new Lane(id, this, held);
     this.lanes.set(id, lane);
     this.deps.log(`assistant ${id}: managed lane${held === null ? "" : ` (held: ${held})`}`);
@@ -1444,6 +1559,10 @@ export class Lanes {
         if (activity === null) continue;
         const returned = lastReturned(this.deps.assistantsDir, id);
         if (returned !== null && returned >= activity) continue;
+        if (this.eligibility(id).kind === "excluded") {
+          this.stray(id, `launch dir ${dir}`);
+          continue;
+        }
         reason = `${id}.lane.json is missing but ${dir} shows it ran on omp${returned === null ? "" : " after it was last switched back"}`;
         history = launchTranscripts(dir).reduce((acc, file) => withHistory(acc, file), laneFromHerdr(herdrStore(this.deps.assistantsDir, id).load()).history);
       } catch (error) {
@@ -1478,16 +1597,25 @@ export class Lanes {
     return lane;
   }
 
+  /** C5: the lane file vanished under a live lane. Rewritten from the host's copy; when that fails (or there is no copy), the lane latches a hold in memory (Astra SF) until a release writes it again. */
   private restoreMarker(lane: Lane): void {
     const id = lane.id;
     try {
       const at = new Date(this.deps.now()).toISOString();
-      const record = this.store.remembered(id) ?? { ...laneFromHerdr(herdrStore(this.deps.assistantsDir, id).load()), held: { reason: "lane file vanished before the host had read it", at } };
+      const remembered = this.store.remembered(id);
+      const record = remembered ?? { ...laneFromHerdr(herdrStore(this.deps.assistantsDir, id).load()), held: { reason: "lane file vanished before the host had read it", at } };
       this.store.write(id, record);
+      if (remembered === null) lane.actor.send({ type: "persist.failed", reason: "lane file vanished before the host had read it" });
       this.alerted.delete(`${id} marker`);
       this.alert(id, "marker_restored", `${id}.lane.json vanished while ${lane.title} ran on omp; the host rewrote it from its own copy. Find out what deleted it.`);
     } catch (error) {
-      this.alertOnce(id, "marker", "persist_failed", `${id}.lane.json vanished and could not be rewritten (${error instanceof Error ? error.message : String(error)}); the lane stays on omp in memory`);
+      lane.actor.send({ type: "persist.failed", reason: `lane file vanished and could not be rewritten: ${errorText(error)}` });
+      this.alertOnce(
+        id,
+        "marker",
+        "persist_failed",
+        `${id}.lane.json vanished and could not be rewritten (${errorText(error)}); held in memory (nothing new is launched) until it is switched back, or released once the file can be written`,
+      );
     }
   }
 
@@ -1527,12 +1655,13 @@ export class Lanes {
    * counted until it settles. Refused with nothing sent while that assistant is flipped or backed out,
    * while a lane-ending operation runs on it (`exclusive`), while lanes are sealed for an install
    * (own children), or once it left the registry. A flip refuses while any admitted write is still in
-   * flight. Returns the release (idempotent); a session of no assistant passes with a no-op release.
+   * flight. Returns the release (idempotent); a session of no assistant passes, still counted by its
+   * connection and transcript (`ledger`), so a flip sees a write a generic omp on the thread's file took.
    */
   admit(sessionId: string, what: string): () => void {
     const own = this.ownerOf(sessionId);
     const id = this.assistantOf(sessionId);
-    if (id === null) return () => undefined;
+    if (id === null) return this.ledger(sessionId, () => undefined);
     const title = this.deps.agent(id)?.title ?? id;
     const refuse = (why: string): AckFailure =>
       new AckFailure({ code: "agent_cannot_respond", message: `${title} ${why}; nothing was sent (${what}). Try again in a minute.` });
@@ -1547,7 +1676,7 @@ export class Lanes {
     }
     this.writes.set(id, (this.writes.get(id) ?? 0) + 1);
     let released = false;
-    return () => {
+    return this.ledger(sessionId, () => {
       if (released) return;
       released = true;
       const left = (this.writes.get(id) ?? 1) - 1;
@@ -1558,6 +1687,19 @@ export class Lanes {
       this.writes.delete(id);
       for (const wake of this.drainWaiters.get(id) ?? []) wake();
       this.drainWaiters.delete(id);
+    });
+  }
+
+  /** Records an admitted write by its concrete connection and the transcript that connection ran when admitted, whatever its label, until `release` (Sol B3 / Astra 2). */
+  private ledger(sessionId: string, release: () => void): () => void {
+    const entry = {
+      sessionId,
+      file: this.deps.paneOf(sessionId)?.sessionFile ?? this.deps.sessions().find((session) => session.id === sessionId)?.sessionFile ?? null,
+    };
+    this.sessionWrites.add(entry);
+    return () => {
+      this.sessionWrites.delete(entry);
+      release();
     };
   }
 
@@ -1702,6 +1844,7 @@ export class Lanes {
     }
   }
 
+  /** Parks a hello for `lane` (listed under `quarantined`) and raises the `quarantine` alert, deduplicated by its reason so a flood is one signal (Sol SF operator signal, Astra 1). */
   private quarantine(lane: Lane, facts: HelloFacts, why: string): "quarantine" {
     lane.quarantined.delete(facts.sessionId);
     lane.quarantined.set(facts.sessionId, { sessionId: facts.sessionId, pid: facts.pid ?? null, at: this.deps.now() });
@@ -1711,6 +1854,7 @@ export class Lanes {
       lane.quarantined.delete(key);
     }
     this.deps.log(`assistant ${lane.id}: quarantined omp ${String(facts.pid ?? "?")} session ${facts.sessionId}: ${why} (left running, not listed)`);
+    this.alert(lane.id, "quarantine", `an omp connection was parked (left running, not listed or routed): ${why}. See GET /assistant/lanes quarantined for its pid and session.`);
     return "quarantine";
   }
 
@@ -1957,14 +2101,15 @@ export class Lanes {
     }
   }
 
-  /** The flip under the transfer lock and seal (`flip`). */
+  /**
+   * The flip under the transfer lock and seal (`flip`). Absence is positive (Sol B3 / Astra 2): every
+   * write admitted on a connection that claims the thread or ran its recorded transcript (labelled or
+   * not) must have settled; the herdr record is read again before the close and before publication;
+   * a claimant labelled as another assistant is never closed; and no live omp other than the pane it
+   * closes may hold the recorded transcript's omp session lease, none at all once that pane is gone.
+   */
   private async flipHeld(id: string, title: string): Promise<{ result: string; detail?: string }> {
     const nothing = "nothing changed";
-    // Sealed, so nothing new is admitted; anything admitted before must have settled.
-    const inFlight = (): string | null =>
-      this.inFlight(id) > 0 ? "a message, note or control to it is still being written" : this.deps.legacyBusy(id) ? "a start, a message or a close of it is in flight" : null;
-    const busy = inFlight();
-    if (busy !== null) return { result: "busy", detail: `${title}: ${busy}; ${nothing}` };
     const herdr = herdrStore(this.deps.assistantsDir, id).load();
     const recorded = herdr?.sessionFile;
     if (recorded !== undefined) this.flipFiles.set(id, recorded);
@@ -1976,6 +2121,34 @@ export class Lanes {
         const file = this.deps.paneOf(session.id)?.sessionFile ?? session.sessionFile;
         return recorded !== undefined && file !== undefined && sameFile(file, recorded);
       });
+    // Sealed, so nothing new is admitted; anything admitted before must have settled: its counted writes,
+    // and any write on a connection that claims it or ran its recorded transcript, whatever its label.
+    const inFlight = (): string | null => {
+      if (this.inFlight(id) > 0) return "a message, note or control to it is still being written";
+      const claiming = new Set(claimants().map((session) => session.id));
+      for (const write of this.sessionWrites)
+        if (claiming.has(write.sessionId) || (recorded !== undefined && write.file !== null && sameFile(write.file, recorded)))
+          return `a message, note or control to omp session ${write.sessionId}, on its transcript, is still being written`;
+      return this.deps.legacyBusy(id) ? "a start, a message or a close of it is in flight" : null;
+    };
+    // The herdr record as it is now, not as the flip found it.
+    const replaced = (): string | null => {
+      const now = herdrStore(this.deps.assistantsDir, id).load()?.sessionFile;
+      return now === recorded ? null : `${title}'s herdr record changed while the host was checking (now ${now ?? "no transcript"}, was ${recorded ?? "no transcript"})`;
+    };
+    // Positive owner exclusion: who holds the recorded transcript's omp session lease, besides `except`; unknown is refusal.
+    const owners = async (except: number | null): Promise<string | null> => {
+      let pids: readonly number[];
+      try {
+        pids = await this.leaseHolders(recorded);
+      } catch (error) {
+        return `whether an omp still writes ${title}'s transcript could not be checked (${errorText(error)})`;
+      }
+      const others = pids.filter((pid) => pid !== except);
+      return others.length === 0 ? null : `omp ${others.join(", ")} holds the session lease of ${title}'s transcript ${recorded ?? ""}, and is not the pane the host closes`;
+    };
+    const busy = inFlight();
+    if (busy !== null) return { result: "busy", detail: `${title}: ${busy}; ${nothing}` };
     // omps that outlived a host restart reconnect within the bridge's grace: until then a listing proves nothing.
     await Promise.race([this.deps.reconnected(), sleep(FLIP_RECONNECT_MS)]);
     const first = claimants();
@@ -1984,22 +2157,28 @@ export class Lanes {
     const pane = first[0];
     let closed: string;
     if (pane === undefined) {
-      const held = await this.heldByUnlisted(id, title);
+      const held = (await this.heldByUnlisted(id, title)) ?? (await owners(null));
       if (held !== null) return { result: "refused", detail: `${held}; ${nothing}` };
-      // Checked again after the wait: nothing may have appeared or been admitted meanwhile.
+      // Checked again after the waits: nothing may have appeared, been admitted or rewritten meanwhile.
       const appeared = claimants();
       if (appeared.length > 0) return { result: "refused", detail: `omp session ${appeared.map((s) => s.id).join(", ")} claimed ${title} while the host was checking; ${nothing}` };
       const late = inFlight();
       if (late !== null) return { result: "busy", detail: `${title}: ${late}; ${nothing}` };
-      closed = "no omp held it (none listed, none disconnected)";
+      const changed = replaced();
+      if (changed !== null) return { result: "refused", detail: `${changed}; ${nothing}` };
+      closed = "no omp held it (none listed, none disconnected, no session lease on its transcript)";
     } else {
-      // The one claimant as it stands now: idle, unblocked, a herdr pane with a known pid on the recorded transcript.
+      // The one claimant as it stands now: idle, unblocked, labelled as this assistant or not at all, a herdr pane with a known pid on the recorded transcript, which the herdr record still names.
       const look = (): { readonly pid: number; readonly herdrPane: string } | { readonly result: string; readonly detail: string } => {
         const now = claimants();
         if (!this.runnable(id)) return { result: "refused", detail: `${title} left the registry while the host was checking; ${nothing}` };
         if (now.length !== 1 || now[0]?.id !== pane.id)
           return { result: "refused", detail: `the sessions claiming ${title} changed while the host was checking (now ${now.map((s) => s.id).join(", ") || "none"}, was ${pane.id}); ${nothing}` };
         const session = now[0];
+        if (session.kind === "assistant" && session.assistant !== undefined && session.assistant !== id)
+          return { result: "refused", detail: `session ${session.id} runs ${title}'s recorded transcript but is ${session.assistant}'s; its pane is not closed; ${nothing}` };
+        const changed = replaced();
+        if (changed !== null) return { result: "refused", detail: `${changed}; ${nothing}` };
         if (session.status !== "idle" || this.deps.blocked(session.id) || (session.backgroundJobs?.length ?? 0) > 0)
           return { result: "busy", detail: `the running ${title} is ${session.status === "idle" ? "waiting on Isaac or running background jobs" : session.status}; ${nothing}` };
         const pending = inFlight();
@@ -2021,7 +2200,10 @@ export class Lanes {
       }
       if (!pids.includes(before.pid))
         return { result: "refused", detail: `herdr pane ${before.herdrPane} does not run omp ${String(before.pid)} (it runs ${pids.join(", ") || "nothing"}); ${nothing}` };
-      // Right before the close: everything seen before the wait still holds (same claimant, omp, pane and file; idle; nothing admitted).
+      // An omp no session lists (a disconnected generic one) may write the same transcript: only the pane's own omp may hold its lease.
+      const other = await owners(before.pid);
+      if (other !== null) return { result: "refused", detail: `${other}; ${nothing}` };
+      // Right before the close: everything seen before the waits still holds (same claimant, omp, pane, file and record; idle; nothing admitted).
       const after = look();
       if ("result" in after) return after;
       if (after.pid !== before.pid || after.herdrPane !== before.herdrPane)
@@ -2049,18 +2231,46 @@ export class Lanes {
       }
       closed = `pane ${before.herdrPane} (session ${pane.id}, omp ${String(before.pid)}) closed and gone${unanswered}`;
     }
-    // Publication: still a registry assistant, and nothing claims it now (no await from here to the write).
-    if (!this.runnable(id)) return { result: pane === undefined ? "refused" : "failed", detail: `${title} left the registry during the flip (${closed}); not flipped` };
+    const failed = pane === undefined ? "refused" : "failed";
+    // Publication: nothing holds the transcript's lease any more, then (no await from here to the write) still a
+    // registry assistant, the same herdr record, and nothing claims it now.
+    const lingering = await owners(null);
+    if (lingering !== null) {
+      const detail = `${lingering} after ${closed}; not flipped`;
+      this.alert(id, "held", detail);
+      return { result: failed, detail };
+    }
+    if (!this.runnable(id)) return { result: failed, detail: `${title} left the registry during the flip (${closed}); not flipped` };
     const successors = claimants();
     if (successors.length > 0) {
       const detail = `omp session ${successors.map((s) => s.id).join(", ")} claimed ${title} during the flip (${closed}); not flipped`;
       this.alert(id, "held", detail);
       return { result: "failed", detail };
     }
-    this.store.write(id, laneFromHerdr(herdr));
+    const fresh = herdrStore(this.deps.assistantsDir, id).load();
+    if (fresh?.sessionFile !== recorded) {
+      const detail = `${replaced() ?? `${title}'s herdr record changed while the host was checking`} (${closed}); not flipped`;
+      this.alert(id, "held", detail);
+      return { result: failed, detail };
+    }
+    try {
+      this.store.write(id, laneFromHerdr(fresh));
+    } catch (error) {
+      const detail = `${closed}, then ${id}.lane.json could not be written (${errorText(error)}); ${title} stays on its terminal (herdr) and its next turn opens a fresh pane. Not flipped.`;
+      this.alert(id, "publication_failed", detail);
+      return { result: "failed", detail };
+    }
     this.load(id);
     this.deps.log(`assistant ${id}: flipped to omp (lane file written; ${closed})`);
     return { result: "flipped", detail: closed };
+  }
+
+  /** Pids holding the omp session lease of transcript `file` (by its header's session id); none when there is no such file yet. Rejects when it cannot tell. */
+  private async leaseHolders(file: string | undefined): Promise<readonly number[]> {
+    if (file === undefined || !isFile(file)) return [];
+    const session = headerId(file);
+    if (session === null) throw new Error(`${file} has no readable session header`);
+    return this.deps.sessionHolders(session);
   }
 
   /**
@@ -2088,7 +2298,9 @@ export class Lanes {
   /**
    * `assistant lane --backend herdr [--force]`: from any lane state, back to a fresh herdr pane, once
    * no process of the lane runs. Under the transfer lock (C3) and the seal, after every write the
-   * gate admitted has settled.
+   * gate admitted has settled. The lock and the seal last until the hand-back itself ends (its last
+   * durable write, or its failure), never only until this answer (contract 6): past
+   * `BACKOUT_ANSWER_MS` the answer is `pending` and the hand-back goes on under both.
    */
   async backout(id: string, force: boolean): Promise<{ result: string; detail?: string }> {
     const lane = this.lane(id);
@@ -2102,25 +2314,39 @@ export class Lanes {
     }
     if (!lock.ok) return { result: "busy", detail: `${lane.title}'s transfer lock is held (${lock.by}); nothing changed` };
     this.switching.add(id);
-    try {
-      if (!(await this.drained(id, GATE_DRAIN_MS))) return { result: "busy", detail: `a control, note or answer to ${lane.title} is still being written; nothing changed` };
-      // A close or an input write already running ends within its own bound (ladder ≤ 13 s, admission ≤ 20 s):
-      // backout follows it instead of interrupting a write it cannot take back.
-      const busy = (snapshot: SnapshotFrom<typeof laneMachine>): boolean =>
-        snapshot.matches("closing") || snapshot.matches("admitting") || snapshot.matches({ ready: "delivering" });
-      if (busy(lane.actor.getSnapshot())) await waitFor(lane.actor, (snapshot) => !busy(snapshot), { timeout: LANE_OP_MS }).catch(() => undefined);
-      const opId = lane.opId("backout");
-      const result = await lane.op({ type: "lane.backout", opId, force }, opId, LANE_OP_MS + 20_000);
-      if (result.ok) {
-        lane.actor.stop();
-        this.lanes.delete(id);
-        return { result: "returned", detail: result.value };
-      }
-      return { result: result.code === "busy" ? "busy" : "failed", detail: result.message };
-    } finally {
+    const handBack = this.handBack(lane, force).finally(() => {
       this.switching.delete(id);
       lock.release();
+    });
+    const stop = new AbortController();
+    const answer = await Promise.race([handBack, sleep(this.deps.backoutAnswerMs ?? BACKOUT_ANSWER_MS, null, { signal: stop.signal, ref: false }).catch(() => null)]);
+    stop.abort();
+    return (
+      answer ?? {
+        result: "pending",
+        detail: `${lane.title}'s switch back is still running (${lane.state()}); it keeps the transfer lock until it ends. See GET /assistant/lanes.`,
+      }
+    );
+  }
+
+  /** The backout under the transfer lock and seal (`backout`): resolves only once the lane's hand-back reached its end. */
+  private async handBack(lane: Lane, force: boolean): Promise<{ result: string; detail?: string }> {
+    const id = lane.id;
+    if (!(await this.drained(id, GATE_DRAIN_MS))) return { result: "busy", detail: `a control, note or answer to ${lane.title} is still being written; nothing changed` };
+    // A close or an input write already running ends within its own bound (ladder ≤ 13 s, admission ≤ 20 s):
+    // backout follows it instead of interrupting a write it cannot take back.
+    const busy = (snapshot: SnapshotFrom<typeof laneMachine>): boolean =>
+      snapshot.matches("closing") || snapshot.matches("admitting") || snapshot.matches({ ready: "delivering" });
+    if (busy(lane.actor.getSnapshot())) await waitFor(lane.actor, (snapshot) => !busy(snapshot), { timeout: LANE_OP_MS }).catch(() => undefined);
+    const opId = lane.opId("backout");
+    // No timeout: the hand-back's own steps are each bounded (join, stop ladder, seed), and its end is what releases the lock.
+    const result = await lane.op({ type: "lane.backout", opId, force }, opId, Number.POSITIVE_INFINITY);
+    if (result.ok) {
+      lane.actor.stop();
+      this.lanes.delete(id);
+      return { result: "returned", detail: result.value };
     }
+    return { result: result.code === "busy" ? "busy" : "failed", detail: result.message };
   }
 
   /** Clears `held` (operator); refused while any child of the lane still runs. */
@@ -2221,7 +2447,14 @@ export class Lanes {
   /** The operator alert (C6): `alerts.jsonl`, an error row in the lane's thread, the log. Never throws. */
   alert(id: string, kind: LaneAlertKind, detail: string): void {
     laneAlert(
-      { assistantsDir: this.deps.assistantsDir, row: this.deps.row, log: this.deps.log, now: this.deps.now, title: (agent) => this.deps.agent(agent)?.title ?? agent },
+      {
+        assistantsDir: this.deps.assistantsDir,
+        row: this.deps.row,
+        log: this.deps.log,
+        now: this.deps.now,
+        title: (agent) => this.deps.agent(agent)?.title ?? agent,
+        recent: this.recentAlerts,
+      },
       id,
       kind,
       detail,

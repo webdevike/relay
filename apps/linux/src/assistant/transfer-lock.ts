@@ -1,77 +1,60 @@
-// The per-assistant transfer lock (contract C3): `<assistantsDir>/<id>.transfer.lock`, created with
-// O_EXCL, content `<pid> <iso> <holder>\n`. The host's flip and backout and the rollover job each
-// take it before deciding anything about the lane and hold it until their last write for that lane,
-// so a flip and a legacy job run never act on one assistant at once. A lock is reclaimed only when
-// the pid in it is dead; one whose content does not parse is never reclaimed (whoever wrote it may
-// still run): the operator removes it.
+// The per-assistant transfer lock (contract 1): a kernel lock on the stable inode
+// `<assistantsDir>/<id>.transfer.lock`, opened with O_EXLOCK | O_NONBLOCK (darwin). The host's flip
+// and backout and the rollover job each take it before deciding anything about the lane and hold
+// it until their last write for that lane, so a flip and a legacy job run never act on one
+// assistant at once. The kernel drops it when the holder closes the fd or dies, so there is no
+// stale lock to reclaim and the file is never unlinked (unlinking would let a second opener lock a
+// new inode while the first still holds the old one). Its content (`<pid> <iso> <holder>\n`) is
+// diagnostics only: nothing reads it to decide. A file left by an older holder (or an empty one
+// from a crash right after the open) is simply opened and locked.
 
-import { closeSync, openSync, readFileSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, constants, ftruncateSync, openSync, readFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 
 export type TransferHolder = "host-flip" | "host-backout" | "job";
+
+/** darwin's `O_EXLOCK` (`<fcntl.h>`): take an exclusive flock(2) on open; with O_NONBLOCK, EAGAIN when held. */
+const O_EXLOCK = 0x20;
 
 export function transferLockPath(dir: string, id: string): string {
   return join(dir, `${id}.transfer.lock`);
 }
 
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
-
-/** Taken: `release` unlinks it (only while it is still this one). Busy: someone else holds it (`by` says who, as the file says). */
+/** Taken: `release` closes the fd (the kernel drops the lock). Busy: someone else holds it (`by` says who, as the file says). */
 export type TransferLock = { readonly ok: true; readonly release: () => void } | { readonly ok: false; readonly by: string };
 
-/** Takes the transfer lock of `id`; never waits. Errors other than "exists" (an unwritable dir) are thrown. */
+/** Takes the transfer lock of `id`; never waits. Errors other than "held" (an unwritable dir, a non-darwin host) are thrown. */
 export function takeTransferLock(dir: string, id: string, holder: TransferHolder, now: () => number = Date.now): TransferLock {
+  if (process.platform !== "darwin") throw new Error("the transfer lock needs macOS (O_EXLOCK); managed lanes are macOS-only");
   const path = transferLockPath(dir, id);
-  const content = `${String(process.pid)} ${new Date(now()).toISOString()} ${holder}\n`;
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    let fd: number;
+  let fd: number;
+  try {
+    fd = openSync(path, constants.O_RDWR | constants.O_CREAT | O_EXLOCK | constants.O_NONBLOCK, 0o600);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "EAGAIN" && code !== "EWOULDBLOCK") throw error;
+    let by: string;
     try {
-      fd = openSync(path, "wx", 0o600);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      let held: string;
-      try {
-        held = readFileSync(path, "utf8");
-      } catch (readError) {
-        if ((readError as NodeJS.ErrnoException).code === "ENOENT") continue; // released meanwhile
-        throw readError;
-      }
-      const pid = Number.parseInt(held.split(" ")[0] ?? "", 10);
-      if (!Number.isInteger(pid) || pid <= 0) return { ok: false, by: `unreadable lock ${path} (${JSON.stringify(held.slice(0, 80))})` };
-      if (pid === process.pid || alive(pid)) return { ok: false, by: held.trim() };
-      try {
-        // The holder is dead: its lock is reclaimed once, then taken like a fresh one.
-        if (readFileSync(path, "utf8") === held) unlinkSync(path);
-      } catch {
-        // gone already, or replaced: the next attempt decides
-      }
-      continue;
+      by = readFileSync(path, "utf8").trim() || "a holder that wrote nothing yet";
+    } catch {
+      by = "a holder whose note can't be read";
     }
-    try {
-      writeSync(fd, content);
-    } finally {
-      closeSync(fd);
-    }
-    let released = false;
-    return {
-      ok: true,
-      release: () => {
-        if (released) return;
-        released = true;
-        try {
-          if (readFileSync(path, "utf8") === content) unlinkSync(path);
-        } catch {
-          // already gone
-        }
-      },
-    };
+    return { ok: false, by };
   }
-  return { ok: false, by: `lock ${path} kept changing` };
+  try {
+    // Diagnostics only: the lock is the fd's, whatever this write manages.
+    ftruncateSync(fd, 0);
+    writeSync(fd, `${String(process.pid)} ${new Date(now()).toISOString()} ${holder}\n`);
+  } catch {
+    // the lock is held all the same
+  }
+  let released = false;
+  return {
+    ok: true,
+    release: () => {
+      if (released) return;
+      released = true;
+      closeSync(fd);
+    },
+  };
 }
