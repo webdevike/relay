@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { accountLabel } from "@relay/protocol";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { OmpBridgeProvider, otherHostServing } from "../src/agents/bridge";
 import { AgentsDeltaTracker } from "../src/agents/delta-tracker";
+import { Lanes } from "../src/assistant/lane";
 
 /** Feeds extension frames straight into the provider, past the unix socket. */
 function connect(provider: OmpBridgeProvider): (frame: object) => void {
@@ -275,5 +276,101 @@ describe("one omp per transcript", () => {
     bare.close();
     await ending;
     await h.provider.close("nobody");
+  });
+});
+
+describe("hello gate (managed lanes)", () => {
+  const dotHello = {
+    t: "hello",
+    sessionId: "dot-1",
+    provider: "chatgpt-dot",
+    projectPath: "/Users/ike/Eva",
+    kind: "assistant",
+    assistant: "dot",
+    pid: 5151,
+    title: "Dot",
+    status: "idle",
+    lastActivity: "",
+    lastActivityAt: 1,
+    canRespond: true,
+    sessionFile: "/Users/ike/.omp/agent/sessions/-Eva/x_dot-1.jsonl",
+  };
+
+  /** A bridge with the real `Lanes` gate over an assistants dir where only polaris has a lane file. */
+  function setup(gated: boolean) {
+    const root = mkdtempSync(join(tmpdir(), "gate-"));
+    const assistantsDir = join(root, "assistants");
+    mkdirSync(assistantsDir, { recursive: true });
+    writeFileSync(join(assistantsDir, "polaris.lane.json"), JSON.stringify({ v: 1, history: [] }));
+    const closed: string[] = [];
+    const provider = new OmpBridgeProvider("/unused.sock", () => undefined, null, (pane) => {
+      closed.push(pane);
+      return Promise.resolve();
+    });
+    const spawned: string[] = [];
+    const lanes = new Lanes({
+      assistantsDir,
+      sessionsRoot: join(root, "omp-sessions"),
+      agentHome: root,
+      childEnvPath: join(root, "child-env.json"),
+      logDir: join(root, "logs"),
+      agent: (id) => (id === "dot" ? { id, title: "Dot", external: true } : { id, title: id }),
+      sessions: () => provider.sessions,
+      closeSession: (sessionId) => provider.close(sessionId),
+      blocked: () => false,
+      row: () => undefined,
+      changed: () => undefined,
+      providerChange: () => undefined,
+      hostEnv: { HOME: root, USER: "u", LOGNAME: "u", SHELL: "/bin/sh", TMPDIR: root, LANG: "C" },
+      hostOwnedEnv: () => ({}),
+      preflightDeps: { sha256: () => "", realpath: (p) => p, exists: () => false, isDir0700: () => false, which: () => null, home: root },
+      readSecrets: () => "",
+      log: () => undefined,
+      now: Date.now,
+      spawnChild: (o) => {
+        spawned.push(o.launchId);
+        throw new Error("no spawn in this test");
+      },
+    });
+    if (gated) provider.helloGate = (facts) => lanes.helloGate(facts);
+    const changes: string[] = [];
+    provider.onChange = (change) => changes.push(change.kind);
+    return { provider, closed, spawned, lanes, changes };
+  }
+
+  it("leaves Dot (external) exactly as without the gate: hello, status, reconnect, request frames", async () => {
+    const run = async (gated: boolean) => {
+      const h = setup(gated);
+      const first = link(h.provider);
+      first.send(dotHello);
+      first.send({ t: "status", status: "working", lastActivity: "thinking", lastActivityAt: 2 });
+      const replying = h.provider.reply("dot-1", "hi dot", true);
+      first.send({ t: "result", id: first.written().at(-1)?.["id"], ok: true });
+      await replying;
+      first.close();
+      const again = link(h.provider);
+      again.send(dotHello);
+      return { sessions: JSON.stringify(h.provider.sessions), written: first.written().map((f) => ({ ...f, id: undefined })), changes: h.changes, closed: h.closed, spawned: h.spawned };
+    };
+    const plain = await run(false);
+    const gated = await run(true);
+    expect(gated).toEqual(plain);
+    expect(gated.spawned).toEqual([]);
+    expect(JSON.parse(gated.sessions)).toHaveLength(1);
+  });
+
+  it("quarantines a stray naming a managed lane: never listed, its frames ignored, its pane never closed", () => {
+    const h = setup(true);
+    const unmanaged = link(h.provider);
+    unmanaged.send({ ...hello, sessionId: "n1", kind: "assistant", assistant: "nova", pid: 700, herdrPane: "w1:p1", sessionFile: "/s/x_n1.jsonl" });
+    const stray = link(h.provider);
+    stray.send({ ...hello, sessionId: "p-stray", kind: "assistant", assistant: "polaris", pid: 701, herdrPane: "w2:p1", sessionFile: "/s/x_n1.jsonl" });
+    stray.send({ t: "status", status: "working", lastActivity: "", lastActivityAt: 5 });
+    expect(h.provider.sessions.map((s) => s.id)).toEqual(["n1"]);
+    expect(h.closed).toEqual([]);
+    expect(h.provider.sessionForFile("/s/x_n1.jsonl")?.id).toBe("n1");
+    stray.close();
+    expect(h.closed).toEqual([]);
+    expect(h.lanes.listing()[0]?.quarantined.map((q) => q.sessionId)).toEqual(["p-stray"]);
   });
 });

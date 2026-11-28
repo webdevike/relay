@@ -18,7 +18,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import type { AgentApproval, AgentAsk, AgentAskAnswer, AgentSession, ApprovalConfirmation, AssistantMessage } from "@relay/protocol";
-import { type Actor, createActor, fromPromise, waitFor } from "xstate";
+import { type Actor, createActor, fromPromise, type StateValue, waitFor } from "xstate";
 import {
   type ChildEnvConfig,
   childArgv,
@@ -34,6 +34,7 @@ import {
   type LaneChildRef,
   type LaneCloseResult,
   type LaneInputItem,
+  type DeliverOutput,
   type LaneResult,
   laneMachine,
 } from "./lane.machine";
@@ -217,6 +218,9 @@ class Lane {
   lastRollover: { at: number; result: string } | null = null;
   readonly quarantined = new Map<string, { sessionId: string; pid: number | null; at: number }>();
   private seq = 0;
+  /** Request id of the `prompt` carrying the lane's current input, and of the last one whose `prompt_result` arrived. */
+  private awaiting: string | null = null;
+  private landed: string | null = null;
 
   constructor(
     readonly id: string,
@@ -301,8 +305,11 @@ class Lane {
     }
   }
 
+  /** The state as a dotted path (`ready.awaitingRow`), as `GET /assistant/lanes` lists it. */
   state(): string {
-    return JSON.stringify(this.actor.getSnapshot().value).replace(/"/g, "");
+    const flat = (value: StateValue): string =>
+      typeof value === "string" ? value : Object.entries(value).map(([key, sub]) => (sub === undefined ? key : `${key}.${flat(sub)}`)).join(",");
+    return flat(this.actor.getSnapshot().value);
   }
 
   /** The gate found this lane's own child's hello. */
@@ -506,7 +513,9 @@ class Lane {
           this.lanes.deps.row(this.id, statusRow(this.id, this.lanes.deps.now(), frame["text"].trim().slice(0, 4000)));
         return;
       case "prompt_result":
-        // The input this lane is waiting on settled (completed locally, ran, or failed): it is no longer unobserved.
+        // Only the waiting input's own result (matched by request id; the prime's is not it): it settled, so it is no longer unobserved.
+        if (this.awaiting === null || frame["id"] !== this.awaiting) return;
+        this.landed = this.awaiting;
         if (this.actor.getSnapshot().matches({ ready: "awaitingRow" })) this.actor.send({ type: "row.observed" });
         return;
       default:
@@ -521,7 +530,7 @@ class Lane {
       this.actor.send({ type: "row.observed" });
   }
 
-  private async deliver(input: LaneInputItem): Promise<null> {
+  private async deliver(input: LaneInputItem): Promise<DeliverOutput> {
     const child = this.child;
     if (child === null || !child.alive()) throw new AckFailure({ code: "agent_cannot_respond", message: `${this.title} is not running` });
     if (input.deadline !== undefined && this.lanes.deps.now() > input.deadline)
@@ -532,9 +541,13 @@ class Lane {
       // Isaac typing over an open question answers it the way the terminal does: the question is dropped.
       dialogs.cancelAll();
     }
+    const requestId = `turn-${input.opId}`;
+    this.awaiting = requestId;
+    this.landed = null;
     const answer = await child.request(
       {
         type: "prompt",
+        id: requestId,
         message: input.text,
         streamingBehavior: "steer",
         ...(input.images === undefined || input.images.length === 0
@@ -545,13 +558,10 @@ class Lane {
     );
     if (answer["success"] !== true)
       throw new AckFailure({ code: "agent_cannot_respond", message: `${this.title} did not take it: ${String(answer["error"] ?? "no reason")}` });
-    // A command omp ran by itself (`agentInvoked: false`) leaves no row to wait for.
+    // A command omp ran by itself (`agentInvoked: false`) leaves no row to wait for; nor does an input whose result came with its admission.
     const data = answer["data"];
-    if (typeof data === "object" && data !== null && "agentInvoked" in data && data.agentInvoked === false)
-      queueMicrotask(() => {
-        if (this.actor.getSnapshot().matches({ ready: "awaitingRow" })) this.actor.send({ type: "row.observed" });
-      });
-    return null;
+    const builtin = typeof data === "object" && data !== null && "agentInvoked" in data && data.agentInvoked === false;
+    return { landed: builtin || this.landed === requestId };
   }
 
   private session(): AgentSession | undefined {
@@ -912,6 +922,9 @@ export class Lanes {
     if (lane === undefined) throw new AckFailure({ code: "invalid_command", message: `${id} is not on omp` });
     this.switching.add(id);
     try {
+      // A close already running ends within its ladder (≤ 13 s): backout follows it instead of being refused.
+      if (lane.actor.getSnapshot().matches("closing"))
+        await waitFor(lane.actor, (snapshot) => !snapshot.matches("closing"), { timeout: LANE_OP_MS }).catch(() => undefined);
       const opId = lane.opId("backout");
       const result = await lane.op({ type: "lane.backout", opId, force }, opId, LANE_OP_MS + 20_000);
       if (result.ok) {

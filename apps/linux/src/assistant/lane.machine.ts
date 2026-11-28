@@ -91,6 +91,10 @@ export interface DeliverInput {
   readonly child: LaneChildRef;
   readonly input: LaneInputItem;
 }
+export interface DeliverOutput {
+  /** omp settled the input before the host saw its admission: there is no row to wait for. */
+  readonly landed: boolean;
+}
 export interface CloseInput {
   readonly child: LaneChildRef;
   readonly mode: "quiet" | "operator" | "force";
@@ -120,8 +124,12 @@ export const laneMachine = setup({
   actors: {
     /** Seeds thread.md, spawns a fresh-session child, accepts its hello, writes the lane file, sends the prime. */
     launch: fromPromise<LaneChildRef, LaunchInput>(() => Promise.reject(new Error("launch not provided"))),
-    /** Sends one input as an omp RPC `prompt` (steering behind a running turn); resolves once omp admitted it. */
-    deliver: fromPromise<null, DeliverInput>(() => Promise.reject(new Error("deliver not provided"))),
+    /**
+     * Sends one input as an omp RPC `prompt` (steering behind a running turn); resolves once omp
+     * admitted it, with `landed` when it already settled too (a builtin slash command, or its
+     * `prompt_result` came with the admission): nothing is left to observe.
+     */
+    deliver: fromPromise<DeliverOutput, DeliverInput>(() => Promise.reject(new Error("deliver not provided"))),
     /** Quiet check (quiet mode), EOF, the exit ladder and the late check. */
     close: fromPromise<LaneCloseResult, CloseInput>(() => Promise.reject(new Error("close not provided"))),
     /** Stops any own child (force), recaps the last transcript, writes the herdr record, renames the lane file. */
@@ -224,15 +232,26 @@ export const laneMachine = setup({
       invoke: {
         src: "deliver",
         input: ({ context }) => ({ child: context.child as LaneChildRef, input: context.pending as LaneInputItem }),
-        onDone: {
-          target: "ready.awaitingRow",
-          actions: assign({
-            unobserved: ({ context }) => context.pending,
-            result: ({ context }) => ok((context.pending as LaneInputItem).opId, "admitted"),
-            pending: null,
-            rollover: false,
-          }),
-        },
+        onDone: [
+          {
+            guard: ({ event }) => event.output.landed,
+            target: "ready.open",
+            actions: assign({
+              result: ({ context }) => ok((context.pending as LaneInputItem).opId, "admitted"),
+              pending: null,
+              rollover: false,
+            }),
+          },
+          {
+            target: "ready.awaitingRow",
+            actions: assign({
+              unobserved: ({ context }) => context.pending,
+              result: ({ context }) => ok((context.pending as LaneInputItem).opId, "admitted"),
+              pending: null,
+              rollover: false,
+            }),
+          },
+        ],
         onError: {
           target: "ready.open",
           actions: assign({
@@ -291,14 +310,21 @@ export const laneMachine = setup({
           invoke: {
             src: "deliver",
             input: ({ context }) => ({ child: context.child as LaneChildRef, input: context.pending as LaneInputItem }),
-            onDone: {
-              target: "awaitingRow",
-              actions: assign({
-                unobserved: ({ context }) => context.pending,
-                result: ({ context }) => ok((context.pending as LaneInputItem).opId, "admitted"),
-                pending: null,
-              }),
-            },
+            onDone: [
+              {
+                guard: ({ event }) => event.output.landed,
+                target: "open",
+                actions: assign({ result: ({ context }) => ok((context.pending as LaneInputItem).opId, "admitted"), pending: null }),
+              },
+              {
+                target: "awaitingRow",
+                actions: assign({
+                  unobserved: ({ context }) => context.pending,
+                  result: ({ context }) => ok((context.pending as LaneInputItem).opId, "admitted"),
+                  pending: null,
+                }),
+              },
+            ],
             onError: {
               target: "open",
               actions: assign({

@@ -6,15 +6,19 @@
 // can find it.
 
 import {
+  accessSync,
   chmodSync,
+  constants as fsConstants,
   existsSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { isIP } from "node:net";
 import { homedir, hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -44,6 +48,8 @@ import type { FoundAsk, ListedAsk } from "./assistant/http";
 import type { ConsultResult } from "./seams";
 import { AssistantRegistry, type FieldChange } from "./assistant/admin";
 import { defaultSocketPath, OmpBridgeProvider } from "./agents/bridge";
+import { Lanes } from "./assistant/lane";
+import { ManagedProvider } from "./assistant/managed-provider";
 import { openBridgeLink, SubagentFileMirrors } from "./agents/subagent-mirrors";
 import { ownedSessions } from "./agents/owned-sessions";
 import { SessionFiles } from "./agents/session-files";
@@ -183,10 +189,13 @@ const USAGE = `relay-linux <command>
   Defaults for serve come from ~/.config/relay/host.json ({agentHome, name, port, human?,
   features?}) when it exists; the flags below win over it.
   serve [--port N] [--name NAME] [--agent-home DIR] [--no-clipboard] [--boards DIR] [--vnc-port N]
-        [--canvases DIR]
+        [--canvases DIR] [--listen ADDR]
                                    run the host (default command); --agent-home is where a
                                    session started from the phone opens (default: $HOME);
                                    --no-clipboard stops desktop copies from becoming drops;
+                                   --listen binds the phone port to one IP address only
+                                   (default every interface); RELAY_NO_ADVERTISE=1 skips the
+                                   _relay._tcp mDNS advertisement;
                                    --boards (or $RELAY_BOARDS_DIR) stores live dashboards
                                    there (default on macOS: boards disabled; elsewhere
                                    $XDG_CONFIG_HOME/Relay/boards). Calls to the assistants use
@@ -265,6 +274,14 @@ const USAGE = `relay-linux <command>
                                    change an assistant's registry entry (--agent defaults to
                                    $RELAY_ASSISTANT); prints what changed
   assistant retire --agent <id>    take an assistant out of the registry (prime and memory stay)
+  assistant lane --agent <id> --backend omp|herdr [--force]
+                                   switch an assistant's lane: omp runs it as this host's own
+                                   omp RPC child (closes its idle terminal pane first); herdr
+                                   hands it back to a fresh terminal pane from any lane state
+                                   (--force stops its own omp child even when it is busy)
+  assistant lanes                  the running host's managed lanes (JSON)
+  assistant lane-release --agent <id>
+                                   clear a managed lane's hold once no child of it runs
   canvas start [<slug>] [--title "New board"] [--prompt "what this session is for"]
                                    from an omp session: start a live canvas on board <slug> (an
                                    EvaOS board; a new one when it does not exist or no slug is
@@ -372,6 +389,7 @@ const ServeInfo = z.object({
   port: z.number().int().min(1).max(65535),
   pid: z.number().int(),
   controlToken: z.string().optional(),
+  assistantsDir: z.string().optional(),
 });
 
 function serveInfoPath(): string {
@@ -403,6 +421,10 @@ function log(line: string): void {
   console.log(`${new Date().toISOString()} ${line}`);
 }
 
+/** The commit this binary was compiled from (`bun build --define RELAY_BUILD_SHA='"<sha>"'`); "dev" from source. */
+declare const RELAY_BUILD_SHA: string | undefined;
+const RELAY_BUILD = typeof RELAY_BUILD_SHA === "string" ? RELAY_BUILD_SHA : "dev";
+
 function serve(
   port: number,
   name: string,
@@ -412,6 +434,7 @@ function serve(
   vncPort: number,
   canvasDir: string | null,
   config: HostConfig | null,
+  listenAddress: string | null,
 ): void {
   let registry: readonly AssistantAgentConfig[] = [];
   try {
@@ -453,6 +476,72 @@ function serve(
   process.env["PATH"] = toolPath();
   void ensureOmpExtensions(log);
   const agents = new OmpBridgeProvider(defaultSocketPath(), log, agentHome);
+  // Managed assistant lanes (`assistant/lane.ts`): an assistant whose `<id>.lane.json` exists runs as
+  // this host's own `omp --mode rpc-ui` child. Without an agent home there are no assistants to manage.
+  // The child's env is built from nothing, so the host hands it its own socket, URL and token.
+  let laneHostUrl: string | null = null;
+  const lanes =
+    agentHome === null
+      ? null
+      : new Lanes({
+          assistantsDir: defaultAssistantsDir(),
+          sessionsRoot: join(dirname(defaultAssistantsDir()), "omp-sessions"),
+          agentHome,
+          childEnvPath: join(agentHome, ".omp", "assistant", "child-env.json"),
+          logDir: join(relayConfigDir(), "omp-lanes"),
+          agent: (id) => registry.find((entry) => entry.id === id),
+          sessions: () => agents.sessions,
+          // The flip's pre-flip herdr pane: closed by its pane id (`retire`), resolving once its omp disconnected.
+          closeSession: (sessionId) => agents.close(sessionId),
+          blocked: (sessionId) => agents.pendingAsk(sessionId) !== null || agents.pendingApproval(sessionId) !== null,
+          row: (id, row) => assistant?.thread(id)?.hostRow(row),
+          changed: () => routed?.emit({ kind: "sessions" }),
+          providerChange: (change) => routed?.emit(change),
+          hostEnv: {
+            HOME: process.env["HOME"],
+            USER: process.env["USER"],
+            LOGNAME: process.env["LOGNAME"],
+            SHELL: process.env["SHELL"],
+            TMPDIR: process.env["TMPDIR"],
+            LANG: process.env["LANG"],
+          },
+          hostOwnedEnv: () => ({
+            RELAY_AGENTS_SOCKET: defaultSocketPath(),
+            ...(laneHostUrl === null ? {} : { RELAY_HOST_URL: laneHostUrl, RELAY_HOST_TOKEN: hostToken }),
+          }),
+          preflightDeps: {
+            sha256: (path) => createHash("sha256").update(readFileSync(path)).digest("hex"),
+            realpath: (path) => realpathSync(path),
+            exists: (path) => existsSync(path),
+            isDir0700: (path) => {
+              try {
+                const st = statSync(path);
+                return st.isDirectory() && (st.mode & 0o777) === 0o700;
+              } catch {
+                return false;
+              }
+            },
+            which: (name, dirs) => {
+              for (const dir of dirs) {
+                try {
+                  accessSync(join(dir, name), fsConstants.X_OK);
+                  return join(dir, name);
+                } catch {
+                  // not in this dir
+                }
+              }
+              return null;
+            },
+            home: process.env["HOME"] ?? homedir(),
+          },
+          readSecrets: (file) => readFileSync(file, "utf8"),
+          log,
+          now: Date.now,
+        });
+  // Every client-facing path uses `routed`: an own child's session takes input and control over omp RPC.
+  const routed = lanes === null ? null : new ManagedProvider(agents, lanes);
+  if (lanes !== null) agents.helloGate = (facts) => lanes.helloGate(facts);
+  const provider = routed ?? agents;
   const pushTokens = new FilePushTokenStore();
   const drops = new FileDropStore(undefined, {
     maxVideoBytes: maxVideoBytesFromEnv(),
@@ -590,7 +679,8 @@ function serve(
   const thread = (agent: AssistantAgentConfig): AssistantService =>
     new AssistantService({
       agent,
-      agents,
+      agents: provider,
+      ...(lanes === null ? {} : { lanes }),
       launch: (options) => agents.launchWith(options),
       sessionFile: (sessionId) => agents.sessionFile(sessionId),
       holder: (file) => agents.sessionForFile(file),
@@ -1061,7 +1151,13 @@ function serve(
     : null;
   log(`live view: VNC bridge to 127.0.0.1:${String(vncPort)} (macOS Screen Sharing)`);
   const server: RelayServer = new RelayServer(
-    { port, hostName: name, version: bundleVersion() ?? pkg.version, vncPort },
+    {
+      port,
+      hostName: name,
+      version: bundleVersion() ?? pkg.version,
+      vncPort,
+      ...(listenAddress === null ? {} : { listenAddress }),
+    },
     {
       input: new TrackpadInputSink(poster),
       text: new KeyboardInjector(poster, typer),
@@ -1076,7 +1172,9 @@ function serve(
         },
       },
       images,
-      agents,
+      agents: provider,
+      lanes,
+      version: { version: bundleVersion() ?? pkg.version, build: RELAY_BUILD },
       devices: new FileDeviceStore(),
       push: pushTokens,
       drops,
@@ -1118,6 +1216,7 @@ function serve(
   );
   rmSync(pairingPinPath(), { force: true });
   const boundPort = server.start();
+  laneHostUrl = `http://127.0.0.1:${String(boundPort)}`;
   skills.start();
   // Off the startup path: the first sync of a large profile reads every transcript.
   if (stats !== null) setTimeout(() => void stats.refresh(), STATS_WARMUP_MS).unref();
@@ -1154,11 +1253,17 @@ function serve(
   mkdirSync(dirname(infoPath), { recursive: true, mode: 0o700 });
   writeFileSync(
     infoPath,
-    JSON.stringify({ port: boundPort, pid: process.pid, controlToken: hostToken }),
+    JSON.stringify({
+      port: boundPort,
+      pid: process.pid,
+      controlToken: hostToken,
+      // The rollover job reads managed lane markers (`<id>.lane.json`) from the dir this host uses.
+      ...(lanes === null ? {} : { assistantsDir: defaultAssistantsDir() }),
+    }),
     { mode: 0o600 },
   );
   chmodSync(infoPath, 0o600);
-  log(`listening on ws://0.0.0.0:${boundPort}/relay as "${name}"`);
+  log(`listening on ws://${listenAddress ?? "0.0.0.0"}:${boundPort}/relay as "${name}"`);
   log(
     `agent bridge listening on ${defaultSocketPath()} (omp sessions register via omp-extension/relay-bridge.ts)`,
   );
@@ -1173,16 +1278,21 @@ function serve(
       : `boards stored in ${boardsDir}`,
   );
 
-  const advertiser = new BonjourAdvertiser(name, boundPort, log);
-  try {
-    advertiser.start();
-    log(`advertising _relay._tcp via ${advertiser.tool}`);
-  } catch (error) {
-    // macOS always has dns-sd; elsewhere a host without Avahi still serves (phones add it by address).
-    if (process.platform === "darwin") throw error;
-    log(
-      `mDNS advertising off: ${error instanceof Error ? error.message : String(error)}; phones can still add this host by address (port ${String(boundPort)})`,
-    );
+  // A throwaway host (rehearsal, tests) must not show up as a phone-pickable Relay on the LAN.
+  const advertiser =
+    process.env["RELAY_NO_ADVERTISE"] === "1" ? null : new BonjourAdvertiser(name, boundPort, log);
+  if (advertiser === null) log("mDNS advertising off (RELAY_NO_ADVERTISE=1)");
+  else {
+    try {
+      advertiser.start();
+      log(`advertising _relay._tcp via ${advertiser.tool}`);
+    } catch (error) {
+      // macOS always has dns-sd; elsewhere a host without Avahi still serves (phones add it by address).
+      if (process.platform === "darwin") throw error;
+      log(
+        `mDNS advertising off: ${error instanceof Error ? error.message : String(error)}; phones can still add this host by address (port ${String(boundPort)})`,
+      );
+    }
   }
 
   clipboard?.start();
@@ -1207,12 +1317,19 @@ function serve(
       : "clipboard watcher: every copy becomes a drop",
   );
 
+  let stopping = false;
   const shutdown = (): void => {
+    if (stopping) return;
+    stopping = true;
     log("shutting down");
+    // First step: EOF to every managed lane's own child (≤ SHUTDOWN_MS together), then today's teardown.
+    void (lanes?.shutdown() ?? Promise.resolve()).finally(teardown);
+  };
+  const teardown = (): void => {
     clipboard?.stop();
     rmSync(infoPath, { force: true });
     rmSync(pairingPinPath(), { force: true });
-    advertiser.stop();
+    advertiser?.stop();
     canvas?.stop();
     canvasFiles?.stop();
     workspace.flush();
@@ -1661,6 +1778,35 @@ async function assistantSay(agent: string | undefined, positionals: string[]): P
     process.exit(1);
   }
   console.log(`told ${agent}`);
+}
+
+/**
+ * `assistant lane --agent <id> --backend omp|herdr [--force]` (`POST /assistant/lane`), `assistant lanes`
+ * (`GET /assistant/lanes`), `assistant lane-release --agent <id>` (`POST /assistant/lane/release`).
+ * Prints the host's JSON answer; exits 1 unless the host answered 2xx.
+ */
+async function assistantLane(
+  verb: "lane" | "lanes" | "lane-release",
+  options: { agent: string | undefined; backend: string | undefined; force: boolean },
+): Promise<void> {
+  let response: Response;
+  if (verb === "lanes") response = await hostFetch(`${hostUrl()}/assistant/lanes`);
+  else {
+    if (options.agent === undefined || options.agent === "") throw new Error(`assistant ${verb}: missing --agent <id>`);
+    if (verb === "lane" && options.backend !== "omp" && options.backend !== "herdr")
+      throw new Error("assistant lane: --backend omp|herdr");
+    const body =
+      verb === "lane"
+        ? { agent: options.agent, backend: options.backend, ...(options.force ? { force: true } : {}) }
+        : { agent: options.agent };
+    response = await hostFetch(`${hostUrl()}/assistant/${verb === "lane" ? "lane" : "lane/release"}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  }
+  console.log(await response.text());
+  if (!response.ok) process.exit(1);
 }
 
 /** `assistant consult --agent <id> <question>`: brings assistant `id` into the calling assistant's chat (`POST /assistant/consult`). */
@@ -2706,6 +2852,8 @@ async function main(argv: string[]): Promise<void> {
       "agent-home": { type: "string" },
       "no-clipboard": { type: "boolean", default: false },
       boards: { type: "string" },
+      listen: { type: "string" },
+      backend: { type: "string" },
       "vnc-port": { type: "string", default: String(DEFAULT_VNC_PORT) },
       agent: { type: "string" },
       message: { type: "string" },
@@ -2769,6 +2917,8 @@ async function main(argv: string[]): Promise<void> {
       if (!Number.isInteger(vncPort) || vncPort < 1 || vncPort > 65535)
         throw new Error(`invalid --vnc-port ${values["vnc-port"]}`);
       const name = values.name ?? config?.name ?? hostname();
+      if (values.listen !== undefined && isIP(values.listen) === 0)
+        throw new Error(`invalid --listen ${values.listen} (an IP address)`);
       setHuman(resolveHuman(config, name));
       // The Eva boards dir exists only on the owner's machine; other hosts keep canvases under Relay's
       // own support dir, the same dirs the desktop uses (macOS Application Support, else XDG config).
@@ -2782,6 +2932,7 @@ async function main(argv: string[]): Promise<void> {
         vncPort,
         values.canvases ?? defaults.canvases,
         config,
+        values.listen ?? null,
       );
       return;
     }
@@ -2866,6 +3017,10 @@ async function main(argv: string[]): Promise<void> {
       const verb = positionals[1];
       if (verb === "say") {
         await assistantSay(values.agent, positionals.slice(2));
+        return;
+      }
+      if (verb === "lane" || verb === "lanes" || verb === "lane-release") {
+        await assistantLane(verb, { agent: values.agent, backend: values.backend, force: values.force });
         return;
       }
       if (verb === "consult") {

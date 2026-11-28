@@ -493,9 +493,10 @@ export class OmpChild {
     this.write(frame);
   }
 
+  /** Sends `command` and resolves with its `response`. A caller that must match later frames to it (a `prompt`'s `prompt_result`) passes its own `id`. */
   request(command: Record<string, unknown>, timeoutMs: number): Promise<Record<string, unknown>> {
     return new Promise((resolve, reject) => {
-      const id = `relay-${this.nextId++}`;
+      const id = typeof command["id"] === "string" && command["id"] !== "" ? command["id"] : `relay-${this.nextId++}`;
       const type = typeof command["type"] === "string" ? command["type"] : "?";
       const timer = setTimeout(() => {
         this.pending.delete(id);

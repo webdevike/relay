@@ -10,6 +10,15 @@
 //   --hello              at start, write a {type:"ready"} frame
 // Extra commands (not omp): fake_raw {raw}, fake_frames {frames}, fake_silent, fake_exit {code}.
 // Any command may carry delayMs, which delays only its own response.
+// Lane tests:
+//   --log=<path>         append every command received (one JSON line each) to <path>
+//   --builtin=<prefix>   a `prompt` whose message starts with <prefix> runs as a builtin: its
+//                        response carries data {agentInvoked:false} and a command_output frame follows
+//   --prompt-result      after every other `prompt` response, write {type:"prompt_result"}
+//   --ui-on=<message>    after the response to a `prompt` with exactly this message, write a confirm
+//                        extension_ui_request (id "ui-2"): a question opened mid-turn
+
+import { appendFileSync } from "node:fs";
 
 const flags = new Map<string, string>();
 for (const arg of process.argv.slice(2)) {
@@ -42,13 +51,23 @@ if (flags.has("emit-oversized")) out(`${"x".repeat(num("emit-oversized", 0))}\n`
 function respond(cmd: Record<string, unknown>): void {
   const type = String(cmd["type"]);
   const id = cmd["id"];
+  if (flags.has("log")) appendFileSync(flags.get("log") as string, `${JSON.stringify(cmd)}\n`);
   if (type === "fake_silent") return;
   const send = () => {
     if (type === "fake_raw") out(String(cmd["raw"]));
     if (type === "fake_frames") for (const f of cmd["frames"] as unknown[]) frame(f);
     if (type === "fake_exit") process.exit(Number(cmd["code"] ?? 0));
+    const builtin = flags.get("builtin");
     if (type === "get_state") frame({ id, type: "response", command: type, success: true, data: state });
-    else frame({ id, type: "response", command: type, success: true });
+    else if (type === "prompt" && builtin !== undefined && String(cmd["message"]).startsWith(builtin)) {
+      frame({ id, type: "response", command: type, success: true, data: { agentInvoked: false } });
+      frame({ type: "command_output", text: `ran ${String(cmd["message"])}` });
+    } else {
+      frame({ id, type: "response", command: type, success: true });
+      if (type === "prompt" && flags.has("prompt-result")) frame({ type: "prompt_result", id, agentInvoked: true, status: "completed" });
+      if (type === "prompt" && flags.get("ui-on") === cmd["message"])
+        frame({ type: "extension_ui_request", id: "ui-2", method: "confirm", title: "Go on?", message: "go on?" });
+    }
   };
   const delay = typeof cmd["delayMs"] === "number" ? cmd["delayMs"] : num("delay", 0);
   if (delay > 0) setTimeout(send, delay);
