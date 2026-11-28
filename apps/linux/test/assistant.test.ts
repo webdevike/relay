@@ -950,7 +950,6 @@ describe("AssistantService turns", () => {
       submit: () => Promise.reject(new Error("not managed")),
       close: () => Promise.resolve(),
       flipping: () => flipping,
-      formerlyManaged: () => false,
       everManaged: () => false,
     };
     const h = harness({ lanes });

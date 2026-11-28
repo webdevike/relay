@@ -111,15 +111,6 @@ export const SNAPSHOT_DEBOUNCE_MS = 150;
 export const REGISTER_TIMEOUT_MS = 30_000;
 /** Phone turn ids a thread remembers (`AssistantService.turns`), oldest forgotten first. */
 const MAX_TURN_IDS = 256;
-/**
- * C4/r9 D2: how long after a backout a `retry` the receipts do not know is still answered `turn_unknown`
- * rather than delivered to herdr. Receipts are permanent and fsync'd before a managed child gets a byte,
- * and a broken store refuses every turn of a lane ever managed, so such a retry never reached a managed
- * lane through a host that keeps receipts. The window guards only what the file cannot show: a receipts
- * file removed or replaced (a missing file reads as an empty store, not a broken one), or a turn a host
- * build without receipts handed to the lane.
- */
-const RETURNED_RETRY_MS = 24 * 60 * 60_000;
 
 export interface AssistantServiceDeps {
   /** The registry entry this thread starts with; `configure` takes later versions of it. */
@@ -189,12 +180,6 @@ export interface AssistantLaneHooks {
   close(id: string): Promise<unknown>;
   /** A flip of herdr lane `id` is under way: its herdr path refuses turns, lines, starts and stray resumes until it ends. */
   flipping(id: string): boolean;
-  /**
-   * C4: lane `id` was switched back to herdr within the last `withinMs` (its newest backout
-   * tombstone): a turn the managed lane may have taken can still be sent again, so a retry the
-   * receipts do not know is `turn_unknown`, never a herdr delivery.
-   */
-  formerlyManaged(id: string, withinMs: number): boolean;
   /**
    * r9 D2: lane `id` is managed now or was ever host-owned (a backout tombstone of any age or a
    * ledger entry; unreadable: true for a canary-eligible id). With a broken receipt store such a
@@ -770,11 +755,13 @@ export class AssistantService implements AssistantThread {
    * nacks the refusal to a `retry` (a send without `retry` of a refused turn is a new attempt:
    * nothing of it was written). Nothing is dispatched in any of these cases, for both wire versions
    * (`retry: true` and the pre-`retry` phone's plain resend), at any age: receipts never expire. Without
-   * a receipt: a managed lane goes on to `managedTurn`; a lane switched back to herdr within
-   * `RETURNED_RETRY_MS` answers a `retry` `turn_unknown`; a lane never managed has no receipt and
-   * takes the herdr path below unchanged. r9 D2: while the receipt store is broken (unreadable, or an
-   * invalid line), a turn with an id to a lane managed now or ever is refused with nothing dispatched,
-   * on both wire versions: no receipt could prove it new or record it.
+   * a receipt: a managed lane goes on to `managedTurn`; a lane managed once (`everManaged`, any age)
+   * answers a `retry` `turn_unknown` (receipts are permanent, so this is only a removed or replaced
+   * receipts file, or a turn a host build without receipts handed over: never delivered on a guess); a
+   * lane never managed has no receipt and takes the herdr path below unchanged. r9 D2: while the
+   * receipt store is broken (unreadable, or an invalid line), a turn with an id to a lane managed now
+   * or ever is refused with nothing dispatched, on both wire versions: no receipt could prove it new or
+   * record it.
    */
   async turn(text: string, images?: readonly AgentImage[], clientId?: string, retry?: boolean): Promise<void> {
     const receipts = this.deps.receipts;
@@ -796,8 +783,8 @@ export class AssistantService implements AssistantThread {
       const receipt = receipts.get(this.id, clientId);
       if (receipt !== undefined && (retry === true || receipt.state !== "refused")) return this.fromReceipt(receipts, clientId, receipt);
       if (managed) return this.managedTurn(receipts, text, images, clientId, retry === true);
-      if (retry === true && this.deps.lanes?.formerlyManaged(this.id, RETURNED_RETRY_MS) === true) {
-        this.deps.log(`assistant ${this.id}: turn ${clientId} sent again with no receipt after its lane was switched back; not delivered`);
+      if (retry === true && this.deps.lanes?.everManaged(this.id) === true) {
+        this.deps.log(`assistant ${this.id}: turn ${clientId} sent again with no receipt to a lane managed before; not delivered`);
         throw this.unknownTurn("it may have reached its managed lane before it was switched back");
       }
     }

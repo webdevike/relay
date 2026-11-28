@@ -2182,20 +2182,6 @@ export class Lanes {
   }
 
   /**
-   * C4 (read-only): `id` was switched back to herdr within the last `withinMs`, by its newest backout
-   * tombstone (`lastReturned`). An unreadable assistants dir answers for a canary-eligible id that it
-   * may have been (fail closed) and for any other id that it was not (its herdr path is unchanged).
-   */
-  formerlyManaged(id: string, withinMs: number): boolean {
-    try {
-      const returned = lastReturned(this.deps.assistantsDir, id);
-      return returned !== null && returned >= this.deps.now() - withinMs;
-    } catch {
-      return this.eligibility(id).kind === "eligible";
-    }
-  }
-
-  /**
    * r9 D2 (read-only): `id` is or may once have been host-owned: a backout tombstone of any age
    * (`lastReturned`), or an entry in a valid ledger. An assistants dir or ledger that cannot be read
    * answers for a canary-eligible id that it may have been (fail closed) and for any other id that it

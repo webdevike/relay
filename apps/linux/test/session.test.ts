@@ -2874,7 +2874,6 @@ describe("assistant.turn whose outcome is unknown", () => {
       },
       close: () => Promise.resolve(),
       flipping: () => false,
-      formerlyManaged: () => false,
       everManaged: () => false,
     };
     // `turn` reaches only the agent, its lane hooks and the log; the rest of the thread is not under test.
@@ -3013,7 +3012,6 @@ describe("managed turn receipts across a host replacement", () => {
       },
       close: () => Promise.resolve(),
       flipping: () => false,
-      formerlyManaged: () => false,
       everManaged: () => false,
     };
     const nova = new AssistantService({ agent: { id: "nova", title: "Nova" }, lanes, receipts: new TurnReceipts(path), log: () => undefined } as unknown as AssistantServiceDeps);
@@ -3169,7 +3167,6 @@ describe("managed turn receipts across a host replacement", () => {
       close: () => Promise.resolve(),
       // The herdr path's first refusal: proves the turn went the herdr way without a herdr fixture.
       flipping: () => true,
-      formerlyManaged: () => false,
       everManaged: () => false,
     };
     const astra = new AssistantService({ agent: { id: "astra", title: "Astra" }, lanes, receipts: new TurnReceipts(path), log: () => undefined } as unknown as AssistantServiceDeps);
@@ -3192,7 +3189,6 @@ describe("managed turn receipts across a host replacement", () => {
       },
       close: () => Promise.resolve(),
       flipping: () => false,
-      formerlyManaged: () => false,
       everManaged: () => false,
     };
     const nova = new AssistantService({ agent: { id: "nova", title: "Nova" }, lanes, receipts: new TurnReceipts(path), log: () => undefined } as unknown as AssistantServiceDeps);
@@ -3223,7 +3219,7 @@ describe("C4: receipts answer a turn after its lane was switched back to herdr",
   /** Where Polaris runs, and every effect any of its threads ever had: `["omp", text]` reached its child, `["herdr", text]` its pane. */
   interface Polaris {
     managed: boolean;
-    /** Its backout tombstone's stamp (`Lanes.formerlyManaged` / `everManaged` read it), on `now`'s clock. */
+    /** Its backout tombstone's stamp (`Lanes.everManaged` reads it), on `now`'s clock. */
     returnedAt: number | null;
     readonly now: () => number;
     readonly effects: ["omp" | "herdr", string][];
@@ -3249,7 +3245,6 @@ describe("C4: receipts answer a turn after its lane was switched back to herdr",
       },
       close: () => Promise.resolve(),
       flipping: () => false,
-      formerlyManaged: (_id, withinMs) => polaris.returnedAt !== null && polaris.returnedAt >= polaris.now() - withinMs,
       everManaged: () => polaris.managed || polaris.returnedAt !== null,
     };
     const agents = {
@@ -3369,7 +3364,7 @@ describe("C4: receipts answer a turn after its lane was switched back to herdr",
     expect(polaris.effects).toEqual([["omp", "once"]]);
   });
 
-  it("a retry with no receipt on a lane switched back within the backout window is turn_unknown and reaches no pane; a new turn goes to herdr", async () => {
+  it("a retry with no receipt on a lane switched back is turn_unknown and reaches no pane; a new turn goes to herdr", async () => {
     const polaris = polarisOn(false, true);
     const h = host(thread(polaris, new TurnReceipts(receiptsPath())));
     let count = h.sink.sent.length;
@@ -3380,6 +3375,29 @@ describe("C4: receipts answer a turn after its lane was switched back to herdr",
     await h.sink.sentCount((count += 1));
     expect(h.sink.last()).toEqual({ t: "ack", id: "turn-new" });
     expect(polaris.effects).toEqual([["herdr", "new"]]);
+  });
+
+  // r9 (no time-based replay): with the receipt gone (the file removed or replaced, which reads as an empty store), a retry of a turn the managed lane took, more than a day after its backout, is still turn_unknown: nothing goes to the pane.
+  it("r9: a retry the receipts do not know, 25 h after the lane was switched back, is turn_unknown with nothing dispatched; a new id still reaches the pane", async () => {
+    const path = receiptsPath();
+    let now = Date.parse("2026-11-28T00:00:00Z");
+    const polaris = polarisOn(true, false, () => now);
+    await thread(polaris, new TurnReceipts(path, () => now)).turn("once", undefined, "id-A");
+    backOut(polaris);
+    now += 25 * 60 * 60_000;
+    rmSync(path);
+    const h = host(thread(polaris, new TurnReceipts(path, () => now)));
+    let count = h.sink.sent.length;
+    h.session.receive(frame("id-A", "once", true));
+    await h.sink.sentCount((count += 1));
+    expect(h.sink.last()).toMatchObject({ t: "nack", id: "turn-id-A", error: { code: "turn_unknown", clientId: "id-A" } });
+    h.session.receive(frame("id-B", "new"));
+    await h.sink.sentCount((count += 1));
+    expect(h.sink.last()).toEqual({ t: "ack", id: "turn-id-B" });
+    expect(polaris.effects).toEqual([
+      ["omp", "once"],
+      ["herdr", "new"],
+    ]);
   });
 
   it("a lane never managed (Nova) keeps the base path: a retry is delivered to herdr once and no receipt is written", async () => {
