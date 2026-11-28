@@ -13,11 +13,12 @@
 //     `/assistant/quiesce`) and stops children on shutdown.
 // Nothing here touches an unmanaged lane, an external provider, or a process it did not spawn.
 
+import { spawn as spawnProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { type FileHandle, lstat, open, readdir, readFile, stat } from "node:fs/promises";
-import { join, relative, sep } from "node:path";
+import { basename, join, relative, sep } from "node:path";
 import type { AgentApproval, AgentAsk, AgentAskAnswer, AgentSession, AgentSkill, ApprovalConfirmation, AssistantMessage } from "@relay/protocol";
 import { type Actor, createActor, fromPromise, type SnapshotFrom, type StateValue, waitFor } from "xstate";
 import {
@@ -45,6 +46,7 @@ import {
 import { type AvailableCommand, capabilities, classifySlash } from "./lane-slash";
 import { herdrStore, type LastRollover, type LaneRead, type LaneRecord, LaneStore, laneFromHerdr, saveHerdrDurably, withHistory } from "./lane-store";
 import { type LaneAlertKind, laneAlert } from "./lane-alert";
+import { LaneProcs, type LaneProcsDeps } from "./lane-procs";
 import { type TransferLock, takeTransferLock } from "./transfer-lock";
 
 /** How long a launched child has to say hello. */
@@ -143,11 +145,19 @@ export interface LanesDeps {
   readonly clock?: () => number;
   /** Test seams. */
   readonly spawnChild?: typeof OmpChild.spawn;
-  readonly runSeed?: (argv: string[], env: Record<string, string>, timeoutMs: number, signal?: AbortSignal) => Promise<{ code: number | null; out: string }>;
+  readonly runSeed?: (argv: string[], env: Record<string, string>, timeoutMs: number, signal?: AbortSignal, hold?: SeedHold) => Promise<{ code: number | null; out: string }>;
+  /** Test seams of the lanes' process record (`lane-procs.ts`): the `ps`/`lsof` paths, how a signal is sent, the reap's waits. */
+  readonly procs?: Pick<LaneProcsDeps, "ps" | "lsof" | "signal" | "termMs" | "killMs">;
   /** Test seam: the longest wait for omp's admission of one input (default `LANE_DELIVER_MS`). */
   readonly admitMs?: number;
   /** Test seam: how long a backout's answer waits before it says pending (default `BACKOUT_ANSWER_MS`). */
   readonly backoutAnswerMs?: number;
+}
+
+/** A seed's record-then-spawn (C2): the record's tag `fd` for the seed's fd 3; `spawned` with its pid right after the spawn. */
+export interface SeedHold {
+  readonly fd: number;
+  readonly spawned: (pid: number) => void;
 }
 
 /** What a bridge hello says about itself, as the gate needs it. */
@@ -445,8 +455,6 @@ class Lane {
   private launchAbort: AbortController | null = null;
   /** The running launch (seed, spawn, hello, prime) until it has settled; backout joins it before handing the lane back. */
   private launchRun: Promise<unknown> | null = null;
-  /** The transcript whose hand-back recap this host already appended to thread.md: a resumed backout does not append it again. */
-  private handedBack: string | null = null;
   /** What the last launch's seed did, for the rollover's answer: `recapped`, `nothing to recap`. */
   private lastRecap: string | null = null;
   /** The rollover this host started last: its window, and its answer once the op ended (`noteRollover`). */
@@ -686,28 +694,60 @@ class Lane {
    * any failure. `out`: a managed launch's recap file (C4: `--out`, never thread.md), answering its
    * text (the file is then removed), or null when the transcript had nothing to recap. `append`: the
    * backout's hand-back recap, one section appended to the herdr lane's thread.md (contract 3: never
-   * a rewrite, so human notes written meanwhile stay). An already aborted `signal` runs nothing;
-   * aborting it later kills the seed, and the call still waits for its exit.
+   * a rewrite, so human notes written meanwhile stay), at most once per hand-back `id` (C3: recap.ts
+   * appends nothing when a section with that id is there, whichever host appended it). An already
+   * aborted `signal` runs nothing; aborting it later kills the seed, and the call still waits for its
+   * exit. The seed is in the lane's process record (`launchId`) before it is spawned (C2).
    */
   async seed(
     config: ChildEnvConfig,
     env: Record<string, string>,
+    launchId: string,
     from: string,
-    target: { readonly out: string } | { readonly append: string },
+    target: { readonly out: string } | { readonly append: string; readonly id: string },
     timeoutMs: number,
     signal?: AbortSignal,
   ): Promise<string | null> {
     const cancelled = (): boolean => signal?.aborted === true;
-    if (cancelled()) throw new Error("launch cancelled");
-    const argv = [...config.seed, "--agent", this.id, "--title", this.title, "--from", from, ...("out" in target ? ["--out", target.out] : ["--append", target.append])];
-    const run = this.lanes.deps.runSeed ?? runSeed;
-    const { code, out } = await run(argv, env, timeoutMs, signal);
     if (cancelled()) throw new Error("launch cancelled");
     const refused = (why: string): AckFailure =>
       new AckFailure({
         code: "agent_launch_failed",
         message: `${this.title} couldn't refresh its notes (${why}); nothing was sent. Try again, or ask Eva to switch ${this.title} back.`,
       });
+    const argv = [...config.seed, "--agent", this.id, "--title", this.title, "--from", from, ...("out" in target ? ["--out", target.out] : ["--append", target.append, "--id", target.id])];
+    const run = this.lanes.deps.runSeed ?? runSeed;
+    const procs = this.lanes.procs;
+    let tag: { readonly fd: number };
+    try {
+      tag = procs.intent(this.id, launchId, "seed");
+    } catch (error) {
+      throw refused(`its process could not be recorded before it ran: ${errorText(error)}`);
+    }
+    // The host's copy of the tag closes at the spawn: only the seed holds it (else `lsof` would name the host).
+    let held = true;
+    const letGo = (): void => {
+      if (held) closeSync(tag.fd);
+      held = false;
+    };
+    const seed = { spawned: false };
+    let ran: { code: number | null; out: string };
+    try {
+      ran = await run(argv, env, timeoutMs, signal, {
+        fd: tag.fd,
+        spawned: (pid) => {
+          letGo();
+          seed.spawned = true;
+          procs.spawned(this.id, launchId, "seed", pid);
+        },
+      });
+    } finally {
+      letGo();
+      // Nothing was spawned (a cancel before it, a spawn that failed, a seam): nothing to prove later.
+      if (!seed.spawned) procs.forget(this.id, launchId, "seed");
+    }
+    const { code, out } = ran;
+    if (cancelled()) throw new Error("launch cancelled");
     if (code !== 0) throw refused(`recap exit ${String(code)}: ${out.trim().slice(0, 200)}`);
     const lines = out.split("\n").map((line) => line.trim());
     if (lines.includes("nothing to recap")) return null;
@@ -793,9 +833,12 @@ class Lane {
     const env = this.env(config, launchId);
     const record = this.record();
     if (record === null) throw new AckFailure({ code: "agent_launch_failed", message: `${this.title}'s lane file is unreadable` });
+    // C2: nothing an earlier launch (or a host that died) started for this lane may still run when this one starts.
+    const unproven = await this.lanes.proveGone(this.id);
+    if (unproven !== null) throw new AckFailure({ code: "agent_launch_failed", message: `${this.title} is held: ${unproven}. Nothing was sent.` });
     // The newest transcript with a turn in it: a launch that never got a message has nothing to recap.
     const source = await newestWithMessages([record.sessionFile, ...[...record.history].reverse()]);
-    const recap = source === undefined ? null : await this.seed(config, env, source, { out: this.recapPath(launchId) }, within(LANE_SEED_MS, "recap"), signal);
+    const recap = source === undefined ? null : await this.seed(config, env, launchId, source, { out: this.recapPath(launchId) }, within(LANE_SEED_MS, "recap"), signal);
     this.lastRecap = recap === null ? "nothing to recap" : "recapped";
     if (signal.aborted) throw new Error("launch cancelled");
     const launchDir = join(deps.sessionsRoot, this.id, launchId);
@@ -812,14 +855,31 @@ class Lane {
     const spawn = deps.spawnChild ?? OmpChild.spawn;
     mkdirSync(deps.logDir, { recursive: true });
     const registerMs = within(LANE_REGISTER_MS, "spawn");
-    const child = spawn({
-      argv,
-      env,
-      cwd: deps.agentHome,
-      launchId,
-      stderrPath: join(deps.logDir, `omp-${this.id}-${launchId}.stderr`),
-      log: deps.log,
-    });
+    // Record-then-spawn (C2): the child is in the lane's process record, and holds its tag, before anything else can happen.
+    let tag: { readonly fd: number };
+    try {
+      tag = this.lanes.procs.intent(this.id, launchId, "child");
+    } catch (error) {
+      throw new AckFailure({ code: "agent_launch_failed", message: `${this.title} could not record its process before starting (${errorText(error)}); nothing was started.` });
+    }
+    let child: OmpChild;
+    try {
+      child = spawn({
+        argv,
+        env,
+        cwd: deps.agentHome,
+        launchId,
+        stderrPath: join(deps.logDir, `omp-${this.id}-${launchId}.stderr`),
+        log: deps.log,
+        holdFd: tag.fd,
+      });
+    } catch (error) {
+      this.lanes.procs.forget(this.id, launchId, "child");
+      throw error;
+    } finally {
+      closeSync(tag.fd);
+    }
+    this.lanes.procs.spawned(this.id, launchId, "child", child.identity.pid);
     const ref: LaneChildRef = { launchId, pid: child.identity.pid, launchDir, startedAt: deps.now() };
     this.child = child;
     this.childRef = ref;
@@ -1305,9 +1365,11 @@ class Lane {
    * child still running here (held: its close or a failed launch's cleanup did not end it) is stopped
    * only by an explicit `--force` (Sol SF): without it the backout answers busy, nothing changed. A
    * child that outlives the ladder fails the backout: the lane stays on omp, held, child kept.
-   * Resolves (`returned`) only once the herdr record with the whole history and the lane file's
-   * tombstone are both durably written (Sol B4 / Astra 6); any failure rejects and holds the lane, and
-   * the next backout resumes from what is on disk (its recap is not appended twice).
+   * Resolves (`returned`) only once every process the host ever started for the lane is proven gone
+   * (C2: reaped, or the backout fails and the lane holds) and the herdr record with the whole history
+   * and the lane file's tombstone are both durably written (Sol B4 / Astra 6); any failure rejects and
+   * holds the lane, and the next backout, on this host or a replacement, resumes from what is on disk:
+   * its recap carries the hand-back's id, so it is never appended twice (C3).
    */
   private async returnToHerdr(force: boolean): Promise<string> {
     const deps = this.lanes.deps;
@@ -1327,22 +1389,30 @@ class Lane {
       if (child.alive())
         throw new Error(`omp ${String(child.identity.pid)} is still running after its close (${closed.outcome}); ${this.title} stays on omp, run the backout again`);
     } else notes.push("no child");
+    // C2: an old seed or child (a host that died, a launch's leftovers) must be gone before the seed touches thread.md.
+    const unproven = await this.lanes.proveGone(this.id);
+    if (unproven !== null) throw new Error(unproven);
     const record = this.handbackRecord();
     const last = await newestWithMessages([record.sessionFile, ...[...record.history].reverse()]);
     // The herdr lane primes from thread.md: the hand-back appends one recap section to it (contract 3), never rewrites it.
     let recap: "recapped" | "nothing to recap" | { failed: string } = "nothing to recap";
-    if (last !== undefined && this.handedBack === last) recap = "recapped";
-    else if (last !== undefined) {
+    if (last !== undefined) {
+      // C3: the hand-back's id is the launch whose transcript it recaps (its launch dir), else that transcript's name: the same on any host.
+      const [launch, name, ...deeper] = relative(join(deps.sessionsRoot, this.id), last).split(sep);
+      const id = (launch !== undefined && launch !== ".." && name !== undefined && deeper.length === 0 ? launch : basename(last, ".jsonl")).replace(/[^A-Za-z0-9._-]/g, "_");
       try {
         const config = await this.childEnv();
-        const out = await this.seed(config, this.env(config, "backout"), last, { append: join(deps.agentHome, "work", "eva", "agents", this.id, "thread.md") }, LANE_SEED_MS);
+        const thread = join(deps.agentHome, "work", "eva", "agents", this.id, "thread.md");
+        const out = await this.seed(config, this.env(config, "backout"), `backout-${randomUUID()}`, last, { append: thread, id }, LANE_SEED_MS);
         recap = out === null ? "nothing to recap" : "recapped";
-        if (out !== null) this.handedBack = last;
       } catch (error) {
         recap = { failed: error instanceof AckFailure ? error.error.message : errorText(error) };
       }
     }
     notes.push(typeof recap === "string" ? recap : `recap failed: ${recap.failed}`);
+    // The hand-back's own seed too: `returned` only once nothing of the lane runs.
+    const lingering = await this.lanes.proveGone(this.id);
+    if (lingering !== null) throw new Error(lingering);
     const history = withHistory(record.history.filter((file) => isFile(file)), isFile(record.sessionFile) ? record.sessionFile : undefined);
     saveHerdrDurably(deps.assistantsDir, this.id, { history });
     const tombstone = this.lanes.store.retire(this.id, new Date(deps.now()), record);
@@ -1560,20 +1630,40 @@ class StillRunning extends Error {
   readonly stillRunning = true;
 }
 
-async function runSeed(argv: string[], env: Record<string, string>, timeoutMs: number, signal?: AbortSignal): Promise<{ code: number | null; out: string }> {
+/**
+ * The seed process: the leader of its own process group (C2), holding the record's tag (`hold.fd`) as its
+ * fd 3; `hold.spawned` hears its pid right after the spawn. Its timeout and an abort SIGKILL the group.
+ */
+async function runSeed(argv: string[], env: Record<string, string>, timeoutMs: number, signal?: AbortSignal, hold?: SeedHold): Promise<{ code: number | null; out: string }> {
   const [cmd, ...args] = argv;
   if (cmd === undefined) return { code: null, out: "empty seed argv" };
   // An abort that came before the spawn runs nothing (a listener added now would never fire).
   if (signal?.aborted === true) return { code: null, out: "cancelled before it ran" };
-  const proc = Bun.spawn([cmd, ...args], { env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-  const kill = (): void => proc.kill("SIGKILL");
+  const proc = spawnProcess(cmd, args, { env, detached: true, stdio: hold === undefined ? ["ignore", "pipe", "pipe"] : ["ignore", "pipe", "pipe", hold.fd] });
+  const failed = Promise.withResolvers<Error>();
+  proc.once("error", failed.resolve);
+  const pid = proc.pid;
+  if (pid === undefined) return { code: null, out: `seed did not start: ${(await failed.promise).message}` };
+  hold?.spawned(pid);
+  const kill = (): void => {
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch {
+      // gone already
+    }
+  };
   const timer = setTimeout(kill, timeoutMs);
   signal?.addEventListener("abort", kill, { once: true });
-  // Joined either way: a killed seed is waited for, so it cannot write its recap after its caller moved on.
-  const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  const chunks: Buffer[] = [];
+  proc.stdout?.on("data", (chunk: Buffer) => chunks.push(chunk));
+  proc.stderr?.on("data", (chunk: Buffer) => chunks.push(chunk));
+  // Joined either way (its pipes closed with it): a killed seed is waited for, so it cannot write its recap after its caller moved on.
+  const closed = Promise.withResolvers<number | null>();
+  proc.once("close", closed.resolve);
+  const code = await closed.promise;
   clearTimeout(timer);
   signal?.removeEventListener("abort", kill);
-  return { code, out: `${stdout}${stderr}` };
+  return { code, out: Buffer.concat(chunks).toString("utf8") };
 }
 
 /**
@@ -1672,11 +1762,39 @@ export class Lanes {
   private readonly recentAlerts = new Map<string, number>();
   /** child-env.json's verdict as last parsed, keyed by its stat, so ownership lookups do not re-read it each time. */
   private config: { readonly key: string; readonly verdict: { readonly ok: true; readonly lanes: readonly string[] } | { readonly ok: false; readonly reason: string } } | null = null;
+  /** Every process the host started for a lane, by lane (C2, `lane-procs.ts`). */
+  readonly procs: LaneProcs;
 
   constructor(readonly deps: LanesDeps) {
     this.store = new RememberingLaneStore(deps.assistantsDir);
+    this.procs = new LaneProcs({ ...deps.procs, dir: join(deps.sessionsRoot, ".procs"), log: deps.log });
     for (const id of this.store.ids()) this.load(id);
     this.holdOrphans();
+    // A host that died (SIGKILL, a crash) may have left a child or a seed running: reaped, or the lane held, before anything else of it runs.
+    let ids: string[] = [];
+    try {
+      ids = this.procs.ids();
+    } catch (error) {
+      deps.log(`managed lanes: cannot read the process record (${errorText(error)}); each lane proves its own before it runs`);
+    }
+    for (const id of ids) void this.proveGone(id);
+  }
+
+  /**
+   * C2: every process the host recorded for lane `id` is gone (reaped now if need be): null. Otherwise the
+   * reason, after the operator alert (`orphan_unverified`) and a hold on the lane (nothing is launched,
+   * returned or released until a later proof succeeds).
+   */
+  async proveGone(id: string): Promise<string | null> {
+    const proof = await this.procs.prove(id);
+    if (proof.ok) {
+      if (proof.stopped.length > 0) this.deps.log(`assistant ${id}: stopped ${proof.stopped.join(", ")}, left running by an earlier launch or host`);
+      return null;
+    }
+    const detail = `a process the host started for it could not be proven stopped (${proof.reason})`;
+    this.alert(id, "orphan_unverified", `${detail}; nothing is launched, switched back or released until it is. Check the pids, stop them, then release or switch it back.`);
+    this.lanes.get(id)?.actor.send({ type: "persist.failed", reason: `orphan_unverified: ${proof.reason}` });
+    return detail;
   }
 
   /** A registry assistant the host can run: external and unknown ids never take a lane, whatever files exist for them. */
@@ -2345,6 +2463,9 @@ export class Lanes {
     if (!lock.ok) return { result: "busy", detail: `${agent.title}'s transfer lock is held (${lock.by}); nothing changed` };
     this.switching.add(id);
     try {
+      // C2: a lane that ran on omp before must have nothing of it still running before it is published again.
+      const unproven = await this.proveGone(id);
+      if (unproven !== null) return { result: "refused", detail: `${unproven}; nothing changed` };
       return await this.flipHeld(id, agent.title);
     } finally {
       this.switching.delete(id);
@@ -2601,11 +2722,13 @@ export class Lanes {
     return { result: result.code === "busy" ? "busy" : "failed", detail: result.message };
   }
 
-  /** Clears `held` (operator); refused while any child of the lane still runs. */
+  /** Clears `held` (operator); refused while any child of the lane still runs, or anything it ever started is not proven gone (C2). */
   async release(id: string): Promise<{ result: string; detail?: string }> {
     const lane = this.lane(id);
     if (lane === undefined) throw new AckFailure({ code: "invalid_command", message: `${id} is not on omp` });
     if (lane.childAlive()) return { result: "refused", detail: `${lane.title}'s omp still runs; back it out instead` };
+    const unproven = await this.proveGone(id);
+    if (unproven !== null) return { result: "refused", detail: unproven };
     const opId = lane.opId("release");
     const result = await lane.op({ type: "lane.release", opId }, opId, LANE_OP_MS);
     return result.ok ? { result: result.value } : { result: "refused", detail: result.message };

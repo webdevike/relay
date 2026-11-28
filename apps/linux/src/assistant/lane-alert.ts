@@ -25,7 +25,9 @@ export type LaneAlertKind =
   /** A lane file or launch dir for an assistant a valid child-env.json does not enable: ignored, the lane stays herdr. */
   | "stray_marker"
   /** A flip closed the herdr pane, then could not write the lane file: the lane stays herdr (its next turn opens a fresh pane). */
-  | "publication_failed";
+  | "publication_failed"
+  /** A process the host started for the lane (a child, a seed) could not be proven gone (C2): held, nothing launched, returned or released. */
+  | "orphan_unverified";
 
 /** How long one identical alert (same id, kind and detail) stays quiet after it was raised. */
 export const ALERT_DEDUP_MS = 10 * 60_000;
