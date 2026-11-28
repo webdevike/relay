@@ -795,6 +795,9 @@ export class AssistantService implements AssistantThread {
     const managed = receipts !== undefined && this.deps.lanes?.managed(this.id) === true;
     if (clientId === undefined) {
       if (managed && retry === true) throw this.unknownTurn("sent again without an id to look up");
+      // Stacking queues only turns with an id (receipt before ack); one without (the desktop) never jumps Isaac's queued turns.
+      if (managed && receipts.broken === null && receipts.queue(this.id).length > 0 && this.deps.lanes.wouldWait(this.id, text, images, true))
+        throw new AckFailure({ code: "agent_cannot_respond", message: `${this.title} is still working on your last message; send this once it replies.` });
       return this.deliver(text, images);
     }
     if (receipts !== undefined && receipts.broken !== null && (managed || this.deps.lanes?.everManaged(this.id) === true)) {

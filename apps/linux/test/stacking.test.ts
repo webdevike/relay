@@ -263,4 +263,20 @@ describe("stacking on a managed lane", () => {
     lane.state.unfinished = false;
     await expect(h.nova.say("build done")).rejects.toMatchObject({ error: { code: "agent_cannot_respond" } });
   });
+
+  it("a turn without a clientId (the desktop) is refused while Isaac's turns are queued, so it never jumps the queue", async () => {
+    const path = receiptsPath();
+    const lane = polarisLane();
+    const h = host(path, lane);
+    await h.nova.turn("first", undefined, "c0");
+    await h.nova.turn("second", undefined, "c1");
+    // The lane is free for an instant before the queue's loop takes it: a desktop turn then must still wait its turn.
+    lane.state.unfinished = false;
+    await expect(h.nova.turn("from the desktop")).rejects.toMatchObject({
+      error: { code: "agent_cannot_respond", message: "Polaris is still working on your last message; send this once it replies." },
+    });
+    expect(texts(lane)).toEqual(["first"]);
+    await h.finish();
+    expect(texts(lane)).toEqual(["first", "second"]);
+  });
 });
