@@ -307,6 +307,50 @@ describe("turns", () => {
       expect(new Set(wire.sent.map((frame) => (frame.cmd.kind === "assistant.turn" ? frame.cmd.clientId : null)))).toEqual(new Set(["r2"]));
     });
 
+    // r9 Astra 4: an unrelated row B while A's first send is still unanswered must not retire A.
+    describe("an unrelated row while the first send is unanswered", () => {
+      const rowB = () => snapshotWith(1, [{ id: "b-from-mac", at: Date.now() + 10 }]);
+
+      it("a NACK after B finds A kept with its id and photo, then restores it", async () => {
+        const { restored } = sendWithPhoto("s1", "refuse me");
+        rowB();
+        expect(echoes()).toMatchObject([{ id: "s1", state: "sending", images: [photo] }]);
+        wire.queue.onNack("turn-s1", { code: "agent_cannot_respond", message: "Nova is switching over; nothing was sent" });
+        await settle();
+        expect(echoes()).toEqual([]);
+        expect(restored).toEqual(["refuse me"]);
+      });
+
+      it("turn_unknown after B keeps A as an uncertain unknown echo, and its Try again is the same id", async () => {
+        const { restored } = sendWithPhoto("s2", "unknown me");
+        rowB();
+        wire.queue.onNack("turn-s2", unknown);
+        await settle();
+        expect(echoes()).toMatchObject([{ id: "s2", state: "unknown", uncertain: true, images: [photo] }]);
+        expect(restored).toEqual([]);
+        expect(sendAgain("nova", "unknown me", [photo])).toBe("resent");
+        expect(turnFrame(1)).toMatchObject({ clientId: "s2", retry: true });
+      });
+
+      it("A's own row before its ack retires it once the ack comes (settle runs again)", async () => {
+        sendWithPhoto("s3", "own row first");
+        rowB();
+        expect(echoes()).toMatchObject([{ id: "s3", state: "sending" }]);
+        wire.queue.onAck("turn-s3");
+        await settle();
+        expect(echoes()).toEqual([]);
+      });
+
+      it("guard: ack, then the row, retires as before", async () => {
+        sendWithPhoto("s4", "ack first");
+        wire.queue.onAck("turn-s4");
+        await settle();
+        expect(echoes()).toMatchObject([{ id: "s4", state: "sent" }]);
+        rowB();
+        expect(echoes()).toEqual([]);
+      });
+    });
+
     it("a definite refusal still gives the words back", async () => {
       const { restored } = sendWithPhoto("u6", "refused");
       wire.queue.onNack("turn-u6", { code: "agent_cannot_respond", message: "Nova is switching over; nothing was sent" });
