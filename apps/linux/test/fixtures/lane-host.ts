@@ -20,6 +20,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { OmpChild } from "../../src/agents/omp-rpc";
 import { type HelloFacts, Lanes } from "../../src/assistant/lane";
+import { coalitionOf } from "../../src/assistant/lane-procs";
+import { ownCoalition } from "./coalition";
 
 const [root, mode, old] = process.argv.slice(2) as [string, string, string | undefined];
 const FAKE = join(import.meta.dir, "fake-omp-rpc.ts");
@@ -37,6 +39,8 @@ const say = (line: Record<string, unknown>): void => {
   process.stdout.write(`${JSON.stringify(line)}\n`);
 };
 const oldPids = (old ?? "").split(",").filter((pid) => pid !== "").map(Number);
+/** This stand-in's own processes and the first host's (r11 coalition seam); its children join as they spawn. */
+const own = new Set<number>(oldPids);
 const oldAlive = (): boolean[] =>
   oldPids.map((pid) => {
     try {
@@ -130,6 +134,8 @@ const lanes: Lanes = new Lanes({
     killMs: 500,
     // Its own lane tag, so lane work other test files leave meanwhile is never one of its strays (and the reverse).
     nice: 9,
+    // r11: the kernel's coalition for its own processes (both hosts', the seed's, the external's), another for the rest.
+    coalition: ownCoalition((pid) => own.has(pid) || [externalFile, pidFile].some((file) => existsSync(file) && Number(readFileSync(file, "utf8")) === pid), coalitionOf),
   },
   // Both of its lanes are canary lanes of this stand-in build (r10 E1; production: Polaris only).
   canary: ["polaris", "iris"],
@@ -142,6 +148,7 @@ const lanes: Lanes = new Lanes({
       env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", RELAY_LANE_PROC: spawnOptions.env["RELAY_LANE_PROC"] ?? "" },
       timings: { eofMs: 5_000, termMs: 600, killMs: 600 },
     });
+    own.add(child.identity.pid);
     const launchDir = spawnOptions.argv[spawnOptions.argv.indexOf("--session-dir") + 1] as string;
     const facts: HelloFacts = {
       sessionId: `sess-${spawnOptions.launchId}`,

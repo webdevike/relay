@@ -26,6 +26,7 @@ import { readOwnedLedger } from "../src/assistant/lane-store";
 import type { SessionHolder } from "../src/assistant/session-lease";
 import { AckFailure, type AgentProviderChange, IndeterminateAck } from "../src/seams";
 import { holdTransferLock, tryTransferLock } from "./fixtures/transfer-lock-holder";
+import { kernelCoalition, ownCoalition } from "./fixtures/coalition";
 
 const FAKE = join(__dirname, "fixtures/fake-omp-rpc.ts");
 const SHA_OMP = "a".repeat(64);
@@ -337,8 +338,9 @@ function rig(o: {
     ...(o.clock === undefined ? {} : { clock: o.clock }),
     ...(o.admitMs === undefined ? {} : { admitMs: o.admitMs }),
     ...(o.backoutAnswerMs === undefined ? {} : { backoutAnswerMs: o.backoutAnswerMs }),
-    // Its own lane tag, so lane work other test files leave meanwhile is never one of its strays (and the reverse).
-    procs: { nice: 5, ...o.procs },
+    // Its own lane tag, so lane work other test files leave meanwhile is never one of its strays (and the reverse);
+    // r11: only its own children are in the host's coalition (`fixtures/coalition.ts`).
+    procs: { nice: 5, coalition: ownCoalition((pid) => spawns.some((spawned) => spawned.child.identity.pid === pid)), ...o.procs },
     canary: o.canary ?? ["polaris", "iris"],
     runSeed: async (argv) => {
       seeds.push(argv);
@@ -2673,7 +2675,7 @@ describe("lane authority: marker, restart, registry", { timeout: 20_000 }, () =>
       setup: ({ assistantsDir, sessionsRoot }) => {
         writeFileSync(join(assistantsDir, "lanes-owned.json"), "{half");
         mkdirSync(join(sessionsRoot, ".procs"), { recursive: true });
-        writeFileSync(join(sessionsRoot, ".procs", "polaris.json"), JSON.stringify({ v: 1, procs: [{ launchId: "l1", role: "child", at: new Date(Date.now() - 60_000).toISOString(), pid, start }] }));
+        writeFileSync(join(sessionsRoot, ".procs", "polaris.json"), JSON.stringify({ v: 1, procs: [{ launchId: "l1", role: "child", at: new Date(Date.now() - 60_000).toISOString(), pid, start, coalition: String(kernelCoalition(process.pid)) }] }));
       },
     });
     expect(r.lanes.listing()[0]).toMatchObject({ agent: "polaris", state: "held" });
