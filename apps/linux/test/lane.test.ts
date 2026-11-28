@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentMessage, AgentSession, AssistantMessage } from "@relay/protocol";
 import { OmpChild } from "../src/agents/omp-rpc";
-import { type HelloFacts, type LaneAgent, Lanes } from "../src/assistant/lane";
+import { type HelloFacts, LANE_ADMIT_MIN_MS, LANE_DELIVER_MS, LANE_TURN_MS, type LaneAgent, Lanes } from "../src/assistant/lane";
 import { AckFailure, type AgentProviderChange, IndeterminateAck } from "../src/seams";
 
 const FAKE = join(__dirname, "fixtures/fake-omp-rpc.ts");
@@ -660,6 +660,38 @@ describe("one unconfirmed input (Sol B2 / Astra 6)", { timeout: 20_000 }, () => 
     expect(prompts(r, 0)).toEqual(["PRIME polaris", "first"]);
     await until(() => r.lanes.listing()[0]?.state === "ready.open", 4000);
     await r.lanes.submit("polaris", "second", "user");
+  });
+
+  it("Sol SF one deadline: a cold turn is written only if the time left after the launch still covers its admission (photos need more); past the edge nothing is sent", async () => {
+    // The clock jumps once the turn's launch begins, as a slow seed/spawn/prime would spend it: `left` is what
+    // the turn has after the jump (its deadline was set at arrival, LANE_TURN_MS ahead).
+    const coldTurn = async (left: number, images: (typeof PNG)[]) => {
+      let offset = 0;
+      let armed = false;
+      const r = rig({
+        lanes: { polaris: { v: 1, history: [] } },
+        clock: () => performance.now() + offset,
+        changed: () => {
+          if (!armed) return;
+          armed = false;
+          offset += LANE_TURN_MS - left;
+        },
+      });
+      armed = true;
+      const outcome = await r.lanes.submit("polaris", "the report", "user", images).then(
+        () => "sent",
+        (error: unknown) => (error instanceof AckFailure ? error.error.message : String(error)),
+      );
+      return { outcome, prompts: prompts(r, 0) };
+    };
+    // Just before the edge: 4 s spare over what each needs (text 5 s, photos 20 s).
+    expect(await coldTurn(LANE_ADMIT_MIN_MS + 4_000, [])).toEqual({ outcome: "sent", prompts: ["PRIME polaris", "the report"] });
+    expect(await coldTurn(LANE_DELIVER_MS + 4_000, [PNG])).toEqual({ outcome: "sent", prompts: ["PRIME polaris", "the report"] });
+    // Just past it: the same turn with photos is refused before anything is written; text alone still fits.
+    const late = await coldTurn(LANE_DELIVER_MS - 1_000, [PNG]);
+    expect(late.outcome).toContain("nothing was sent");
+    expect(late.prompts).toEqual(["PRIME polaris"]);
+    expect((await coldTurn(LANE_DELIVER_MS - 1_000, [])).outcome).toBe("sent");
   });
 
   it("Sol B2 / Astra 6a: the same words on disk are no receipt: repeated text with other photos, a delayed identical prime row, a retained transcript under a moved pointer", async () => {
