@@ -632,8 +632,8 @@ describe("OmpChild close ladder", () => {
     const r = await child.close("quiet");
     expect(r.outcome).toBe("forced");
     expect(r.signal).toBe("SIGTERM");
-    expect(logs.some((l) => l.includes("SIGTERM sent"))).toBe(true);
-    expect(logs.some((l) => l.includes("SIGKILL sent"))).toBe(false);
+    expect(logs.some((l) => l.includes("SIGTERM to its group sent"))).toBe(true);
+    expect(logs.some((l) => l.includes("SIGKILL to its group sent"))).toBe(false);
   });
 
   it("forced via SIGKILL when SIGTERM is ignored", async () => {
@@ -673,15 +673,15 @@ describe("OmpChild close ladder", () => {
     expect(await child.close("quiet")).toMatchObject({ outcome: "exit_error", code: 4 });
   });
 
-  it("D1: the ladder signals the child's pid, never its group; a stuck ladder is not cached: the next close runs again and reports the observed exit", async () => {
-    // The first SIGKILL to the child is swallowed: to the ladder that is exactly a child that outlived SIGKILL.
+  it("r13: the ladder signals the child's own group (pgid = its pid, the child unreaped) through its spawn handle and nothing else; a stuck ladder is not cached: the next close runs again and reports the observed exit", async () => {
+    // The first SIGKILL to the child's group is swallowed: to the ladder that is exactly a child that outlived SIGKILL.
     let swallowKill = true;
     let target = 0;
     const targets: number[] = [];
     const realKill = process.kill.bind(process);
     const kill = vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
-      if (signal === "SIGTERM" || signal === "SIGKILL") targets.push(pid);
-      if (pid === target && signal === "SIGKILL" && swallowKill) return true;
+      if (signal !== 0 && signal !== undefined) targets.push(pid);
+      if (pid === -target && signal === "SIGKILL" && swallowKill) return true;
       return realKill(pid, signal);
     });
     onTestFinished(() => kill.mockRestore());
@@ -697,7 +697,7 @@ describe("OmpChild close ladder", () => {
     expect(second.outcome).toBe("forced");
     expect(second.signal).toBe("SIGKILL");
     expect(isAlive(child.identity.pid)).toBe(false);
-    expect(targets).toEqual([target, target, target, target]);
+    expect(targets).toEqual([-target, -target, -target, -target]);
   });
 
   it("never signals once the spawn handle reported the exit", async () => {

@@ -11,11 +11,15 @@
 //                                    turn on a fresh child, then iris and polaris are backed out to herdr. Each
 //                                    answer carries `oldAlive`: whether each of <pid,...> (the first host's
 //                                    processes) ran at the moment of that answer.
-// Env (replace): LANE_HOST_PS=<path> the `ps` the process record uses (a failing one: nothing can be verified);
-// LANE_HOST_SIGNAL=noop  signals are dropped (a recorded process that will not die); =record  each signal the
-// process record sends is printed (`{signal:[pid,name]}`) and sent; LANE_HOST_CHECK=1  after the backouts,
-// the operator's clearance of iris (`procsChecked`, printed as `checked`) and a second iris backout (`after`).
+// Env: LANE_HOST_PS=<path> the `ps` the process record uses (a failing one: nothing can be verified; a shim may
+// add rows); LANE_HOST_SIGNAL=record  every signal this host requests (`process.kill` with a signal, wherever the
+// host's code calls it; r13: its only signal path) is printed (`{signal:[target,name]}`, a negative target is a
+// group) and delivered only when the target (or the group's leader) is this host's own direct child, so a request
+// at anything else is visible and harmless; LANE_HOST_CHECK=1 (replace)  after the backouts, the operator's
+// clearance of iris (`procsChecked`, printed as `early` while lane work runs, `checked` once the operator stopped it:
+// the file `operator-stopped` exists) and a second iris backout (`after`), then the same for polaris.
 // Prints one JSON object per line on stdout.
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { OmpChild } from "../../src/agents/omp-rpc";
@@ -41,6 +45,21 @@ const say = (line: Record<string, unknown>): void => {
 const oldPids = (old ?? "").split(",").filter((pid) => pid !== "").map(Number);
 /** This stand-in's own processes and the first host's (r11 coalition seam); its children join as they spawn. */
 const own = new Set<number>(oldPids);
+if (process.env["LANE_HOST_SIGNAL"] === "record") {
+  const real = process.kill.bind(process);
+  const ownChild = (pid: number): boolean => {
+    try {
+      return Number(execFileSync("/bin/ps", ["-o", "ppid=", "-p", String(pid)], { encoding: "utf8" }).trim()) === process.pid;
+    } catch {
+      return false;
+    }
+  };
+  process.kill = ((target: number, signal?: string | number): true => {
+    if (signal === 0) return real(target, 0);
+    say({ signal: [target, signal ?? "SIGTERM"] });
+    return ownChild(Math.abs(target)) ? real(target, signal) : true;
+  }) as typeof process.kill;
+}
 const oldAlive = (): boolean[] =>
   oldPids.map((pid) => {
     try {
@@ -122,16 +141,8 @@ const lanes: Lanes = new Lanes({
   now: Date.now,
   procs: {
     ...(process.env["LANE_HOST_PS"] === undefined ? {} : { ps: process.env["LANE_HOST_PS"] }),
-    ...(process.env["LANE_HOST_SIGNAL"] === "noop" ? { signal: () => undefined } : {}),
-    ...(process.env["LANE_HOST_SIGNAL"] === "record"
-      ? {
-          signal: (pid: number, signal: NodeJS.Signals) => {
-            say({ signal: [pid, signal] });
-            process.kill(pid, signal);
-          },
-        }
-      : {}),
-    killMs: 500,
+    // How long a seen exit waits for what it left to leave the listing before the end goes unrecorded.
+    settleMs: 500,
     // Its own lane tag, so lane work other test files leave meanwhile is never one of its strays (and the reverse).
     nice: 9,
     // r11: the kernel's coalition for its own processes (both hosts', the seed's, the external's), another for the rest.
