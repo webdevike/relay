@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { RECEIPT_TTL_MS, TurnReceipts } from "../src/assistant/turn-receipts";
+import { TurnReceipts } from "../src/assistant/turn-receipts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -15,7 +15,7 @@ const tempDir = (): string => {
 };
 const lines = (path: string): unknown[] => readFileSync(path, "utf8").trim().split("\n").map((line) => JSON.parse(line) as unknown);
 
-// r7 contract 4: `{clientId, at, state}` appended (fsync'd, 0600) before the child gets the turn, pruned > 24 h at startup.
+// r7 contract 4: `{clientId, at, state}` appended (fsync'd, 0600) before the child gets the turn. r9 D2: never pruned by age.
 describe("TurnReceipts", () => {
   it("appends one line per change, newest wins, and a new store on the same file answers the same", () => {
     const path = join(tempDir(), "omp-lanes", "turn-receipts.jsonl");
@@ -36,14 +36,15 @@ describe("TurnReceipts", () => {
     expect(second.get("astra", "c1")).toBeUndefined();
   });
 
-  it("drops receipts older than a day and a torn last line at startup, rewriting the newest line per turn", () => {
+  it("keeps receipts of any age across a restart, compacting to the newest line per turn and skipping a torn final line", () => {
     const dir = tempDir();
     const path = join(dir, "turn-receipts.jsonl");
-    const now = 10 * RECEIPT_TTL_MS;
+    const day = 24 * 60 * 60_000;
+    const now = 10 * day;
     writeFileSync(
       path,
       [
-        { agent: "nova", clientId: "old", at: now - RECEIPT_TTL_MS - 1, state: "delivered" },
+        { agent: "nova", clientId: "old", at: now - 25 * 60 * 60_000, state: "delivered" },
         { agent: "nova", clientId: "c1", at: now - 10, state: "pending" },
         { agent: "nova", clientId: "c1", at: now - 5, state: "unknown" },
       ]
@@ -51,10 +52,47 @@ describe("TurnReceipts", () => {
         .join("\n") + '\n{"agent":"nova","clientId":"torn","at":',
     );
     const receipts = new TurnReceipts(path, () => now);
-    expect(receipts.get("nova", "old")).toBeUndefined();
+    expect(receipts.broken).toBeNull();
+    expect(receipts.get("nova", "old")?.state).toBe("delivered");
     expect(receipts.get("nova", "torn")).toBeUndefined();
     expect(receipts.get("nova", "c1")?.state).toBe("unknown");
-    expect(lines(path)).toEqual([{ agent: "nova", clientId: "c1", at: now - 5, state: "unknown" }]);
+    expect(lines(path)).toEqual([
+      { agent: "nova", clientId: "old", at: now - 25 * 60 * 60_000, state: "delivered" },
+      { agent: "nova", clientId: "c1", at: now - 5, state: "unknown" },
+    ]);
+    // A month later, still there; the next append lands on a clean line.
+    const later = new TurnReceipts(path, () => now + 30 * day);
+    expect(later.get("nova", "old")?.state).toBe("delivered");
+    later.record("nova", "c2", "delivered");
+    expect(new TurnReceipts(path, () => now + 30 * day).get("nova", "c2")?.state).toBe("delivered");
+  });
+
+  it("is broken by an invalid line that is not the final one: answers and records nothing, and leaves the file as it was", () => {
+    for (const bad of ["garbage", JSON.stringify({ agent: "nova", clientId: "x", at: 1, state: "maybe" })]) {
+      const path = join(tempDir(), "turn-receipts.jsonl");
+      const text = `${JSON.stringify({ agent: "nova", clientId: "c1", at: 1, state: "delivered" })}\n${bad}\n${JSON.stringify({ agent: "nova", clientId: "c1", at: 2, state: "delivered" })}\n`;
+      writeFileSync(path, text);
+      const logged: string[] = [];
+      const receipts = new TurnReceipts(path, Date.now, (line) => logged.push(line));
+      expect(receipts.broken).toMatch(/line 2/);
+      expect(receipts.get("nova", "c1")).toBeUndefined();
+      expect(() => {
+        receipts.record("nova", "c3", "pending");
+      }).toThrow(/unreadable/);
+      expect(readFileSync(path, "utf8")).toBe(text);
+      expect(logged).toHaveLength(1);
+    }
+  });
+
+  it("is broken by a file it may not read (mode 000)", () => {
+    const path = join(tempDir(), "turn-receipts.jsonl");
+    writeFileSync(path, `${JSON.stringify({ agent: "nova", clientId: "c1", at: 1, state: "delivered" })}\n`);
+    chmodSync(path, 0o000);
+    const receipts = new TurnReceipts(path);
+    expect(receipts.broken).toMatch(/cannot read/);
+    expect(() => {
+      receipts.record("nova", "c2", "pending");
+    }).toThrow(/unreadable/);
   });
 
   it("refuses every record when the file exists but cannot be read, and records nothing", () => {
@@ -67,6 +105,6 @@ describe("TurnReceipts", () => {
       receipts.record("nova", "c1", "pending");
     }).toThrow(/unreadable/);
     expect(receipts.get("nova", "c1")).toBeUndefined();
-    expect(logged.some((line) => line.includes("managed turns are refused"))).toBe(true);
+    expect(logged.some((line) => line.includes("are refused until it is fixed"))).toBe(true);
   });
 });

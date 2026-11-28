@@ -2710,3 +2710,24 @@ describe("Lanes.formerlyManaged", () => {
     expect(r.lanes.managed("polaris")).toBe(false);
   });
 });
+
+// r9 D2: "was this lane ever host-owned" — a backout tombstone of any age or a valid ledger entry; an unreadable ledger answers yes only for a canary-eligible id.
+describe("Lanes.everManaged", () => {
+  it("answers by a tombstone of any age or a ledger entry; an unreadable ledger fails closed only for a canary-eligible id", () => {
+    const now = Date.parse("2026-11-28T12:00:00.000Z");
+    const ledger = (ids: string[]): string => JSON.stringify({ v: 1, owned: Object.fromEntries(ids.map((id) => [id, { since: "2026-11-01T00:00:00.000Z" }])) });
+    const r = rig({
+      now: () => now,
+      setup: ({ assistantsDir }) => {
+        writeFileSync(join(assistantsDir, `polaris.lane.returned-${new Date(now - 30 * 24 * 60 * 60_000).toISOString().replace(/[:.]/g, "-")}.json`), "{}");
+        writeFileSync(join(assistantsDir, "lanes-owned.json"), ledger(["iris"]));
+      },
+    });
+    expect(r.lanes.everManaged("polaris")).toBe(true);
+    expect(r.lanes.everManaged("iris")).toBe(true);
+    expect(r.lanes.everManaged("nova")).toBe(false);
+    const broken = rig({ setup: ({ assistantsDir }) => writeFileSync(join(assistantsDir, "lanes-owned.json"), "{half") });
+    expect(broken.lanes.everManaged("polaris")).toBe(true);
+    expect(broken.lanes.everManaged("nova")).toBe(false);
+  });
+});

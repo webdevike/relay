@@ -2109,6 +2109,23 @@ export class Lanes {
     }
   }
 
+  /**
+   * r9 D2 (read-only): `id` is or may once have been host-owned: a backout tombstone of any age
+   * (`lastReturned`), or an entry in a valid ledger. An assistants dir or ledger that cannot be read
+   * answers for a canary-eligible id that it may have been (fail closed) and for any other id that it
+   * was not (its herdr path is unchanged).
+   */
+  everManaged(id: string): boolean {
+    try {
+      if (lastReturned(this.deps.assistantsDir, id) !== null) return true;
+    } catch {
+      return this.eligibility(id).kind === "eligible";
+    }
+    const ledger = this.ownership();
+    if (ledger.kind === "invalid") return this.eligibility(id).kind === "eligible";
+    return ledger.kind === "ok" && ledger.owned.has(id);
+  }
+
   /** A flip of herdr lane `id` is under way: its herdr path takes no turn, line, start or control until it ends. */
   flipping(id: string): boolean {
     return this.switching.has(id) && this.lanes.get(id) === undefined;
