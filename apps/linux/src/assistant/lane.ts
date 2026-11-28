@@ -43,7 +43,8 @@ import {
   laneMachine,
 } from "./lane.machine";
 import { type AvailableCommand, capabilities, classifySlash } from "./lane-slash";
-import { herdrStore, type LastRollover, type LaneRead, type LaneRecord, LaneStore, laneFromHerdr, saveHerdrDurably, withHistory } from "./lane-store";
+import { herdrStore, type LastRollover, type LaneRead, type LaneRecord, LaneStore, laneFromHerdr, OWNED_LEDGER, type OwnedRead, readOwnedLedger, saveHerdrDurably, setOwned, withHistory } from "./lane-store";
+import type { SessionHolder } from "./session-lease";
 import { type LaneAlertKind, laneAlert } from "./lane-alert";
 import { type TransferLock, takeTransferLock } from "./transfer-lock";
 
@@ -115,10 +116,11 @@ export interface LanesDeps {
   /** Every pane herdr knows that runs an agent (`herdr agent list`, bounded); rejects when herdr cannot say. */
   readonly herdrPanes: () => Promise<readonly { readonly paneId: string; readonly agent: string }[]>;
   /**
-   * Pids holding omp session `sessionId`'s write lease (omp://session.md; `session-lease.ts`): the
-   * flip's positive owner check on the recorded transcript. Rejects when it cannot tell.
+   * Processes holding omp session `sessionId`'s write lease in the host's state root, or with
+   * `transcript` open for writing (omp://session.md; `session-lease.ts`): the flip's positive owner
+   * check on the recorded transcript. Rejects when it cannot tell.
    */
-  readonly sessionHolders: (sessionId: string) => Promise<readonly number[]>;
+  readonly sessionHolders: (sessionId: string, transcript: string) => Promise<readonly SessionHolder[]>;
   /** Resolves once omps that outlived a host restart have had time to reconnect (the bridge's `reconnected`). */
   readonly reconnected: () => Promise<void>;
   /** The herdr-lane thread of `id` has a start, a delivery or a close in flight (flip waits for none). */
@@ -259,7 +261,8 @@ async function newestWithMessages(files: readonly (string | undefined)[]): Promi
  * Latest mtime of a transcript and anything under its sibling directory (subagent transcripts), as the
  * rollover job reads busyness. Bounded (Sol B5): links are never followed (`lstat`: no loops), at most
  * `WALK_DEPTH` deep and `WALK_ENTRIES` entries, and only until `until` on `clock`. Null when it could not
- * finish within those: the caller reads that as busy.
+ * finish within those, or could not inspect something under it (Astra r8: unreadable is not idle): the
+ * caller reads that as busy. Only an entry that is not there (ENOENT, ENOTDIR) is nothing to count.
  */
 export async function lastActivityMs(file: string, until: number, clock: () => number): Promise<number | null> {
   let latest = (await stat(file)).mtimeMs;
@@ -268,8 +271,8 @@ export async function lastActivityMs(file: string, until: number, clock: () => n
     let names: string[];
     try {
       names = await readdir(dir);
-    } catch {
-      return true;
+    } catch (error) {
+      return gone(error);
     }
     if (depth > WALK_DEPTH) return names.length === 0;
     for (const name of names) {
@@ -281,13 +284,20 @@ export async function lastActivityMs(file: string, until: number, clock: () => n
         if (st.isDirectory()) {
           if (!(await walk(p, depth + 1))) return false;
         } else if (st.mtimeMs > latest) latest = st.mtimeMs;
-      } catch {
-        // vanished while walking
+      } catch (error) {
+        // Vanished while walking is nothing to count; anything else cannot be told apart from fresh work.
+        if (!gone(error)) return false;
       }
     }
     return true;
   };
   return (await walk(file.replace(/\.jsonl$/, ""), 0)) ? latest : null;
+}
+
+/** A path that is not there (or not a directory where one was walked into): nothing under it to count. */
+function gone(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException).code;
+  return code === "ENOENT" || code === "ENOTDIR";
 }
 
 /**
@@ -1672,6 +1682,10 @@ export class Lanes {
   private readonly recentAlerts = new Map<string, number>();
   /** child-env.json's verdict as last parsed, keyed by its stat, so ownership lookups do not re-read it each time. */
   private config: { readonly key: string; readonly verdict: { readonly ok: true; readonly lanes: readonly string[] } | { readonly ok: false; readonly reason: string } } | null = null;
+  /** lanes-owned.json as last read, keyed by its stat (C1). */
+  private ownedCache: { readonly key: string; readonly read: OwnedRead } | null = null;
+  /** Host-owned lanes child-env.json `lanes` stopped naming, and why (C1 `config_withdrawn`): nothing is sent or launched; backout is the way out. */
+  private readonly withdrawn = new Map<string, string>();
 
   constructor(readonly deps: LanesDeps) {
     this.store = new RememberingLaneStore(deps.assistantsDir);
@@ -1688,9 +1702,10 @@ export class Lanes {
   /**
    * The canary interlock for ownership (contract 2; Sol B1, Astra 1): `eligible` when child-env.json
    * parses and lists `id`; `excluded` when it parses and does not (a lane file or launch dir for `id`
-   * is then a stray: alerted, ignored, the lane stays herdr); `unknown` when child-env.json is missing
-   * or does not parse (a marker then holds that lane, never herdr). Only creating a lane asks: a lane
-   * already loaded keeps its authority until it is backed out, whatever the config says later.
+   * the host does not own is then a stray: alerted, ignored, the lane stays herdr); `unknown` when
+   * child-env.json is missing or does not parse (a marker then holds that lane, never herdr). A lane
+   * the host owns (C1, `lanes-owned.json`) stays managed whatever the config says later, held while
+   * the config does not name it (`withdraw`), until it is backed out.
    */
   private eligibility(id: string): { readonly kind: "eligible" | "excluded" } | { readonly kind: "unknown"; readonly reason: string } {
     const path = this.deps.childEnvPath;
@@ -1726,60 +1741,148 @@ export class Lanes {
     );
   }
 
+  /** lanes-owned.json (C1), re-read only when its stat changed; one that cannot be inspected is `invalid` (fail closed). */
+  private ownership(): OwnedRead {
+    let key: string;
+    try {
+      const st = statSync(join(this.deps.assistantsDir, OWNED_LEDGER));
+      key = `${String(st.ino)}:${String(st.size)}:${String(st.mtimeMs)}`;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return { kind: "absent" };
+      return { kind: "invalid", reason: `unreadable: ${errorText(error)}` };
+    }
+    if (this.ownedCache?.key !== key) this.ownedCache = { key, read: readOwnedLedger(this.deps.assistantsDir) };
+    return this.ownedCache.read;
+  }
+
+  /**
+   * C1 authority at load: managed ⇔ (eligible ∧ lane file) ∨ owned. A lane file of an excluded id the
+   * host does not own is a stray; an owned lane the config does not name loads held (`withdraw`); a
+   * ledger that cannot be read holds every lane with a file; an eligible lane file the ledger does not
+   * list yet (r7-era state) is recorded as owned first, and holds when that cannot be written.
+   */
   private load(id: string, heldInMemory?: string): Lane | undefined {
     if (!this.runnable(id)) {
       if (this.store.exists(id)) this.deps.log(`assistant ${id}: ${id}.lane.json ignored: not a registry assistant the host runs (external or unknown)`);
       return undefined;
     }
     const gate = this.eligibility(id);
-    if (gate.kind === "excluded") {
+    const ledger = this.ownership();
+    const owned = ledger.kind === "ok" && ledger.owned.has(id);
+    if (gate.kind === "excluded" && !owned && ledger.kind !== "invalid") {
       if (this.store.exists(id)) this.stray(id, `${id}.lane.json`);
       return undefined;
     }
     const read = this.store.read(id);
     if (read.kind === "absent" && heldInMemory === undefined) return undefined;
-    // A marker while the config cannot say: that lane holds (it keeps recovery authority), it never falls through to herdr.
-    const unconfigured = gate.kind === "unknown" ? `${gate.reason}; held until it is fixed and the lane is released` : null;
+    let unrecorded: string | null = null;
+    if (gate.kind === "eligible" && !owned && ledger.kind !== "invalid" && read.kind !== "absent") {
+      try {
+        setOwned(this.deps.assistantsDir, id, true, new Date(this.deps.now()));
+      } catch (error) {
+        unrecorded = `its ownership could not be recorded in ${OWNED_LEDGER} (${errorText(error)}); held until it is released`;
+      }
+    }
+    // A marker while the config or the ledger cannot say: that lane holds (it keeps recovery authority), it never falls through to herdr.
+    const gated: { readonly kind: LaneAlertKind; readonly reason: string } | null =
+      ledger.kind === "invalid"
+        ? { kind: "held", reason: `${OWNED_LEDGER} ${ledger.reason}; held until it is fixed and the lane is released` }
+        : unrecorded !== null
+          ? { kind: "persist_failed", reason: unrecorded }
+          : gate.kind === "unknown"
+            ? { kind: "held", reason: `${gate.reason}; held until it is fixed and the lane is released` }
+            : null;
     const held =
-      read.kind === "invalid" ? `lane file unreadable: ${read.reason}` : read.kind === "ok" ? (read.record.held?.reason ?? unconfigured) : (heldInMemory ?? null);
-    if (held !== null && held === unconfigured) this.alert(id, "held", `${unconfigured} (nothing is sent to it meanwhile)`);
+      read.kind === "invalid" ? `lane file unreadable: ${read.reason}` : read.kind === "ok" ? (read.record.held?.reason ?? gated?.reason ?? null) : (heldInMemory ?? null);
+    if (held !== null && gated !== null && held === gated.reason) this.alert(id, gated.kind, `${gated.reason} (nothing is sent to it meanwhile)`);
     const lane = new Lane(id, this, held);
     this.lanes.set(id, lane);
+    this.withdrawn.delete(id);
     this.deps.log(`assistant ${id}: managed lane${held === null ? "" : ` (held: ${held})`}`);
     lane.start();
+    if (gate.kind === "excluded") this.withdraw(lane);
     return lane;
   }
 
   /**
+   * C1: child-env.json `lanes` does not name a lane the host runs (shrunk after the flip). It stays
+   * managed and is held: nothing is sent to it or launched (a running child takes no new input), only a
+   * backout ends it. Latched until a release finds the config naming it again. Alerted once.
+   */
+  private withdraw(lane: Lane): void {
+    if (this.withdrawn.has(lane.id)) return;
+    const reason = `child-env.json lanes does not name ${lane.id} (config_withdrawn)`;
+    this.withdrawn.set(lane.id, reason);
+    lane.actor.send({ type: "persist.failed", reason });
+    this.alert(lane.id, "config_withdrawn", `${reason}; ${lane.title} stays on omp, held: nothing is sent to it or launched until it is switched back (assistant lane --backend herdr)`);
+  }
+
+  /** C1 after a durable return (herdr record and tombstone fsync'd): `id` leaves the ledger. A failed write is alerted; the next host start finishes it from the tombstone. */
+  private disown(id: string): void {
+    try {
+      setOwned(this.deps.assistantsDir, id, false, new Date(this.deps.now()));
+    } catch (error) {
+      this.alert(id, "persist_failed", `switched back, but ${OWNED_LEDGER} could not be updated (${errorText(error)}); the rollover job leaves it alone until the host's next start finishes this`);
+    }
+  }
+
+  /**
+   * A launch dir of an id `lanes` excludes and the host does not own (r8: Sol B2, Astra 1): a stray at
+   * most. Checking it never holds, writes or emits a thread row; an error checking it is only named in
+   * the stray alert.
+   */
+  private strayDir(id: string, dir: string): void {
+    let what: string | null;
+    try {
+      const activity = laneDirActivity(dir);
+      const returned = activity === null ? null : lastReturned(this.deps.assistantsDir, id);
+      what = activity === null || (returned !== null && returned >= activity) ? null : `launch dir ${dir}`;
+    } catch (error) {
+      what = `launch dir ${dir} (it could not be checked: ${errorText(error)})`;
+    }
+    if (what !== null) this.stray(id, what);
+  }
+
+  /**
    * C5 after a restart: a lane dir `<sessionsRoot>/<id>` with no lane file and no backout tombstone
-   * newer than its last launch was managed when its marker went missing. It is held (marker
-   * rewritten with `held`, operator alert), never silently handed to herdr.
+   * newer than its last launch was managed when its marker went missing; so is an id the ledger lists
+   * with no lane file (C1). It is held (marker rewritten with `held`, operator alert), never silently
+   * handed to herdr. An owned id whose tombstone is newer finished its return: it leaves the ledger.
+   * An id `lanes` excludes and the host does not own is looked at only as a stray (`strayDir`), before
+   * any check that could hold it.
    */
   private holdOrphans(): void {
-    let names: string[];
+    let names: string[] = [];
     try {
       names = readdirSync(this.deps.sessionsRoot);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT")
         this.deps.log(`managed lanes: cannot read ${this.deps.sessionsRoot} (${error instanceof Error ? error.message : String(error)}); lanes without a marker are not checked`);
-      return;
     }
-    for (const id of names) {
+    const ledger = this.ownership();
+    const owned = ledger.kind === "ok" ? ledger.owned : new Set<string>();
+    for (const id of new Set([...names, ...owned])) {
       if (!/^[a-z0-9][a-z0-9-]*$/.test(id) || !this.runnable(id) || this.store.exists(id)) continue;
       const dir = join(this.deps.sessionsRoot, id);
+      if (!owned.has(id) && this.eligibility(id).kind === "excluded") {
+        this.strayDir(id, dir);
+        continue;
+      }
       let reason: string;
       let history: string[];
       try {
         const activity = laneDirActivity(dir);
-        if (activity === null) continue;
+        if (activity === null && !owned.has(id)) continue;
         const returned = lastReturned(this.deps.assistantsDir, id);
-        if (returned !== null && returned >= activity) continue;
-        if (this.eligibility(id).kind === "excluded") {
-          this.stray(id, `launch dir ${dir}`);
+        if (returned !== null && (activity === null || returned >= activity)) {
+          if (owned.has(id)) this.disown(id);
           continue;
         }
-        reason = `${id}.lane.json is missing but ${dir} shows it ran on omp${returned === null ? "" : " after it was last switched back"}`;
-        history = launchTranscripts(dir).reduce((acc, file) => withHistory(acc, file), laneFromHerdr(herdrStore(this.deps.assistantsDir, id).load()).history);
+        reason =
+          activity === null
+            ? `${id} is host-owned (${OWNED_LEDGER}) but ${id}.lane.json is missing`
+            : `${id}.lane.json is missing but ${dir} shows it ran on omp${returned === null ? "" : " after it was last switched back"}`;
+        history = (activity === null ? [] : launchTranscripts(dir)).reduce((acc, file) => withHistory(acc, file), laneFromHerdr(herdrStore(this.deps.assistantsDir, id).load()).history);
       } catch (error) {
         reason = `${dir} could not be checked (${error instanceof Error ? error.message : String(error)})`;
         history = [];
@@ -1809,6 +1912,7 @@ export class Lanes {
     }
     // A backout retires the file itself, inside its own operation.
     if (this.runnable(id) && !this.switching.has(id) && !this.store.exists(id)) this.restoreMarker(lane);
+    if (this.eligibility(id).kind === "excluded") this.withdraw(lane);
     return lane;
   }
 
@@ -1886,6 +1990,9 @@ export class Lanes {
     if (own !== undefined) {
       if (this.sealedAll) throw refuse("is paused for an install");
       if (!this.runnable(id)) throw refuse("is no longer in the registry");
+      if (this.eligibility(id).kind === "excluded") this.withdraw(own);
+      const withdrawn = this.withdrawn.get(id);
+      if (withdrawn !== undefined) throw refuse(`is paused (${withdrawn}); switch it back to its terminal`);
       // Bound identity: the bridge connection this session id reaches is the lane's own child.
       if (this.deps.paneOf(sessionId)?.pid !== own.childRef?.pid) throw refuse("is not connected as its own omp");
       // Contract 6: only a primed child in `ready.*` takes a control; a starting (bound, unprimed), closing, returning or held lane takes none.
@@ -2179,6 +2286,9 @@ export class Lanes {
     if (!this.runnable(id)) throw new AckFailure({ code: "agent_not_found", message: `${title} is no longer in the registry; nothing was sent` });
     if (this.switching.has(id) || this.sealedAll || this.fences.has(id))
       throw new AckFailure({ code: "agent_cannot_respond", message: `${title} is switching over; nothing was sent. Send again in a minute.` });
+    const withdrawn = this.withdrawn.get(id);
+    if (withdrawn !== undefined)
+      throw new AckFailure({ code: "agent_launch_failed", message: `${title} is paused (${withdrawn}); nothing was sent. Switch it back to its terminal.` });
     const snapshot = lane.actor.getSnapshot();
     if (snapshot.matches("held"))
       throw new AckFailure({ code: "agent_launch_failed", message: `${title} is paused (${snapshot.context.held ?? "held"}); nothing was sent.` });
@@ -2290,6 +2400,8 @@ export class Lanes {
     const deadline = clock() + deadlineMs;
     const lane = this.lane(id);
     if (lane === undefined) return { result: "not_managed" };
+    const withdrawn = this.withdrawn.get(id);
+    if (withdrawn !== undefined) return { result: "held", detail: `${withdrawn}; nothing was done` };
     const window = new Date(since).toISOString();
     const known = lane.rolloverStatus(window, deadline);
     if (known !== null) return known;
@@ -2388,16 +2500,41 @@ export class Lanes {
       const now = herdrStore(this.deps.assistantsDir, id).load()?.sessionFile;
       return now === recorded ? null : `${title}'s herdr record changed while the host was checking (now ${now ?? "no transcript"}, was ${recorded ?? "no transcript"})`;
     };
-    // Positive owner exclusion: who holds the recorded transcript's omp session lease, besides `except`; unknown is refusal.
-    const owners = async (except: number | null): Promise<string | null> => {
-      let pids: readonly number[];
+    // Positive owner (r8 §8 lease row): before the close, the pane's own omp `pid` must be seen holding the recorded
+    // transcript's session lease in this host's state root, and no other process may hold that lease or have the
+    // transcript open for writing. No holder seen is no proof (an older omp takes no lease; one with another HOME or
+    // state dir leases elsewhere), and anything that cannot be inspected refuses. Nothing recorded: no transcript to hold.
+    const inspect = async (): Promise<readonly SessionHolder[] | string> => {
+      if (recorded === undefined) return [];
       try {
-        pids = await this.leaseHolders(recorded);
+        const holders = await this.leaseHolders(recorded);
+        return holders ?? `${title}'s recorded transcript ${recorded} does not exist, so no omp can be seen holding it`;
       } catch (error) {
         return `whether an omp still writes ${title}'s transcript could not be checked (${errorText(error)})`;
       }
-      const others = pids.filter((pid) => pid !== except);
-      return others.length === 0 ? null : `omp ${others.join(", ")} holds the session lease of ${title}'s transcript ${recorded ?? ""}, and is not the pane the host closes`;
+    };
+    const others = (holders: readonly SessionHolder[], except: number | null): string | null => {
+      const rest = holders.filter((holder) => holder.pid !== except);
+      if (rest.length === 0) return null;
+      const what = rest.map((holder) => `omp ${String(holder.pid)} ${holder.lease ? "holds the session lease of" : "has open for writing"}`).join(" and ");
+      return `${what} ${title}'s transcript ${recorded ?? ""}, and is not the pane the host closes`;
+    };
+    const knownHolder = async (pid: number | null): Promise<string | null> => {
+      if (recorded === undefined) return null;
+      const holders = await inspect();
+      if (typeof holders === "string") return holders;
+      const extra = others(holders, pid);
+      if (extra !== null) return extra;
+      if (pid === null)
+        return `no live pane of ${title} is seen holding its transcript's session lease, so an omp writing it outside this host's view (an older omp, or one with another HOME) cannot be ruled out; open ${title}'s terminal (herdr) and flip again`;
+      if (!holders.some((holder) => holder.pid === pid && holder.lease))
+        return `omp ${String(pid)}, the pane the host would close, is not seen holding the session lease of ${title}'s transcript ${recorded} in this host's state root (an older omp takes none; one with another HOME or state dir leases elsewhere)`;
+      return null;
+    };
+    // After the close: nothing holds the lease or writes the transcript any more.
+    const noHolder = async (): Promise<string | null> => {
+      const holders = await inspect();
+      return typeof holders === "string" ? holders : others(holders, null);
     };
     const busy = inFlight();
     if (busy !== null) return { result: "busy", detail: `${title}: ${busy}; ${nothing}` };
@@ -2409,7 +2546,7 @@ export class Lanes {
     const pane = first[0];
     let closed: string;
     if (pane === undefined) {
-      const held = (await this.heldByUnlisted(id, title)) ?? (await owners(null));
+      const held = (await this.heldByUnlisted(id, title)) ?? (await knownHolder(null));
       if (held !== null) return { result: "refused", detail: `${held}; ${nothing}` };
       // Checked again after the waits: nothing may have appeared, been admitted or rewritten meanwhile.
       const appeared = claimants();
@@ -2418,7 +2555,7 @@ export class Lanes {
       if (late !== null) return { result: "busy", detail: `${title}: ${late}; ${nothing}` };
       const changed = replaced();
       if (changed !== null) return { result: "refused", detail: `${changed}; ${nothing}` };
-      closed = "no omp held it (none listed, none disconnected, no session lease on its transcript)";
+      closed = "nothing to hold (no transcript in its herdr record), none listed, none disconnected";
     } else {
       // The one claimant as it stands now: idle, unblocked, labelled as this assistant or not at all, a herdr pane with a known pid on the recorded transcript, which the herdr record still names.
       const look = (): { readonly pid: number; readonly herdrPane: string } | { readonly result: string; readonly detail: string } => {
@@ -2453,7 +2590,7 @@ export class Lanes {
       if (!pids.includes(before.pid))
         return { result: "refused", detail: `herdr pane ${before.herdrPane} does not run omp ${String(before.pid)} (it runs ${pids.join(", ") || "nothing"}); ${nothing}` };
       // An omp no session lists (a disconnected generic one) may write the same transcript: only the pane's own omp may hold its lease.
-      const other = await owners(before.pid);
+      const other = await knownHolder(before.pid);
       if (other !== null) return { result: "refused", detail: `${other}; ${nothing}` };
       // Right before the close: everything seen before the waits still holds (same claimant, omp, pane, file and record; idle; nothing admitted).
       const after = look();
@@ -2486,7 +2623,7 @@ export class Lanes {
     const failed = pane === undefined ? "refused" : "failed";
     // Publication: nothing holds the transcript's lease any more, then (no await from here to the write) still a
     // registry assistant, the same herdr record, and nothing claims it now.
-    const lingering = await owners(null);
+    const lingering = await noHolder();
     if (lingering !== null) {
       const detail = `${lingering} after ${closed}; not flipped`;
       this.alert(id, "held", detail);
@@ -2505,8 +2642,19 @@ export class Lanes {
       this.alert(id, "held", detail);
       return { result: failed, detail };
     }
+    // C1: the ledger lists it before its lane file is first published; a lane file that cannot be written takes the entry back.
     try {
-      this.store.write(id, laneFromHerdr(fresh));
+      setOwned(this.deps.assistantsDir, id, true, new Date(this.deps.now()));
+      try {
+        this.store.write(id, laneFromHerdr(fresh));
+      } catch (error) {
+        try {
+          setOwned(this.deps.assistantsDir, id, false, new Date(this.deps.now()));
+        } catch (undo) {
+          throw new Error(`${errorText(error)}; and ${OWNED_LEDGER} still lists it (${errorText(undo)}), so a restart holds it`);
+        }
+        throw error;
+      }
     } catch (error) {
       const detail = `${closed}, then ${id}.lane.json could not be written (${errorText(error)}); ${title} stays on its terminal (herdr) and its next turn opens a fresh pane. Not flipped.`;
       this.alert(id, "publication_failed", detail);
@@ -2517,12 +2665,21 @@ export class Lanes {
     return { result: "flipped", detail: closed };
   }
 
-  /** Pids holding the omp session lease of transcript `file` (by its header's session id); none when there is no such file yet. Rejects when it cannot tell. */
-  private async leaseHolders(file: string | undefined): Promise<readonly number[]> {
-    if (file === undefined || !isFile(file)) return [];
+  /**
+   * Who holds the omp session lease of transcript `file` (by its header's session id) or has it open
+   * for writing; null when the file does not exist (ENOENT). Rejects when it cannot tell: a transcript
+   * that cannot be inspected, no readable header, a lease that cannot be inspected.
+   */
+  private async leaseHolders(file: string): Promise<readonly SessionHolder[] | null> {
+    try {
+      if (!statSync(file).isFile()) throw new Error(`${file} is not a regular file`);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    }
     const session = headerId(file);
     if (session === null) throw new Error(`${file} has no readable session header`);
-    return this.deps.sessionHolders(session);
+    return this.deps.sessionHolders(session, file);
   }
 
   /**
@@ -2596,6 +2753,9 @@ export class Lanes {
     if (result.ok) {
       lane.actor.stop();
       this.lanes.delete(id);
+      this.withdrawn.delete(id);
+      // C1: removed only now, after the herdr record and the tombstone are durable.
+      this.disown(id);
       return { result: "returned", detail: result.value };
     }
     return { result: result.code === "busy" ? "busy" : "failed", detail: result.message };
@@ -2606,6 +2766,18 @@ export class Lanes {
     const lane = this.lane(id);
     if (lane === undefined) throw new AckFailure({ code: "invalid_command", message: `${id} is not on omp` });
     if (lane.childAlive()) return { result: "refused", detail: `${lane.title}'s omp still runs; back it out instead` };
+    // C1: while child-env.json does not name it, backout is the only way out; an eligible lane the ledger does not list yet is recorded first.
+    const gate = this.eligibility(id);
+    if (gate.kind === "excluded")
+      return { result: "refused", detail: `child-env.json lanes does not name ${id}; switch ${lane.title} back to its terminal instead (assistant lane --backend herdr)` };
+    if (gate.kind === "eligible") {
+      try {
+        setOwned(this.deps.assistantsDir, id, true, new Date(this.deps.now()));
+      } catch (error) {
+        return { result: "refused", detail: `${lane.title}'s ownership could not be recorded in ${OWNED_LEDGER} (${errorText(error)}); still held` };
+      }
+    }
+    this.withdrawn.delete(id);
     const opId = lane.opId("release");
     const result = await lane.op({ type: "lane.release", opId }, opId, LANE_OP_MS);
     return result.ok ? { result: result.value } : { result: "refused", detail: result.message };

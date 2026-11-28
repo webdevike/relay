@@ -1,8 +1,8 @@
 // A managed assistant lane on disk: `<assistants dir>/<id>.lane.json`, next to the herdr-era record
-// `<id>.json` (`store.ts`). The file is both the lane's ownership marker and its record: the lane is
-// managed (the host runs it as its own `omp --mode rpc-ui` child) exactly while the file exists, and
-// nothing else makes a lane managed. Only the host writes it, only inside a lane operation; the
-// rollover job only checks that it exists and never parses it. A file the host cannot read holds
+// `<id>.json` (`store.ts`). The file is the lane's marker and its record: the lane is managed (the host
+// runs it as its own `omp --mode rpc-ui` child) while the file exists and child-env.json `lanes` names
+// it, or while the host's ownership ledger (`lanes-owned.json`, below) lists it. Only the host writes it,
+// only inside a lane operation; the rollover job only checks that it exists and never parses it. A file the host cannot read holds
 // that lane alone (`held`); it never turns the lane back into a herdr lane. Backing out writes the
 // herdr record first, then renames the lane file to `<id>.lane.returned-<iso>.json`, kept for
 // inspection, so a crash in between leaves the lane managed and the backout can simply run again.
@@ -162,4 +162,61 @@ export function withHistory(history: readonly string[], file: string | undefined
 /** The lane record a flip starts from: the herdr record's history plus its live file, no pointer (the next launch seeds from the newest). */
 export function laneFromHerdr(record: AssistantRecord | null): LaneRecord {
   return { v: 1, history: withHistory(record?.history ?? [], record?.sessionFile) };
+}
+
+// The host's ownership ledger (C1): `<assistantsDir>/lanes-owned.json`, `{"v":1,"owned":{"<id>":{"since":"<iso>"}}}`.
+// Only the host writes it (tmp + fsync + rename + dir fsync): an id is added before a flip first publishes its
+// lane file and removed only after a durable return (herdr record and tombstone fsync'd). An owned lane stays
+// managed whatever child-env.json `lanes` says later (held while it no longer names it); a lane file with no
+// entry for an id `lanes` excludes is a stray. The rollover job reads it, never writes it.
+
+export const OWNED_LEDGER = "lanes-owned.json";
+
+const OwnedLedger = z
+  .object({
+    v: z.literal(1),
+    owned: z.record(z.string().regex(/^[a-z0-9][a-z0-9-]*$/), z.object({ since: z.string().min(1) }).strict()),
+  })
+  .strict();
+type OwnedLedger = z.infer<typeof OwnedLedger>;
+
+/** What reading the ledger found: the owned ids, no ledger yet, or one that cannot be read or parsed (fail closed). */
+export type OwnedRead = { readonly kind: "ok"; readonly owned: Set<string> } | { readonly kind: "absent" } | { readonly kind: "invalid"; readonly reason: string };
+
+function parseOwned(assistantsDir: string): { readonly kind: "ok"; readonly ledger: OwnedLedger } | { readonly kind: "absent" } | { readonly kind: "invalid"; readonly reason: string } {
+  let raw: string;
+  try {
+    raw = readFileSync(join(assistantsDir, OWNED_LEDGER), "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { kind: "absent" };
+    return { kind: "invalid", reason: `unreadable: ${error instanceof Error ? error.message : String(error)}` };
+  }
+  let json: unknown;
+  try {
+    json = JSON.parse(raw);
+  } catch {
+    return { kind: "invalid", reason: "not JSON" };
+  }
+  const parsed = OwnedLedger.safeParse(json);
+  if (!parsed.success) return { kind: "invalid", reason: parsed.error.issues.map((issue) => `${issue.path.join(".")} ${issue.message}`).join("; ") };
+  return { kind: "ok", ledger: parsed.data };
+}
+
+export function readOwnedLedger(assistantsDir: string): OwnedRead {
+  const read = parseOwned(assistantsDir);
+  return read.kind === "ok" ? { kind: "ok", owned: new Set(Object.keys(read.ledger.owned)) } : read;
+}
+
+/**
+ * Records `id` as host-owned (`owned`) or not, durably; unchanged when it already is. Throws on a failed
+ * write, and on a ledger that cannot be read (never overwritten: other entries would be lost).
+ */
+export function setOwned(assistantsDir: string, id: string, owned: boolean, at: Date): void {
+  const read = parseOwned(assistantsDir);
+  if (read.kind === "invalid") throw new Error(`${OWNED_LEDGER} is ${read.reason}`);
+  const entries = read.kind === "ok" ? { ...read.ledger.owned } : {};
+  if (id in entries === owned) return;
+  if (owned) entries[id] = { since: at.toISOString() };
+  else delete entries[id];
+  writeAtomic(join(assistantsDir, OWNED_LEDGER), `${JSON.stringify(OwnedLedger.parse({ v: 1, owned: entries }), null, 2)}\n`);
 }
