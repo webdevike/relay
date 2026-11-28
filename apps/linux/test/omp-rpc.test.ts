@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   childArgv,
   composeEnv,
@@ -457,15 +457,23 @@ describe("OmpChild close ladder", () => {
   });
 
   it("a stuck ladder is not cached: the next close runs again and reports the observed exit", async () => {
-    // A SIGKILL wait of 0 ms ends the first ladder before the exit can be seen (as a child surviving SIGKILL would).
-    const { child } = start(["--ignore-eof", "--ignore-term"], { timings: { eofMs: 50, termMs: 50, killMs: 0 } });
+    // The first group SIGKILL is swallowed: to the ladder that is exactly a child that outlived SIGKILL.
+    let swallowKill = true;
+    const realKill = process.kill.bind(process);
+    const kill = vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
+      if (pid < 0 && signal === "SIGKILL" && swallowKill) return true;
+      return realKill(pid, signal);
+    });
+    onTestFinished(() => kill.mockRestore());
+    const { child } = start(["--ignore-eof", "--ignore-term"], { timings: { eofMs: 50, termMs: 50, killMs: 100 } });
     // Its SIGTERM handler is installed once it answers; a SIGTERM before that would end it as `forced`.
     expect(await child.getState()).not.toBeNull();
     const first = await child.close("operator");
     expect(first.outcome).toBe("stuck");
-    await child.exited;
+    expect(isAlive(child.identity.pid)).toBe(true);
+    swallowKill = false;
     const second = await child.close("operator");
-    expect(second.outcome).not.toBe("stuck");
+    expect(second.outcome).toBe("forced");
     expect(second.signal).toBe("SIGKILL");
     expect(isAlive(child.identity.pid)).toBe(false);
   });
