@@ -155,6 +155,22 @@ export interface AssistantServiceDeps {
   readonly auth?: (profile: string | undefined, provider: string | undefined) => ProfileAuth | undefined;
   /** A turn failed for its sign-in: read the profiles' sign-ins again now (`ProfileAuthMonitor.refresh`). */
   readonly authFailed?: () => void;
+  /**
+   * Managed lanes (`lane.ts`): an agent whose lane file exists runs as the host's own omp RPC child,
+   * and these methods take over its liveness, input, record and close. Absent: every agent is a
+   * herdr lane and the code below is unchanged.
+   */
+  readonly lanes?: AssistantLaneHooks;
+}
+
+/** What the thread needs from the managed lanes (`Lanes`). */
+export interface AssistantLaneHooks {
+  managed(id: string): boolean;
+  /** The own child's live session id, if any. */
+  sessionOf(id: string): string | null;
+  record(id: string): { readonly sessionFile?: string | undefined; readonly history: readonly string[] } | null;
+  submit(id: string, text: string, kind: "user" | "background", images?: readonly AgentImage[]): Promise<void>;
+  close(id: string): Promise<unknown>;
 }
 
 /** "No AI account" as the start fails with it: what failed, what to do, where the log is. */
@@ -464,6 +480,11 @@ export class AssistantService implements AssistantThread {
 
   /** Taken out of the registry: closes its live session, if any. Its transcript and store stay. */
   async retire(): Promise<void> {
+    if (this.deps.lanes?.managed(this.id) === true) {
+      this.deps.log(`assistant ${this.id}: retired; closing its managed lane's child`);
+      await this.deps.lanes.close(this.id);
+      return;
+    }
     const session = this.current();
     if (session === undefined) return;
     this.deps.log(`assistant ${this.id}: retired; closing session ${session.id}`);
@@ -475,8 +496,27 @@ export class AssistantService implements AssistantThread {
     }
   }
 
+  /** A row the host puts into the thread itself (a managed lane's exit, a command's output); kept in memory like exit rows. */
+  hostRow(row: AssistantMessage): void {
+    this.exits = [...this.exits, row].slice(-20);
+    if (row.role === "error") this.pushFailure(row);
+    this.changed();
+  }
+
+  /** The thread's record: the managed lane's file while it is managed, else the herdr-era store. */
+  private record(): { readonly sessionFile?: string | undefined; readonly history: readonly string[] } | null {
+    const lanes = this.deps.lanes;
+    return lanes?.managed(this.id) === true ? lanes.record(this.id) : this.deps.store.load();
+  }
+
   /** This agent's live session: the assistant session the bridge reports under this registry id, unless it has ended (a dead omp takes no turns). */
   current(): AgentSession | undefined {
+    const lanes = this.deps.lanes;
+    if (lanes?.managed(this.id) === true) {
+      // A managed lane's live session is its own child's, never another omp that names this agent (those are quarantined).
+      const own = lanes.sessionOf(this.id);
+      return own === null ? undefined : this.deps.agents.sessions.find((session) => session.id === own && session.status !== "ended");
+    }
     return this.deps.agents.sessions.find(
       (session) =>
         session.kind === "assistant" && session.assistant === this.id && session.status !== "ended",
@@ -521,7 +561,7 @@ export class AssistantService implements AssistantThread {
   work(query: AssistantWorkQuery): AssistantWorkAnswer {
     const session = this.current();
     const live = session === undefined ? null : this.deps.sessionFile(session.id);
-    const record = this.deps.store.load();
+    const record = this.record();
     const earlier = [
       ...(record?.history ?? []),
       ...(record?.sessionFile === undefined ? [] : [record.sessionFile]),
@@ -711,12 +751,18 @@ export class AssistantService implements AssistantThread {
   }
 
   private async deliver(text: string, images?: readonly AgentImage[]): Promise<void> {
+    if (this.deps.lanes?.managed(this.id) === true) {
+      this.deps.log(`assistant ${this.id}: turn to its managed lane`);
+      return this.deps.lanes.submit(this.id, text, "user", images);
+    }
     const session = await this.ensureSession();
     this.deps.log(`assistant ${this.id}: turn to session ${session.id} (${session.status})`);
     await this.deps.agents.reply(session.id, text, true, images);
   }
 
   say(text: string): Promise<void> {
+    // A job line to a managed lane is refused, not held, while the lane is busy (the caller sees it was not delivered).
+    if (this.deps.lanes?.managed(this.id) === true) return this.deps.lanes.submit(this.id, `${this.prefix}${text}`, "background");
     return this.turn(`${this.prefix}${text}`);
   }
 
@@ -769,16 +815,18 @@ export class AssistantService implements AssistantThread {
   /** Takes a provider change; true when this agent's `assistant.agents` row may have changed (its status moved, an omp `ask` opened or closed, or a reply settled). */
   observe(change: AgentProviderChange): boolean {
     if (change.kind === "sessions") {
+      const managed = this.deps.lanes?.managed(this.id) === true;
       const session = this.current();
       // Before the key check: the file can arrive in a later status report that changes nothing else.
-      if (session !== undefined) this.remember(session.id);
-      if (session === undefined) this.resumeOverStray();
+      // A managed lane keeps its own file (`Lanes.observe`) and never resumes over a stray.
+      if (!managed && session !== undefined) this.remember(session.id);
+      if (!managed && session === undefined) this.resumeOverStray();
       else this.strayHandled = false;
       const key = session === undefined ? null : `${session.id} ${session.status}`;
       if (key === this.seen) return false;
       this.seen = key;
-      // The turn's omp went away without the host closing it: the turn died with it.
-      if (this.running !== null && session?.id !== this.running && !this.closing) this.exited();
+      // The turn's omp went away without the host closing it: the turn died with it (a managed lane shows its own exit row).
+      if (!managed && this.running !== null && session?.id !== this.running && !this.closing) this.exited();
       this.running = session?.status === "working" ? session.id : null;
       if (session !== undefined) {
         const waiter = this.waiter;
@@ -865,7 +913,7 @@ export class AssistantService implements AssistantThread {
     live: string | null,
     asking?: Map<string, string | undefined>,
   ): AssistantMessage[] {
-    const record = this.deps.store.load();
+    const record = this.record();
     if (record === null) return [];
     const files = record.history.filter((file) => file !== live);
     if (live === null && record.sessionFile !== undefined && !files.includes(record.sessionFile))

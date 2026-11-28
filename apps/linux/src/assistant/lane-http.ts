@@ -1,0 +1,92 @@
+// Loopback routes for managed assistant lanes (`lane.ts`), for the operator CLI and the rollover job:
+//   - `GET /assistant/lanes`: every lane file's lane: state, own child, held reason, last close and
+//     rollover, quarantined connections.
+//   - `POST /assistant/lane` `{ agent, backend: "omp" | "herdr", force? }`: flip a lane to omp (closes
+//     its running herdr pane by id, writes the lane file) or back to herdr (from any lane state;
+//     `force` stops only the lane's own child when it is not quiet).
+//   - `POST /assistant/lane/release` `{ agent }`: clears `held` once no child lives.
+//   - `POST /assistant/rollover` `{ agent, since }`: the managed lane's nightly rollover (`since` = the
+//     window start, ISO): `rolled`, `fresh`, `busy`, `held`, `pending` or `not_managed`.
+//   - `POST /assistant/quiesce` / `DELETE /assistant/quiesce`: seal every lane after a clean close
+//     (install), or unseal.
+// Writes carry the host's bearer token (`guardWrite` in server.ts runs ahead of these).
+
+import { z } from "zod";
+import { isLoopback } from "../boards/http";
+import { AckFailure } from "../seams";
+import type { Lanes } from "./lane";
+
+export function isLanePath(path: string): boolean {
+  return (
+    path === "/assistant/lanes" ||
+    path === "/assistant/lane" ||
+    path === "/assistant/lane/release" ||
+    path === "/assistant/rollover" ||
+    path === "/assistant/quiesce"
+  );
+}
+
+const LaneBody = z.object({ agent: z.string().min(1), backend: z.enum(["omp", "herdr"]), force: z.boolean().optional() });
+const AgentBody = z.object({ agent: z.string().min(1) });
+const RolloverBody = z.object({ agent: z.string().min(1), since: z.string().min(1) });
+
+async function body<T>(request: Request, schema: z.ZodType<T>, shape: string): Promise<T | Response> {
+  let json: unknown;
+  try {
+    json = await request.json();
+  } catch {
+    return new Response("body is not JSON", { status: 400 });
+  }
+  const parsed = schema.safeParse(json);
+  return parsed.success ? parsed.data : new Response(`expected ${shape}`, { status: 400 });
+}
+
+function failure(error: unknown): Response {
+  if (error instanceof AckFailure) {
+    const status = error.error.code === "invalid_command" ? 400 : error.error.code === "agent_not_found" ? 404 : 409;
+    return Response.json({ result: "refused", code: error.error.code, detail: error.error.message }, { status });
+  }
+  return Response.json({ result: "failed", detail: error instanceof Error ? error.message : String(error) }, { status: 500 });
+}
+
+/** Answers the lane routes; `lanes` null (no agent home) is a 404. */
+export async function handleLanes(lanes: Lanes | null, request: Request, remote: string, path: string): Promise<Response> {
+  if (!isLoopback(remote)) return new Response("loopback only", { status: 403 });
+  if (lanes === null) return new Response("managed lanes disabled", { status: 404 });
+  try {
+    if (path === "/assistant/lanes") {
+      if (request.method !== "GET") return new Response("method not allowed", { status: 405 });
+      return Response.json({ lanes: lanes.listing() });
+    }
+    if (path === "/assistant/quiesce") {
+      if (request.method === "DELETE") {
+        await lanes.unquiesce();
+        return Response.json({ result: "unsealed" });
+      }
+      if (request.method !== "POST") return new Response("method not allowed", { status: 405 });
+      const out = await lanes.quiesce();
+      return Response.json(out, { status: out.result === "sealed" ? 200 : 409 });
+    }
+    if (request.method !== "POST") return new Response("method not allowed", { status: 405 });
+    if (path === "/assistant/lane") {
+      const read = await body(request, LaneBody, "{ agent, backend: omp|herdr, force? }");
+      if (read instanceof Response) return read;
+      const out = read.backend === "omp" ? await lanes.flip(read.agent) : await lanes.backout(read.agent, read.force === true);
+      return Response.json(out, { status: out.result === "flipped" || out.result === "returned" ? 200 : 409 });
+    }
+    if (path === "/assistant/lane/release") {
+      const read = await body(request, AgentBody, "{ agent }");
+      if (read instanceof Response) return read;
+      const out = await lanes.release(read.agent);
+      return Response.json(out, { status: out.result === "released" ? 200 : 409 });
+    }
+    // /assistant/rollover
+    const read = await body(request, RolloverBody, "{ agent, since }");
+    if (read instanceof Response) return read;
+    const since = Date.parse(read.since);
+    if (Number.isNaN(since)) return new Response("since is not a date", { status: 400 });
+    return Response.json(await lanes.rollover(read.agent, since));
+  } catch (error) {
+    return failure(error);
+  }
+}

@@ -1,0 +1,118 @@
+// A managed assistant lane on disk: `<assistants dir>/<id>.lane.json`, next to the herdr-era record
+// `<id>.json` (`store.ts`). The file is both the lane's ownership marker and its record: the lane is
+// managed (the host runs it as its own `omp --mode rpc-ui` child) exactly while the file exists, and
+// nothing else makes a lane managed. Only the host writes it, only inside a lane operation; the
+// rollover job only checks that it exists and never parses it. A file the host cannot read holds
+// that lane alone (`held`); it never turns the lane back into a herdr lane. Backing out writes the
+// herdr record first, then renames the lane file to `<id>.lane.returned-<iso>.json`, kept for
+// inspection, so a crash in between leaves the lane managed and the backout can simply run again.
+
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { z } from "zod";
+import { type AssistantRecord, FileAssistantStore } from "./store";
+
+const LaneRecord = z.object({
+  v: z.literal(1),
+  /** The live session's transcript, or its launch directory until omp has written the file. */
+  sessionFile: z.string().min(1).optional(),
+  /** Earlier contexts, oldest first: the herdr-era history at the flip, then each managed session. */
+  history: z.array(z.string().min(1)),
+  /** Set when the host stopped launching this lane (an unclean close, a failed seed); only an operator clears it. */
+  held: z.object({ reason: z.string().min(1), at: z.string().min(1) }).optional(),
+});
+export type LaneRecord = z.infer<typeof LaneRecord>;
+
+/** What reading a lane file found: no file (not managed), a record, or a file that does not parse (managed and held). */
+export type LaneRead =
+  | { readonly kind: "absent" }
+  | { readonly kind: "ok"; readonly record: LaneRecord }
+  | { readonly kind: "invalid"; readonly reason: string };
+
+export function lanePath(dir: string, id: string): string {
+  return join(dir, `${id}.lane.json`);
+}
+
+function writeAtomic(path: string, data: string): void {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const tmp = `${path}.tmp-${process.pid}`;
+  writeFileSync(tmp, data, { mode: 0o600 });
+  chmodSync(tmp, 0o600);
+  renameSync(tmp, path);
+}
+
+export class LaneStore {
+  constructor(readonly dir: string) {}
+
+  path(id: string): string {
+    return lanePath(this.dir, id);
+  }
+
+  /** The ids that have a lane file, managed or held; a file name that is not `<id>.lane.json` is ignored. */
+  ids(): string[] {
+    let names: string[];
+    try {
+      names = readdirSync(this.dir);
+    } catch {
+      return [];
+    }
+    return names
+      .filter((name) => name.endsWith(".lane.json"))
+      .map((name) => name.slice(0, -".lane.json".length))
+      .filter((id) => /^[a-z0-9][a-z0-9-]*$/.test(id));
+  }
+
+  exists(id: string): boolean {
+    return existsSync(this.path(id));
+  }
+
+  read(id: string): LaneRead {
+    const path = this.path(id);
+    if (!existsSync(path)) return { kind: "absent" };
+    let raw: string;
+    try {
+      raw = readFileSync(path, "utf8");
+    } catch (error) {
+      return { kind: "invalid", reason: `unreadable: ${error instanceof Error ? error.message : String(error)}` };
+    }
+    let json: unknown;
+    try {
+      json = JSON.parse(raw);
+    } catch {
+      return { kind: "invalid", reason: "not JSON" };
+    }
+    const parsed = LaneRecord.safeParse(json);
+    if (!parsed.success)
+      return { kind: "invalid", reason: parsed.error.issues.map((issue) => `${issue.path.join(".")} ${issue.message}`).join("; ") };
+    return { kind: "ok", record: parsed.data };
+  }
+
+  write(id: string, record: LaneRecord): void {
+    writeAtomic(this.path(id), `${JSON.stringify(LaneRecord.parse(record), null, 2)}\n`);
+  }
+
+  /** Renames the lane file out of the way (the lane is no longer managed); returns the new path, or null when there was none. */
+  retire(id: string, at: Date): string | null {
+    const path = this.path(id);
+    if (!existsSync(path)) return null;
+    const to = join(this.dir, `${id}.lane.returned-${at.toISOString().replace(/[:.]/g, "-")}.json`);
+    renameSync(path, to);
+    return to;
+  }
+}
+
+/** The herdr-era record of `id` (`<dir>/<id>.json`), through the host's own store so the bytes match what it always wrote. */
+export function herdrStore(dir: string, id: string): FileAssistantStore {
+  return new FileAssistantStore(join(dir, `${id}.json`));
+}
+
+/** `history` with `file` appended once (absent or already present: unchanged). */
+export function withHistory(history: readonly string[], file: string | undefined): string[] {
+  if (file === undefined || history.includes(file)) return [...history];
+  return [...history, file];
+}
+
+/** The lane record a flip starts from: the herdr record's history plus its live file, no pointer (the next launch seeds from the newest). */
+export function laneFromHerdr(record: AssistantRecord | null): LaneRecord {
+  return { v: 1, history: withHistory(record?.history ?? [], record?.sessionFile) };
+}

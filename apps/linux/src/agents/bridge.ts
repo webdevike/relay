@@ -199,6 +199,12 @@ interface Connection {
    * carries (or on `close`): its session is unlisted and its frames are ignored until it is gone.
    */
   retired: boolean;
+  /**
+   * Set when the hello gate (`helloGate`) quarantined this omp: another process naming a managed
+   * assistant or its session. Its socket stays open so it does not reconnect in a loop, but it is
+   * never listed, routed, retired or closed, and its frames are ignored.
+   */
+  quarantined?: boolean;
   /** Settles when the socket closes. */
   readonly gone: { readonly promise: Promise<void>; readonly resolve: () => void };
 }
@@ -237,6 +243,16 @@ export function defaultSocketPath(): string {
 export class OmpBridgeProvider implements AgentProvider {
   readonly id = "omp";
   onChange: ((change: AgentProviderChange) => void) | null = null;
+  /**
+   * Consulted first on every hello (`Lanes.helloGate`): `quarantine` parks the connection,
+   * `own` and null take the normal path below. Unset, every hello takes the normal path.
+   */
+  helloGate:
+    | ((facts: { sessionId: string; pid?: number; launchId?: string; kind?: string; assistant?: string; sessionFile?: string }) =>
+        | "own"
+        | "quarantine"
+        | null)
+    | null = null;
 
   private readonly connections = new Set<Connection>();
   private cached: AgentSessionT[] = [];
@@ -686,10 +702,30 @@ export class OmpBridgeProvider implements AgentProvider {
   }
 
   private handleFrame(connection: Connection, frame: Inbound): void {
+    // A quarantined omp (hello gate) is never heard.
+    if (connection.quarantined === true) return;
     // A retired omp is on its way out: only answers to requests still count.
     if (connection.retired && frame.t !== "result") return;
     switch (frame.t) {
       case "hello": {
+        const verdict =
+          this.helloGate?.({
+            sessionId: frame.sessionId,
+            ...(frame.pid === undefined ? {} : { pid: frame.pid }),
+            ...(frame.launchId === undefined ? {} : { launchId: frame.launchId }),
+            ...(frame.kind === undefined ? {} : { kind: frame.kind }),
+            ...(frame.assistant === undefined ? {} : { assistant: frame.assistant }),
+            ...(frame.sessionFile === undefined ? {} : { sessionFile: frame.sessionFile }),
+          }) ?? null;
+        if (verdict === "quarantine") {
+          connection.quarantined = true;
+          connection.pid = frame.pid ?? null;
+          if (connection.session !== null) {
+            connection.session = null;
+            this.publish();
+          }
+          return;
+        }
         if (frame.launchId !== undefined) {
           this.launches.get(frame.launchId)?.(frame.sessionId);
           this.launches.delete(frame.launchId);

@@ -99,6 +99,8 @@ import type {
 } from "./seams";
 import { ClientSession } from "./session";
 import { authorizeVnc, VncBridge, VncTickets } from "./vnc";
+import type { Lanes } from "./assistant/lane";
+import { handleLanes, isLanePath } from "./assistant/lane-http";
 
 export interface ServerConfig {
   /** 0 picks an ephemeral port, like the Mac app. */
@@ -143,6 +145,10 @@ export interface ServerDeps {
   readonly assistant: AssistantRelaying | null;
   /** The registry writer behind `/assistant/registry`; absent answers it 404. */
   readonly assistantAdmin?: Omit<AssistantAdmin, "assistant">;
+  /** Managed assistant lanes behind `/assistant/lane(s)`, `/assistant/rollover`, `/assistant/quiesce`; absent or null answers them 404. */
+  readonly lanes?: Lanes | null;
+  /** `GET /version`: this build's version and commit, and the pid, so a client can tie them to the listener. */
+  readonly version?: { readonly version: string; readonly build: string };
   /** Voice calls with the assistant threads; null disables `call.*` frames. */
   readonly calls: CallRelaying | null;
   /** GPT-Live calls with the assistant threads; null answers `live.start` with `fallback`. */
@@ -212,6 +218,7 @@ export function loopbackWriteBody(path: string): WriteBody | null {
     isCallMePath(path) ||
     isAssistantAdminPath(path) ||
     path === "/assistant/consult" ||
+    isLanePath(path) ||
     path === "/catchup/bounce" ||
     path === "/reactions/agent" ||
     path === "/boards" ||
@@ -483,8 +490,19 @@ export class RelayServer {
         if (path === "/query") return handleQueryRequest(this.deps.query, request, remote);
         if (path === MEETINGS_CONTEXT_PATH)
           return handleMeetingsContext(this.deps.meetings, request, remote);
-        if (path === "/assistant/say")
+        if (path === "/version" && request.method === "GET" && isLoopback(remote))
+          return Response.json({ ...(this.deps.version ?? { version: "dev", build: "unknown" }), pid: process.pid });
+        if (isLanePath(path)) {
+          // A rollover closes a child and launches the next (up to 25 s), past Bun's 10 s idle timeout.
+          srv.timeout(request, 60);
+          return handleLanes(this.deps.lanes ?? null, request, remote, path);
+        }
+        if (path === "/assistant/say") {
+          // A job line to a managed lane may cold-start it (seed, launch, prime: up to 40 s); herdr lanes keep today's timeout.
+          const agent = new URL(request.url).searchParams.get("agent");
+          if (agent !== null && this.deps.lanes?.managed(agent) === true) srv.timeout(request, 60);
           return handleAssistantSay(this.deps.assistant, request, remote);
+        }
         if (path === "/assistant/consult") {
           // A consult waits for the asked assistant's answer up to its quick wait (30 s), past
           // Bun's 10 s idle timeout for a request that has sent nothing yet.

@@ -1,0 +1,438 @@
+// One managed assistant lane: the assistant runs as the host's own `omp --mode rpc-ui` child, a new
+// session every launch (pure: xstate and types only). The runtime (`lane.ts`) provides the actors
+// that seed, spawn and prime a child, deliver one input over omp RPC, close it and hand the lane back
+// to herdr. Every lane operation is an event carrying an `opId`; its outcome lands in
+// `context.result` with that id, so a caller waits for its own answer and nothing else.
+//
+//   idle -> starting -> admitting -> ready.{open, delivering, awaitingRow} -> closing -> idle | starting | held | sealed | returning
+//   any of idle, starting, ready, held, sealed -> returning -> returned (the lane is a herdr lane again)
+//
+// What it rules out: a second launch while one runs; a second input omp has accepted but not yet
+// recorded (`awaitingRow` takes no `input.submit`); input while closing, sealed, held or returning;
+// a rollover or close while starting; a routine close that was not clean counting as one.
+
+import { assign, fromPromise, setup } from "xstate";
+
+/** The live child as the machine knows it; the runtime keeps the process handle under `launchId`. */
+export interface LaneChildRef {
+  readonly launchId: string;
+  readonly pid: number;
+  readonly launchDir: string;
+  readonly startedAt: number;
+}
+
+/** One input for omp: Isaac's turn, a job line, an answer follow-up; `kind` decides how a refusal reads. */
+export interface LaneInputItem {
+  readonly opId: string;
+  readonly text: string;
+  readonly kind: "user" | "background";
+  /** Past this time (ms) the input is refused instead of written: the sender has given up on it. */
+  readonly deadline?: number;
+  readonly images?: readonly { readonly mimeType: string; readonly data: string }[];
+}
+
+export type CloseOutcome = "clean" | "exit_error" | "forced" | "stuck" | "busy";
+
+export interface LaneCloseResult {
+  readonly outcome: CloseOutcome;
+  /** The transcript grew past the pre-close cursor with more than omp's exit marker: something may have run. */
+  readonly late: boolean;
+  readonly detail?: string;
+}
+
+export type ClosePurpose = "operator" | "rollover" | "backout" | "quiesce";
+
+/** An operation's answer: `ok` with what happened, or the reason it was refused or failed. */
+export type LaneResult =
+  | { readonly opId: string; readonly ok: true; readonly value: string }
+  | { readonly opId: string; readonly ok: false; readonly code: string; readonly message: string };
+
+export interface LaneInput {
+  readonly id: string;
+  readonly title: string;
+  /** The lane file says the lane is held (or could not be read); it starts held. */
+  readonly held: string | null;
+}
+
+export interface LaneContext {
+  readonly id: string;
+  readonly title: string;
+  readonly child: LaneChildRef | null;
+  /** The input waiting for the launch to finish, or the line a rollover launches with. */
+  readonly pending: LaneInputItem | null;
+  /** The one input omp accepted whose row it has not reported yet. */
+  readonly unobserved: LaneInputItem | null;
+  readonly held: string | null;
+  readonly purpose: ClosePurpose | null;
+  readonly closeOp: string | null;
+  readonly force: boolean;
+  /** Set by a rollover: the launch stamps `## Last rollover` and the line is the first input. */
+  readonly rollover: boolean;
+  readonly lastClose: LaneCloseResult | null;
+  readonly result: LaneResult | null;
+}
+
+export type LaneEvent =
+  | { readonly type: "input.submit"; readonly input: LaneInputItem }
+  | { readonly type: "row.observed" }
+  | { readonly type: "child.exited" }
+  | { readonly type: "lane.close"; readonly opId: string }
+  | { readonly type: "lane.rollover"; readonly opId: string; readonly line: LaneInputItem }
+  | { readonly type: "lane.backout"; readonly opId: string; readonly force: boolean }
+  | { readonly type: "lane.quiesce"; readonly opId: string }
+  | { readonly type: "quiesce.cancel"; readonly opId: string }
+  | { readonly type: "lane.release"; readonly opId: string };
+
+export interface LaunchInput {
+  readonly id: string;
+  readonly rollover: boolean;
+}
+export interface DeliverInput {
+  readonly child: LaneChildRef;
+  readonly input: LaneInputItem;
+}
+export interface CloseInput {
+  readonly child: LaneChildRef;
+  readonly mode: "quiet" | "operator" | "force";
+  readonly purpose: ClosePurpose;
+}
+export interface ReturnInput {
+  readonly child: LaneChildRef | null;
+  readonly force: boolean;
+}
+
+const ok = (opId: string, value: string): LaneResult => ({ opId, ok: true, value });
+const fail = (opId: string, code: string, message: string): LaneResult => ({ opId, ok: false, code, message });
+const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+/** The client-facing code an actor's error carries (`AckFailure.error.code`), else `internal`. */
+const errorCode = (error: unknown): string => {
+  if (typeof error !== "object" || error === null || !("error" in error)) return "internal";
+  const inner = error.error;
+  return typeof inner === "object" && inner !== null && "code" in inner && typeof inner.code === "string" ? inner.code : "internal";
+};
+
+export const laneMachine = setup({
+  types: {
+    input: {} as LaneInput,
+    context: {} as LaneContext,
+    events: {} as LaneEvent,
+  },
+  actors: {
+    /** Seeds thread.md, spawns a fresh-session child, accepts its hello, writes the lane file, sends the prime. */
+    launch: fromPromise<LaneChildRef, LaunchInput>(() => Promise.reject(new Error("launch not provided"))),
+    /** Sends one input as an omp RPC `prompt` (steering behind a running turn); resolves once omp admitted it. */
+    deliver: fromPromise<null, DeliverInput>(() => Promise.reject(new Error("deliver not provided"))),
+    /** Quiet check (quiet mode), EOF, the exit ladder and the late check. */
+    close: fromPromise<LaneCloseResult, CloseInput>(() => Promise.reject(new Error("close not provided"))),
+    /** Stops any own child (force), recaps the last transcript, writes the herdr record, renames the lane file. */
+    returnToHerdr: fromPromise<string, ReturnInput>(() => Promise.reject(new Error("returnToHerdr not provided"))),
+  },
+  actions: {
+    /** The child stopped: a visible row, quoting the input it had not taken yet. */
+    showExit: () => undefined,
+    /** The lane stopped launching: a visible row and the lane file's `held`. */
+    recordHeld: () => undefined,
+    /** The lane was released: the lane file's `held` is cleared. */
+    clearHeld: () => undefined,
+  },
+  guards: {
+    purposeIs: ({ context }, params: { purpose: ClosePurpose }) => context.purpose === params.purpose,
+    startsHeld: ({ context }) => context.held !== null,
+  },
+}).createMachine({
+  id: "assistantLane",
+  context: ({ input }) => ({
+    id: input.id,
+    title: input.title,
+    child: null,
+    pending: null,
+    unobserved: null,
+    held: input.held,
+    purpose: null,
+    closeOp: null,
+    force: false,
+    rollover: false,
+    lastClose: null,
+    result: null,
+  }),
+  initial: "boot",
+  states: {
+    boot: { always: [{ guard: "startsHeld", target: "held" }, { target: "idle" }] },
+    idle: {
+      on: {
+        "input.submit": {
+          target: "starting",
+          actions: assign({ pending: ({ event }) => event.input, rollover: false }),
+        },
+        "lane.rollover": {
+          target: "starting",
+          actions: assign({
+            pending: ({ event }) => event.line,
+            rollover: true,
+            result: ({ event }) => ok(event.opId, "rolled"),
+          }),
+        },
+        "lane.close": { actions: assign({ result: ({ event }) => ok(event.opId, "no_child") }) },
+        "lane.backout": { target: "returning", actions: assign({ force: ({ event }) => event.force, closeOp: ({ event }) => event.opId }) },
+        "lane.quiesce": { target: "sealed", actions: assign({ result: ({ event }) => ok(event.opId, "sealed") }) },
+      },
+    },
+    starting: {
+      invoke: {
+        src: "launch",
+        input: ({ context }) => ({ id: context.id, rollover: context.rollover }),
+        onDone: { target: "admitting", actions: assign({ child: ({ event }) => event.output }) },
+        onError: [
+          {
+            // A rollover whose seed or launch failed holds the lane: the job must not keep trying it.
+            guard: ({ context }) => context.rollover,
+            target: "held",
+            actions: [
+              assign({
+                held: ({ event }) => `rollover launch failed: ${errorText(event.error)}`,
+                result: ({ context, event }) =>
+                  context.pending === null ? null : fail(context.pending.opId, errorCode(event.error), errorText(event.error)),
+                pending: null,
+                rollover: false,
+              }),
+              "recordHeld",
+            ],
+          },
+          {
+            target: "idle",
+            actions: assign({
+              result: ({ context, event }) =>
+                context.pending === null ? null : fail(context.pending.opId, errorCode(event.error), errorText(event.error)),
+              pending: null,
+            }),
+          },
+        ],
+      },
+      on: {
+        "lane.backout": {
+          target: "returning",
+          actions: assign({
+            force: ({ event }) => event.force,
+            closeOp: ({ event }) => event.opId,
+            result: ({ context }) => (context.pending === null ? null : fail(context.pending.opId, "agent_launch_failed", `${context.title} is switching back; nothing was sent`)),
+            pending: null,
+          }),
+        },
+      },
+    },
+    admitting: {
+      invoke: {
+        src: "deliver",
+        input: ({ context }) => ({ child: context.child as LaneChildRef, input: context.pending as LaneInputItem }),
+        onDone: {
+          target: "ready.awaitingRow",
+          actions: assign({
+            unobserved: ({ context }) => context.pending,
+            result: ({ context }) => ok((context.pending as LaneInputItem).opId, "admitted"),
+            pending: null,
+            rollover: false,
+          }),
+        },
+        onError: {
+          target: "ready.open",
+          actions: assign({
+            result: ({ context, event }) => fail((context.pending as LaneInputItem).opId, errorCode(event.error), errorText(event.error)),
+            pending: null,
+            rollover: false,
+          }),
+        },
+      },
+      on: {
+        "child.exited": {
+          target: "idle",
+          actions: [
+            assign({
+              unobserved: ({ context }) => context.pending,
+              result: ({ context }) => fail((context.pending as LaneInputItem).opId, "agent_launch_failed", `${context.title} stopped while starting`),
+              pending: null,
+              rollover: false,
+            }),
+            "showExit",
+            assign({ child: null, unobserved: null }),
+          ],
+        },
+        "lane.backout": {
+          target: "closing",
+          actions: assign({
+            purpose: "backout",
+            force: ({ event }) => event.force,
+            closeOp: ({ event }) => event.opId,
+          }),
+        },
+      },
+    },
+    ready: {
+      initial: "open",
+      on: {
+        "child.exited": { target: "idle", actions: ["showExit", assign({ child: null, unobserved: null })] },
+        "lane.close": { target: "closing", actions: assign({ purpose: "operator", force: false, closeOp: ({ event }) => event.opId }) },
+        "lane.rollover": {
+          target: "closing",
+          actions: assign({ purpose: "rollover", force: false, closeOp: ({ event }) => event.opId, pending: ({ event }) => event.line }),
+        },
+        "lane.backout": {
+          target: "closing",
+          actions: assign({ purpose: "backout", force: ({ event }) => event.force, closeOp: ({ event }) => event.opId }),
+        },
+        "lane.quiesce": { target: "closing", actions: assign({ purpose: "quiesce", force: false, closeOp: ({ event }) => event.opId }) },
+      },
+      states: {
+        open: {
+          on: {
+            "input.submit": { target: "delivering", actions: assign({ pending: ({ event }) => event.input }) },
+          },
+        },
+        delivering: {
+          invoke: {
+            src: "deliver",
+            input: ({ context }) => ({ child: context.child as LaneChildRef, input: context.pending as LaneInputItem }),
+            onDone: {
+              target: "awaitingRow",
+              actions: assign({
+                unobserved: ({ context }) => context.pending,
+                result: ({ context }) => ok((context.pending as LaneInputItem).opId, "admitted"),
+                pending: null,
+              }),
+            },
+            onError: {
+              target: "open",
+              actions: assign({
+                result: ({ context, event }) => fail((context.pending as LaneInputItem).opId, errorCode(event.error), errorText(event.error)),
+                pending: null,
+              }),
+            },
+          },
+        },
+        awaitingRow: {
+          on: { "row.observed": { target: "open", actions: assign({ unobserved: null }) } },
+        },
+        hist: { type: "history" },
+      },
+    },
+    closing: {
+      invoke: {
+        src: "close",
+        input: ({ context }) => ({
+          child: context.child as LaneChildRef,
+          mode: context.force ? "force" : context.purpose === "operator" ? "operator" : "quiet",
+          purpose: context.purpose as ClosePurpose,
+        }),
+        onDone: [
+          {
+            guard: ({ event }) => event.output.outcome === "busy",
+            target: "ready.hist",
+            actions: assign({
+              lastClose: ({ event }) => event.output,
+              result: ({ context, event }) => fail(context.closeOp as string, "busy", event.output.detail ?? "busy"),
+              pending: ({ context }) => (context.purpose === "rollover" ? null : context.pending),
+              purpose: null,
+            }),
+          },
+          {
+            // Backout goes on whatever the close found: the operator chose it, `force` included.
+            guard: { type: "purposeIs", params: { purpose: "backout" } },
+            target: "returning",
+            actions: assign({ lastClose: ({ event }) => event.output, child: null, unobserved: null }),
+          },
+          {
+            guard: ({ event }) => event.output.outcome === "clean" && !event.output.late,
+            target: "#assistantLane.closed",
+            actions: assign({ lastClose: ({ event }) => event.output, child: null, unobserved: null }),
+          },
+          {
+            target: "held",
+            actions: [
+              assign({
+                lastClose: ({ event }) => event.output,
+                held: ({ event }) => `close ${event.output.outcome}${event.output.late ? " (late)" : ""}`,
+                result: ({ context, event }) =>
+                  fail(context.closeOp as string, "held", `close ${event.output.outcome}${event.output.late ? " (late)" : ""}`),
+                child: ({ context, event }) => (event.output.outcome === "stuck" ? context.child : null),
+                pending: null,
+                purpose: null,
+                rollover: false,
+              }),
+              "recordHeld",
+            ],
+          },
+        ],
+        onError: {
+          target: "held",
+          actions: [
+            assign({
+              held: ({ event }) => `close failed: ${errorText(event.error)}`,
+              result: ({ context, event }) => fail(context.closeOp as string, "held", `close failed: ${errorText(event.error)}`),
+              pending: null,
+              purpose: null,
+              rollover: false,
+            }),
+            "recordHeld",
+          ],
+        },
+      },
+    },
+    /** A clean, not-late close: where it goes depends on why it closed. */
+    closed: {
+      always: [
+        {
+          guard: { type: "purposeIs", params: { purpose: "rollover" } },
+          target: "starting",
+          actions: assign({ rollover: true, purpose: null, result: ({ context }) => ok(context.closeOp as string, "rolled") }),
+        },
+        {
+          guard: { type: "purposeIs", params: { purpose: "quiesce" } },
+          target: "sealed",
+          actions: assign({ purpose: null, result: ({ context }) => ok(context.closeOp as string, "sealed") }),
+        },
+        { target: "idle", actions: assign({ purpose: null, result: ({ context }) => ok(context.closeOp as string, "closed") }) },
+      ],
+    },
+    held: {
+      on: {
+        "child.exited": { actions: assign({ child: null }) },
+        "lane.backout": { target: "returning", actions: assign({ force: ({ event }) => event.force, closeOp: ({ event }) => event.opId }) },
+        "lane.release": {
+          guard: ({ context }) => context.child === null,
+          target: "idle",
+          actions: [assign({ held: null, result: ({ event }) => ok(event.opId, "released") }), "clearHeld"],
+        },
+        "lane.close": { actions: assign({ result: ({ context, event }) => fail(event.opId, "held", context.held ?? "held") }) },
+        "lane.rollover": { actions: assign({ result: ({ context, event }) => fail(event.opId, "held", context.held ?? "held") }) },
+        "lane.quiesce": { actions: assign({ result: ({ event }) => ok(event.opId, "held") }) },
+      },
+    },
+    sealed: {
+      on: {
+        "quiesce.cancel": { target: "idle", actions: assign({ result: ({ event }) => ok(event.opId, "unsealed") }) },
+        "lane.quiesce": { actions: assign({ result: ({ event }) => ok(event.opId, "sealed") }) },
+        "lane.backout": { target: "returning", actions: assign({ force: ({ event }) => event.force, closeOp: ({ event }) => event.opId }) },
+      },
+    },
+    returning: {
+      invoke: {
+        src: "returnToHerdr",
+        input: ({ context }) => ({ child: context.child, force: context.force }),
+        onDone: {
+          target: "returned",
+          actions: assign({ child: null, unobserved: null, result: ({ context, event }) => ok(context.closeOp as string, event.output) }),
+        },
+        onError: {
+          target: "held",
+          actions: [
+            assign({
+              held: ({ event }) => `backout failed: ${errorText(event.error)}`,
+              result: ({ context, event }) => fail(context.closeOp as string, "internal", `backout failed: ${errorText(event.error)}`),
+            }),
+            "recordHeld",
+          ],
+        },
+      },
+    },
+    returned: { type: "final" },
+  },
+});
