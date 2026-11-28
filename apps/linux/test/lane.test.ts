@@ -1,7 +1,7 @@
 // Managed lanes (`src/assistant/lane.ts`) against a fake `omp --mode rpc-ui` child: launch, hello gate,
 // one unobserved input, slash commands, exits, rollover, flip and backout from every lane state.
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -220,6 +220,8 @@ function rig(o: {
   backoutAnswerMs?: number;
   /** Awaited inside every preflight hash (a slow launch preflight). */
   preflightGate?: () => Promise<void>;
+  /** The lanes' process-record seams (`LanesDeps.procs`), e.g. a signal recorder. */
+  procs?: ConstructorParameters<typeof Lanes>[0]["procs"];
 }): Rig {
   const root = o.root ?? realpathSync(mkdtempSync(join(tmpdir(), "lane-")));
   roots.push(root);
@@ -332,6 +334,7 @@ function rig(o: {
     ...(o.clock === undefined ? {} : { clock: o.clock }),
     ...(o.admitMs === undefined ? {} : { admitMs: o.admitMs }),
     ...(o.backoutAnswerMs === undefined ? {} : { backoutAnswerMs: o.backoutAnswerMs }),
+    ...(o.procs === undefined ? {} : { procs: o.procs }),
     runSeed: async (argv) => {
       seeds.push(argv);
       return o.seed === undefined ? fakeSeed(argv) : o.seed(argv);
@@ -1669,7 +1672,7 @@ describe("flip", { timeout: 20_000 }, () => {
     expect(alive(pid)).toBe(false);
     expect(laneFile(r, "polaris")).toEqual({ v: 1, history: ["/s/a.jsonl", file] });
     // C1: the flip made it host-owned.
-    expect(readOwnedLedger(r.assistantsDir)).toEqual({ kind: "ok", owned: new Set(["polaris"]) });
+    expect(readOwnedLedger(r.assistantsDir)).toEqual({ kind: "ok", owned: new Set(["polaris"]), since: new Map([["polaris", expect.any(Number)]]) });
     expect(r.lanes.managed("polaris")).toBe(true);
     expect(r.lanes.flipping("polaris")).toBe(false);
   });
@@ -2012,8 +2015,8 @@ describe("flip", { timeout: 20_000 }, () => {
     expect(h.r.lanes.managed("polaris")).toBe(false);
     expect(h.r.lanes.flipping("polaris")).toBe(false);
     expect(h.r.alerts()).toEqual([expect.objectContaining({ agent: "polaris", kind: "publication_failed" })]);
-    expect(atWrite).toEqual([{ kind: "ok", owned: new Set(["polaris"]) }]);
-    expect(readOwnedLedger(h.r.assistantsDir)).toEqual({ kind: "ok", owned: new Set() });
+    expect(atWrite).toEqual([{ kind: "ok", owned: new Set(["polaris"]), since: new Map([["polaris", expect.any(Number)]]) }]);
+    expect(readOwnedLedger(h.r.assistantsDir)).toEqual({ kind: "ok", owned: new Set(), since: new Map() });
   });
 });
 
@@ -2360,6 +2363,172 @@ describe("lane authority: marker, restart, registry", { timeout: 20_000 }, () =>
     expect(existsSync(join(unreadable.assistantsDir, "iris.lane.json"))).toBe(false);
     expect(await unreadable.lanes.release("polaris")).toMatchObject({ result: "refused", detail: expect.stringContaining("lanes-owned.json") });
     expect(readFileSync(join(unreadable.assistantsDir, "lanes-owned.json"), "utf8")).toBe("{half");
+  });
+
+  it("r9 D3 (Sol B3 / Astra 5): with a Polaris-only config, malformed and usable-looking .procs records of excluded and external ids (Nova, Iris, Penny, Astra, Dot) get no thread row, marker, hold or signal, at boot and after a restart; one stray_marker each per boot; records untouched; Polaris still serves", async () => {
+    const ids = ["nova", "iris", "penny", "astra", "dot"];
+    const signals: string[] = [];
+    const seams = { signal: (target: number, signal: string): void => void signals.push(`${String(target)} ${signal}`) };
+    // A live decoy in its own group, as a crashed host's Nova child would be: a record naming it looks usable to a proof.
+    const decoy = spawn("sleep", ["30"], { detached: true, stdio: "ignore" });
+    procs.push(decoy);
+    const pid = decoy.pid as number;
+    const tz = process.env["TZ"];
+    process.env["TZ"] = "UTC0";
+    try {
+      const start = execFileSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], { env: { LC_ALL: "C", TZ: "UTC0" } }).toString().trim().split(/\s+/).join(" ");
+      const r = rig({
+        allowed: ["polaris"],
+        agents: MORE,
+        lanes: { polaris: { v: 1, history: [] } },
+        procs: seams,
+        setup: ({ sessionsRoot }) => {
+          mkdirSync(join(sessionsRoot, ".procs"), { recursive: true });
+          for (const id of ids) writeFileSync(join(sessionsRoot, ".procs", `${id}.json`), "{not json");
+          // Nova's a valid one naming the live decoy (pid, its own group, its exact start).
+          writeFileSync(join(sessionsRoot, ".procs", "nova.json"), JSON.stringify({ v: 1, procs: [{ launchId: "l1", role: "child", at: new Date(Date.now() - 60_000).toISOString(), pid, pgid: pid, start }] }));
+        },
+      });
+      const dir = join(r.sessionsRoot, ".procs");
+      const records = (): string[] => ids.map((id) => `${id} ${readFileSync(join(dir, `${id}.json`), "utf8")}`);
+      const check = async (h: Rig): Promise<void> => {
+        // Polaris is served (its launch awaits more than a proof's first listing would).
+        await h.lanes.submit("polaris", "still served", "user");
+        expect(signals).toEqual([]);
+        expect(alive(pid)).toBe(true);
+        expect(h.rows.filter((row) => row.id !== "polaris")).toEqual([]);
+        for (const id of ids) {
+          expect(existsSync(join(h.assistantsDir, `${id}.lane.json`))).toBe(false);
+          expect(h.lanes.managed(id)).toBe(false);
+          expect(h.lanes.helloGate({ sessionId: `${id}-1`, pid: 4100, kind: "assistant", assistant: id })).toBeNull();
+        }
+        expect(h.lanes.listing().map((lane) => lane.agent)).toEqual(["polaris"]);
+        expect(h.alerts().filter((a) => ids.includes(a.agent) && a.kind !== "stray_marker")).toEqual([]);
+        expect(owned(h)).toEqual(["polaris"]);
+      };
+      const strays = (h: Rig): string[] =>
+        h
+          .alerts()
+          .filter((a) => ids.includes(a.agent))
+          .map((a) => `${a.agent} ${a.kind}`)
+          .sort();
+      const before = records();
+      await check(r);
+      expect(records()).toEqual(before);
+      expect(strays(r)).toEqual(["astra stray_marker", "dot stray_marker", "iris stray_marker", "nova stray_marker", "penny stray_marker"]);
+      await r.lanes.shutdown();
+      // A restart, Nova's record now malformed too.
+      writeFileSync(join(dir, "nova.json"), "{not json");
+      const after = records();
+      const restarted = rig({ root: r.root, allowed: ["polaris"], agents: MORE, procs: seams });
+      await check(restarted);
+      expect(records()).toEqual(after);
+      expect(strays(restarted)).toEqual(ids.flatMap((id) => [`${id} stray_marker`, `${id} stray_marker`]).sort());
+    } finally {
+      if (tz === undefined) delete process.env["TZ"];
+      else process.env["TZ"] = tz;
+    }
+  });
+
+  it("r9 D3 (Sol B4 / Astra 6): an ownership newer than the last return tombstone (a second flip stopped after taking ownership, before its marker) holds Polaris and keeps it owned; the first flip's checkpoint holds; a tombstone not older than since finishes the return", async () => {
+    const ledger = (since: string): string => JSON.stringify({ v: 1, owned: { polaris: { since } } });
+    const tombstone = (assistantsDir: string, iso: string): void =>
+      writeFileSync(join(assistantsDir, `polaris.lane.returned-${iso.replace(/[:.]/g, "-")}.json`), JSON.stringify({ v: 1, history: [] }));
+    const second = rig({
+      setup: ({ assistantsDir }) => {
+        writeFileSync(join(assistantsDir, "lanes-owned.json"), ledger("2026-11-28T10:00:00.000Z"));
+        tombstone(assistantsDir, "2026-11-26T10:00:00.000Z");
+      },
+    });
+    expect(second.lanes.managed("polaris")).toBe(true);
+    expect(owned(second)).toEqual(["polaris"]);
+    expect(second.lanes.listing()[0]).toMatchObject({ agent: "polaris", state: "held", held: expect.stringContaining("older than that ownership") });
+    expect(laneFile(second, "polaris")).toMatchObject({ held: { reason: expect.stringContaining("host-owned") } });
+    expect(second.alerts().map((a) => [a.agent, a.kind])).toEqual([["polaris", "held"]]);
+    expect((await refusal(second.lanes.submit("polaris", "hi", "user"))).message).toContain("paused");
+    expect(second.spawns).toHaveLength(0);
+    // A restart keeps it held from its rewritten marker.
+    await second.lanes.shutdown();
+    const again = rig({ root: second.root });
+    expect(again.lanes.listing()[0]).toMatchObject({ agent: "polaris", state: "held" });
+    expect(owned(again)).toEqual(["polaris"]);
+    // The first flip's checkpoint: owned, no tombstone, no lane file.
+    const first = rig({ setup: ({ assistantsDir }) => writeFileSync(join(assistantsDir, "lanes-owned.json"), ledger("2026-11-28T10:00:00.000Z")) });
+    expect(first.lanes.listing()[0]).toMatchObject({ agent: "polaris", state: "held", held: expect.stringContaining("host-owned") });
+    expect(owned(first)).toEqual(["polaris"]);
+    // Guard: a tombstone at (or after) since is this ownership's return: finished, disowned.
+    const done = rig({
+      setup: ({ assistantsDir }) => {
+        writeFileSync(join(assistantsDir, "lanes-owned.json"), ledger("2026-11-28T10:00:00.000Z"));
+        tombstone(assistantsDir, "2026-11-28T10:00:00.000Z");
+      },
+    });
+    expect(done.lanes.managed("polaris")).toBe(false);
+    expect(owned(done)).toEqual([]);
+    expect(existsSync(join(done.assistantsDir, "polaris.lane.json"))).toBe(false);
+  });
+
+  it("r9 D3 (Sol B4, PLAN §8): a corrupt ledger never holds an excluded bystander's stray marker (Nova stays herdr, one stray_marker, file untouched), across a restart; an eligible Polaris with a lane file is held", async () => {
+    const r = rig({
+      allowed: ["polaris"],
+      lanes: { polaris: { v: 1, history: [] }, nova: { v: 1, history: [] } },
+      setup: ({ assistantsDir }) => writeFileSync(join(assistantsDir, "lanes-owned.json"), "{half"),
+    });
+    const check = async (h: Rig): Promise<void> => {
+      expect(h.lanes.managed("nova")).toBe(false);
+      expect(h.lanes.helloGate({ sessionId: "n1", pid: 4100, kind: "assistant", assistant: "nova" })).toBeNull();
+      expect((await refusal(h.lanes.submit("nova", "hi", "user"))).code).toBe("agent_not_found");
+      expect(h.lanes.listing()).toEqual([expect.objectContaining({ agent: "polaris", state: "held", held: expect.stringContaining("lanes-owned.json not JSON") })]);
+      expect(h.rows.filter((row) => row.id === "nova")).toEqual([]);
+      expect(h.alerts().filter((a) => a.agent === "nova").map((a) => a.kind)).toEqual(["stray_marker"]);
+      expect(laneFile(h, "nova")).toEqual({ v: 1, history: [] });
+      expect(readFileSync(join(h.assistantsDir, "lanes-owned.json"), "utf8")).toBe("{half");
+    };
+    await check(r);
+    await r.lanes.shutdown();
+    rmSync(join(r.root, "xdg", "relay", "omp-lanes", "alerts.jsonl"), { force: true });
+    await check(rig({ root: r.root, allowed: ["polaris"] }));
+  });
+
+  it("r9 D3 (Astra 6): child-env.json removed or made malformed under a running owned Polaris: the next turn and note are refused (config_withdrawn, naming which), nothing reaches the child; backout returns it", async () => {
+    for (const change of ["missing", "malformed"] as const) {
+      const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: [SETTLED] });
+      await r.lanes.submit("polaris", "hi", "user");
+      await finish(r, 0, "hi");
+      const own = r.lanes.sessionOf("polaris") as string;
+      const path = join(r.agentHome, ".omp", "assistant", "child-env.json");
+      if (change === "missing") unlinkSync(path);
+      else writeFileSync(path, "{not json");
+      const said = await r.lanes.submit("polaris", "after the change", "user").then(
+        () => "delivered",
+        (error: unknown) => (error instanceof AckFailure ? error.error.message : String(error)),
+      );
+      expect(said).toContain("config_withdrawn");
+      expect(said).toContain(change === "missing" ? "child-env.json is missing" : "child-env.json is unreadable");
+      expect(() => r.lanes.admit(own, "a note")).toThrow(/config_withdrawn/);
+      expect(r.commands(0).filter((command) => JSON.stringify(command).includes("after the change"))).toEqual([]);
+      expect(r.lanes.managed("polaris")).toBe(true);
+      expect(r.alerts().filter((a) => a.kind === "config_withdrawn").map((a) => a.agent)).toEqual(["polaris"]);
+      expect(await r.lanes.backout("polaris", false)).toMatchObject({ result: "returned" });
+      expect(owned(r)).toEqual([]);
+    }
+  });
+
+  it("r9 D3 (Astra 6): an owned Polaris held under a malformed child-env.json is not released; fixed config releases it", async () => {
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } } });
+    expect(owned(r)).toEqual(["polaris"]);
+    await r.lanes.shutdown();
+    const path = join(r.agentHome, ".omp", "assistant", "child-env.json");
+    writeFileSync(path, "{not json");
+    const restarted = rig({ root: r.root, childEnv: false });
+    expect(restarted.lanes.listing()[0]).toMatchObject({ agent: "polaris", state: "held" });
+    expect(await restarted.lanes.release("polaris")).toMatchObject({ result: "refused", detail: expect.stringContaining("cannot say whether lanes names polaris") });
+    expect(restarted.lanes.listing()[0]).toMatchObject({ agent: "polaris", state: "held" });
+    expect(restarted.alerts().filter((a) => a.agent === "polaris").map((a) => a.kind)).toEqual(["held", "config_withdrawn"]);
+    writeChildEnv(path, ["polaris", "iris"]);
+    expect((await restarted.lanes.release("polaris")).result).toBe("released");
+    await restarted.lanes.submit("polaris", "back", "user");
+    expect(restarted.spawns).toHaveLength(1);
   });
 });
 

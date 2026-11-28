@@ -1785,13 +1785,23 @@ export class Lanes {
     for (const id of this.store.ids()) this.load(id);
     this.holdOrphans();
     // A host that died (SIGKILL, a crash) may have left a child or a seed running: reaped, or the lane held, before anything else of it runs.
+    // D3: only a lane loaded now (marker, held orphan, valid ledger entry) has that authority; any other record is a stray, left untouched.
     let ids: string[] = [];
     try {
       ids = this.procs.ids();
     } catch (error) {
       deps.log(`managed lanes: cannot read the process record (${errorText(error)}); each lane proves its own before it runs`);
     }
-    for (const id of ids) void this.proveGone(id);
+    for (const id of ids) {
+      if (this.lanes.has(id)) void this.proveGone(id);
+      else
+        this.alertOnce(
+          id,
+          "procs",
+          "stray_marker",
+          `a process record (${join(deps.sessionsRoot, ".procs", `${id}.json`)}) exists for ${this.deps.agent(id)?.title ?? id}, which the host does not run as an omp lane; ignored: nothing in it is signalled, held or routed. Check it, then remove it.`,
+        );
+    }
   }
 
   /**
@@ -1875,9 +1885,10 @@ export class Lanes {
 
   /**
    * C1 authority at load: managed ⇔ (eligible ∧ lane file) ∨ owned. A lane file of an excluded id the
-   * host does not own is a stray; an owned lane the config does not name loads held (`withdraw`); a
-   * ledger that cannot be read holds every lane with a file; an eligible lane file the ledger does not
-   * list yet (r7-era state) is recorded as owned first, and holds when that cannot be written.
+   * host does not own (no valid ledger entry: an unreadable ledger grants none, r9 D3) is a stray; an
+   * owned lane the config does not name loads held (`withdraw`); a ledger that cannot be read holds every
+   * other lane with a file; an eligible lane file the ledger does not list yet (r7-era state) is recorded
+   * as owned first, and holds when that cannot be written.
    */
   private load(id: string, heldInMemory?: string): Lane | undefined {
     if (!this.runnable(id)) {
@@ -1887,7 +1898,7 @@ export class Lanes {
     const gate = this.eligibility(id);
     const ledger = this.ownership();
     const owned = ledger.kind === "ok" && ledger.owned.has(id);
-    if (gate.kind === "excluded" && !owned && ledger.kind !== "invalid") {
+    if (gate.kind === "excluded" && !owned) {
       if (this.store.exists(id)) this.stray(id, `${id}.lane.json`);
       return undefined;
     }
@@ -1923,13 +1934,26 @@ export class Lanes {
   }
 
   /**
-   * C1: child-env.json `lanes` does not name a lane the host runs (shrunk after the flip). It stays
-   * managed and is held: nothing is sent to it or launched (a running child takes no new input), only a
-   * backout ends it. Latched until a release finds the config naming it again. Alerted once.
+   * C1 / r9 D3: a lane the host runs that child-env.json does not positively name: `lanes` does not
+   * (shrunk after the flip), or the file is missing or does not parse while the host owns the lane (or
+   * its ledger cannot say). It stays managed and is held: nothing is sent to it or launched (a running
+   * child takes no new input), only a backout ends it. Checked at load, at every lookup (`lane`) and
+   * admission (`admit`); a no-op while the config names it. Latched until a release finds the config
+   * naming it again. Alerted once.
    */
   private withdraw(lane: Lane): void {
     if (this.withdrawn.has(lane.id)) return;
-    const reason = `child-env.json lanes does not name ${lane.id} (config_withdrawn)`;
+    const gate = this.eligibility(lane.id);
+    if (gate.kind === "eligible") return;
+    if (gate.kind === "unknown") {
+      // Not owned: a marker `load` already holds for that config (nothing of it runs or can be released meanwhile).
+      const ledger = this.ownership();
+      if (ledger.kind === "absent" || (ledger.kind === "ok" && !ledger.owned.has(lane.id))) return;
+    }
+    const reason =
+      gate.kind === "unknown"
+        ? `${gate.reason}, so it cannot say whether lanes names ${lane.id} (config_withdrawn)`
+        : `child-env.json lanes does not name ${lane.id} (config_withdrawn)`;
     this.withdrawn.set(lane.id, reason);
     lane.actor.send({ type: "persist.failed", reason });
     this.alert(lane.id, "config_withdrawn", `${reason}; ${lane.title} stays on omp, held: nothing is sent to it or launched until it is switched back (assistant lane --backend herdr)`);
@@ -1945,9 +1969,9 @@ export class Lanes {
   }
 
   /**
-   * A launch dir of an id `lanes` excludes and the host does not own (r8: Sol B2, Astra 1): a stray at
-   * most. Checking it never holds, writes or emits a thread row; an error checking it is only named in
-   * the stray alert.
+   * A launch dir of an id `lanes` excludes and the host does not own by a valid ledger entry (r8: Sol B2,
+   * Astra 1; r9 D3: an unreadable ledger grants none): a stray at most. Checking it never holds, writes
+   * or emits a thread row; an error checking it is only named in the stray alert.
    */
   private strayDir(id: string, dir: string): void {
     let what: string | null;
@@ -1965,9 +1989,11 @@ export class Lanes {
    * C5 after a restart: a lane dir `<sessionsRoot>/<id>` with no lane file and no backout tombstone
    * newer than its last launch was managed when its marker went missing; so is an id the ledger lists
    * with no lane file (C1). It is held (marker rewritten with `held`, operator alert), never silently
-   * handed to herdr. An owned id whose tombstone is newer finished its return: it leaves the ledger.
-   * An id `lanes` excludes and the host does not own is looked at only as a stray (`strayDir`), before
-   * any check that could hold it.
+   * handed to herdr. An owned id finished its return, and leaves the ledger, only when its newest
+   * tombstone is not older than that ownership's `since` (r9 D3: an older one is an earlier flip's,
+   * e.g. a second flip that stopped between taking ownership and publishing its marker) nor than its
+   * launch activity. An id `lanes` excludes without a valid ledger entry (an unreadable ledger grants
+   * none) is looked at only as a stray (`strayDir`), before any check that could hold it.
    */
   private holdOrphans(): void {
     let names: string[] = [];
@@ -1990,15 +2016,16 @@ export class Lanes {
       let history: string[];
       try {
         const activity = laneDirActivity(dir);
-        if (activity === null && !owned.has(id)) continue;
+        const since = ledger.kind === "ok" ? ledger.since.get(id) : undefined;
+        if (activity === null && since === undefined) continue;
         const returned = lastReturned(this.deps.assistantsDir, id);
-        if (returned !== null && (activity === null || returned >= activity)) {
-          if (owned.has(id)) this.disown(id);
+        if (returned !== null && (activity === null || returned >= activity) && (since === undefined || returned >= since)) {
+          if (since !== undefined) this.disown(id);
           continue;
         }
         reason =
-          activity === null
-            ? `${id} is host-owned (${OWNED_LEDGER}) but ${id}.lane.json is missing`
+          activity === null || (returned !== null && returned >= activity)
+            ? `${id} is host-owned (${OWNED_LEDGER}) but ${id}.lane.json is missing${returned === null ? "" : "; its last switch back is older than that ownership"}`
             : `${id}.lane.json is missing but ${dir} shows it ran on omp${returned === null ? "" : " after it was last switched back"}`;
         history = (activity === null ? [] : launchTranscripts(dir)).reduce((acc, file) => withHistory(acc, file), laneFromHerdr(herdrStore(this.deps.assistantsDir, id).load()).history);
       } catch (error) {
@@ -2030,7 +2057,7 @@ export class Lanes {
     }
     // A backout retires the file itself, inside its own operation.
     if (this.runnable(id) && !this.switching.has(id) && !this.store.exists(id)) this.restoreMarker(lane);
-    if (this.eligibility(id).kind === "excluded") this.withdraw(lane);
+    this.withdraw(lane);
     return lane;
   }
 
@@ -2122,7 +2149,7 @@ export class Lanes {
     if (own !== undefined) {
       if (this.sealedAll) throw refuse("is paused for an install");
       if (!this.runnable(id)) throw refuse("is no longer in the registry");
-      if (this.eligibility(id).kind === "excluded") this.withdraw(own);
+      this.withdraw(own);
       const withdrawn = this.withdrawn.get(id);
       if (withdrawn !== undefined) throw refuse(`is paused (${withdrawn}); switch it back to its terminal`);
       // Bound identity: the bridge connection this session id reaches is the lane's own child.
@@ -2901,18 +2928,21 @@ export class Lanes {
     const lane = this.lane(id);
     if (lane === undefined) throw new AckFailure({ code: "invalid_command", message: `${id} is not on omp` });
     if (lane.childAlive()) return { result: "refused", detail: `${lane.title}'s omp still runs; back it out instead` };
-    // C1: while child-env.json does not name it, backout is the only way out; an eligible lane the ledger does not list yet is recorded first.
+    // C1 / r9 D3: unless child-env.json names it, backout is the only way out; an eligible lane the ledger does not list yet is recorded first.
     const gate = this.eligibility(id);
     if (gate.kind === "excluded")
       return { result: "refused", detail: `child-env.json lanes does not name ${id}; switch ${lane.title} back to its terminal instead (assistant lane --backend herdr)` };
+    if (gate.kind === "unknown")
+      return {
+        result: "refused",
+        detail: `${gate.reason}, so it cannot say whether lanes names ${id}; fix it and release again, or switch ${lane.title} back to its terminal (assistant lane --backend herdr)`,
+      };
     const unproven = await this.proveGone(id);
     if (unproven !== null) return { result: "refused", detail: unproven };
-    if (gate.kind === "eligible") {
-      try {
-        setOwned(this.deps.assistantsDir, id, true, new Date(this.deps.now()));
-      } catch (error) {
-        return { result: "refused", detail: `${lane.title}'s ownership could not be recorded in ${OWNED_LEDGER} (${errorText(error)}); still held` };
-      }
+    try {
+      setOwned(this.deps.assistantsDir, id, true, new Date(this.deps.now()));
+    } catch (error) {
+      return { result: "refused", detail: `${lane.title}'s ownership could not be recorded in ${OWNED_LEDGER} (${errorText(error)}); still held` };
     }
     this.withdrawn.delete(id);
     const opId = lane.opId("release");
