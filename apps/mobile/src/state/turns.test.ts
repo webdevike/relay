@@ -272,6 +272,41 @@ describe("turns", () => {
       expect(echoes().map((echo) => echo.id)).toEqual(["d1"]);
     });
 
+    // r8 Astra (b)3 / Sol B2: B arrives before the late NACK, or while Try again is `sending`.
+    it("another device's row before the late NACK keeps the Not confirmed A, which the NACK then makes unknown", async () => {
+      const { restored } = sendWithPhoto("r1", "before the nack");
+      await vi.advanceTimersByTimeAsync(TURN_TIMEOUT_MS);
+      expect(echoes()).toMatchObject([{ id: "r1", state: "unconfirmed" }]);
+      snapshotWith(1, [{ id: "b-from-mac", at: Date.now() + 10 }]);
+      expect(echoes()).toMatchObject([{ id: "r1", state: "unconfirmed" }]);
+      expect(echoes()).toHaveLength(1);
+      wire.queue.onNack("turn-r1", unknown);
+      await settle();
+      expect(echoes()).toMatchObject([{ id: "r1", state: "unknown" }]);
+      expect(restored).toEqual([]);
+    });
+
+    it("another device's row while Try again is sending keeps A; its correlated ack then lets A's own row settle it once, and a later send never mints a new id", async () => {
+      sendWithPhoto("r2", "during retry");
+      wire.queue.onNack("turn-r2", unknown);
+      await settle();
+      retryTurn("nova", "r2");
+      expect(echoes()).toMatchObject([{ id: "r2", state: "sending" }]);
+      snapshotWith(1, [{ id: "b-from-mac", at: Date.now() + 10 }]);
+      expect(echoes()).toMatchObject([{ id: "r2", state: "sending" }]);
+      // Unanswered still: a second tap of the same words and photo is the same operation, not a new id.
+      expect(sendAgain("nova", "during retry", [photo])).toBe("waiting");
+      wire.queue.onAck("turn-r2");
+      await settle();
+      expect(echoes()).toMatchObject([{ id: "r2", state: "sent" }]);
+      snapshotWith(2, [
+        { id: "b-from-mac", at: Date.now() + 10 },
+        { id: "a-row", at: Date.now() + 20 },
+      ]);
+      expect(echoes()).toEqual([]);
+      expect(new Set(wire.sent.map((frame) => (frame.cmd.kind === "assistant.turn" ? frame.cmd.clientId : null)))).toEqual(new Set(["r2"]));
+    });
+
     it("a definite refusal still gives the words back", async () => {
       const { restored } = sendWithPhoto("u6", "refused");
       wire.queue.onNack("turn-u6", { code: "agent_cannot_respond", message: "Nova is switching over; nothing was sent" });

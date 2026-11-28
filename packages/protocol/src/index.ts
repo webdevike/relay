@@ -2271,6 +2271,10 @@ export type ErrorCode = z.infer<typeof ErrorCode>;
 export const PairFailure = z.enum(["wrong_pin", "rejected", "timeout", "too_many_attempts"]);
 export type PairFailure = z.infer<typeof PairFailure>;
 
+/** How omp handled a device's answer to a dialog (`agent.ask.resolved` / `agent.approval.resolved` `outcome`). */
+export const DialogAnswerOutcome = z.enum(["observed", "cancelled", "unknown"]);
+export type DialogAnswerOutcome = z.infer<typeof DialogAnswerOutcome>;
+
 export const ServerMessage = z.discriminatedUnion("t", [
   z.object({ t: z.literal("challenge"), nonce: nonEmpty }),
   /** Device not paired. Phone shows the pairing UI and sends pair.request. */
@@ -2327,12 +2331,16 @@ export const ServerMessage = z.discriminatedUnion("t", [
   }),
   /** The session is blocked on omp's `ask` tool; render the choices and answer with `agent.ask.answer`. */
   z.object({ t: z.literal("agent.ask"), sessionId: nonEmpty, ask: AgentAsk }),
-  /** A pending ask was answered or cancelled (from the terminal or another device); dismiss its card. */
-  z.object({ t: z.literal("agent.ask.resolved"), sessionId: nonEmpty, id: nonEmpty }),
+  /**
+   * A pending ask was answered or cancelled (from the terminal or another device); dismiss its card.
+   * `outcome` (own `rpc-ui` lanes only): how omp handled an answer a device wrote; the answer's ack
+   * means only sent. `observed` taken, `cancelled` omp had closed the dialog (not used), `unknown` unconfirmed.
+   */
+  z.object({ t: z.literal("agent.ask.resolved"), sessionId: nonEmpty, id: nonEmpty, outcome: DialogAnswerOutcome.optional() }),
   /** The session is blocked on a tool approval; answer with `agent.approve` or `agent.deny`. */
   z.object({ t: z.literal("agent.approval"), sessionId: nonEmpty, approval: AgentApproval }),
-  /** A pending approval was settled (here, in the terminal or on another device); dismiss it. */
-  z.object({ t: z.literal("agent.approval.resolved"), sessionId: nonEmpty, id: nonEmpty }),
+  /** A pending approval was settled (here, in the terminal or on another device); dismiss it. `outcome` as for `agent.ask.resolved`. */
+  z.object({ t: z.literal("agent.approval.resolved"), sessionId: nonEmpty, id: nonEmpty, outcome: DialogAnswerOutcome.optional() }),
   /**
    * An item the escalation engine in EvaOS wants Isaac to see on the phone (`ESCALATOR_DEVICE_ID`
    * sends it, the host relays it to every other device). A new id also pushes a Time Sensitive

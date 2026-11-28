@@ -500,11 +500,13 @@ export type AgentProviderChange =
       readonly sessionId: string;
       readonly id: string;
       readonly answered: boolean;
+      /** How omp handled an answer a device wrote to it (own `rpc-ui` lanes only; absent elsewhere). */
+      readonly outcome?: "observed" | "cancelled" | "unknown";
     }
   /** The session is now blocked on a tool approval; the transport shows it to subscribed phones. */
   | { readonly kind: "approval"; readonly sessionId: string; readonly approval: AgentApproval }
   /** A pending approval closed (approved, denied, or settled in the TUI); dismiss it. */
-  | { readonly kind: "approval.resolved"; readonly sessionId: string; readonly id: string }
+  | { readonly kind: "approval.resolved"; readonly sessionId: string; readonly id: string; readonly outcome?: "observed" | "cancelled" | "unknown" }
   /** The habit gate's state changed; read `gate` again. */
   | { readonly kind: "gate" };
 

@@ -32,7 +32,7 @@ import {
 import type { LaunchPatch, LaunchState } from '@evaos/contract'
 import type { RelayLink, RelaySessionEvent } from '../relay/client'
 import { configureCommand, relayImages, replyCommand, type RelayImage } from '../relay/commands'
-import type { RelaySession } from '../relay/feed'
+import type { DialogOutcome, RelaySession } from '../relay/feed'
 import {
   answerFor,
   blockerDialog,
@@ -47,6 +47,11 @@ import {
 } from './remote'
 import type { Mini } from '../relay/mini'
 import { windowFromShare } from './context-window'
+
+/** The log row of an answer sent from here that Relay has not settled yet. */
+const sentRowId = (dialogId: string): string => `${dialogRowId(dialogId)}-sent`
+/** The log row of a card Stop cancelled from here that Relay has not settled yet. */
+const stoppingRowId = (dialogId: string): string => `${dialogRowId(dialogId)}-stopping`
 
 export class CodedError extends Error {
   constructor(
@@ -221,6 +226,8 @@ export class SessionManager {
   private blockers = new Map<string, Blocker>()
   /** Cards answered here whose answer Relay has not confirmed yet, with what their row says after. */
   private answering = new Map<string, string>()
+  /** Cards whose cancel Stop sent from here, until Relay's resolved frame. */
+  private stopping = new Set<string>()
   private firsts: FirstPrompt[] = []
   private remoteSeq = 0
 
@@ -892,26 +899,46 @@ export class SessionManager {
         this.blockers.set(e.session, { kind: 'approval', approval: e.approval })
         break
       case 'askResolved':
-        this.settle(e.session, `ask:${e.id}`)
+        this.settle(e.session, `ask:${e.id}`, e.outcome)
         break
       case 'approvalResolved':
-        this.settle(e.session, `approval:${e.id}`)
+        this.settle(e.session, `approval:${e.id}`, e.outcome)
         break
     }
     this.renderSession(e.session)
   }
 
-  /** Card `dialogId` closed, here or elsewhere; one answered here leaves its answer in the log. */
-  private settle(session: string, dialogId: string): void {
+  /**
+   * Card `dialogId` closed, here or elsewhere; one answered here leaves its answer in the log, or,
+   * when omp did not take it (`outcome`, own lanes only), that it was not used or not confirmed.
+   */
+  private settle(session: string, dialogId: string, outcome?: DialogOutcome): void {
     const b = this.blockers.get(session)
     if (b && blockerDialog(b).id === dialogId) this.blockers.delete(session)
+    const stopped = this.stopping.delete(dialogId)
     const summary = this.answering.get(dialogId)
-    if (summary === undefined) return
+    if (summary === undefined) {
+      if (stopped) this.note(session, null, stoppingRowId(dialogId))
+      return
+    }
     this.answering.delete(dialogId)
-    const note = makeMessage(dialogRowId(dialogId), 'notice', answerRowText(summary))
+    // After a Stop, only omp's own word that it took the answer logs it as answered.
+    const text =
+      outcome === 'cancelled'
+        ? `Not used: it had already stopped waiting (${summary})`
+        : outcome === 'unknown' || (stopped && outcome === undefined)
+          ? `Not confirmed: check the thread before answering again (${summary})`
+          : answerRowText(summary)
+    this.note(session, makeMessage(dialogRowId(dialogId), 'notice', text), sentRowId(dialogId), stoppingRowId(dialogId))
+  }
+
+  /** Puts `note` (if any) in the log of every pane showing `session`, replacing a note of the same id and of each of `drop`. */
+  private note(session: string, note: ChatMessage | null, ...drop: string[]): void {
     for (const pane of this.panes.values()) {
       const r = pane.remote
-      if (r?.session === session) r.notes = [...r.notes.filter((n) => n.id !== note.id), note]
+      if (r?.session !== session) continue
+      const kept = r.notes.filter((n) => n.id !== note?.id && !drop.includes(n.id))
+      r.notes = note === null ? kept : [...kept, note]
     }
   }
 
@@ -1053,15 +1080,19 @@ export class SessionManager {
   /** Stops a session running elsewhere; a question or approval it waits on is cancelled first. */
   private async abortAway(pane: Pane, session: string): Promise<boolean> {
     const relay = this.deps.relay!
+    // A card already Stopping is not cancelled again; Stop then only aborts.
     const b = this.blockers.get(session)
-    const cancel = b ? answerFor(session, b, { kind: 'cancel' }) : null
+    const cancel = b && !this.stopping.has(blockerDialog(b).id) ? answerFor(session, b, { kind: 'cancel' }) : null
     if (b && cancel) {
       const cancelled = await relay.command(cancel.cmd).then(
         () => true,
         () => false,
       )
+      // The ack means the cancel was sent, not taken: the card stays, "Stopping…", until Relay's resolved frame.
       if (cancelled) {
-        this.settle(session, blockerDialog(b).id)
+        const id = blockerDialog(b).id
+        this.stopping.add(id)
+        this.note(session, makeMessage(stoppingRowId(id), 'notice', 'Stopping…'))
         this.renderSession(session)
       }
     }
@@ -1089,6 +1120,8 @@ export class SessionManager {
       }
       delete plan.cmd.confirmed
     }
+    // Sent (or still on its way): one answer per card until Relay's resolved frame settles it.
+    if (this.answering.has(id)) return false
     this.answering.set(id, plan.summary)
     try {
       await this.deps.relay!.command(plan.cmd)
@@ -1096,9 +1129,12 @@ export class SessionManager {
       this.answering.delete(id)
       throw relayFailure(e)
     }
-    // Carried out; Relay's resolved frame may still be on its way.
-    this.settle(session, id)
-    this.renderSession(session)
+    // The ack means sent, not taken (an own omp lane settles it later; Astra 7): the card stays,
+    // the log says sent, and only Relay's resolved frame (which may have beaten the ack) settles it.
+    if (this.answering.has(id)) {
+      this.note(session, makeMessage(sentRowId(id), 'notice', `Sent: ${plan.summary}`))
+      this.renderSession(session)
+    }
     return true
   }
 

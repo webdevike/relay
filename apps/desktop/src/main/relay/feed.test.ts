@@ -360,6 +360,10 @@ describe('Relay feed', () => {
     expect(feed.receive({ t: 'agent.ask.resolved', sessionId: 's', id: 'k1' }).events).toEqual([
       { kind: 'askResolved', session: 's', id: 'k1' },
     ])
+    // r8 Astra 7: an own lane's resolve names how omp handled the answer.
+    expect(feed.receive({ t: 'agent.ask.resolved', sessionId: 's', id: 'k1', outcome: 'cancelled' }).events).toEqual([
+      { kind: 'askResolved', session: 's', id: 'k1', outcome: 'cancelled' },
+    ])
     const approval = {
       id: 'call-1',
       toolName: 'bash',

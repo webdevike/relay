@@ -906,6 +906,11 @@ describe("tool approvals", () => {
     h.session.agentApprovalResolved("s1", "t1");
     h.session.agentApprovalResolved("other", "t1");
     expect(h.sink.last()).toEqual({ t: "agent.approval.resolved", sessionId: "s1", id: "t1" });
+    // r8 Astra 7: an own lane's resolve names how omp handled the answer; without one the frame is as before.
+    h.session.agentApprovalResolved("s1", "t1", "cancelled");
+    expect(h.sink.last()).toEqual({ t: "agent.approval.resolved", sessionId: "s1", id: "t1", outcome: "cancelled" });
+    h.session.agentAskResolved("s1", "a1", "unknown");
+    expect(h.sink.last()).toEqual({ t: "agent.ask.resolved", sessionId: "s1", id: "a1", outcome: "unknown" });
     // Destructive: approving needs a confirmation, denying never does, an unknown session nacks.
     h.session.receive({
       t: "cmd",

@@ -749,7 +749,7 @@ export class RelayServer {
     }
     if (change.kind === "ask.resolved") {
       this.deps.inbox?.settled("ask", change.id);
-      for (const ws of this.sockets) ws.data.session?.agentAskResolved(change.sessionId, change.id);
+      for (const ws of this.sockets) ws.data.session?.agentAskResolved(change.sessionId, change.id, change.outcome);
       return;
     }
     if (change.kind === "approval") {
@@ -761,7 +761,7 @@ export class RelayServer {
       // Before the frame below, so EvaOS hears "phone" ahead of the plain resolve it reacts to.
       this.deps.inbox?.settled("approval", change.id);
       for (const ws of this.sockets)
-        ws.data.session?.agentApprovalResolved(change.sessionId, change.id);
+        ws.data.session?.agentApprovalResolved(change.sessionId, change.id, change.outcome);
       return;
     }
     if (change.kind === "gate") {

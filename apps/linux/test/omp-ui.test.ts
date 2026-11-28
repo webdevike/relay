@@ -122,7 +122,7 @@ describe("built-in ask: checkbox multi-select (Sol B4 / Astra parity: real check
     h.dialogs.answerAsk("s1", [{ id: "s1", selectedOptions: [] }]);
     expect(h.writes).toEqual([reply("s1", DONE)]);
     await h.confirm();
-    expect(h.changes.at(-1)).toEqual({ kind: "ask.resolved", id: "s1", answered: true });
+    expect(h.changes.at(-1)).toEqual({ kind: "ask.resolved", id: "s1", answered: true, outcome: "observed" });
   });
 
   it("an empty answer to a required field (omp offers no Done row yet) is refused, nothing written", () => {
@@ -152,7 +152,7 @@ describe("built-in ask: checkbox multi-select (Sol B4 / Astra parity: real check
     await h.confirm();
     expect(h.dialogs.pendingAsk()).toBeNull();
     expect(h.changes.map((change) => change.kind)).toEqual(["ask", "ask.resolved"]);
-    expect(h.changes.at(-1)).toEqual({ kind: "ask.resolved", id: "s1", answered: true });
+    expect(h.changes.at(-1)).toEqual({ kind: "ask.resolved", id: "s1", answered: true, outcome: "observed" });
     expect(h.errors).toEqual([]);
   });
 
@@ -165,7 +165,7 @@ describe("built-in ask: checkbox multi-select (Sol B4 / Astra parity: real check
     h.dialogs.onRequest(checkbox("s4", [0, 2]));
     expect(h.writes).toEqual([reply("s1", "nuts"), reply("s2", OTHER), reply("s3", "fudge"), reply("s4", DONE)]);
     await h.confirm();
-    expect(h.changes.at(-1)).toEqual({ kind: "ask.resolved", id: "s1", answered: true });
+    expect(h.changes.at(-1)).toEqual({ kind: "ask.resolved", id: "s1", answered: true, outcome: "observed" });
   });
 
   it("a re-sent list whose checked rows are not the expected ones: Relay stops entering, says so, and the list becomes a card", () => {
@@ -176,7 +176,7 @@ describe("built-in ask: checkbox multi-select (Sol B4 / Astra parity: real check
     expect(h.writes).toEqual([reply("s1", "nuts")]);
     expect(h.errors).toEqual(["Relay lost track of Eva's question while entering your answer; answer what it asks next."]);
     expect(h.dialogs.pendingAsk()?.id).toBe("s2");
-    expect(h.changes).toContainEqual({ kind: "ask.resolved", id: "s1", answered: false });
+    expect(h.changes).toContainEqual({ kind: "ask.resolved", id: "s1", answered: false, outcome: "unknown" });
   });
 
   it("omp's next list never comes: the answer is unknown after the step bound, with a shown row", () => {
@@ -259,7 +259,7 @@ describe("built-in ask: single select (Sol B4: never an option and typed text to
     h.dialogs.answerAsk("r1", [{ id: "r1", selectedOptions: ["blue"] }]);
     expect(h.writes).toEqual([reply("r1", "blue")]);
     await h.confirm();
-    expect(h.changes.at(-1)).toEqual({ kind: "ask.resolved", id: "r1", answered: true });
+    expect(h.changes.at(-1)).toEqual({ kind: "ask.resolved", id: "r1", answered: true, outcome: "observed" });
   });
 
   it("typed text alone picks Other, then answers omp's input with it", async () => {
@@ -269,7 +269,7 @@ describe("built-in ask: single select (Sol B4: never an option and typed text to
     h.dialogs.onRequest(otherInput("r2", "Which colour?"));
     expect(h.writes).toEqual([reply("r1", OTHER), reply("r2", "teal")]);
     await h.confirm();
-    expect(h.changes.at(-1)).toEqual({ kind: "ask.resolved", id: "r1", answered: true });
+    expect(h.changes.at(-1)).toEqual({ kind: "ask.resolved", id: "r1", answered: true, outcome: "observed" });
   });
 
   it("a field without Other (a <select>) takes no typed text", () => {
@@ -358,7 +358,7 @@ describe("approvals keep omp's real prompt and choices (Sol B4 / Astra parity; n
     h.dialogs.decideApproval("a1", true, "biometric");
     expect(h.writes).toEqual([reply("a1", "Approve")]);
     await h.confirm();
-    expect(h.changes.at(-1)).toEqual({ kind: "approval.resolved", id: "a1" });
+    expect(h.changes.at(-1)).toEqual({ kind: "approval.resolved", id: "a1", outcome: "observed" });
   });
 
   it("a Reason: row becomes the card's reason; destructive commands carry the pattern", () => {
@@ -450,7 +450,8 @@ describe("sent, settled, unknown (Sol B4 / Astra parity: no reply receipt in RPC
     h.dialogs.onRequest({ type: "extension_ui_request", id: "c", method: "cancel", targetId: "r1" });
     await h.confirm();
     expect(h.errors).toEqual(["Eva had already stopped waiting on that question; your answer was not used."]);
-    expect(h.changes.at(-1)).toEqual({ kind: "ask.resolved", id: "r1", answered: false });
+    // r8 Astra 7: the resolved frame names the outcome (the answer's ack meant only sent).
+    expect(h.changes.at(-1)).toEqual({ kind: "ask.resolved", id: "r1", answered: false, outcome: "cancelled" });
   });
 
   it("an ignored approval says the tool did not run", async () => {
@@ -468,7 +469,7 @@ describe("sent, settled, unknown (Sol B4 / Astra parity: no reply receipt in RPC
     h.dialogs.answerAsk("r1", [{ id: "r1", selectedOptions: ["red"] }]);
     await h.lose();
     expect(h.errors).toEqual(["Eva did not confirm it took your answer to its question; check the thread before answering again."]);
-    expect(h.changes.at(-1)).toEqual({ kind: "ask.resolved", id: "r1", answered: false });
+    expect(h.changes.at(-1)).toEqual({ kind: "ask.resolved", id: "r1", answered: false, outcome: "unknown" });
   });
 
   it("EPIPE after the write (stdin error rejects the barrier) is unknown, not answered", async () => {
@@ -476,7 +477,7 @@ describe("sent, settled, unknown (Sol B4 / Astra parity: no reply receipt in RPC
     h.dialogs.onRequest(approvalFrame("a1", "ls"));
     h.dialogs.decideApproval("a1", true, "biometric");
     await h.lose();
-    expect(h.changes.at(-1)).toEqual({ kind: "approval.resolved", id: "a1" });
+    expect(h.changes.at(-1)).toEqual({ kind: "approval.resolved", id: "a1", outcome: "unknown" });
     expect(h.errors).toHaveLength(1);
   });
 
@@ -514,7 +515,7 @@ describe("sent, settled, unknown (Sol B4 / Astra parity: no reply receipt in RPC
     h.dialogs.cancelAsk("r1");
     expect(h.writes).toEqual([{ type: "extension_ui_response", id: "r1", cancelled: true }]);
     await h.confirm();
-    expect(h.changes.at(-1)).toEqual({ kind: "ask.resolved", id: "r1", answered: false });
+    expect(h.changes.at(-1)).toEqual({ kind: "ask.resolved", id: "r1", answered: false, outcome: "observed" });
   });
 
   it("exit during an open dialog with an answer on its way: cards close, the row says it may not have been used, a late barrier does nothing", async () => {
@@ -525,7 +526,7 @@ describe("sent, settled, unknown (Sol B4 / Astra parity: no reply receipt in RPC
     h.changes.length = 0;
     h.dialogs.dismissAll("Eva stopped");
     expect(h.changes).toEqual([
-      { kind: "ask.resolved", id: "r1", answered: false },
+      { kind: "ask.resolved", id: "r1", answered: false, outcome: "unknown" },
       { kind: "approval.resolved", id: "a1" },
     ]);
     expect(h.errors).toEqual(["Eva stopped before it confirmed your answer; it may not have been used. Check the thread."]);

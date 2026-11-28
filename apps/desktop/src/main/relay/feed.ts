@@ -338,7 +338,19 @@ const SessionFrameSchema = z.object({
   ask: z.unknown().optional(),
   approval: z.unknown().optional(),
 })
-const ResolvedSchema = z.object({ sessionId: text, id: text })
+// `outcome`: how omp handled an answer a device wrote (own `rpc-ui` lanes only); absent elsewhere.
+const ResolvedSchema = z.object({
+  sessionId: text,
+  id: text,
+  outcome: z.enum(['observed', 'cancelled', 'unknown']).optional(),
+})
+/**
+ * How omp handled an answer to a dialog: `observed` taken, `cancelled` it had already closed the
+ * dialog (the answer was not used), `unknown` unconfirmed. The answer command's ack means only sent.
+ */
+export type DialogOutcome = 'observed' | 'cancelled' | 'unknown'
+const outcomeOf = (r: { outcome?: DialogOutcome }): { outcome?: DialogOutcome } =>
+  r.outcome === undefined ? {} : { outcome: r.outcome }
 const AckSchema = z.object({ id: text })
 const NackSchema = z.object({
   id: text,
@@ -482,12 +494,12 @@ export type FeedEvent =
   | { kind: 'stream'; session: string; id: string; text: string; streaming: boolean }
   /** A subscribed session is blocked on these questions. */
   | { kind: 'ask'; session: string; ask: RelayAsk }
-  /** That ask was answered or cancelled, here or elsewhere. */
-  | { kind: 'askResolved'; session: string; id: string }
+  /** That ask was answered or cancelled, here or elsewhere; `outcome` as for `DialogOutcome`. */
+  | { kind: 'askResolved'; session: string; id: string; outcome?: DialogOutcome }
   /** A subscribed session is blocked on a tool approval. */
   | { kind: 'approval'; session: string; approval: RelayApproval }
   /** That approval was approved or denied, here, on the phone or at the terminal. */
-  | { kind: 'approvalResolved'; session: string; id: string }
+  | { kind: 'approvalResolved'; session: string; id: string; outcome?: DialogOutcome }
   /** Relay carried out command `id`. */
   | { kind: 'ack'; id: string }
   /** Relay refused command `id`, and why. */
@@ -704,7 +716,7 @@ export class Feed {
       }
       case 'agent.ask.resolved': {
         const r = ResolvedSchema.parse(f)
-        events.push({ kind: 'askResolved', session: r.sessionId, id: r.id })
+        events.push({ kind: 'askResolved', session: r.sessionId, id: r.id, ...outcomeOf(r) })
         break
       }
       case 'agent.approval': {
@@ -715,7 +727,7 @@ export class Feed {
       }
       case 'agent.approval.resolved': {
         const r = ResolvedSchema.parse(f)
-        events.push({ kind: 'approvalResolved', session: r.sessionId, id: r.id })
+        events.push({ kind: 'approvalResolved', session: r.sessionId, id: r.id, ...outcomeOf(r) })
         break
       }
       case 'reactions.snapshot': {
