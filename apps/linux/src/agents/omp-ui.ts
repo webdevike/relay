@@ -44,6 +44,22 @@ const Input = z.object({
   secret: z.boolean().optional(),
 });
 const Editor = z.object({ id: Id, title: z.string(), prefill: z.string().optional() });
+/** omp's whole `ask` form in one request (rpc-types.ts `RpcAskDialogQuestion`), emitted after the host sends `set_ask_dialog`. */
+const AskDialog = z.object({
+  id: Id,
+  questions: z
+    .array(
+      z.object({
+        id: Id,
+        question: z.string().min(1),
+        header: z.string().optional(),
+        options: z.array(z.object({ label: z.string().min(1), description: z.string().optional(), preview: z.string().optional() })).min(1),
+        multi: z.boolean().optional(),
+        recommended: z.number().int().nonnegative().optional(),
+      }),
+    )
+    .min(1),
+});
 
 export type OmpDialogChange =
   | { kind: "ask"; ask: AgentAsk }
@@ -164,6 +180,9 @@ export class OmpDialogs {
       case "editor":
         this.onText(frame, "editor");
         return;
+      case "ask":
+        this.onAskDialog(frame);
+        return;
       default:
         this.refuse(id, `${this.deps.title} asked something Relay can't show; cancelled`);
     }
@@ -282,6 +301,43 @@ export class OmpDialogs {
         ],
       },
       encode: (results) => ({ value: chosen(this.plain(results, id), options) }),
+    });
+  }
+
+  /**
+   * omp's whole ask form as one card (Relay's ask card already holds several questions). The answer
+   * goes back as `{answers}` in omp's question order; every label is checked against the offered ones
+   * first, so a bad answer writes nothing and the card stays open.
+   */
+  private onAskDialog(frame: Record<string, unknown>): void {
+    const parsed = AskDialog.safeParse(frame);
+    const id = frame["id"] as string;
+    if (!parsed.success) {
+      this.refuse(id, `${this.deps.title} asked something Relay can't show; cancelled`);
+      return;
+    }
+    const { questions } = parsed.data;
+    this.enqueue({
+      id,
+      kind: "ask",
+      card: { id, questions },
+      encode: (results) => {
+        if (results.length !== questions.length) throw invalid(`answer all ${String(questions.length)} questions`);
+        return {
+          answers: questions.map((question) => {
+            const answer = results.find((result) => result.id === question.id);
+            if (answer === undefined) throw invalid(`question ${question.id} has no answer`);
+            const labels = question.options.map((option) => option.label);
+            if (answer.selectedOptions.some((label) => !labels.includes(label)) || new Set(answer.selectedOptions).size !== answer.selectedOptions.length)
+              throw invalid(`question ${question.id}: answers must be offered options, each once`);
+            if (question.multi !== true && answer.selectedOptions.length > 1) throw invalid(`question ${question.id} takes one option`);
+            const custom = answer.customInput?.trim();
+            if (answer.selectedOptions.length === 0 && (custom === undefined || custom === ""))
+              throw invalid(`question ${question.id} needs an option or a written answer`);
+            return { id: question.id, selectedOptions: answer.selectedOptions, ...(custom === undefined || custom === "" ? {} : { customInput: custom }) };
+          }),
+        };
+      },
     });
   }
 

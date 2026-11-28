@@ -475,6 +475,10 @@ class Lane {
       await child.request({ type: "set_event_filter", events: [] }, LANE_DELIVER_MS).catch((error: unknown) => {
         deps.log(`assistant ${this.id}: set_event_filter failed: ${error instanceof Error ? error.message : String(error)}`);
       });
+      // omp's own whole-form ask (one `method:"ask"` request per form, one card on the phone) instead of one select per question.
+      await child.request({ type: "set_ask_dialog", enabled: true }, LANE_DELIVER_MS).catch((error: unknown) => {
+        deps.log(`assistant ${this.id}: set_ask_dialog failed (asks arrive one question at a time): ${error instanceof Error ? error.message : String(error)}`);
+      });
       const prime = this.prime();
       if (prime !== null) {
         const answer = await child.request({ type: "prompt", message: prime }, LANE_DELIVER_MS);

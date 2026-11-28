@@ -271,6 +271,7 @@ describe("managed launch", { timeout: 20_000 }, () => {
     const sent = r.commands(0).map((c) => [c["type"], c["message"], c["streamingBehavior"]]);
     expect(sent).toEqual([
       ["set_event_filter", undefined, undefined],
+      ["set_ask_dialog", undefined, undefined],
       ["prompt", "PRIME polaris", undefined],
       ["prompt", "hello there", "steer"],
     ]);

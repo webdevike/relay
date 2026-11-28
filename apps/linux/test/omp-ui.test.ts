@@ -41,6 +41,46 @@ const code = (fn: () => void): string | null => {
   return null;
 };
 
+describe("OmpDialogs whole-form ask (set_ask_dialog)", () => {
+  const form = request("k1", "ask", {
+    questions: [
+      { id: "colour", question: "Pick a colour", options: [{ label: "red" }, { label: "blue", description: "calm" }] },
+      { id: "extras", question: "Extras?", options: [{ label: "nuts" }, { label: "sprinkles" }], multi: true },
+    ],
+  });
+
+  it("shows the whole form as one card and answers it in omp's question order", () => {
+    const { dialogs, writes } = setup();
+    dialogs.onRequest(form);
+    expect(dialogs.pendingAsk()?.questions.map((q) => q.id)).toEqual(["colour", "extras"]);
+    dialogs.answerAsk("k1", [
+      { id: "extras", selectedOptions: ["nuts", "sprinkles"] },
+      { id: "colour", selectedOptions: [], customInput: " green " },
+    ]);
+    expect(writes).toEqual([
+      {
+        type: "extension_ui_response",
+        id: "k1",
+        answers: [
+          { id: "colour", selectedOptions: [], customInput: "green" },
+          { id: "extras", selectedOptions: ["nuts", "sprinkles"] },
+        ],
+      },
+    ]);
+    expect(dialogs.openCount()).toBe(0);
+  });
+
+  it("writes nothing and keeps the card for a partial, unknown or over-selected answer", () => {
+    const { dialogs, writes } = setup();
+    dialogs.onRequest(form);
+    expect(code(() => dialogs.answerAsk("k1", [{ id: "colour", selectedOptions: ["red"] }]))).toBe("invalid_command");
+    expect(code(() => dialogs.answerAsk("k1", [{ id: "colour", selectedOptions: ["green"] }, { id: "extras", selectedOptions: [] , customInput: "x" }]))).toBe("invalid_command");
+    expect(code(() => dialogs.answerAsk("k1", [{ id: "colour", selectedOptions: ["red", "blue"] }, { id: "extras", selectedOptions: ["nuts"] }]))).toBe("invalid_command");
+    expect(writes).toEqual([]);
+    expect(dialogs.pendingAsk()?.id).toBe("k1");
+  });
+});
+
 describe("OmpDialogs mapping", () => {
   it("approval select -> approval card with verbatim command; Approve written after confirmation", () => {
     const { dialogs, writes, changes } = setup();
