@@ -37,6 +37,11 @@ export interface PendingTurn {
    * `unknown`: the host handed it to the assistant but never saw it taken (`turn_unknown`); it may have landed.
    */
   state: PendingTurnState;
+  /**
+   * Its outcome was once in doubt (`unconfirmed` or `unknown`) and no answer naming its `clientId`
+   * (an ack, which makes it `sent`) has come since, including while a Try again is `sending`.
+   */
+  uncertain: boolean;
 }
 
 export interface AssistantThread {
@@ -88,16 +93,17 @@ export interface AssistantStore {
  * command, one omp drops) retires once acked and the thread has gone idle with something newer
  * than the send.
  *
- * An `unknown` echo (`turn_unknown`: the host handed it on and never saw it taken) is the exception:
- * no row or idle thread retires it. Rows carry no id of the turn, so another device's turn, or a
- * later one of this phone's, is indistinguishable from it by text, time or count; only the host's ack
- * of its Try again (the same `clientId`, which makes it `sent`) or Isaac's dismissal ends it.
+ * An uncertain echo (`unconfirmed`: its ack is overdue; `unknown`: `turn_unknown`, the host handed it
+ * on and never saw it taken; or `sending` again during its Try again) is the exception: no row or idle
+ * thread retires it. Rows carry no id of the turn, so another device's turn, or a later one of this
+ * phone's, is indistinguishable from it by text, time or count; only an answer naming its `clientId`
+ * (an ack, which makes it `sent`) or Isaac's dismissal ends its doubt.
  */
 export function settlePending(snapshot: AssistantSnapshot, pending: readonly PendingTurn[]): readonly PendingTurn[] {
   if (pending.length === 0) return pending;
   const claimed = new Set<string>();
   const kept = pending.filter((echo) => {
-    if (echo.state === "unknown") return true;
+    if (echo.uncertain) return true;
     const row = snapshot.messages.find((message) => message.role === "user" && message.at > echo.since && !echo.before.has(message.id) && !claimed.has(message.id) && backgroundOf(message) === null);
     if (row !== undefined) {
       claimed.add(row.id);
@@ -118,6 +124,7 @@ export function pendingTurn(snapshot: AssistantSnapshot | null, turn: { id: stri
     since: messages.reduce((newest, message) => Math.max(newest, message.at), 0),
     before: new Set(messages.filter((message) => message.role === "user").map((message) => message.id)),
     state: "sending",
+    uncertain: false,
   };
 }
 
@@ -241,7 +248,11 @@ export const useAssistantStore = create<AssistantStore>((set, get) => {
     },
     setPendingState: (agent, id, state) => {
       if (!threadOf(get(), agent).pending.some((echo) => echo.id === id && echo.state !== state)) return;
-      update(agent, (thread) => ({ pending: thread.pending.map((echo) => (echo.id === id ? { ...echo, state } : echo)) }));
+      update(agent, (thread) => ({
+        pending: thread.pending.map((echo) =>
+          echo.id === id ? { ...echo, state, uncertain: state === "unconfirmed" || state === "unknown" || (state === "sending" && echo.uncertain) } : echo,
+        ),
+      }));
     },
     dropPending: (agent, id) => {
       update(agent, (thread) => ({ pending: thread.pending.filter((echo) => echo.id !== id) }));

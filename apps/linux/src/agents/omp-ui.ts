@@ -114,9 +114,9 @@ const AskDialog = z.object({
 
 export type OmpDialogChange =
   | { kind: "ask"; ask: AgentAsk }
-  | { kind: "ask.resolved"; id: string; answered: boolean }
+  | { kind: "ask.resolved"; id: string; answered: boolean; outcome?: AnswerOutcome }
   | { kind: "approval"; approval: AgentApproval }
-  | { kind: "approval.resolved"; id: string };
+  | { kind: "approval.resolved"; id: string; outcome?: AnswerOutcome };
 
 export interface OmpDialogsDeps {
   /** One `extension_ui_response` frame to the child's stdin; throws when stdin is gone. */
@@ -369,7 +369,7 @@ export class OmpDialogs {
     this.exposed.ask = null;
     this.exposed.approval = null;
     // Only exposed heads had a card; queued ones never reached a device.
-    for (const request of all) if (shown.includes(request.id)) this.resolved(request, false);
+    for (const request of all) if (shown.includes(request.id)) this.resolved(request, false, request.sending === null ? undefined : "unknown");
   }
 
   private exposedRequest(kind: "ask" | "approval"): OpenRequest | undefined {
@@ -441,14 +441,15 @@ export class OmpDialogs {
   private finish(request: OpenRequest, outcome: Outcome): void {
     const sending = request.sending;
     clearTimeout(sending?.timer ?? undefined);
-    sending?.settled(outcome === "taken" ? "observed" : outcome === "ignored" ? "cancelled" : "unknown");
+    const settled: AnswerOutcome = outcome === "taken" ? "observed" : outcome === "ignored" ? "cancelled" : "unknown";
+    sending?.settled(settled);
     const what = request.kind === "approval" ? "approval" : "question";
     const title = this.deps.title;
     if (outcome === "ignored")
       this.deps.row(`${title} had already stopped waiting on that ${what}; your answer was not used.${request.kind === "approval" ? " The tool did not run." : ""}`, "error");
     else if (outcome === "unknown") this.deps.row(`${title} did not confirm it took your answer to its ${what}; check the thread before answering again.`, "error");
     else if (outcome === "lost") this.deps.row(`Relay lost track of ${title}'s question while entering your answer; answer what it asks next.`, "error");
-    this.settle(request, outcome === "taken" && sending?.answered === true);
+    this.settle(request, outcome === "taken" && sending?.answered === true, sending === null ? undefined : settled);
   }
 
   private onApproval(frame: Frame, id: string): void {
@@ -732,20 +733,22 @@ export class OmpDialogs {
     else this.deps.changed({ kind: "approval", approval: head.card as AgentApproval });
   }
 
-  private settle(request: OpenRequest, answered: boolean): void {
+  /** `outcome`: how omp handled the answer a device wrote to it; absent when none was written. */
+  private settle(request: OpenRequest, answered: boolean, outcome?: AnswerOutcome): void {
     const index = this.open.indexOf(request);
     if (index === -1) return;
     this.open.splice(index, 1);
     if (this.exposed[request.kind] === request.id) {
       this.exposed[request.kind] = null;
-      this.resolved(request, answered);
+      this.resolved(request, answered, outcome);
     }
     this.promote(request.kind);
   }
 
-  private resolved(request: OpenRequest, answered: boolean): void {
-    if (request.kind === "ask") this.deps.changed({ kind: "ask.resolved", id: request.id, answered });
-    else this.deps.changed({ kind: "approval.resolved", id: request.id });
+  private resolved(request: OpenRequest, answered: boolean, outcome?: AnswerOutcome): void {
+    const told = outcome === undefined ? {} : { outcome };
+    if (request.kind === "ask") this.deps.changed({ kind: "ask.resolved", id: request.id, answered, ...told });
+    else this.deps.changed({ kind: "approval.resolved", id: request.id, ...told });
   }
 
   /** Writes `frame`; a dead stdin dismisses everything with "<Name> stopped". False when nothing was written. */

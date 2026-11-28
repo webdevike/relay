@@ -35,6 +35,7 @@ import {
   type AssistantSnapshot,
   type ClientMessage,
   type Command,
+  type DialogAnswerOutcome,
   type ErrorCode,
   type ServerMessage,
   type Snapshot,
@@ -356,9 +357,9 @@ export class ClientSession {
   }
 
   /** Tells the phone a pending ask closed elsewhere iff subscribed; it dismisses that ask's card. */
-  agentAskResolved(sessionId: string, id: string): void {
+  agentAskResolved(sessionId: string, id: string, outcome?: DialogAnswerOutcome): void {
     if (this.phase.kind !== "authenticated" || !this.subscriptions.has(sessionId)) return;
-    this.sink.send({ t: "agent.ask.resolved", sessionId, id });
+    this.sink.send(outcome === undefined ? { t: "agent.ask.resolved", sessionId, id } : { t: "agent.ask.resolved", sessionId, id, outcome });
   }
 
   /** Shows a pending tool approval iff subscribed to `sessionId`; the phone may approve or deny it. */
@@ -368,9 +369,9 @@ export class ClientSession {
   }
 
   /** Tells the phone a pending approval closed iff subscribed; it dismisses that card. */
-  agentApprovalResolved(sessionId: string, id: string): void {
+  agentApprovalResolved(sessionId: string, id: string, outcome?: DialogAnswerOutcome): void {
     if (this.phase.kind !== "authenticated" || !this.subscriptions.has(sessionId)) return;
-    this.sink.send({ t: "agent.approval.resolved", sessionId, id });
+    this.sink.send(outcome === undefined ? { t: "agent.approval.resolved", sessionId, id } : { t: "agent.approval.resolved", sessionId, id, outcome });
   }
 
   receiveRaw(raw: string): void {
