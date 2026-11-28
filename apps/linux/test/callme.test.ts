@@ -55,6 +55,8 @@ let say: (text: string) => Promise<void>;
 let said: string[];
 let cardPosted: boolean;
 let cardError: Error | null;
+/** Whether Nova runs as a managed lane (`CallMeDeps.managed`). */
+let novaManaged: boolean;
 let logs: string[];
 
 function service(path: string | null = null): CallMeService {
@@ -76,6 +78,7 @@ function service(path: string | null = null): CallMeService {
       cards.push(entry);
       return cardError === null ? Promise.resolve(cardPosted) : Promise.reject(cardError);
     },
+    managed: (agent) => agent === "nova" && novaManaged,
     push: (message) => pushes.push(message),
     runs,
     human: "Isaac",
@@ -105,6 +108,7 @@ beforeEach(() => {
   said = [];
   cardPosted = true;
   cardError = null;
+  novaManaged = false;
   logs = [];
 });
 
@@ -227,8 +231,10 @@ describe("call me when it's done", () => {
     expect(logs.some((line) => line.includes("unconfirmed"))).toBe(true);
   });
 
-  // Astra 4: a guest card written to the bridge whose ACK never came may be in the thread; a triggering line as well would be a second effect.
-  it("sends no thread line after a missed call's card whose bridge ACK was lost or whose session dropped mid-write", async () => {
+  // Astra 4, managed lanes only (Decision 7): a guest card written to the bridge whose ACK never came may be in the thread;
+  // a triggering line as well would be a second effect.
+  it("sends no thread line after a managed lane's missed-call card whose bridge ACK was lost or whose session dropped mid-write", async () => {
+    novaManaged = true;
     for (const error of [
       new AckFailure({ code: "internal", message: "omp session did not answer guest within 10000 ms" }),
       new AckFailure({ code: "agent_not_found", message: "omp session disconnected" }),
@@ -247,5 +253,17 @@ describe("call me when it's done", () => {
       expect(logs.some((line) => line.includes("card not confirmed") && line.includes("no thread line"))).toBe(true);
       cardError = null;
     }
+  });
+
+  it("still sends a herdr assistant's thread line after its card write failed, as before the canary (Decision 7)", async () => {
+    const calls = service();
+    const request = await calls.add({ agent: "nova", about: "the CI build", on: "manual" });
+    cardError = new AckFailure({ code: "internal", message: "omp session did not answer guest within 10000 ms" });
+    calls.settle(request.id, { status: "failed", result: "2 tests failed" });
+    clock.advance(60_000);
+    await settled();
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain("Tell Isaac: Missed call. The CI build: didn't finish. 2 tests failed");
+    expect(logs.some((line) => line.includes("card not posted: omp session did not answer guest within 10000 ms"))).toBe(true);
   });
 });

@@ -638,6 +638,7 @@ function serve(
             await thread.turn(text);
           },
           knows: (agent) => assistant?.threads.some((thread) => thread.id === agent) ?? false,
+          managed: (agent) => lanes?.managed(agent) === true,
           // Without the owner's Eva tools, scopes come from the registry and a bounce is this binary's `catchup bounce`.
           ...(config === null
             ? {}
@@ -778,6 +779,7 @@ function serve(
           },
           sessions: () => agents.sessions,
           card: (sessionId, content, entry) => provider.guest(sessionId, content, entry),
+          managed: (agent) => lanes?.managed(agent) === true,
           push: pushToEveryPhone(pushTokens, new ExpoPushSender(), log),
           runs: agentHome === null ? null : runsDir(agentHome),
           human: human(),
@@ -882,6 +884,7 @@ function serve(
         if (target === undefined) throw new Error(`no assistant thread ${thread}`);
         await target.turn(text);
       },
+      managed: (thread) => thread.startsWith("assistant:") && lanes?.managed(thread.slice("assistant:".length)) === true,
     },
   });
   const renderFailures = new RenderFailureService({

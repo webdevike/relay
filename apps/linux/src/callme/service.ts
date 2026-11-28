@@ -73,8 +73,10 @@ export interface CallMeDeps {
   readonly thread: (agent: string) => CallMeThread | undefined;
   /** Every omp session the host lists now. */
   readonly sessions: () => readonly AgentSession[];
-  /** Posts a `relay-guest` row into session `sessionId`'s chat; false when its bridge answered it cannot. A rejection is an unknown outcome. */
+  /** Posts a `relay-guest` row into session `sessionId`'s chat; false when its bridge answered it cannot. A managed lane's rejection is an unknown outcome. */
   readonly card: (sessionId: string, content: string, entry: GuestEntry) => Promise<boolean>;
+  /** Whether assistant `agent` runs as a managed lane (Astra 4, Decision 7). Absent: none does. */
+  readonly managed?: (agent: string) => boolean;
   /** Pushes `message` to every paired phone (Isaac asked for this call: an assistant's mute does not apply). */
   readonly push: (message: Omit<PushMessage, "to">) => void;
   /** Where agent-session runs keep their records; null when the host has no agent home. */
@@ -448,10 +450,10 @@ export class CallMeService {
 
   /**
    * The request's work card in its assistant's thread, in `state` with `title` (and `text` once it
-   * ended); `content` is what the assistant reads. With no live session to post into, or a bridge that
-   * answered it cannot post guest rows, an `urgent` line (a miss, a give-up) goes to the assistant as a
-   * background line instead. A card write that failed any other way (its ACK lost, the session gone
-   * mid-write) may have landed: no line follows it (Astra 4: unknown is not definitely unwritten).
+   * ended); `content` is what the assistant reads. With no live session to post into, or a card that did
+   * not go in, an `urgent` line (a miss, a give-up) goes to the assistant as a background line instead.
+   * A managed lane's card write that failed other than by its bridge answering it cannot post (its ACK
+   * lost, the session gone mid-write) may have landed: no line follows it (Astra 4, Decision 7: managed only).
    * A line the assistant refused (a busy managed lane takes no background line) is pushed to the
    * human, so it is never dropped unseen; one whose outcome is unknown (`IndeterminateAck`) may have landed and goes nowhere else.
    */
@@ -501,7 +503,13 @@ export class CallMeService {
         if (!posted) fallback();
       },
       (error: unknown) => {
-        this.deps.log(`call-me ${id}: card not confirmed (${error instanceof Error ? error.message : String(error)}); it may have landed, no thread line`);
+        const reason = error instanceof Error ? error.message : String(error);
+        if (this.deps.managed?.(thread.id) === true) {
+          this.deps.log(`call-me ${id}: card not confirmed (${reason}); it may have landed, no thread line`);
+          return;
+        }
+        this.deps.log(`call-me ${id}: card not posted: ${reason}`);
+        fallback();
       },
     );
   }

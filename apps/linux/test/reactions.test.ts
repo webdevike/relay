@@ -38,7 +38,7 @@ async function flush(): Promise<void> {
   for (let tick = 0; tick < 5; tick += 1) await Promise.resolve();
 }
 
-function setup(options: { sessions?: Record<string, string>; takes?: (sessionId: string) => boolean; replies?: Record<string, string> } = {}) {
+function setup(options: { sessions?: Record<string, string>; takes?: (sessionId: string) => boolean; replies?: Record<string, string>; managed?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "relay-reactions-"));
   dirs.push(dir);
   const clock = new FakeClock();
@@ -68,6 +68,7 @@ function setup(options: { sessions?: Record<string, string>; takes?: (sessionId:
             reply: {
               emojis: options.replies,
               busy: () => state.busy,
+              managed: () => options.managed === true,
               turn: (thread: string, text: string) => {
                 if (state.failTurn) return Promise.reject(new Error("launch failed"));
                 if (state.holdTurn) {
@@ -251,10 +252,10 @@ describe("reply-worthy reactions", () => {
     expect(turns).toHaveLength(1);
   });
 
-  // Astra 4: while the first turn's write is unresolved, sessions changes fire nothing again and note nothing.
-  it("fires one turn while its write is pending through sessions changes; after it, an unknown ending notes nothing and the owning refusal one note", async () => {
+  // Astra 4, managed lanes only (Decision 7): while the first turn's write is unresolved, sessions changes fire nothing again and note nothing.
+  it("fires one turn to a managed lane while its write is pending through sessions changes; after it, an unknown ending notes nothing and the owning refusal one note", async () => {
     for (const ending of ["unknown", "refused"] as const) {
-      const { service, clock, turns, notes, state, held } = setup({ sessions: { [THREAD]: "nova-1" }, replies });
+      const { service, clock, turns, notes, state, held } = setup({ sessions: { [THREAD]: "nova-1" }, replies, managed: true });
       state.holdTurn = true;
       service.set(THREAD, "assistant@5", "❓", "a");
       clock.advance(REPLY_DEBOUNCE_MS);
@@ -283,8 +284,8 @@ describe("reply-worthy reactions", () => {
     }
   });
 
-  it("says nothing more when a pending turn's reaction was taken back before it failed", async () => {
-    const { service, clock, turns, notes, state, held, logged } = setup({ sessions: { [THREAD]: "nova-1" }, replies });
+  it("says nothing more when a managed lane's pending turn's reaction was taken back before it failed", async () => {
+    const { service, clock, turns, notes, state, held, logged } = setup({ sessions: { [THREAD]: "nova-1" }, replies, managed: true });
     state.holdTurn = true;
     service.set(THREAD, "assistant@5", "❓", "a");
     clock.advance(REPLY_DEBOUNCE_MS);
@@ -297,6 +298,17 @@ describe("reply-worthy reactions", () => {
     expect(turns).toHaveLength(1);
     expect(notes).toEqual([]);
     expect(logged.some((line) => line.includes("the reaction changed meanwhile, no note"))).toBe(true);
+  });
+
+  it("fires a herdr assistant's pending reaction turn again on a sessions change, as before the canary (Decision 7)", async () => {
+    const { service, clock, turns, state } = setup({ sessions: { [THREAD]: "nova-1" }, replies });
+    state.holdTurn = true;
+    service.set(THREAD, "assistant@5", "❓", "a");
+    clock.advance(REPLY_DEBOUNCE_MS);
+    await flush();
+    service.observe({ kind: "sessions" });
+    await flush();
+    expect(turns).toHaveLength(2);
   });
 });
 

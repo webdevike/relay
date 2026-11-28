@@ -166,6 +166,8 @@ export interface ReactionServiceDeps {
     readonly busy: (thread: string) => boolean;
     /** Delivers `text` as Isaac's next turn in `thread`, starting its agent when it is not running. */
     readonly turn: (thread: string, text: string) => Promise<void>;
+    /** Whether `thread` is a managed lane's: only its pending turn is guarded against re-entry (Astra 4, Decision 7). Absent: none is. */
+    readonly managed?: (thread: string) => boolean;
   };
 }
 
@@ -308,11 +310,13 @@ export class ReactionService implements ReactionRelaying {
     if (reply === undefined || instruction === undefined || this.replies.get(id) !== entry || entry.firing) return;
     // Mid-turn: stay queued; `observe` fires it once the session is idle.
     if (reply.busy(entry.thread)) return;
-    entry.firing = true;
+    // Astra 4, managed lanes only (Decision 7): a pending turn is not fired again and its failure falls back only while it owns the bubble.
+    const guarded = reply.managed?.(entry.thread) === true;
+    entry.firing = guarded;
     this.replied.set(id, { emoji: entry.emoji, at: this.deps.clock.now() });
     // The agent heard this reaction (or may have): no quiet note ever repeats it.
     const told = (): void => {
-      if (this.replies.get(id) === entry) this.replies.delete(id);
+      if (!guarded || this.replies.get(id) === entry) this.replies.delete(id);
       this.state.told = { ...this.state.told, [entry.thread]: { ...this.state.told[entry.thread], [entry.key]: { emoji: entry.emoji, excerpt: entry.excerpt } } };
       this.save();
     };
@@ -333,7 +337,7 @@ export class ReactionService implements ReactionRelaying {
             return;
           }
           // Only the attempt that still holds the bubble falls back; one cancelled or replaced meanwhile says nothing more.
-          if (this.replies.get(id) !== entry) {
+          if (guarded && this.replies.get(id) !== entry) {
             this.deps.log(`reactions: turn for ${entry.emoji} on ${entry.thread} failed: ${reason}; the reaction changed meanwhile, no note`);
             return;
           }

@@ -28,6 +28,8 @@ function writeFeed(items: CatchUpItem[] | string): void {
 
 let delivered: { agent: string; text: string }[];
 let deliverResult: Promise<void>;
+/** Agents running as managed lanes (`CatchUpServiceDeps.managed`); empty: every agent is herdr. */
+let managedAgents: Set<string>;
 
 function service(): CatchUpService {
   return new CatchUpService({
@@ -43,6 +45,7 @@ function service(): CatchUpService {
       return deliverResult;
     },
     knows: (agent) => agent === "astra" || agent === "nova",
+    managed: (agent) => managedAgents.has(agent),
     log: (line) => logged.push(line),
     now: () => now,
   });
@@ -63,6 +66,7 @@ beforeEach(() => {
   now = Date.parse("2026-10-24T12:00:00Z");
   delivered = [];
   deliverResult = Promise.resolve();
+  managedAgents = new Set();
 });
 
 afterEach(() => {
@@ -206,8 +210,10 @@ describe("CatchUpService", () => {
     expect(service().snapshot().items[0]).toMatchObject({ id: "a", read: true, handedTo: "nova" });
   });
 
-  // Astra 4: the handed card is the claim; a second submit (another device, a repeat tap, after an unknown) never delivers again.
-  it("hands a card once when two devices submit it, while it is on its way and after its outcome is unknown, also after a restart", async () => {
+  // Astra 4, managed lanes only (Decision 7): a card handed to a managed lane is the claim; a second submit (another device,
+  // a repeat tap, after an unknown) never delivers again.
+  it("hands a card to a managed lane once when two devices submit it, while it is on its way and after its outcome is unknown, also after a restart", async () => {
+    managedAgents = new Set(["nova", "astra"]);
     writeFeed([item("a", 2, "2026-10-24T10:00:00Z")]);
     // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- Promise<void> resolver
     const { promise, reject } = Promise.withResolvers<void>();
@@ -226,7 +232,8 @@ describe("CatchUpService", () => {
     expect(deck.snapshot().items[0]).toMatchObject({ id: "a", handedTo: "nova" });
   });
 
-  it("frees the claim only for the handoff that definitely failed, then hands it once more; a bounce frees it too", async () => {
+  it("frees a managed lane's claim only for the handoff that definitely failed, then hands it once more; a bounce frees it too", async () => {
+    managedAgents = new Set(["nova", "astra"]);
     writeFeed([item("a", 2, "2026-10-24T10:00:00Z")]);
     // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- Promise<void> resolver
     const failing = Promise.withResolvers<void>();
@@ -242,6 +249,21 @@ describe("CatchUpService", () => {
     expect(deck.bounce("a", "astra", "not mine")).toBe(true);
     expect(deck.handoff("a", "nova")).toBe(true);
     expect(delivered.map((entry) => entry.agent)).toEqual(["nova", "astra", "nova"]);
+  });
+
+  it("hands a herdr assistant's card again on a second submit, as before the canary (Decision 7)", async () => {
+    writeFeed([item("a", 2, "2026-10-24T10:00:00Z")]);
+    // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- Promise<void> resolver
+    const { promise, reject } = Promise.withResolvers<void>();
+    deliverResult = promise;
+    const deck = service();
+    expect(deck.handoff("a", "nova")).toBe(true);
+    expect(deck.handoff("a", "nova")).toBe(true);
+    reject(new IndeterminateAck({ code: "agent_cannot_respond", message: "did not confirm in time; check the thread" }));
+    await promise.catch(() => undefined);
+    await Promise.resolve();
+    expect(deck.handoff("a", "astra")).toBe(true);
+    expect(delivered.map((entry) => entry.agent)).toEqual(["nova", "nova", "astra"]);
   });
 
   it("takes a bounce: unread, no longer handed, first in the deck with its reason, until Isaac reads it", () => {

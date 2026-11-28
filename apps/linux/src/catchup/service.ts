@@ -109,6 +109,8 @@ export interface CatchUpServiceDeps {
   deliver?: (agent: string, text: string) => Promise<void>;
   /** Whether `agent` is an assistant on this host. */
   knows?: (agent: string) => boolean;
+  /** Whether `agent` runs as a managed lane: only then is a handed card a claim (Astra 4, Decision 7). Absent: none is. */
+  managed?: (agent: string) => boolean;
   /** Wording of the handoff's scope and bounce lines. */
   handoffOptions?: HandoffOptions;
   log: (line: string) => void;
@@ -120,7 +122,7 @@ export interface CatchUpDeck {
   snapshot(): CatchUpSnapshot;
   /** false when nothing changed (unknown id, or already in that state); a change is emitted to every phone. */
   mark(id: string, read: boolean): boolean;
-  /** Hands `id` to `agent`; false (nothing changed) for an unknown id or agent, or a card already handed. Delivery runs in the background. */
+  /** Hands `id` to `agent`; false (nothing changed) for an unknown id or agent, or a card a managed lane holds. Delivery runs in the background. */
   handoff(id: string, agent: string, note?: string): boolean;
   /** `agent` hands `id` back; false for an unknown id. */
   bounce(id: string, agent: string, reason: string): boolean;
@@ -179,10 +181,12 @@ export class CatchUpService implements CatchUpDeck {
     const item = this.items.find((candidate) => candidate.id === id);
     const deliver = this.deps.deliver;
     if (item === undefined || deliver === undefined || this.deps.knows?.(agent) === false) return false;
-    // Astra 4: the card is the claim. A card already handed (its handoff on its way, done or of unknown
-    // outcome, from this device or another) is not handed again; only a bounce or the owning handoff's
-    // definite failure frees it.
-    if (this.state.handed[id] !== undefined) return false;
+    // Astra 4, managed lanes only (Decision 7): a card handed to a managed lane is the claim. Handed
+    // (its handoff on its way, done or of unknown outcome, from this device or another), it is not
+    // handed again; only a bounce or the owning handoff's definite failure frees it.
+    const claim = this.state.handed[id];
+    if (claim !== undefined && this.deps.managed?.(claim.agent) === true) return false;
+    const owned = this.deps.managed?.(agent) === true;
     const trimmed = note?.trim();
     const handed = { agent, at: this.stamp(), ...(trimmed === undefined || trimmed === "" ? {} : { note: trimmed }) };
     this.update(id, { read: this.stamp(), handed, bounced: null });
@@ -199,8 +203,8 @@ export class CatchUpService implements CatchUpDeck {
           return;
         }
         this.deps.log(`catchup: handing ${id} to ${agent} failed: ${reason}`);
-        // Back in the deck, only by the handoff that holds the claim (nothing else freed or retook it meanwhile).
-        if (this.state.handed[id] === handed) this.update(id, { read: null, handed: null });
+        // Back in the deck, unless something else happened to it meanwhile; a managed lane's claim only by the handoff that holds it.
+        if (owned ? this.state.handed[id] === handed : this.state.handed[id]?.at === handed.at) this.update(id, { read: null, handed: null });
       },
     );
     return true;
