@@ -22,6 +22,7 @@
  * anything larger is refused before it is written.
  */
 import { spawn, type ChildProcess } from "node:child_process";
+import type * as BunFfiModule from "bun:ffi";
 import { createHash } from "node:crypto";
 import { closeSync, createReadStream, ftruncateSync, openSync, writeSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
@@ -378,7 +379,7 @@ export class Unanswered extends Error {
   }
 }
 
-/** `quiet`/`operator`: EOF then the ladder. `force`: EOF and an immediate SIGTERM, without waiting for the EOF exit. */
+/** `quiet`/`operator`: EOF then the ladder. `force`: EOF and an immediate SIGTERM to its group, without waiting for the EOF exit. */
 export type CloseMode = "quiet" | "operator" | "force";
 
 export interface CloseResult {
@@ -411,6 +412,59 @@ interface Pending {
 }
 
 type ExitInfo = { code: number | null; signal: string | null };
+
+/** `waitid(P_PID, pid, &info, WEXITED | WNOHANG | WNOWAIT)`, loaded once; null where there is none (not Bun on macOS). */
+let peek: ((pid: number) => number) | null | undefined;
+/** macOS `<sys/wait.h>`: `P_PID`, `WNOHANG`, `WEXITED`, `WNOWAIT`; `siginfo_t` is 104 bytes. */
+const P_PID = 1;
+const PEEK_OPTIONS = 0x01 | 0x04 | 0x20;
+const SIGINFO_BYTES = 104;
+
+/**
+ * `pid` is a child of this process that nobody has reaped (running, stopped or a zombie): while that holds no
+ * other process can have its pid, nor its process group id (a group exists only while a member has its id as
+ * pgid, and only a process with that pid can create it). Under Bun on macOS the kernel says, without reaping
+ * (`WNOWAIT`); Bun reaps only on the JS thread, so the answer holds until this task yields. Its `exitCode` alone
+ * would not do: Bun reaps a child before the handle sets it (r13 probe: 4 in 75k looks). Under Node, libuv sets
+ * `exitCode` in the very callback that reaps, so the handle's own answer is exact. Anywhere else: false.
+ */
+function unreaped(proc: ChildProcess): boolean {
+  const pid = proc.pid;
+  if (pid === undefined || proc.exitCode !== null || proc.signalCode !== null) return false;
+  if (process.versions["bun"] === undefined) return true;
+  if (peek === undefined) {
+    peek = null;
+    if (process.platform === "darwin") {
+      // Required here, not imported: the unit tests load this module under Node, which has no `bun:ffi`.
+      const ffi = require("bun:ffi") as typeof BunFfiModule;
+      const { waitid } = ffi.dlopen("/usr/lib/libSystem.B.dylib", {
+        waitid: { args: [ffi.FFIType.i32, ffi.FFIType.u32, ffi.FFIType.ptr, ffi.FFIType.i32], returns: ffi.FFIType.i32 },
+      }).symbols;
+      const info = new Uint8Array(SIGINFO_BYTES);
+      peek = (target) => waitid(P_PID, target, ffi.ptr(info), PEEK_OPTIONS);
+    }
+  }
+  return peek !== null && peek(pid) === 0;
+}
+
+/**
+ * r13: the host's only way to signal a process. `proc` is a child this host spawned detached (its own session
+ * and process group: pgid = its pid); the signal goes to it (`group` false) or to its whole group, itself
+ * included (`kill(-pid)`), only while it is `unreaped`, checked in the same task as the signal: then its pid and
+ * group are its own, and the group holds only it and what it started that stayed in it (a group can be joined
+ * only from inside its session). Work that left the group (its own session; a double fork) is never reached.
+ * False when nothing was sent (it is reaped, or that cannot be told); ESRCH counts as sent (it is exiting).
+ */
+export function signalOwn(proc: ChildProcess, signal: "SIGTERM" | "SIGKILL", group: boolean): boolean {
+  const pid = proc.pid;
+  if (pid === undefined || !unreaped(proc)) return false;
+  try {
+    process.kill(group ? -pid : pid, signal);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ESRCH";
+  }
+  return true;
+}
 
 export class OmpChild {
   readonly identity: ChildIdentity;
@@ -453,7 +507,7 @@ export class OmpChild {
   }): OmpChild {
     const [cmd, ...args] = o.launcher === undefined ? o.argv : [...o.launcher, ...o.argv];
     if (!cmd || o.argv.length === 0) throw new Error("argv is empty");
-    // `detached`: its own process group and session, apart from the host's; its signals name its pid (D1: no group is signalled).
+    // `detached`: its own process group and session, apart from the host's (pgid = its pid): the close ladder signals that group (`signalOwn`).
     const stdio: ("pipe" | number)[] = o.holdFd === undefined ? ["pipe", "pipe", "pipe"] : ["pipe", "pipe", "pipe", o.holdFd];
     const proc = spawn(cmd, args, { cwd: o.cwd, env: o.env, detached: true, stdio });
     // Spawn failure (ENOENT, EACCES) surfaces as an async 'error' with no pid; never leave it unhandled.
@@ -748,20 +802,14 @@ export class OmpChild {
   }
 
   /**
-   * Signals the child (its pid, never its group) while the spawn handle has not reported the exit. Until
-   * then the child is unreaped, so its pid cannot belong to anyone else: the handle is the identity, no
-   * `ps` lookup is needed or trusted. Its descendants are the lane's to reap (`lane.ts` `stopChild`).
+   * Signals the child's whole group (omp and what it started that stayed in its group: its MCP servers) while
+   * its spawn handle has not reaped it (`signalOwn`): no `ps` lookup is needed or trusted. What omp's shell put
+   * in its own session is out of reach: it ends with omp, or holds the lane (`lane-procs.ts` strays).
    */
   private signalLeader(signal: "SIGTERM" | "SIGKILL"): boolean {
-    if (!this.alive()) return false;
-    try {
-      process.kill(this.identity.pid, signal);
-      this.log(`omp child pid=${this.identity.pid}: ${signal} sent`);
-      return true;
-    } catch (e) {
-      this.log(`omp child pid=${this.identity.pid}: ${signal} failed: ${(e as NodeJS.ErrnoException).code ?? "unknown"}`);
-      return false;
-    }
+    const sent = signalOwn(this.proc, signal, true);
+    this.log(`omp child pid=${this.identity.pid}: ${signal} to its group ${sent ? "sent" : "not sent (reaped or not its own)"}`);
+    return sent;
   }
 
   private async runClose(mode: CloseMode): Promise<CloseResult> {
@@ -794,9 +842,12 @@ export class OmpChild {
     return { outcome: "stuck", code: null, signal: null, ms: Date.now() - started };
   }
 
-  /** A signal could not be sent: either the process just exited (report it) or it is unsignalable (stuck). */
-  private afterRefusal(started: number): CloseResult {
-    const gone = this.exitInfo;
+  /**
+   * A signal could not be sent: the process was reaped (its exit is reported at once, or within the kill wait:
+   * Bun reaps before the handle reports) or it is unsignalable (stuck).
+   */
+  private async afterRefusal(started: number): Promise<CloseResult> {
+    const gone = this.exitInfo ?? (await this.waitExit(this.timings.killMs));
     if (gone) return this.classifyExit(gone, started, true);
     return { outcome: "stuck", code: null, signal: null, ms: Date.now() - started };
   }

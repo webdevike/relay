@@ -6,39 +6,31 @@
 // it execs anything of the lane, and the host copies it into the entry (`born`) when it first reads it. A
 // host that dies at any point leaves an entry whose process (if it ran anything) has written its birth record.
 //
-// A lane's work is a process tree, not a process group: omp's embedded shell puts every external in its own
-// session and group, as a direct child of omp. An entry's live, verified leader (the pid and start time of its
-// birth record, listed now) owns its closure: itself and every process that descends from it by ppid in one
-// listing, across groups and sessions. No process group is ever signalled; every signal names a pid seen in the
-// listing just taken, with the start time it was first seen with. A pid the host read after the spawn is no
-// identity (it may already be another process's, r12): nothing is ever signalled on it.
-// Reaping is freeze, then kill: SIGSTOP every member, list again, stop the members new to the tree, until a
-// listing shows no new member and every member stopped (bounded rounds), then SIGKILL every member and see
-// them gone. Every `ps` runs with env exactly `{ LC_ALL: "C", TZ: "UTC0" }`, and start times are compared with
-// their whitespace collapsed, so the same process always reads the same.
+// Nothing here signals anything (r13). The host's only signal authority is its spawn handles (`signalOwn`,
+// `agents/omp-rpc.ts`): its own direct child while it is unreaped, and that child's process group (spawned
+// detached: pgid = its pid) while that same child is unreaped. A listing, a pid, a start time, a coalition, an
+// environment or a record only names candidates and holds the lane, never grounds for a signal: a pid read in a
+// listing may be another process's by the time a signal names it, and no check closes that gap. What it costs:
+// work that left the child's group (omp's shell puts each external in its own session; a double fork) and
+// outlives the child, a child left running by a host that died, and a recycled pid all hold the lane, named,
+// for the operator to stop by hand.
 //
-// `prove(id)` is `ok` only when every entry is accounted for: a live verified leader whose tree it reaped, or
-// an entry marked `ended`. `ended` is written only by the host that spawned the process, from its own spawn
-// handle seeing the exit after an orderly close (`lane.ts`: the leader frozen while its descendants are
-// reaped, then the close ladder, reaping what appears while the leader lives) or a seed's own exit or tree
-// reap, or by the operator's `attest`. Anything else (a leader gone or recycled with no recorded end: a crash, a stop from
-// outside) refuses: nothing is signalled for that entry, and the refusal names the candidate orphans (below).
-// The operator clears such entries with `attest` (`relay-host assistant lane-procs-checked`) once nothing
-// recorded is alive and the listing shows no lane work left; that never signals. An entry with no birth record
-// (r12: its launch refused itself below the tag, was stopped before its check, never started, or was recorded by
-// a host before r12) is unresolved: refused by `ended`, the proof and `attest` alike, never signalled; only the
-// operator's hand clears it.
-// A pid listed with another start time is a recycled one: never signalled, never by itself grounds for `ok`.
+// `prove(id)` is `ok` only when every entry is accounted for: marked `ended`, with its birth record. `ended` is
+// written only by the host that spawned the process, from its own spawn handle seeing the exit and a listing
+// that shows no lane work left (below), or by the operator's `attest`. Anything else holds, nothing signalled: a
+// recorded leader listed alive (its birth pid and start: no spawn handle of this host), a leader gone with no
+// recorded end (a crash, a stop from outside), a recycled pid, an entry with no birth record (r12: its launch
+// refused itself below the tag, was stopped before its check, never started, or was recorded by a host before
+// r12; such an entry's `ended` is no evidence either, r13). The operator clears gone leaders with `attest`
+// (`relay-host assistant lane-procs-checked`) once the listing shows no lane work left; an entry with no birth
+// record only by hand.
 //
 // The record lives outside every lane dir (`.procs` is no assistant id), so writing it never makes a lane
 // dir look newer than a hand-back (the rollover job and `holdOrphans` read lane-dir mtimes).
 //
-// Beyond the tree (r9 integration): every recorded process is spawned with `RELAY_LANE_PROC=<token>` (a
-// random token per entry, written in the intent), which omp passes to every external and every external
-// passes on. A process whose environment carries a recorded token is that entry's work wherever it now
-// hangs (`bash -c 'cmd &'` leaves `cmd` adopted by launchd; a daemon's double fork): it is frozen and
-// killed with the tree. macOS does not show other processes the environment of a platform binary
-// (`/bin/sleep`), so the token cannot be read everywhere.
+// Every recorded process is spawned with `RELAY_LANE_PROC=<token>` (a random token per entry, written in the
+// intent), which omp passes to every external and every external passes on: the operator's by-hand check finds
+// lane work by it. The host reads no environment (r13: a `ps -E` line is text, no identity).
 //
 // The lane tag (r10 E3, r12): every recorded process is started at nice `LANE_NICE`, the host itself below it.
 // Every process it starts inherits that nice through fork, exec, setsid and being adopted by launchd, and no
@@ -47,23 +39,23 @@
 // `/bin/dash`, still the same pid, which reads its own nice; below the tag (a sandbox that refused `setpriority`:
 // `nice` warns and execs anyway) it exits `LAUNCH_REFUSED` having run nothing, with no birth record. So a birth
 // record is the process's own word that everything it starts carries the tag; nothing of the lane ever ran
-// untagged, and the host never signals a pid to find out.
+// untagged.
 // The host's coalition (r11): macOS puts every process in the resource coalition of whoever started it,
 // through fork, exec, setsid and being adopted by launchd, and only root can spawn into another one
 // (`posix_spawnattr_setcoalition_np` as this uid: EPERM). The host is its launchd job's coalition member, so
 // all lane work, wherever it now hangs, is in the coalition the entry recorded at its intent.
 // So lane work that left the tree is a process of this uid adopted by launchd (ppid 1), in the entry's
-// coalition, at the lane tag **or above**, started after the entry's intent: a **stray**. Every one of those
-// facts is the kernel's, none can be undone by the process, and no record names an exception (r11: another id's
-// `.procs` record exempts nothing). A process started before the earliest judged entry's intent (r12) descends
-// from none of its launches (a start time is the fork's), so it is no stray of them: a bystander that was already
-// running never holds the lane. Any stray makes the proof (and the orderly close's `ended`) refuse: it is named,
-// never signalled (it could be another lane's or a hand-run `nice`), and the operator's clearance is refused
-// while one runs. Being named is no ownership: the operator stops only what is positively the lane's work.
+// coalition, at the lane tag **or above**: a **stray**. Every one of those facts is the kernel's, none can be
+// undone by the process, and no record names an exception (r11: another id's `.procs` record exempts nothing).
+// No clock decides (r13: the r12 born-before exemption is gone; a wall clock can step back): in the host's
+// coalition only lane work runs at the tag (the host and its other children run below it; another assistant's
+// work is in herdr's coalition), so an older stray is earlier lane work and holds too. Any stray makes the proof
+// and `ended` refuse: it is named, never signalled, and the operator's clearance is refused while one runs.
+// Being named is no ownership: the operator stops only what is positively the lane's work.
 // What the Mini runs for itself is in other coalitions (mdbulkimport 17, an app's own jobs) or below the tag (the
 // host's own coalition: RelayHost, its XPC service, dns-sd, the voice workers, at 0) and is never a candidate.
 // When a coalition cannot be read (an entry from a host before r11, a platform without them) the coalition
-// narrows nothing: every adopted process of this uid at or above the tag started after the intent is a stray.
+// narrows nothing: every adopted process of this uid at or above the tag is a stray.
 // Residual: work handed to launchd or another daemon (`open`, `launchctl`, XPC) runs in that job's coalition
 // at its priority, and is not seen.
 
@@ -100,8 +92,6 @@ export interface ProcEntry {
   readonly attestedAt?: string;
 }
 
-export type ProcSignal = "SIGSTOP" | "SIGCONT" | "SIGKILL";
-
 /** The environment variable every recorded process (and all it starts) carries its entry's token in. */
 export const LANE_PROC_ENV = "RELAY_LANE_PROC";
 
@@ -115,10 +105,9 @@ export interface LaneProcsDeps {
   /** `<sessionsRoot>/.procs`. */
   readonly dir: string;
   readonly log: (line: string) => void;
-  /** Test seams: the `ps` executable, how a signal is sent, the wait after SIGKILL, the lane tag (default `LANE_NICE`), a pid's coalition (default `coalitionOf`). */
+  /** Test seams: the `ps` executable, how long `ended` waits for lane work to leave the listing (default `SETTLE_MS`), the lane tag (default `LANE_NICE`), a pid's coalition (default `coalitionOf`). */
   readonly ps?: string;
-  readonly signal?: (pid: number, signal: ProcSignal) => void;
-  readonly killMs?: number;
+  readonly settleMs?: number;
   readonly nice?: number;
   readonly coalition?: (pid: number) => bigint | null;
 }
@@ -132,17 +121,15 @@ export interface Orphan {
 }
 
 /**
- * `ok`: every entry of the lane is accounted for (`stopped`: what this proof had to reap). Otherwise why;
- * `unaccounted` (entry keys) is set when the only reason is entries with no live leader and no recorded end.
+ * `ok`: every entry of the lane is accounted for (ended, with its birth record). Otherwise why; `unaccounted`
+ * (entry keys): the entries not accounted for, which the operator's `attest` may clear once nothing is named.
  */
 export type Proof =
-  | { readonly ok: true; readonly stopped: readonly number[] }
+  | { readonly ok: true }
   | { readonly ok: false; readonly reason: string; readonly unaccounted?: readonly string[]; readonly candidates: readonly Orphan[] };
 
-/** The bound after SIGKILL (the close ladder's 2 s). */
-export const REAP_KILL_MS = 2_000;
-/** Freeze rounds before a tree that keeps changing is refused. */
-const FREEZE_ROUNDS = 20;
+/** How long `ended` waits for what the process leaves (its group's members, exiting after it) to leave the listing. */
+export const SETTLE_MS = 3_000;
 const POLL_MS = 100;
 const TOOL_MS = 5_000;
 /** The only environment `ps` runs with: the same process always reads the same, whatever the host's locale or zone. */
@@ -169,16 +156,6 @@ const key = (entry: { readonly launchId: string; readonly role: ProcRole }): str
 /** A start time as compared: whitespace collapsed (`ps` pads one-digit days). */
 export const normalStart = (start: string): string => start.trim().split(/\s+/).join(" ");
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-/** A `ps -o lstart=` time under `TZ=UTC0` (`Sat Nov 28 17:34:48 2026`) in ms; NaN when it does not read as one. */
-export function startedMs(start: string): number {
-  const [, month, day, time, year] = normalStart(start).split(" ");
-  const [h, m, s] = (time ?? "").split(":").map(Number);
-  const at = MONTHS.indexOf(month ?? "");
-  return at === -1 ? Number.NaN : Date.UTC(Number(year), at, Number(day), h ?? Number.NaN, m ?? Number.NaN, s ?? Number.NaN);
-}
-
 /**
  * The launcher's script (`LaneProcs.launcher`, r12), run by `/bin/dash` as the process `/usr/bin/nice` just tagged
  * (same pid, `$$`): its own nice and start time from `ps` (fd 3 closed for it); below `tag`, or when `ps` or the
@@ -202,8 +179,6 @@ function selfCheck(tag: number): string {
 
 export class LaneProcs {
   private readonly chains = new Map<string, Promise<unknown>>();
-  /** Pids a reap of this host is freezing or killing now: a concurrent proof of another lane does not count them as strays. */
-  private readonly reaping = new Set<number>();
   /** The lane tag every recorded process is started at. */
   readonly nice: number;
 
@@ -252,7 +227,7 @@ export class LaneProcs {
     return names.flatMap((name) => (/^[a-z0-9][a-z0-9-]*\.json$/.test(name) ? [name.slice(0, -".json".length)] : []));
   }
 
-  /** `id`'s record has an entry, or cannot be read: a proof of it would have to look at (and might signal) processes. */
+  /** `id`'s record has an entry, or cannot be read: a proof of it would have to look at processes. */
   recorded(id: string): boolean {
     const read = this.read(id);
     return !read.ok || read.entries.length > 0;
@@ -341,12 +316,6 @@ export class LaneProcs {
     return { fd: openSync(this.tag(id, entry), constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC, 0o600), token };
   }
 
-  /** The token entry (`launchId`, `role`) of `id` was spawned with; undefined when the record cannot say. */
-  token(id: string, launchId: string, role: ProcRole): string | undefined {
-    const read = this.read(id);
-    return read.ok ? read.entries.find((entry) => entry.launchId === launchId && entry.role === role)?.token : undefined;
-  }
-
   /**
    * Right after the spawn: its pid (durable). Nothing is listed or signalled here (r12): a pid read after the
    * spawn may already be another process's; who the process is comes only from its own birth record. A failed
@@ -395,12 +364,12 @@ export class LaneProcs {
   }
 
   /**
-   * The spawning host saw its own process exit, after an orderly close or (a seed) by itself or after its
-   * tree was reaped. What still carries the entry's token (work that left the tree) is reaped first; then
-   * the entry is marked `ended` (durable), so the next proof needs no listing for it. Not marked (the
-   * lane's next proof refuses it) when the process has no birth record (r12: it may have run below the tag, so
-   * no listing could show what it left), that sweep fails, or a stray (lane-tagged work adopted by launchd,
-   * r10 E3: left between the last poll of the close and the exit included) is listed. True once marked.
+   * The spawning host's own handle saw its process exit (after an orderly close, a stop through the handle, or
+   * by itself). The entry is marked `ended` (durable) once a listing shows no lane work left: no stray (r10 E3:
+   * lane-tagged work adopted by launchd, its group's members that outlived it included), waiting up to
+   * `SETTLE_MS` for what exits after it to leave the listing. Not marked (the lane's next proof refuses it) when
+   * the process has no birth record (r12: it may have run below the tag, so no listing could show what it left),
+   * the listing fails, or a stray still runs then: named, never signalled. True once marked.
    */
   async ended(id: string, launchId: string, role: ProcRole): Promise<boolean> {
     const fail = (why: string): false => {
@@ -414,16 +383,13 @@ export class LaneProcs {
     const birth = this.birth(id, entry);
     if (!("pid" in birth)) return fail(birth.why);
     try {
-      const rows = await this.rows();
-      const tokens = entry.token === undefined ? [] : [entry.token];
-      const left = carriers(rows, await this.envs(), tokens);
-      if (left.length > 0) {
-        const reaped = await this.reap(left.map((row) => row.pid), rows, null, tokens);
-        if (!reaped.ok) return fail(reaped.reason);
-        this.deps.log(`assistant ${id}: stopped ${reaped.killed.join(", ")}: work ${role} ${launchId} left outside its tree`);
+      const until = performance.now() + (this.deps.settleMs ?? SETTLE_MS);
+      for (;;) {
+        const doubt = await this.strays([entry]);
+        if (doubt.length === 0) break;
+        if (performance.now() >= until) return fail(`a process that may be its work left its group and still runs: ${named(doubt.map(orphan))}; nothing was signalled`);
+        await sleep(POLL_MS);
       }
-      const doubt = (await this.strays([entry])).strays;
-      if (doubt.length > 0) return fail(`a process that may be its work left the tree and still runs: ${named(doubt.map(orphan))}`);
     } catch (error) {
       return fail((error as Error).message);
     }
@@ -456,18 +422,17 @@ export class LaneProcs {
     return run;
   }
 
-  /** Every recorded process of `id` accounted for (live trees reaped), or why not. One proof per lane at a time. */
+  /** Every recorded process of `id` accounted for, or why not (nothing signalled either way). One proof per lane at a time. */
   prove(id: string): Promise<Proof> {
     return this.chained(id, () => this.proveNow(id));
   }
 
   /**
-   * The operator's clearance: accepted only when the proof (which reaps every live verified leader) refuses
-   * for unaccounted entries alone, none of them lacks a birth record (r12: what it may have run below the tag
-   * no listing can show), **and** its listing shows no lane work left: no stray and no carrier of an
-   * unaccounted entry's token (r10 E3: the stop is seen, not attested). A refusal names what still runs; being
-   * named is no ownership, so it tells the operator to stop only what is positively the lane's work. Those
-   * entries are then marked `ended` with `attestedAt`. Never signals anything the proof would not.
+   * The operator's clearance: accepted only when the proof refuses for entries none of which lacks a birth
+   * record (r12: what it may have run below the tag no listing can show) **and** its listing names nothing: no
+   * recorded leader alive and no stray (r10 E3: the stop is seen, not attested). A refusal names what still
+   * runs; being named is no ownership, so it tells the operator to stop only what is positively the lane's work.
+   * Those entries are then marked `ended` with `attestedAt`. Never signals.
    */
   attest(id: string): Promise<{ readonly ok: true; readonly attested: readonly string[] } | { readonly ok: false; readonly reason: string }> {
     return this.chained(id, async () => {
@@ -486,7 +451,7 @@ export class LaneProcs {
       if (proof.candidates.length > 0)
         return {
           ok: false,
-          reason: `a process that may be this lane's work still runs: ${named(proof.candidates)}; nothing was signalled. Being listed is no ownership: stop only what is positively this lane's work (a descendant of its recorded process, or carrying its ${LANE_PROC_ENV} token), never another assistant's; while any listed process runs, the lane stays held, then check again`,
+          reason: `a process that may be this lane's work still runs: ${named(proof.candidates)}; nothing was signalled. Being listed is no ownership: stop only what is positively this lane's work (its recorded process, a descendant of it, or carrying its ${LANE_PROC_ENV} token), never another assistant's; while any listed process runs, the lane stays held, then check again`,
         };
       const at = new Date().toISOString();
       this.update(id, (entries) => entries.map((entry) => (keys.has(key(entry)) ? { ...entry, ended: entry.ended ?? at, attestedAt: at } : entry)));
@@ -494,174 +459,54 @@ export class LaneProcs {
     });
   }
 
+  /**
+   * Each entry accounted for (`ended` with its birth record: dropped from the record), or the lane holds with
+   * every other entry named and why. Signals nothing: a recorded leader listed alive is no spawn handle of this
+   * host (a host that died left it, or its pid is another process's now), so it is named for the operator.
+   */
   private async proveNow(id: string): Promise<Proof> {
-    let rows: Rows | null = null;
     try {
       const read = this.read(id);
       if (!read.ok) return { ok: false, reason: read.reason, candidates: [] };
-      const entries = read.entries;
-      if (entries.length === 0) return { ok: true, stopped: [] };
-      const accounted = new Set(entries.filter((entry) => entry.ended !== undefined).map(key));
-      const open = entries.filter((entry) => entry.ended === undefined);
-      if (open.length === 0) {
-        this.drop(id, accounted);
-        return { ok: true, stopped: [] };
-      }
-      rows = await this.rows();
-      const roots: number[] = [];
-      const tokens: string[] = [];
-      const leading: ProcEntry[] = [];
+      const accounted = new Set<string>();
+      const running: Row[] = [];
       const unaccounted: { readonly entry: ProcEntry; readonly why: string }[] = [];
-      for (const entry of open) {
+      let rows: Rows | null = null;
+      for (const entry of read.entries) {
         const label = `its ${entry.role} of launch ${entry.launchId}`;
-        // r12: only the process's own birth record says who it is; without one nothing is signalled for it.
+        // r12: only the process's own birth record says who it is; r13: without one, a recorded end is no evidence either.
         const birth = this.birth(id, entry);
         if (!("pid" in birth)) {
-          unaccounted.push({ entry, why: `${label}: ${birth.why}; nothing was signalled for it` });
+          unaccounted.push({ entry, why: `${label}: ${birth.why}${entry.ended === undefined ? "" : ` (its end recorded at ${entry.ended} is no evidence without it)`}; nothing was signalled for it` });
           continue;
         }
+        if (entry.ended !== undefined) {
+          accounted.add(key(entry));
+          continue;
+        }
+        rows ??= await this.rows();
         const row = rows.get(birth.pid);
         if (live(row) && row.start === birth.born) {
-          roots.push(birth.pid);
-          leading.push(entry);
+          running.push(row);
+          unaccounted.push({ entry, why: `${label}: pid ${String(birth.pid)} still runs with no recorded end (not signalled: no spawn handle of this host holds it)` });
         } else
           unaccounted.push({
             entry,
             why: live(row) ? `${label}: pid ${String(birth.pid)} is now another process (a recycled pid; not signalled)` : `${label}: pid ${String(birth.pid)} is gone with no recorded end`,
           });
       }
-      // A live leader's work is its tree and whatever carries its token.
-      for (const entry of leading) if (entry.token !== undefined) tokens.push(entry.token);
-      const reaped = roots.length === 0 ? { ok: true as const, killed: [], rows } : await this.reap(roots, rows, null, tokens);
-      if (!reaped.ok) return { ok: false, reason: reaped.reason, candidates: [] };
-      // A reaped leader's entry is proven only when no lane work is left outside the trees (r10 E3: no stray);
-      // otherwise it stays (its leader now gone with no recorded end) for the operator to clear once it is gone.
-      const seen = await this.strays(open);
-      rows = seen.rows;
-      const doubt = seen.strays;
-      const envs = await this.envs();
-      if (doubt.length === 0) for (const entry of leading) accounted.add(key(entry));
       this.drop(id, accounted);
-      if (unaccounted.length === 0 && doubt.length === 0) return { ok: true, stopped: reaped.killed };
-      const left = [...unaccounted.map(({ entry }) => entry), ...(doubt.length === 0 ? [] : leading)];
-      const candidates = merged(doubt.map(orphan), carriers(rows, envs, left.flatMap((entry) => (entry.token === undefined ? [] : [entry.token]))).map(orphan));
-      const whys = [
-        ...unaccounted.map(({ why }) => why),
-        ...(doubt.length === 0 ? [] : [`its work was stopped, but a process that may be its work left the tree and still runs (adopted by launchd in the host's coalition, at or above the lane tag, nice ${String(this.nice)}, started after its launch)`]),
-      ];
+      if (unaccounted.length === 0) return { ok: true };
+      const left = unaccounted.map(({ entry }) => entry);
+      const candidates = merged(running.map(orphan), (await this.strays(left)).map(orphan));
       return {
         ok: false,
-        reason: `${whys.join("; ")}; candidate orphans: ${candidates.length === 0 ? "none" : named(candidates)}`,
+        reason: `${unaccounted.map(({ why }) => why).join("; ")}; candidate orphans: ${candidates.length === 0 ? "none" : named(candidates)}`,
         unaccounted: left.map(key),
         candidates,
       };
     } catch (error) {
       return { ok: false, reason: (error as Error).message, candidates: [] };
-    }
-  }
-
-  /**
-   * The host's own live child `leader` (its spawn handle has not seen it exit): its descendants, and what
-   * carries its `token` outside its tree, are reaped while it is frozen, then it is thawed; it is never
-   * killed here. `ifAny`: nothing is signalled (and no environment read) when the first listing shows no
-   * descendant (the polls while its close ladder runs; `ended` sweeps the token after its exit). `gone`:
-   * the leader was not listed alive (it is exiting), so nothing below it could be looked at.
-   */
-  async reapBelow(leader: number, ifAny = false, token?: string): Promise<{ readonly ok: true; readonly killed: readonly number[] } | { readonly ok: false; readonly reason: string; readonly gone: boolean }> {
-    try {
-      const rows = await this.rows();
-      if (!live(rows.get(leader))) return { ok: false, reason: `${String(leader)} is not running`, gone: true };
-      if (ifAny && ![...rows.values()].some((row) => row.ppid === leader && live(row))) return { ok: true, killed: [] };
-      const reaped = await this.reap([leader], rows, leader, token === undefined ? [] : [token]);
-      return reaped.ok ? { ok: true, killed: reaped.killed } : { ...reaped, gone: false };
-    } catch (error) {
-      return { ok: false, reason: (error as Error).message, gone: false };
-    }
-  }
-
-  /** The host's own live process `root` (a seed it must stop), everything below it and what carries its `token`: frozen, then killed. True once all are seen gone. */
-  async reapTree(root: number, token?: string): Promise<boolean> {
-    try {
-      const rows = await this.rows();
-      if (!live(rows.get(root))) return false;
-      const reaped = await this.reap([root], rows, null, token === undefined ? [] : [token]);
-      if (!reaped.ok) this.deps.log(`lane procs: the tree of ${String(root)} could not be reaped (${reaped.reason})`);
-      return reaped.ok;
-    } catch (error) {
-      this.deps.log(`lane procs: the tree of ${String(root)} could not be reaped (${(error as Error).message})`);
-      return false;
-    }
-  }
-
-  /**
-   * Freeze, then kill: the closure of `roots` and of every process carrying one of `tokens` (by ppid, in
-   * the listings taken each round) is stopped until a listing shows no new member and every member
-   * stopped; then every member except `spare` is killed and seen gone; `spare` (frozen with the rest) is
-   * thawed whatever happens. Refuses (signalling nothing more) when the tree would include the host or one
-   * of its ancestors, does not settle within `FREEZE_ROUNDS`, or outlives SIGKILL.
-   */
-  private async reap(roots: readonly number[], first: Rows, spare: number | null, tokens: readonly string[] = []): Promise<{ readonly ok: true; readonly killed: readonly number[]; readonly rows: Rows } | { readonly ok: false; readonly reason: string }> {
-    const host = lineage(first, process.pid);
-    // Each member with the start time it was first seen with: a pid listed later with another one is gone.
-    const members = new Map<number, string>();
-    for (const pid of roots) {
-      const row = first.get(pid);
-      if (live(row)) members.set(pid, row.start);
-    }
-    let rows = first;
-    let froze = false;
-    // Every pid this reap ever counted in (`reaping`, for concurrent proofs), released when it ends.
-    const marked = new Set<number>();
-    try {
-      for (let round = 0; ; round += 1) {
-        for (const [pid, start] of members) if (!same(rows.get(pid), start)) members.delete(pid);
-        if (tokens.length > 0) for (const row of carriers(rows, await this.envs(), tokens)) if (!members.has(row.pid)) members.set(row.pid, row.start);
-        // Grow by ppid to a fixed point: Map order keeps parents ahead of their children.
-        for (let grew = true; grew; ) {
-          grew = false;
-          for (const row of rows.values())
-            if (live(row) && !members.has(row.pid) && members.has(row.ppid)) {
-              members.set(row.pid, row.start);
-              grew = true;
-            }
-        }
-        for (const pid of members.keys()) {
-          marked.add(pid);
-          this.reaping.add(pid);
-        }
-        const reserved = [...members.keys()].filter((pid) => pid <= 1 || host.has(pid));
-        if (reserved.length > 0) return { ok: false, reason: `the lane's process tree would include the host or its parents (${reserved.join(", ")}); nothing more was signalled` };
-        const moving = [...members.keys()].filter((pid) => !rows.get(pid)?.stat.startsWith("T"));
-        if (moving.length === 0) break;
-        if (round === FREEZE_ROUNDS)
-          return { ok: false, reason: `the lane's process tree did not hold still (${moving.join(", ")} not stopped after ${String(FREEZE_ROUNDS)} rounds)` };
-        for (const pid of moving) this.send(pid, "SIGSTOP");
-        froze = true;
-        rows = await this.rows();
-      }
-      const victims = [...members.keys()].filter((pid) => pid !== spare);
-      for (const pid of victims) this.send(pid, "SIGKILL");
-      const until = performance.now() + (this.deps.killMs ?? REAP_KILL_MS);
-      for (;;) {
-        rows = await this.rows();
-        const left = victims.filter((pid) => same(rows.get(pid), members.get(pid) as string));
-        if (left.length === 0) return { ok: true, killed: victims, rows };
-        if (performance.now() >= until) return { ok: false, reason: `process${left.length === 1 ? "" : "es"} ${left.join(", ")} still run after SIGKILL` };
-        await sleep(POLL_MS);
-      }
-    } finally {
-      for (const pid of marked) this.reaping.delete(pid);
-      if (froze && spare !== null) this.send(spare, "SIGCONT");
-    }
-  }
-
-  private send(pid: number, signal: ProcSignal): void {
-    try {
-      if (this.deps.signal === undefined) process.kill(pid, signal);
-      else this.deps.signal(pid, signal);
-    } catch (error) {
-      // ESRCH: gone meanwhile; anything else shows up on the next listing.
-      if ((error as NodeJS.ErrnoException).code !== "ESRCH") this.deps.log(`lane procs: ${signal} to ${String(pid)} failed: ${(error as Error).message}`);
     }
   }
 
@@ -681,60 +526,27 @@ export class LaneProcs {
   }
 
   /**
-   * Strays (r10 E3, r11, r12): lane work outside every tree with a live parent: this uid's processes adopted by
-   * launchd (ppid 1), at the lane tag or above, in a coalition one of `judged` (or the host now) is in, started
-   * after the earliest of `judged` was recorded. The host and anything below a live process are never one, nor a
-   * pid a concurrent reap of this host holds (read **before** the listing it judges, taken here and returned with
-   * the strays: a reap that ends meanwhile has already seen its pids gone). No `.procs` record exempts anything
-   * (r11): a record is the host's word, not the kernel's, and another lane's adopted child started after this
-   * lane's launch holds this proof until its own reaps it. A coalition that cannot be read (a pid's, or an entry
-   * recorded before r11) narrows nothing. A process started before every judged intent (r12; `ps` start times
-   * are whole seconds, so a full second before) cannot descend from any of those launches: never a stray of them,
-   * whatever its nice or coalition.
+   * Strays (r10 E3, r11, r13): lane work outside every tree with a live parent: this uid's processes adopted by
+   * launchd (ppid 1), at the lane tag or above, in a coalition one of `judged` (or the host now) is in. The host
+   * is never one. No `.procs` record exempts anything (r11): a record is the host's word, not the kernel's. A
+   * coalition that cannot be read (a pid's, or an entry recorded before r11) narrows nothing. No start time
+   * exempts anything (r13): a wall clock can step back, and in the host's coalition only lane work runs at the tag.
    */
-  private async strays(judged: readonly ProcEntry[]): Promise<{ readonly rows: Rows; readonly strays: Row[] }> {
+  private async strays(judged: readonly ProcEntry[]): Promise<Row[]> {
     const uid = process.getuid?.() ?? -1;
-    const busy = new Set(this.reaping);
     const own = this.coalitionOf(process.pid);
     const coalitions = own === null || judged.some((entry) => entry.coalition === undefined) ? null : new Set([own, ...judged.map((entry) => BigInt(entry.coalition as string))]);
-    const since = Math.min(...judged.map((entry) => Date.parse(entry.at)));
     const rows = await this.rows();
-    const strays = [...rows.values()].filter((row) => {
-      if (!live(row) || row.ppid !== 1 || row.uid !== uid || row.nice < this.nice || row.pid === process.pid || busy.has(row.pid) || this.reaping.has(row.pid)) return false;
-      if (startedMs(row.start) + 1000 <= since) return false;
+    return [...rows.values()].filter((row) => {
+      if (!live(row) || row.ppid !== 1 || row.uid !== uid || row.nice < this.nice || row.pid === process.pid) return false;
       if (coalitions === null) return true;
       const coalition = this.coalitionOf(row.pid);
       return coalition === null || coalitions.has(coalition);
     });
-    return { rows, strays };
   }
 
   private coalitionOf(pid: number): bigint | null {
     return (this.deps.coalition ?? coalitionOf)(pid);
-  }
-
-  /**
-   * Each listed process's environment as `ps -E` appends it to its command line (the `-E` listing minus
-   * the plain one); null when it cannot be read (other users', platform binaries'), is empty, or the two
-   * listings disagree (the process changed in between).
-   */
-  private async envs(): Promise<Map<number, string | null>> {
-    const [plain, full] = await Promise.all([this.ps(["-A", "-ww", "-o", "pid=,command="]), this.ps(["-A", "-E", "-ww", "-o", "pid=,command="])]);
-    const lines = (out: string): Map<number, string> => {
-      const map = new Map<number, string>();
-      for (const line of out.split("\n")) {
-        const match = /^\s*(\d+) (.*)$/.exec(line);
-        if (match !== null) map.set(Number(match[1]), match[2] as string);
-      }
-      return map;
-    };
-    const bare = lines(plain);
-    const out = new Map<number, string | null>();
-    for (const [pid, command] of lines(full)) {
-      const base = bare.get(pid);
-      out.set(pid, base !== undefined && command.length > base.length && command.startsWith(base) ? command.slice(base.length) : null);
-    }
-    return out;
   }
 
   private ps(args: string[]): Promise<string> {
@@ -752,33 +564,9 @@ function live(row: Row | undefined): row is Row {
   return row !== undefined && !row.stat.startsWith("Z");
 }
 
-/** `row` is still the process first seen with `start`. */
-function same(row: Row | undefined, start: string): boolean {
-  return live(row) && row.start === start;
-}
-
-/** `pid` and every ancestor of it in `rows`. */
-function lineage(rows: Rows, pid: number): Set<number> {
-  const out = new Set<number>();
-  for (let at: number | undefined = pid; at !== undefined && at > 0 && !out.has(at); at = rows.get(at)?.ppid) out.add(at);
-  return out;
-}
-
 /** A row as the operator sees it. */
 function orphan(row: Row): Orphan {
   return { pid: row.pid, pgid: row.pgid, start: row.start, command: row.command };
-}
-
-/** Live processes (never the host) whose environment carries one of `tokens` as `LANE_PROC_ENV`. */
-function carriers(rows: Rows, envs: ReadonlyMap<number, string | null>, tokens: readonly string[]): Row[] {
-  if (tokens.length === 0) return [];
-  const marks = tokens.map((token) => ` ${LANE_PROC_ENV}=${token} `);
-  const out: Row[] = [];
-  for (const [pid, env] of envs) {
-    const row = rows.get(pid);
-    if (env !== null && pid !== process.pid && live(row) && marks.some((mark) => `${env} `.includes(mark))) out.push(row);
-  }
-  return out;
 }
 
 /** Candidate lists joined, each pid once. */

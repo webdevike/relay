@@ -29,6 +29,7 @@ import type { SessionHolder } from "../src/assistant/session-lease";
 import { AckFailure, type AgentProviderChange, IndeterminateAck } from "../src/seams";
 import { holdTransferLock, tryTransferLock } from "./fixtures/transfer-lock-holder";
 import { kernelCoalition, ownCoalition } from "./fixtures/coalition";
+import { recordSignals, type Signals } from "./fixtures/signals";
 
 const FAKE = join(__dirname, "fixtures/fake-omp-rpc.ts");
 const SHA_OMP = "a".repeat(64);
@@ -91,8 +92,32 @@ interface PaneFacts {
 const roots: string[] = [];
 const procs: ChildProcess[] = [];
 const rigs: Rig[] = [];
+const recorders: Signals[] = [];
+/** Pids of processes a test started outside a `ChildProcess` (adopted by launchd), killed after it. */
+const loose: number[] = [];
+
+/**
+ * Every signal this test process sends from now on (r13, `fixtures/signals.ts`): delivered only to a rig's own
+ * omp child or its group (what the host's spawn handles may signal), recorded and dropped otherwise. The test's
+ * own hand (cleanup, the operator) uses `kill`.
+ */
+function recorder(): Signals {
+  const signals = recordSignals((target) => rigs.some((one) => one.spawns.some((spawned) => spawned.child.identity.pid === Math.abs(target))));
+  recorders.push(signals);
+  return signals;
+}
+
+/** Recorded requests whose target is none of `r`'s own omp children nor their groups. */
+const foreign = (signals: Signals, r: Rig): string[] => signals.sent.filter((line) => !r.spawns.some((spawned) => spawned.child.identity.pid === Math.abs(Number(line.split(" ")[1]))));
 
 afterEach(async () => {
+  for (const signals of recorders.splice(0)) signals.restore();
+  for (const pid of loose.splice(0))
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // already gone
+    }
   for (const rig of rigs.splice(0)) {
     for (const s of rig.spawns) {
       try {
@@ -344,7 +369,7 @@ function rig(o: {
     ...(o.backoutAnswerMs === undefined ? {} : { backoutAnswerMs: o.backoutAnswerMs }),
     // Its own lane tag, so lane work other test files leave meanwhile is never one of its strays (and the reverse);
     // r11: only its own children are in the host's coalition (`fixtures/coalition.ts`).
-    procs: { nice: 5, coalition: ownCoalition((pid) => spawns.some((spawned) => spawned.child.identity.pid === pid)), ...o.procs },
+    procs: { nice: 5, settleMs: 300, coalition: ownCoalition((pid) => spawns.some((spawned) => spawned.child.identity.pid === pid)), ...o.procs },
     canary: o.canary ?? ["polaris", "iris"],
     runSeed: async (argv) => {
       seeds.push(argv);
@@ -934,69 +959,94 @@ describe("child exit", { timeout: 20_000 }, () => {
     expect(r.alerts().filter((alert) => alert.kind === "orphan_unverified")).toEqual([]);
   });
 
-  it("r9 beyond the tree: background work an ordinary tool call left (`sh -c 'cmd &'`, adopted by launchd outside omp's tree, carrying the lane's token) is stopped by the backout's close, and returned only once it is gone", async () => {
+  it("r9 beyond the tree → r13: background work an ordinary tool call left (`sh -c 'cmd &'`, adopted by launchd outside omp's group, at the lane tag, carrying the lane's token) is never signalled: the backout's close records no end and the backout fails holding Polaris, naming it; once the operator stopped it, procs-checked and the backout return", async () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "lane-orphans-")));
-    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: [`--orphans=${dir}`, "--prompt-result"] });
+    roots.push(dir);
+    const pidFile = join(dir, "node.pid");
+    const orphanPid = (): number => (existsSync(pidFile) ? Number(readFileSync(pidFile, "utf8")) : -1);
+    let r: Rig | undefined;
+    r = rig({
+      lanes: { polaris: { v: 1, history: [] } },
+      flags: [`--orphans=${dir}`, "--prompt-result"],
+      // The orphan is in the host's coalition, as the kernel has it (the fake's `sh` started it).
+      procs: { coalition: ownCoalition((pid) => pid === orphanPid() || (r?.spawns.some((spawned) => spawned.child.identity.pid === pid) ?? false)) },
+    });
     await r.lanes.submit("polaris", "hi", "user");
     await drain(r, 0);
-    await until(() => existsSync(join(dir, "node.pid")));
-    const orphan = Number(readFileSync(join(dir, "node.pid"), "utf8"));
+    await until(() => existsSync(pidFile));
+    const orphan = orphanPid();
+    loose.push(orphan);
     await until(() => execFileSync("/bin/ps", ["-o", "ppid=", "-p", String(orphan)], { encoding: "utf8" }).trim() === "1");
     const first = r.spawns[0] as Spawned;
-    const backout = await r.lanes.backout("polaris", true);
-    const survived = alive(orphan);
-    if (survived) process.kill(orphan, "SIGKILL");
-    expect(backout.result).toBe("returned");
-    expect(survived).toBe(false);
+    const signals = recorder();
+    expect(await r.lanes.backout("polaris", true)).toMatchObject({ result: "failed", detail: expect.stringContaining(String(orphan)) });
     expect(alive(first.child.identity.pid)).toBe(false);
-    expect(r.alerts().filter((alert) => alert.kind === "orphan_unverified")).toEqual([]);
+    expect(alive(orphan)).toBe(true);
+    expect(foreign(signals, r)).toEqual([]);
+    signals.kill(orphan, "SIGKILL");
+    await until(() => !alive(orphan));
+    expect((await r.lanes.procsChecked("polaris")).result).toBe("checked");
+    expect((await r.lanes.backout("polaris", true)).result).toBe("returned");
+    expect(foreign(signals, r)).toEqual([]);
     expect(first.env[LANE_PROC_ENV]).toMatch(/^[0-9a-f]{32}$/);
-    rmSync(dir, { recursive: true, force: true });
   });
 
-  it("r12 (3) a Polaris-only backout with a bystander alive: an adopted process of this uid in the host's coalition at the lane tag, already running before Polaris launched (another assistant's worker), is never signalled and never holds Polaris: the backout returns and it still runs", async () => {
+  it("r13 (the r12 born-before exemption withdrawn): an adopted process of this uid in the host's coalition at the lane tag holds Polaris whenever it started (there only lane work runs at the tag): the backout fails naming it and never signals it; once the operator stopped it, procs-checked and the backout return", async () => {
     const sh = spawn("/usr/bin/nice", ["-n", "5", "/bin/sh", "-c", "/bin/sleep 60 </dev/null >/dev/null 2>&1 & echo $!"], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
     let out = "";
     sh.stdout?.on("data", (chunk: Buffer) => (out += chunk.toString()));
     await once(sh, "close");
     const bystander = Number(out.trim());
+    loose.push(bystander);
     await until(() => execFileSync("/bin/ps", ["-o", "ppid=", "-p", String(bystander)], { encoding: "utf8" }).trim() === "1");
-    try {
-      // Real time on purpose: `ps` start times are whole seconds, so Polaris launches a full second after the bystander started.
-      await sleep(1100);
-      const requested: string[] = [];
-      let r: Rig | undefined;
-      r = rig({
-        lanes: { polaris: { v: 1, history: [] } },
-        flags: ["--prompt-result"],
-        procs: {
-          signal: (target: number, signal: NodeJS.Signals) => {
-            requested.push(`${String(target)} ${signal}`);
-            process.kill(target, signal);
-          },
-          coalition: ownCoalition((pid) => pid === bystander || (r?.spawns.some((spawned) => spawned.child.identity.pid === pid) ?? false)),
-        },
-      });
-      await r.lanes.submit("polaris", "hi", "user");
-      await drain(r, 0);
-      expect(kernelCoalition(bystander)).toBe(kernelCoalition(process.pid));
-      expect(Number(execFileSync("/bin/ps", ["-o", "nice=", "-p", String(bystander)], { encoding: "utf8" }).trim())).toBe(5);
-      expect(await r.lanes.backout("polaris", true)).toMatchObject({ result: "returned" });
-      expect(alive(bystander)).toBe(true);
-      expect(requested.filter((line) => line.startsWith(`${String(bystander)} `))).toEqual([]);
-      expect(r.alerts().filter((alert) => alert.kind === "orphan_unverified")).toEqual([]);
-    } finally {
-      if (alive(bystander)) process.kill(bystander, "SIGKILL");
-    }
+    let r: Rig | undefined;
+    r = rig({
+      lanes: { polaris: { v: 1, history: [] } },
+      flags: ["--prompt-result"],
+      procs: { coalition: ownCoalition((pid) => pid === bystander || (r?.spawns.some((spawned) => spawned.child.identity.pid === pid) ?? false)) },
+    });
+    await r.lanes.submit("polaris", "hi", "user");
+    await drain(r, 0);
+    expect(kernelCoalition(bystander)).toBe(kernelCoalition(process.pid));
+    const signals = recorder();
+    expect(await r.lanes.backout("polaris", true)).toMatchObject({ result: "failed", detail: expect.stringContaining(String(bystander)) });
+    expect(alive(bystander)).toBe(true);
+    expect(foreign(signals, r)).toEqual([]);
+    signals.kill(bystander, "SIGKILL");
+    await until(() => !alive(bystander));
+    expect((await r.lanes.procsChecked("polaris")).result).toBe("checked");
+    expect((await r.lanes.backout("polaris", true)).result).toBe("returned");
   });
 
-  it("r12 (Sol r12, omp's side): under a sandbox that refuses setpriority the child refuses itself before omp runs (exit LAUNCH_REFUSED, nothing of omp started, no birth record): the turn fails with nothing sent; nothing is signalled; Polaris is held orphan_unverified, the backout fails and procs-checked refuses, both naming the missing birth record", async () => {
-    const requested: string[] = [];
+  it("r13 Sol B1 row 5 / Astra 2 (an own child's close, modeled): while Polaris's omp is closed the listing shows another program's process under its pid (a reused slot, or anything the host never started): the close signals only its own child's group through the spawn handle and nothing to that process; the backout returns", async () => {
+    const shadow = realpathSync(mkdtempSync(join(tmpdir(), "lane-shadow-")));
+    roots.push(shadow);
+    const ps = join(shadow, "ps");
+    // The real listing, plus pid 71002 as a child of whatever pid `leader` names (a process the host never started).
+    writeFileSync(
+      ps,
+      `#!/bin/sh\n/bin/ps "$@" || exit $?\ncase " $* " in *" -A "*lstart=*) [ -s '${shadow}/leader' ] && printf '71002 %s 71002 ${String(process.getuid?.() ?? 0)} 0 S Sat Nov 28 12:00:00 2026 /Applications/Other.app/helper\\n' "$(cat '${shadow}/leader')" ;; esac\nexit 0\n`,
+    );
+    chmodSync(ps, 0o755);
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: ["--prompt-result"], procs: { ps } });
+    await r.lanes.submit("polaris", "hi", "user");
+    await drain(r, 0);
+    const pid = (r.spawns[0] as Spawned).child.identity.pid;
+    writeFileSync(join(shadow, "leader"), String(pid));
+    const signals = recorder();
+    expect(await r.lanes.backout("polaris", true)).toMatchObject({ result: "returned" });
+    expect(signals.to([71002])).toEqual([]);
+    expect(foreign(signals, r)).toEqual([]);
+    expect(signals.sent).not.toContain(`SIGSTOP ${String(pid)}`);
+    expect(alive(pid)).toBe(false);
+  });
+
+  it("r12 (Sol r12, omp's side): under a sandbox that refuses setpriority the child refuses itself before omp runs (exit LAUNCH_REFUSED, nothing of omp started, no birth record): the turn fails with nothing sent; nothing is signalled but its own child; Polaris is held orphan_unverified, the backout fails and procs-checked refuses, both naming the missing birth record", async () => {
+    const signals = recorder();
     const r = rig({
       lanes: { polaris: { v: 1, history: [] } },
       flags: ["--prompt-result"],
       sandbox: '(version 1)(allow default)(deny system-sched)(allow process-exec (literal "/bin/ps") (with no-sandbox))',
-      procs: { signal: (target: number, signal: NodeJS.Signals) => requested.push(`${String(target)} ${signal}`) },
     });
     await expect(r.lanes.submit("polaris", "hi", "user")).rejects.toBeInstanceOf(AckFailure);
     const first = r.spawns[0] as Spawned;
@@ -1007,7 +1057,7 @@ describe("child exit", { timeout: 20_000 }, () => {
     expect(await r.lanes.backout("polaris", true)).toMatchObject({ result: "failed", detail: expect.stringContaining("no birth record") });
     expect(await r.lanes.procsChecked("polaris")).toMatchObject({ result: "refused", detail: expect.stringContaining("no birth record") });
     expect(r.alerts().some((alert) => alert.kind === "orphan_unverified")).toBe(true);
-    expect(requested).toEqual([]);
+    expect(foreign(signals, r)).toEqual([]);
   });
 
   it("Sol B2 / Astra 6b: a forced backout over an unconfirmed input shows its recovery row, quoting it and naming its picture, never advising a blind resend", async () => {
@@ -2481,14 +2531,8 @@ describe("lane authority: marker, restart, registry", { timeout: 20_000 }, () =>
 
   it("r9 D3 (Sol B3 / Astra 5): with a Polaris-only config, malformed and usable-looking .procs records of excluded and external ids (Nova, Iris, Penny, Astra, Dot) get no thread row, marker, hold or signal, at boot and after a restart; one stray_marker each per boot; records untouched; Polaris still serves", async () => {
     const ids = ["nova", "iris", "penny", "astra", "dot"];
-    const signals: string[] = [];
-    // Signals go through (D1 freezes Polaris's own child while it closes at shutdown); none may name a bystander.
-    const seams = {
-      signal: (target: number, signal: NodeJS.Signals): void => {
-        signals.push(`${String(target)} ${signal}`);
-        process.kill(target, signal);
-      },
-    };
+    // Signals to Polaris's own child go through (its close at shutdown); none may name a bystander.
+    const signals = recorder();
     // A live decoy in its own group, as a crashed host's Nova child would be: a record naming it looks usable to a proof.
     const decoy = spawn("sleep", ["30"], { detached: true, stdio: "ignore" });
     procs.push(decoy);
@@ -2501,7 +2545,6 @@ describe("lane authority: marker, restart, registry", { timeout: 20_000 }, () =>
         allowed: ["polaris"],
         agents: MORE,
         lanes: { polaris: { v: 1, history: [] } },
-        procs: seams,
         setup: ({ sessionsRoot }) => {
           mkdirSync(join(sessionsRoot, ".procs"), { recursive: true });
           for (const id of ids) writeFileSync(join(sessionsRoot, ".procs", `${id}.json`), "{not json");
@@ -2514,7 +2557,7 @@ describe("lane authority: marker, restart, registry", { timeout: 20_000 }, () =>
       const check = async (h: Rig): Promise<void> => {
         // Polaris is served (its launch awaits more than a proof's first listing would).
         await h.lanes.submit("polaris", "still served", "user");
-        expect(signals.filter((line) => line.split(" ")[0] === String(pid))).toEqual([]);
+        expect(signals.to([pid])).toEqual([]);
         expect(alive(pid)).toBe(true);
         expect(h.rows.filter((row) => row.id !== "polaris")).toEqual([]);
         for (const id of ids) {
@@ -2540,7 +2583,7 @@ describe("lane authority: marker, restart, registry", { timeout: 20_000 }, () =>
       // A restart, Nova's record now malformed too.
       writeFileSync(join(dir, "nova.json"), "{not json");
       const after = records();
-      const restarted = rig({ root: r.root, allowed: ["polaris"], agents: MORE, procs: seams });
+      const restarted = rig({ root: r.root, allowed: ["polaris"], agents: MORE });
       await check(restarted);
       expect(records()).toEqual(after);
       expect(strays(restarted)).toEqual(ids.flatMap((id) => [`${id} stray_marker`, `${id} stray_marker`]).sort());
@@ -2662,11 +2705,10 @@ describe("lane authority: marker, restart, registry", { timeout: 20_000 }, () =>
     const valid = JSON.stringify({ v: 1, owned: { polaris: { since: "2026-11-20T10:00:00.000Z" } } });
     for (const config of ["missing", "malformed"] as const)
       for (const ledger of [valid, "{half"]) {
-        const requested: string[] = [];
+        const signals = recorder();
         const r = rig({
           childEnv: false,
           lanes: { polaris: { v: 1, history: [] }, nova: { v: 1, history: [] } },
-          procs: { signal: (target: number, signal: NodeJS.Signals) => void requested.push(`${String(target)} ${signal}`) },
           setup: ({ assistantsDir, sessionsRoot }) => {
             if (config === "malformed") {
               mkdirSync(join(assistantsDir, "..", "..", "..", "eva", ".omp", "assistant"), { recursive: true });
@@ -2683,7 +2725,8 @@ describe("lane authority: marker, restart, registry", { timeout: 20_000 }, () =>
         expect(r.lanes.managed("nova"), label).toBe(false);
         expect(r.lanes.helloGate({ sessionId: "n1", pid: 4100, kind: "assistant", assistant: "nova" }), label).toBeNull();
         expect(r.rows.filter((row) => row.id === "nova"), label).toEqual([]);
-        expect(requested.filter((line) => line.startsWith(`${String(pid)} `)), label).toEqual([]);
+        expect(signals.to([pid]), label).toEqual([]);
+        signals.restore();
         expect(alive(pid), label).toBe(true);
         expect(r.alerts().filter((a) => a.agent === "nova").map((a) => a.kind), label).toEqual(["stray_marker", "stray_marker"]);
         expect(laneFile(r, "nova"), label).toEqual({ v: 1, history: [] });
@@ -2697,12 +2740,11 @@ describe("lane authority: marker, restart, registry", { timeout: 20_000 }, () =>
     const pid = decoy.pid as number;
     const start = execFileSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], { env: { LC_ALL: "C", TZ: "UTC0" } }).toString().trim().split(/\s+/).join(" ");
     for (const ledger of [JSON.stringify({ v: 1, owned: { polaris: { since: "2026-11-20T10:00:00.000Z" } } }), "{half"]) {
-      const requested: string[] = [];
+      const signals = recorder();
       const r = rig({
         childEnv: false,
         canary: ["polaris", "iris", "nova"],
         lanes: { nova: { v: 1, history: [] } },
-        procs: { signal: (target: number, signal: NodeJS.Signals) => void requested.push(`${String(target)} ${signal}`) },
         setup: ({ assistantsDir, sessionsRoot }) => {
           writeFileSync(join(assistantsDir, "lanes-owned.json"), ledger);
           mkdirSync(join(sessionsRoot, ".procs"), { recursive: true });
@@ -2712,27 +2754,22 @@ describe("lane authority: marker, restart, registry", { timeout: 20_000 }, () =>
       expect(r.lanes.listing().find((lane) => lane.agent === "nova")).toMatchObject({ agent: "nova", state: "held" });
       expect((await r.lanes.backout("nova", true)).result).toBe("failed");
       expect(await r.lanes.procsChecked("nova")).toMatchObject({ result: "refused", detail: expect.stringContaining("no positive ownership") });
-      expect(requested).toEqual([]);
+      expect(signals.sent).toEqual([]);
+      signals.restore();
       expect(alive(pid)).toBe(true);
       expect(r.alerts().some((a) => a.agent === "nova" && a.kind === "held" && a.detail.includes("no positive ownership"))).toBe(true);
     }
   });
 
-  it("Sol r10 B2: hold Polaris instead: child-env.json missing and a corrupt ledger, Polaris's record naming a live process: held, nothing signalled, the backout refused; once the ledger says who owns it, the backout proves (reaps) and returns", async () => {
+  it("Sol r10 B2 → r13: hold Polaris instead: child-env.json missing and a corrupt ledger, Polaris's record naming a live process: held, nothing signalled, the backout refused; once the ledger says who owns it the backout still fails, naming that process (a recorded process alive with no recorded end is no spawn handle of this host: never signalled); once the operator stopped it, procs-checked and the backout return", async () => {
     const decoy = spawn("sleep", ["30"], { detached: true, stdio: "ignore" });
     procs.push(decoy);
     const pid = decoy.pid as number;
     const start = execFileSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], { env: { LC_ALL: "C", TZ: "UTC0" } }).toString().trim().split(/\s+/).join(" ");
-    const requested: string[] = [];
+    const signals = recorder();
     const r = rig({
       childEnv: false,
       lanes: { polaris: { v: 1, history: [] } },
-      procs: {
-        signal: (target: number, signal: NodeJS.Signals) => {
-          requested.push(`${String(target)} ${signal}`);
-          process.kill(target, signal);
-        },
-      },
       setup: ({ assistantsDir, sessionsRoot }) => {
         writeFileSync(join(assistantsDir, "lanes-owned.json"), "{half");
         mkdirSync(join(sessionsRoot, ".procs"), { recursive: true });
@@ -2741,11 +2778,16 @@ describe("lane authority: marker, restart, registry", { timeout: 20_000 }, () =>
     });
     expect(r.lanes.listing()[0]).toMatchObject({ agent: "polaris", state: "held" });
     expect(await r.lanes.backout("polaris", true)).toMatchObject({ result: "failed", detail: expect.stringContaining("no positive ownership") });
-    expect(requested).toEqual([]);
     expect(alive(pid)).toBe(true);
     writeFileSync(join(r.assistantsDir, "lanes-owned.json"), JSON.stringify({ v: 1, owned: { polaris: { since: "2026-11-20T10:00:00.000Z" } } }));
+    expect(await r.lanes.backout("polaris", true)).toMatchObject({ result: "failed", detail: expect.stringContaining(`pid ${String(pid)} still runs`) });
+    expect(alive(pid)).toBe(true);
+    expect(signals.sent).toEqual([]);
+    signals.kill(pid, "SIGKILL");
+    await until(() => !alive(pid));
+    expect((await r.lanes.procsChecked("polaris")).result).toBe("checked");
     expect((await r.lanes.backout("polaris", true)).result).toBe("returned");
-    expect(requested).toEqual([`${String(pid)} SIGSTOP`, `${String(pid)} SIGKILL`]);
+    expect(signals.sent).toEqual([]);
   });
 
   it("Sol r10 B2: a ledger `since` that is not the host's timestamp (`not-a-date`) makes the ledger invalid: no lane file is written for the bystander, no row, not managed; Polaris (with its marker) holds", async () => {
