@@ -23,11 +23,11 @@ import {
 } from "@relay/protocol";
 import { AgentsDeltaTracker } from "../src/agents/delta-tracker";
 import type { SessionFiles } from "../src/agents/session-files";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { CommandQueue } from "../../mobile/src/connection/commands";
-import { RECEIPT_TTL_MS, TurnReceipts } from "../src/assistant/turn-receipts";
+import { TurnReceipts } from "../src/assistant/turn-receipts";
 import { FileBoardStore } from "../src/boards/store";
 import { CommandDedupStore } from "../src/dedup";
 import { PairingCoordinator } from "../src/pairing";
@@ -2875,6 +2875,7 @@ describe("assistant.turn whose outcome is unknown", () => {
       close: () => Promise.resolve(),
       flipping: () => false,
       formerlyManaged: () => false,
+      everManaged: () => false,
     };
     // `turn` reaches only the agent, its lane hooks and the log; the rest of the thread is not under test.
     const nova = new AssistantService({ agent: { id: "nova", title: "Nova" }, lanes, log: () => undefined } as unknown as AssistantServiceDeps);
@@ -3013,6 +3014,7 @@ describe("managed turn receipts across a host replacement", () => {
       close: () => Promise.resolve(),
       flipping: () => false,
       formerlyManaged: () => false,
+      everManaged: () => false,
     };
     const nova = new AssistantService({ agent: { id: "nova", title: "Nova" }, lanes, receipts: new TurnReceipts(path), log: () => undefined } as unknown as AssistantServiceDeps);
     const assistant: AssistantRelaying = {
@@ -3152,7 +3154,8 @@ describe("managed turn receipts across a host replacement", () => {
     const before = h.sink.sent.length;
     h.session.receive({ t: "cmd", id: "turn-c1", cmd: turnCmd });
     await h.sink.sentCount(before + 1);
-    expect(h.sink.last()).toMatchObject({ t: "nack", error: { code: "agent_cannot_respond", message: "Nova could not record this message, so nothing was sent. Send it again in a minute." } });
+    // r9 D2: a store that cannot be read (ENOTDIR here) refuses the managed turn before any receipt is attempted.
+    expect(h.sink.last()).toMatchObject({ t: "nack", error: { code: "agent_cannot_respond", message: "Nova cannot check whether it already has this message, so nothing was sent. The host's turn receipts need attention." } });
     expect(submits).toEqual([]);
   });
 
@@ -3167,6 +3170,7 @@ describe("managed turn receipts across a host replacement", () => {
       // The herdr path's first refusal: proves the turn went the herdr way without a herdr fixture.
       flipping: () => true,
       formerlyManaged: () => false,
+      everManaged: () => false,
     };
     const astra = new AssistantService({ agent: { id: "astra", title: "Astra" }, lanes, receipts: new TurnReceipts(path), log: () => undefined } as unknown as AssistantServiceDeps);
     await expect(astra.turn("hi", undefined, "c1", true)).rejects.toMatchObject({ error: { code: "agent_cannot_respond", message: "Astra is switching over; nothing was sent. Send again in a minute." } });
@@ -3189,6 +3193,7 @@ describe("managed turn receipts across a host replacement", () => {
       close: () => Promise.resolve(),
       flipping: () => false,
       formerlyManaged: () => false,
+      everManaged: () => false,
     };
     const nova = new AssistantService({ agent: { id: "nova", title: "Nova" }, lanes, receipts: new TurnReceipts(path), log: () => undefined } as unknown as AssistantServiceDeps);
     await expect(nova.say("build done")).rejects.toBeInstanceOf(IndeterminateAck);
@@ -3218,18 +3223,20 @@ describe("C4: receipts answer a turn after its lane was switched back to herdr",
   /** Where Polaris runs, and every effect any of its threads ever had: `["omp", text]` reached its child, `["herdr", text]` its pane. */
   interface Polaris {
     managed: boolean;
-    formerly: boolean;
+    /** Its backout tombstone's stamp (`Lanes.formerlyManaged` / `everManaged` read it), on `now`'s clock. */
+    returnedAt: number | null;
+    readonly now: () => number;
     readonly effects: ["omp" | "herdr", string][];
   }
-  const polarisOn = (managed: boolean, formerly = false): Polaris => ({ managed, formerly, effects: [] });
-  /** The backout: the lane is herdr again, with its tombstone (`Lanes.formerlyManaged`). */
+  const polarisOn = (managed: boolean, formerly = false, now: () => number = Date.now): Polaris => ({ managed, returnedAt: formerly ? now() : null, now, effects: [] });
+  /** The backout: the lane is herdr again, with its tombstone. */
   const backOut = (polaris: Polaris): void => {
     polaris.managed = false;
-    polaris.formerly = true;
+    polaris.returnedAt = polaris.now();
   };
 
   /** One Polaris thread over `receipts` (a host process, or the thread a registry reload builds); its child takes `pending` and never confirms, nacks `unknown` as unknown. */
-  function thread(polaris: Polaris, receipts: TurnReceipts): AssistantService {
+  function thread(polaris: Polaris, receipts: TurnReceipts, agent = { id: "polaris", title: "Polaris" }): AssistantService {
     const lanes: AssistantLaneHooks = {
       managed: () => polaris.managed,
       sessionOf: () => "polaris-child",
@@ -3242,16 +3249,17 @@ describe("C4: receipts answer a turn after its lane was switched back to herdr",
       },
       close: () => Promise.resolve(),
       flipping: () => false,
-      formerlyManaged: () => polaris.formerly,
+      formerlyManaged: (_id, withinMs) => polaris.returnedAt !== null && polaris.returnedAt >= polaris.now() - withinMs,
+      everManaged: () => polaris.managed || polaris.returnedAt !== null,
     };
     const agents = {
-      sessions: [{ id: "polaris-pane", kind: "assistant", assistant: "polaris", status: "idle" }],
+      sessions: [{ id: `${agent.id}-pane`, kind: "assistant", assistant: agent.id, status: "idle" }],
       reply: (_sessionId: string, text: string): Promise<void> => {
         polaris.effects.push(["herdr", text]);
         return Promise.resolve();
       },
     };
-    return new AssistantService({ agent: { id: "polaris", title: "Polaris" }, agents, lanes, receipts, log: () => undefined } as unknown as AssistantServiceDeps);
+    return new AssistantService({ agent, agents, lanes, receipts, log: () => undefined } as unknown as AssistantServiceDeps);
   }
 
   /** A paired host process serving `polaris`: fresh session and command dedup. */
@@ -3361,7 +3369,7 @@ describe("C4: receipts answer a turn after its lane was switched back to herdr",
     expect(polaris.effects).toEqual([["omp", "once"]]);
   });
 
-  it("a retry with no receipt on a lane switched back within the receipts' retention is turn_unknown and reaches no pane; a new turn goes to herdr", async () => {
+  it("a retry with no receipt on a lane switched back within the backout window is turn_unknown and reaches no pane; a new turn goes to herdr", async () => {
     const polaris = polarisOn(false, true);
     const h = host(thread(polaris, new TurnReceipts(receiptsPath())));
     let count = h.sink.sent.length;
@@ -3384,16 +3392,90 @@ describe("C4: receipts answer a turn after its lane was switched back to herdr",
     expect(existsSync(path)).toBe(false);
   });
 
-  it("keeps a receipt answered again for RECEIPT_TTL_MS after that send, not after the first (the phone's Try again has no deadline of its own)", async () => {
+  // r9 D2 (Sol B5): receipts never expire. Past the old 24 h prune and past the backout window, a fresh host still answers id-A from its receipt.
+  it("Sol B5: a fresh host 25 h after a managed turn and its backout answers id-A from the receipt, to a retry and to a plain resend; the pane gets nothing", async () => {
     const path = receiptsPath();
     let now = Date.parse("2026-11-28T00:00:00Z");
-    const polaris = polarisOn(true);
+    const polaris = polarisOn(true, false, () => now);
     await thread(polaris, new TurnReceipts(path, () => now)).turn("once", undefined, "id-A");
     backOut(polaris);
-    now += RECEIPT_TTL_MS - 60_000;
-    await expect(thread(polaris, new TurnReceipts(path, () => now)).turn("once", undefined, "id-A", true)).resolves.toBeUndefined();
-    now += RECEIPT_TTL_MS - 60_000;
-    expect(new TurnReceipts(path, () => now).get("polaris", "id-A")?.state).toBe("delivered");
+    now += 25 * 60 * 60_000;
+    for (const retry of [true, undefined] as const) {
+      const h = host(thread(polaris, new TurnReceipts(path, () => now)));
+      const count = h.sink.sent.length;
+      h.session.receive(frame("id-A", "once", retry));
+      await h.sink.sentCount(count + 1);
+      expect(h.sink.last()).toEqual({ t: "ack", id: "turn-id-A" });
+    }
     expect(polaris.effects).toEqual([["omp", "once"]]);
+  });
+
+  // r9 D2 (Astra 3): the same thread answers id-A from its memory at +23h59m (no receipt written again); a thread rebuilt at +24h01m still finds the receipt.
+  it("Astra 3: a cache hit at +23h59m and a reconstructed thread at +24h01m both answer id-A without a herdr effect", async () => {
+    const path = receiptsPath();
+    let now = Date.parse("2026-11-28T00:00:00Z");
+    const polaris = polarisOn(true, false, () => now);
+    const service = thread(polaris, new TurnReceipts(path, () => now));
+    await service.turn("once", undefined, "id-A");
+    backOut(polaris);
+    now += 24 * 60 * 60_000 - 60_000;
+    await expect(service.turn("once", undefined, "id-A", true)).resolves.toBeUndefined();
+    now += 2 * 60_000;
+    await expect(thread(polaris, new TurnReceipts(path, () => now)).turn("once", undefined, "id-A", true)).resolves.toBeUndefined();
+    expect(polaris.effects).toEqual([["omp", "once"]]);
+  });
+
+  // r9 D2: a store that cannot answer refuses every id-carrying turn of a lane managed now or ever (AckFailure, both wires); a lane never managed is untouched.
+  const brokenStores: [string, (path: string) => void][] = [
+    [
+      "a garbage middle line",
+      (path) => {
+        writeFileSync(path, `${JSON.stringify({ agent: "polaris", clientId: "id-A", at: 1, state: "delivered" })}\ngarbage\n${JSON.stringify({ agent: "polaris", clientId: "id-B", at: 2, state: "delivered" })}\n`);
+      },
+    ],
+    [
+      "an unreadable file (mode 000)",
+      (path) => {
+        writeFileSync(path, `${JSON.stringify({ agent: "polaris", clientId: "id-A", at: 1, state: "delivered" })}\n`);
+        chmodSync(path, 0o000);
+      },
+    ],
+  ];
+  for (const [what, breakStore] of brokenStores)
+    it(`with ${what}, Polaris (ever managed, now on herdr; or managed) refuses id-carrying turns on both wires with nothing dispatched; Nova delivers as before`, async () => {
+      const path = receiptsPath();
+      mkdirSync(dirname(path), { recursive: true });
+      breakStore(path);
+      const polaris = polarisOn(false, true);
+      const h = host(thread(polaris, new TurnReceipts(path)));
+      let count = h.sink.sent.length;
+      for (const [clientId, retry] of [["id-A", true], ["id-A", undefined], ["new", true], ["new", undefined]] as const) {
+        h.session.receive(frame(clientId, "again", retry, `turn-${clientId}-${String(retry)}`));
+        await h.sink.sentCount((count += 1));
+        expect(h.sink.last()).toMatchObject({ t: "nack", id: `turn-${clientId}-${String(retry)}`, error: { code: "agent_cannot_respond" } });
+      }
+      polaris.managed = true;
+      for (const retry of [true, undefined] as const) {
+        h.session.receive(frame("managed", "again", retry, `turn-managed-${String(retry)}`));
+        await h.sink.sentCount((count += 1));
+        expect(h.sink.last()).toMatchObject({ t: "nack", error: { code: "agent_cannot_respond" } });
+      }
+      expect(polaris.effects).toEqual([]);
+      const nova = polarisOn(false);
+      const novaThread = thread(nova, new TurnReceipts(path), { id: "nova", title: "Nova" });
+      await expect(novaThread.turn("hi", undefined, "c1", true)).resolves.toBeUndefined();
+      await expect(novaThread.turn("hi", undefined, "c2")).resolves.toBeUndefined();
+      expect(nova.effects).toEqual([["herdr", "hi"], ["herdr", "hi"]]);
+    });
+
+  it("a torn final line is skipped, not broken: id-A is still answered from its receipt and a new turn goes to herdr (guard)", async () => {
+    const path = receiptsPath();
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, `${JSON.stringify({ agent: "polaris", clientId: "id-A", at: Date.now(), state: "delivered" })}\n{"agent":"polaris","clientId":"torn","at":`);
+    const polaris = polarisOn(false, true);
+    const service = thread(polaris, new TurnReceipts(path));
+    await expect(service.turn("once", undefined, "id-A", true)).resolves.toBeUndefined();
+    await expect(service.turn("new", undefined, "new")).resolves.toBeUndefined();
+    expect(polaris.effects).toEqual([["herdr", "new"]]);
   });
 });

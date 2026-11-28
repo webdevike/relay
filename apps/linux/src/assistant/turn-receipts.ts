@@ -7,23 +7,21 @@
 // written to the child, then appends the outcome. A later send of that `clientId` is answered from
 // the newest line and never dispatched again, also once the lane is back on herdr (C4: the receipt
 // belongs to the turn, not to the backend); a retry with no line is answered `turn_unknown`.
-// A send answered from a receipt writes it again, so its retention runs from the phone's latest
-// send: the phone resends on its own only within minutes (`apps/mobile/src/connection/commands.ts`:
-// 45 s ack, 120 s queued per socket, 10 min unconfirmed), but its Try again on a stuck echo has no
-// deadline while the app lives.
+// Receipts never expire (r9 D2, Sol B5 / Astra 3): the phone's Try again on a stuck echo has no
+// deadline while the app lives, so no age would be safe to forget a turn at.
 //
 // One JSON line per change in `<relayConfigDir>/omp-lanes/turn-receipts.jsonl` (0600). At startup
-// the file is read once, the newest line per (agent, clientId) wins, and lines older than
-// `RECEIPT_TTL_MS` are dropped by an atomic rewrite. A torn last line (a crash mid-append) is
-// skipped: its fsync never returned, so its turn never went out. A receipt carries no content.
+// the file is read once and the newest line per (agent, clientId) wins; superseded lines are
+// compacted away by an atomic rewrite (nothing is dropped by age). A torn final line (no trailing
+// newline: a crash mid-append) is skipped: its fsync never returned, so its turn never went out.
+// Any other line that does not parse or validate makes the store `broken`, like a file that cannot
+// be read: it answers nothing, records nothing, and the thread refuses every phone turn of a lane
+// that is or ever was managed (`service.ts` `turn`). A receipt carries no content.
 
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
 import { dirname } from "node:path";
 import { z } from "zod";
 import type { AckFailure } from "../seams";
-
-/** How long a receipt answers a send again, from its newest line (written again by every answered send); older lines are pruned at startup. */
-export const RECEIPT_TTL_MS = 24 * 60 * 60_000;
 
 /**
  * `pending`: recorded before the write to the child, no outcome since (the host may have died
@@ -43,6 +41,8 @@ export type TurnReceipt = Readonly<z.infer<typeof Receipt>> & { readonly error?:
 
 /** What a managed thread needs of the receipts. */
 export interface TurnReceiptStore {
+  /** Why the store could not be read at startup (unreadable, or a line other than the final one invalid); null when it answers. */
+  readonly broken: string | null;
   get(agent: string, clientId: string): TurnReceipt | undefined;
   /** Appends and fsyncs one line; throws when it is not on disk, and then remembers nothing new. */
   record(agent: string, clientId: string, state: ReceiptState, error?: AckFailure["error"]): void;
@@ -53,7 +53,7 @@ const keyOf = (agent: string, clientId: string): string => `${agent}\n${clientId
 export class TurnReceipts implements TurnReceiptStore {
   private readonly receipts = new Map<string, TurnReceipt>();
   /** Why the file could not be read at startup; every `record` then fails (nothing is sent without a receipt). */
-  private readonly broken: string | null = null;
+  readonly broken: string | null = null;
 
   constructor(
     private readonly path: string,
@@ -65,26 +65,34 @@ export class TurnReceipts implements TurnReceiptStore {
       text = readFileSync(path, "utf8");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-      this.broken = error instanceof Error ? error.message : String(error);
-      log(`turn receipts: cannot read ${path} (${this.broken}); managed turns are refused until it is readable`);
+      this.broken = `cannot read ${path} (${error instanceof Error ? error.message : String(error)})`;
+      log(`turn receipts: ${this.broken}; phone turns of lanes ever managed are refused until it is fixed`);
       return;
     }
-    const cutoff = now() - RECEIPT_TTL_MS;
-    let lines = 0;
-    for (const line of text.split("\n")) {
+    const lines = text.split("\n");
+    // The segment after the last newline: empty, or a torn final line, skipped.
+    const torn = lines.pop() !== "";
+    let kept = 0;
+    for (const [index, line] of lines.entries()) {
       if (line.trim() === "") continue;
-      lines += 1;
-      let parsed: z.SafeParseReturnType<unknown, z.infer<typeof Receipt>>;
+      kept += 1;
+      let parsed: z.SafeParseReturnType<unknown, z.infer<typeof Receipt>> | null = null;
       try {
         parsed = Receipt.safeParse(JSON.parse(line));
       } catch {
-        continue;
+        parsed = null;
       }
-      if (parsed.success) this.receipts.set(keyOf(parsed.data.agent, parsed.data.clientId), parsed.data as TurnReceipt);
+      if (parsed?.success !== true) {
+        this.receipts.clear();
+        this.broken = `line ${String(index + 1)} of ${path} is not a receipt`;
+        log(`turn receipts: ${this.broken}; phone turns of lanes ever managed are refused until it is fixed`);
+        return;
+      }
+      this.receipts.set(keyOf(parsed.data.agent, parsed.data.clientId), parsed.data as TurnReceipt);
     }
-    for (const [key, receipt] of this.receipts) if (receipt.at < cutoff) this.receipts.delete(key);
-    if (lines === this.receipts.size) return;
-    // Pruned or superseded lines: rewrite the newest line per turn, atomically. A failed rewrite keeps the old file, which still answers.
+    if (!torn && kept === this.receipts.size) return;
+    // Superseded lines or a torn tail: rewrite the newest line per turn, atomically. A failed rewrite keeps the old file,
+    // which still answers; but a torn tail left in place would merge with the next append into an invalid middle line.
     const tmp = `${path}.tmp`;
     try {
       const fd = openSync(tmp, "w", 0o600);
@@ -96,7 +104,12 @@ export class TurnReceipts implements TurnReceiptStore {
       }
       renameSync(tmp, path);
     } catch (error) {
-      log(`turn receipts: cannot prune ${path}: ${error instanceof Error ? error.message : String(error)}`);
+      const reason = error instanceof Error ? error.message : String(error);
+      if (torn) {
+        this.receipts.clear();
+        this.broken = `cannot rewrite the torn final line of ${path} (${reason})`;
+        log(`turn receipts: ${this.broken}; phone turns of lanes ever managed are refused until it is fixed`);
+      } else log(`turn receipts: cannot compact ${path}: ${reason}`);
     }
   }
 
