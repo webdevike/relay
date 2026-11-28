@@ -523,6 +523,8 @@ class Lane {
     if (agent === undefined || agent.external === true)
       throw new AckFailure({ code: "agent_launch_failed", message: `${this.id} is not a registry assistant the host can run` });
     const config = this.childEnv();
+    if (!config.lanes.includes(this.id))
+      throw new AckFailure({ code: "agent_launch_failed", message: `${this.title} is not enabled for omp lanes on this host (child-env.json lanes); back it out to herdr` });
     const prime = this.prime();
     if (prime === null) throw new AckFailure({ code: "agent_launch_failed", message: `${this.title} has no prime.md (or it is empty); nothing was sent.` });
     const launchId = randomUUID();
@@ -1172,6 +1174,8 @@ export class Lanes {
     }
     const parsed = parseChildEnv(json);
     if (!parsed.ok) throw new AckFailure({ code: "agent_launch_failed", message: `child-env.json ${parsed.reason}` });
+    if (!parsed.config.lanes.includes(id))
+      throw new AckFailure({ code: "invalid_command", message: `${id} is not enabled for omp lanes on this host (child-env.json lanes: ${parsed.config.lanes.join(", ") || "none"}); nothing changed` });
     const checked = preflight(parsed.config, this.deps.preflightDeps, this.deps.readSecrets);
     if (!checked.ok) throw new AckFailure({ code: "agent_launch_failed", message: checked.reason });
     this.switching.add(id);

@@ -30,6 +30,7 @@ function baseConfig(over: Partial<ChildEnvConfig> = {}): ChildEnvConfig {
     fromSecrets: ["API_KEY"],
     secretsFile: "/Users/x/.omp/assistant/secrets.env",
     seed: ["bun", "/eva/recap.ts"],
+    lanes: ["polaris"],
     ...over,
   };
 }
@@ -57,6 +58,14 @@ describe("parseChildEnv", () => {
     }
     expect(parseChildEnv("nope").ok).toBe(false);
     expect(parseChildEnv(null).ok).toBe(false);
+  });
+
+  it("refuses a config that does not name its lanes, or names a non-id (managed lanes are off unless listed)", () => {
+    const withoutLanes: Record<string, unknown> = rawConfig();
+    delete withoutLanes["lanes"];
+    expect(parseChildEnv(withoutLanes).ok).toBe(false);
+    expect(parseChildEnv(rawConfig({ lanes: ["Polaris"] })).ok).toBe(false);
+    expect(parseChildEnv(rawConfig({ lanes: [] })).ok).toBe(true);
   });
 
   it("refuses reserved names in set and fromSecrets", () => {

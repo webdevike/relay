@@ -114,6 +114,8 @@ function rig(o: {
   /** The first n closes of every spawned child end `stuck` and leave it running (a child that outlives its ladder). */
   stuckCloses?: number;
   admitMs?: number;
+  /** child-env.json `lanes` (default polaris and iris). */
+  allowed?: string[];
 }): Rig {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "lane-")));
   roots.push(root);
@@ -140,6 +142,7 @@ function rig(o: {
         fromSecrets: [],
         secretsFile: "/opt/omp/secrets.env",
         seed: ["bun", "/eva/jobs/eva-rollover/scripts/recap.ts"],
+        lanes: o.allowed ?? ["polaris", "iris"],
       }).replace('"OMP_LANE_TEST"', '"LANE_TEST"'),
     );
   for (const [id, body] of Object.entries(o.lanes ?? {}))
@@ -348,6 +351,16 @@ describe("managed launch", { timeout: 20_000 }, () => {
     const refused = await refusal(r.lanes.submit("polaris", "hi", "user"));
     expect(refused.message).toContain("omp sha256 does not match");
     expect(r.spawns).toHaveLength(0);
+  });
+
+  it("refuses a launch for an assistant child-env.json does not enable, spawning nothing; backout still returns it to herdr", async () => {
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, allowed: [] });
+    const refused = await refusal(r.lanes.submit("polaris", "hi", "user"));
+    expect(refused.message).toContain("not enabled for omp lanes");
+    expect(r.spawns).toHaveLength(0);
+    expect(r.seeds).toHaveLength(0);
+    expect((await r.lanes.backout("polaris", false)).result).toBe("returned");
+    expect(existsSync(join(r.assistantsDir, "polaris.lane.json"))).toBe(false);
   });
 
   it("fails the launch visibly when the child never says hello, and stops it", async () => {
@@ -729,6 +742,16 @@ describe("flip", { timeout: 20_000 }, () => {
     expect((await refusal(r.lanes.flip("dot"))).code).toBe("invalid_command");
     expect((await refusal(r.lanes.flip("ghost"))).code).toBe("invalid_command");
     expect((await refusal(r.lanes.flip("iris"))).message).toContain("already runs on omp");
+  });
+
+  it("refuses an assistant child-env.json does not enable before sealing anything (off by default)", async () => {
+    const r = rig({ allowed: ["iris"], sessions: [fixtureSession({ id: "pane-1", kind: "assistant", assistant: "polaris", status: "idle", herdrPane: "p1" })] });
+    const refused = await refusal(r.lanes.flip("polaris"));
+    expect(refused.code).toBe("invalid_command");
+    expect(refused.message).toContain("not enabled for omp lanes");
+    expect(r.lanes.flipping("polaris")).toBe(false);
+    expect(r.closed).toEqual([]);
+    expect(existsSync(join(r.assistantsDir, "polaris.lane.json"))).toBe(false);
   });
 
   const pane = (status: string, id = "pane-1"): AgentSession => fixtureSession({ id, kind: "assistant", assistant: "polaris", status, herdrPane: "p1" });

@@ -23,6 +23,8 @@ export interface ChildEnvConfig {
   fromSecrets: string[];
   secretsFile: string;
   seed: string[];
+  /** The assistant ids that may run as managed omp lanes on this host; every other id is refused a flip and a launch (empty = none). */
+  lanes: string[];
 }
 
 const RESERVED_EXACT = new Set(["HOME", "PATH", "TMPDIR", "USER", "LOGNAME", "SHELL", "NODE_OPTIONS", "BUN_OPTIONS"]);
@@ -64,6 +66,7 @@ const childEnvSchema = z
     fromSecrets: z.array(z.string()),
     secretsFile: abs,
     seed: z.array(z.string().min(1)),
+    lanes: z.array(z.string().regex(/^[a-z0-9][a-z0-9-]*$/, "must be an assistant id")),
   })
   .strict();
 
