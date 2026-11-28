@@ -3,7 +3,8 @@
 //     rollover, quarantined connections.
 //   - `POST /assistant/lane` `{ agent, backend: "omp" | "herdr", force? }`: flip a lane to omp (closes
 //     its running herdr pane by id, writes the lane file) or back to herdr (from any lane state;
-//     `force` stops only the lane's own child when it is not quiet).
+//     `force` stops only the lane's own child when it is not quiet). A backout still running at its
+//     answer deadline answers `pending` and goes on, holding the transfer lock until its last write.
 //   - `POST /assistant/lane/release` `{ agent }`: clears `held` once no child lives.
 //   - `POST /assistant/rollover` `{ agent, since, deadlineMs? }`: the managed lane's nightly rollover
 //     (`since` = the window start, ISO, the window's identity; `deadlineMs` = the job's remaining budget,

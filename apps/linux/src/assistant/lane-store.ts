@@ -6,9 +6,12 @@
 // that lane alone (`held`); it never turns the lane back into a herdr lane. Backing out writes the
 // herdr record first, then renames the lane file to `<id>.lane.returned-<iso>.json`, kept for
 // inspection, so a crash in between leaves the lane managed and the backout can simply run again.
+// Both are fsync'd (file and directory) before the backout reports `returned`; a lane file that went
+// missing during the backout is not a hand-back on its own: `retire` then writes the tombstone itself
+// from the record the backout recovered, so a restart and the job see the hand-back either way.
 // `write` throws on a failed write or rename (ENOSPC, EACCES): the caller holds that lane (`lane.ts`).
 
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { type AssistantRecord, FileAssistantStore } from "./store";
@@ -47,12 +50,24 @@ export function lanePath(dir: string, id: string): string {
   return join(dir, `${id}.lane.json`);
 }
 
+/** fsyncs `path` (a file, or a directory after a rename or create in it). */
+export function syncPath(path: string): void {
+  const fd = openSync(path, "r");
+  try {
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function writeAtomic(path: string, data: string): void {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const tmp = `${path}.tmp-${process.pid}`;
   writeFileSync(tmp, data, { mode: 0o600 });
   chmodSync(tmp, 0o600);
+  syncPath(tmp);
   renameSync(tmp, path);
+  syncPath(dirname(path));
 }
 
 export class LaneStore {
@@ -105,14 +120,32 @@ export class LaneStore {
     writeAtomic(this.path(id), `${JSON.stringify(LaneRecord.parse(record), null, 2)}\n`);
   }
 
-  /** Renames the lane file out of the way (the lane is no longer managed); returns the new path, or null when there was none. */
-  retire(id: string, at: Date): string | null {
-    const path = this.path(id);
-    if (!existsSync(path)) return null;
+  /**
+   * Renames the lane file out of the way (the lane is no longer managed) and returns the tombstone's
+   * path, durably. A lane file that is gone (deleted during the backout) is not taken as handed back:
+   * the tombstone is written from `record` instead (`restored`), so a restart and the job both find
+   * it; with no `record` that is an error, never a silent success.
+   */
+  retire(id: string, at: Date, record?: LaneRecord): { readonly path: string; readonly restored: boolean } {
     const to = join(this.dir, `${id}.lane.returned-${at.toISOString().replace(/[:.]/g, "-")}.json`);
-    renameSync(path, to);
-    return to;
+    try {
+      renameSync(this.path(id), to);
+      syncPath(this.dir);
+      return { path: to, restored: false };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    if (record === undefined) throw new Error(`${id}.lane.json is missing; nothing to retire`);
+    writeAtomic(to, `${JSON.stringify(LaneRecord.parse(record), null, 2)}\n`);
+    return { path: to, restored: true };
   }
+}
+
+/** Saves the herdr-era record of `id` and fsyncs it and its directory: the hand-back's first durable write. */
+export function saveHerdrDurably(dir: string, id: string, record: AssistantRecord): void {
+  herdrStore(dir, id).save(record);
+  syncPath(join(dir, `${id}.json`));
+  syncPath(dir);
 }
 
 /** The herdr-era record of `id` (`<dir>/<id>.json`), through the host's own store so the bytes match what it always wrote. */

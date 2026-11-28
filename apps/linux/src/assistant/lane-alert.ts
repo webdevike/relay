@@ -1,8 +1,11 @@
-// The managed lanes' operator alert (contract C6): one call that the canary monitor can watch. It
+// The managed lanes' operator alert (contract 7): one call that the canary monitor can watch. It
 // (a) appends a JSON line to `<assistantsDir>/../omp-lanes/alerts.jsonl` (Nova tails it), (b) puts
-// an `error` row into the lane's thread (shown on the phone and pushed), (c) logs. It never throws:
-// it is raised exactly when something else already failed (a lane file that cannot be written, a
-// child that will not stop), so each step runs on its own and a failed step is only logged.
+// an `error` row into the lane's thread (shown on the phone and pushed; never for `stray_marker`,
+// whose assistant is not a managed lane and keeps its thread as it was), (c) logs. One (id, kind,
+// detail) alerts at most once per `ALERT_DEDUP_MS`, so a fault repeating on every bridge change or
+// lookup is one signal. It never throws: it is raised exactly when something else already failed
+// (a lane file that cannot be written, a child that will not stop), so each step runs on its own and
+// a failed step is only logged.
 
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -18,7 +21,14 @@ export type LaneAlertKind =
   | "persist_failed"
   | "marker_restored"
   | "rollover_failed"
-  | "rollover_pending";
+  | "rollover_pending"
+  /** A lane file or launch dir for an assistant a valid child-env.json does not enable: ignored, the lane stays herdr. */
+  | "stray_marker"
+  /** A flip closed the herdr pane, then could not write the lane file: the lane stays herdr (its next turn opens a fresh pane). */
+  | "publication_failed";
+
+/** How long one identical alert (same id, kind and detail) stays quiet after it was raised. */
+export const ALERT_DEDUP_MS = 10 * 60_000;
 
 export interface LaneAlertDeps {
   /** The host's resolved assistants dir; alerts go to `<assistantsDir>/../omp-lanes/alerts.jsonl`. */
@@ -28,15 +38,24 @@ export interface LaneAlertDeps {
   readonly now: () => number;
   /** The assistant's display title (the id when it has none). */
   readonly title: (id: string) => string;
+  /** Alerts raised recently (`<id> <kind> <detail>` → ms), for the dedup; kept by the caller across calls. */
+  readonly recent?: Map<string, number>;
 }
 
 export function alertsPath(assistantsDir: string): string {
   return join(dirname(assistantsDir), "omp-lanes", "alerts.jsonl");
 }
 
-/** Raises the operator alert for lane `id`; never throws. */
+/** Raises the operator alert for lane `id` unless the identical alert was raised within `ALERT_DEDUP_MS`; never throws. */
 export function laneAlert(deps: LaneAlertDeps, id: string, kind: LaneAlertKind, detail: string): void {
   const at = deps.now();
+  if (deps.recent !== undefined) {
+    const key = `${id}\u0000${kind}\u0000${detail}`;
+    const last = deps.recent.get(key);
+    if (last !== undefined && at - last < ALERT_DEDUP_MS) return;
+    for (const [seen, when] of deps.recent) if (at - when >= ALERT_DEDUP_MS) deps.recent.delete(seen);
+    deps.recent.set(key, at);
+  }
   const step = (what: string, run: () => void): void => {
     try {
       run();
@@ -56,14 +75,15 @@ export function laneAlert(deps: LaneAlertDeps, id: string, kind: LaneAlertKind, 
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     appendFileSync(path, `${JSON.stringify({ at: new Date(at).toISOString(), agent: id, kind, detail, hostPid: process.pid })}\n`, { mode: 0o600 });
   });
-  step("thread row", () => {
-    const title = deps.title(id);
-    deps.row(id, {
-      id: `lane-alert-${id}-${String(at)}-${Math.random().toString(36).slice(2, 6)}`,
-      role: "error",
-      text: `${title}: ${detail}`,
-      at,
-      title: `${title} needs attention`,
+  if (kind !== "stray_marker")
+    step("thread row", () => {
+      const title = deps.title(id);
+      deps.row(id, {
+        id: `lane-alert-${id}-${String(at)}-${Math.random().toString(36).slice(2, 6)}`,
+        role: "error",
+        text: `${title}: ${detail}`,
+        at,
+        title: `${title} needs attention`,
+      });
     });
-  });
 }

@@ -296,12 +296,36 @@ describe("hello gate (managed lanes)", () => {
     sessionFile: "/Users/ike/.omp/agent/sessions/-Eva/x_dot-1.jsonl",
   };
 
-  /** A bridge with the real `Lanes` gate over an assistants dir where only polaris has a lane file. */
+  /**
+   * A bridge with the real `Lanes` gate over an assistants dir where polaris has a lane file and the
+   * canary config enables polaris only; nova has a stray (valid) lane file, which must change nothing.
+   */
   function setup(gated: boolean) {
     const root = mkdtempSync(join(tmpdir(), "gate-"));
     const assistantsDir = join(root, "assistants");
     mkdirSync(assistantsDir, { recursive: true });
     writeFileSync(join(assistantsDir, "polaris.lane.json"), JSON.stringify({ v: 1, history: [] }));
+    writeFileSync(join(assistantsDir, "nova.lane.json"), JSON.stringify({ v: 1, history: [] }));
+    const pin = "a".repeat(64);
+    writeFileSync(
+      join(root, "child-env.json"),
+      JSON.stringify({
+        v: 1,
+        omp: "/opt/omp/bin/omp",
+        ompSha256: pin,
+        bridge: "/opt/omp/relay-bridge.ts",
+        bridgeSha256: pin,
+        config: "/opt/omp/config.yml",
+        configSha256: pin,
+        path: ["/usr/bin"],
+        set: {},
+        fromSecrets: [],
+        secretsFile: "/opt/omp/secrets.env",
+        seed: ["/opt/bun", "/opt/recap.ts"],
+        seedSha256: { "/opt/bun": pin, "/opt/recap.ts": pin },
+        lanes: ["polaris"],
+      }),
+    );
     const closed: string[] = [];
     const provider = new OmpBridgeProvider("/unused.sock", () => undefined, null, (pane) => {
       closed.push(pane);
@@ -323,6 +347,7 @@ describe("hello gate (managed lanes)", () => {
         return Promise.resolve("closed" as const);
       },
       herdrPanes: () => Promise.resolve([]),
+      sessionHolders: () => Promise.resolve([]),
       reconnected: () => Promise.resolve(),
       legacyBusy: () => false,
       blocked: () => false,
@@ -369,6 +394,36 @@ describe("hello gate (managed lanes)", () => {
     const gated = await run(true);
     expect(gated).toEqual(plain);
     expect(gated.spawned).toEqual([]);
+    expect(JSON.parse(gated.sessions)).toHaveLength(1);
+  });
+
+  it("Sol B1 / Astra 1: a stray Nova lane file under a Polaris-only config leaves Nova exactly as without the gate (hello, status, reply, reconnect)", async () => {
+    const novaHello = { ...dotHello, sessionId: "nova-1", provider: "omp", assistant: "nova", title: "Nova", pid: 700, herdrPane: "w1:p1", sessionFile: "/s/x_nova-1.jsonl" };
+    const run = async (gated: boolean) => {
+      const h = setup(gated);
+      const first = link(h.provider);
+      first.send(novaHello);
+      first.send({ t: "status", status: "working", lastActivity: "thinking", lastActivityAt: 2 });
+      const replying = h.provider.reply("nova-1", "hi nova", true);
+      first.send({ t: "result", id: first.written().at(-1)?.["id"], ok: true });
+      await replying;
+      first.close();
+      link(h.provider).send(novaHello);
+      return {
+        sessions: JSON.stringify(h.provider.sessions),
+        written: first.written().map((f) => ({ ...f, id: undefined })),
+        changes: h.changes,
+        closed: h.closed,
+        spawned: h.spawned,
+        managed: h.lanes.managed("nova"),
+        listed: h.lanes.listing().map((lane) => lane.agent),
+      };
+    };
+    const plain = await run(false);
+    const gated = await run(true);
+    expect(gated).toEqual(plain);
+    expect(gated.managed).toBe(false);
+    expect(gated.listed).toEqual(["polaris"]);
     expect(JSON.parse(gated.sessions)).toHaveLength(1);
   });
 
