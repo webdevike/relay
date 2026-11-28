@@ -9,6 +9,7 @@ import type { AgentMessage, AgentSession, AssistantMessage } from "@relay/protoc
 import { OmpChild } from "../src/agents/omp-rpc";
 import { type HelloFacts, LANE_ADMIT_MIN_MS, LANE_DELIVER_MS, LANE_TURN_MS, type LaneAgent, Lanes } from "../src/assistant/lane";
 import { AckFailure, type AgentProviderChange, IndeterminateAck } from "../src/seams";
+import { holdTransferLock, tryTransferLock } from "./fixtures/transfer-lock-holder";
 
 const FAKE = join(__dirname, "fixtures/fake-omp-rpc.ts");
 const SHA_OMP = "a".repeat(64);
@@ -115,11 +116,55 @@ function transcript(path: string): string {
   return path;
 }
 
+/**
+ * The seed as recap.ts behaves: `--out <file>` (C4) gets the launch's recap; the hand-back's
+ * `--append <thread.md>` (contract 3) appends one section to the thread, nothing else.
+ */
+function fakeSeed(argv: string[]): { code: number | null; out: string } {
+  const agent = argv[argv.indexOf("--agent") + 1] ?? "?";
+  const appendAt = argv.indexOf("--append");
+  const thread = appendAt === -1 ? undefined : argv[appendAt + 1];
+  if (thread !== undefined) {
+    mkdirSync(dirname(thread), { recursive: true });
+    appendFileSync(thread, `\n## Handback recap (test)\n\nRECAP ${agent}\n`);
+    return { code: 0, out: '{"ok":true,"appended":true}\n' };
+  }
+  const at = argv.indexOf("--out");
+  const out = at === -1 ? undefined : argv[at + 1];
+  if (out === undefined) return { code: 0, out: "" };
+  mkdirSync(dirname(out), { recursive: true });
+  writeFileSync(out, `RECAP ${agent}\n`);
+  return { code: 0, out: '{"ok":true,"turns":1,"wrote":true}\n' };
+}
+
+/** child-env.json with `lanes` enabled (the canary list), as the host and the job parse it. */
+function writeChildEnv(path: string, lanes: readonly string[]): void {
+  writeFileSync(
+    path,
+    JSON.stringify({
+      v: 1,
+      omp: "/opt/omp/bin/omp",
+      ompSha256: SHA_OMP,
+      bridge: "/opt/omp/relay-bridge.ts",
+      bridgeSha256: SHA_BRIDGE,
+      config: "/opt/omp/config.yml",
+      configSha256: SHA_CONFIG,
+      path: ["/usr/bin", "/bin"],
+      set: { OMP_LANE_TEST: "1" },
+      fromSecrets: [],
+      secretsFile: "/opt/omp/secrets.env",
+      seed: [SEED_EXE, SEED_SCRIPT],
+      seedSha256: { [SEED_EXE]: SHA_SEED, [SEED_SCRIPT]: SHA_SEED },
+      lanes,
+    }).replace('"OMP_LANE_TEST"', '"LANE_TEST"'),
+  );
+}
+
 function rig(o: {
   lanes?: Record<string, object | string>;
   herdr?: Record<string, object>;
   flags?: string[] | ((n: number) => string[]);
-  seed?: (argv: string[]) => { code: number | null; out: string };
+  seed?: (argv: string[]) => { code: number | null; out: string } | Promise<{ code: number | null; out: string }>;
   hello?: (s: { launchId: string; pid: number; launchDir: string; id: string }) => HelloFacts | null;
   ompSha?: string;
   sessions?: AgentSession[];
@@ -144,8 +189,16 @@ function rig(o: {
   clock?: () => number;
   /** The child's close ladder (default 600 ms each step; production is 5 s EOF, 3 s SIGTERM, 2 s SIGKILL). */
   timings?: { eofMs: number; termMs: number; killMs: number };
+  /** The recorded transcript's omp session-lease holders (`sessionHolders`), by session id; default none. */
+  sessionHolders?: (sessionId: string) => Promise<readonly number[]>;
+  /** Reuse this root (a host restart on the same files); default a fresh temp dir. */
+  root?: string;
+  /** How long a backout's answer waits before it says pending. */
+  backoutAnswerMs?: number;
+  /** Awaited inside every preflight hash (a slow launch preflight). */
+  preflightGate?: () => Promise<void>;
 }): Rig {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "lane-")));
+  const root = o.root ?? realpathSync(mkdtempSync(join(tmpdir(), "lane-")));
   roots.push(root);
   const assistantsDir = join(root, "xdg", "relay", "assistants");
   const agentHome = join(root, "eva");
@@ -155,26 +208,7 @@ function rig(o: {
     writeFileSync(join(agentHome, ".omp", "assistant", "agents", id, "prime.md"), `PRIME ${id}\n`);
   }
   const childEnvPath = join(agentHome, ".omp", "assistant", "child-env.json");
-  if (o.childEnv !== false)
-    writeFileSync(
-      childEnvPath,
-      JSON.stringify({
-        v: 1,
-        omp: "/opt/omp/bin/omp",
-        ompSha256: SHA_OMP,
-        bridge: "/opt/omp/relay-bridge.ts",
-        bridgeSha256: SHA_BRIDGE,
-        config: "/opt/omp/config.yml",
-        configSha256: SHA_CONFIG,
-        path: ["/usr/bin", "/bin"],
-        set: { OMP_LANE_TEST: "1" },
-        fromSecrets: [],
-        secretsFile: "/opt/omp/secrets.env",
-        seed: [SEED_EXE, SEED_SCRIPT],
-        seedSha256: { [SEED_EXE]: SHA_SEED, [SEED_SCRIPT]: SHA_SEED },
-        lanes: o.allowed ?? ["polaris", "iris"],
-      }).replace('"OMP_LANE_TEST"', '"LANE_TEST"'),
-    );
+  if (o.childEnv !== false) writeChildEnv(childEnvPath, o.allowed ?? ["polaris", "iris"]);
   for (const [id, body] of Object.entries(o.lanes ?? {}))
     writeFileSync(join(assistantsDir, `${id}.lane.json`), typeof body === "string" ? body : JSON.stringify(body));
   for (const [id, body] of Object.entries(o.herdr ?? {})) writeFileSync(join(assistantsDir, `${id}.json`), JSON.stringify(body));
@@ -244,6 +278,7 @@ function rig(o: {
       return (await o.closePane?.(paneId)) ?? "closed";
     },
     herdrPanes: o.herdrPanes ?? (() => Promise.resolve([])),
+    sessionHolders: o.sessionHolders ?? (() => Promise.resolve([])),
     reconnected: () => Promise.resolve(),
     legacyBusy: o.legacyBusy ?? (() => false),
     blocked: () => false,
@@ -256,8 +291,10 @@ function rig(o: {
     hostEnv: { HOME: join(root, "home"), USER: "rig", LOGNAME: "rig", SHELL: "/bin/zsh", TMPDIR: join(root, "tmp"), LANG: "en_US.UTF-8" },
     hostOwnedEnv: () => ({ RELAY_AGENTS_SOCKET: join(root, "agents.sock") }),
     preflightDeps: {
-      sha256: (path) =>
-        Promise.resolve(path.includes("relay-bridge") ? SHA_BRIDGE : path.endsWith("config.yml") ? SHA_CONFIG : path === SEED_EXE || path === SEED_SCRIPT ? SHA_SEED : (o.ompSha ?? SHA_OMP)),
+      sha256: async (path) => {
+        await o.preflightGate?.();
+        return path.includes("relay-bridge") ? SHA_BRIDGE : path.endsWith("config.yml") ? SHA_CONFIG : path === SEED_EXE || path === SEED_SCRIPT ? SHA_SEED : (o.ompSha ?? SHA_OMP);
+      },
       realpath: (path) => path,
       exists: (path) => !path.endsWith(".local/state/omp"),
       isDir0700: () => true,
@@ -270,16 +307,10 @@ function rig(o: {
     now: o.now ?? Date.now,
     ...(o.clock === undefined ? {} : { clock: o.clock }),
     ...(o.admitMs === undefined ? {} : { admitMs: o.admitMs }),
+    ...(o.backoutAnswerMs === undefined ? {} : { backoutAnswerMs: o.backoutAnswerMs }),
     runSeed: async (argv) => {
       seeds.push(argv);
-      if (o.seed !== undefined) return o.seed(argv);
-      // The C4 seed: `--out <file>` gets the recap, written as recap.ts would.
-      const at = argv.indexOf("--out");
-      const out = at === -1 ? undefined : argv[at + 1];
-      if (out === undefined) return { code: 0, out: "" };
-      mkdirSync(dirname(out), { recursive: true });
-      writeFileSync(out, `RECAP ${argv[argv.indexOf("--agent") + 1] ?? "?"}\n`);
-      return { code: 0, out: '{"ok":true,"turns":1,"wrote":true}\n' };
+      return o.seed === undefined ? fakeSeed(argv) : o.seed(argv);
     },
     spawnChild: (spawnOptions) => {
       const n = spawns.length;
@@ -367,8 +398,10 @@ describe("managed launch", { timeout: 20_000 }, () => {
     const seed = r.seeds[0] as string[];
     expect(seed.slice(0, 2)).toEqual([SEED_EXE, SEED_SCRIPT]);
     expect(seed[seed.indexOf("--from") + 1]).toBe(old);
-    // C4: the managed seed writes the host-owned recap file, never thread.md, and carries no stamp.
-    expect(seed[seed.indexOf("--out") + 1]).toBe(join(r.sessionsRoot, "polaris", "recap.md"));
+    // C4: the managed seed writes the host-owned recap file of this launch (outside the lane dir), never thread.md, and carries no stamp.
+    const recapFile = join(r.sessionsRoot, ".recaps", `polaris-${(r.spawns[0] as Spawned).launchId}.md`);
+    expect(seed[seed.indexOf("--out") + 1]).toBe(recapFile);
+    expect(existsSync(recapFile)).toBe(false);
     expect(seed).not.toContain("--thread");
     expect(seed).not.toContain("--stamp");
 
@@ -420,8 +453,11 @@ describe("managed launch", { timeout: 20_000 }, () => {
     expect(r.spawns).toHaveLength(0);
   });
 
-  it("refuses a launch for an assistant child-env.json does not enable, spawning nothing; backout still returns it to herdr", async () => {
-    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, allowed: [] });
+  it("contract 2: a loaded lane whose child-env.json stops enabling it keeps its authority: no launch, never herdr; backout still returns it", async () => {
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } } });
+    expect(r.lanes.managed("polaris")).toBe(true);
+    writeChildEnv(join(r.agentHome, ".omp", "assistant", "child-env.json"), []);
+    expect(r.lanes.managed("polaris")).toBe(true);
     const refused = await refusal(r.lanes.submit("polaris", "hi", "user"));
     expect(refused.message).toContain("not enabled for omp lanes");
     expect(r.spawns).toHaveLength(0);
@@ -1098,6 +1134,142 @@ describe("backout", { timeout: 20_000 }, () => {
     expect(r.seeds).toHaveLength(0);
     expect(r.rows.at(-1)?.text).toBe("Polaris switched back to its terminal; there was nothing to recap, so its next reply starts from its notes as they were.");
   });
+
+  const threadOf = (r: Rig): string => join(r.agentHome, "work", "eva", "agents", "polaris", "thread.md");
+  /** Two real launches of polaris (a turn, then /new), each with a transcript on disk: [first, second]. */
+  async function twoLaunches(r: Rig): Promise<[string, string]> {
+    await r.lanes.submit("polaris", "hi", "user");
+    const first = land(r, 0, "hi");
+    await r.lanes.submit("polaris", "/new", "user");
+    await until(() => r.spawns.length === 2 && r.lanes.sessionOf("polaris") !== null);
+    const second = land(r, 1, "again");
+    return [first, second];
+  }
+  const oldTranscript = (): string => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "lane-old-")));
+    roots.push(dir);
+    return transcript(join(dir, "old.jsonl"));
+  };
+
+  it("Sol B4 / Astra 6 contract 3: the hand-back recap is one section appended to thread.md (--append, never --thread); notes written before it stay byte for byte", async () => {
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: [SETTLED] });
+    await r.lanes.submit("polaris", "hi", "user");
+    const file = land(r, 0, "hi");
+    const notes = "# Polaris\n\n## Promised\n- call the dentist\n";
+    mkdirSync(dirname(threadOf(r)), { recursive: true });
+    writeFileSync(threadOf(r), notes);
+    expect((await r.lanes.backout("polaris", false)).result).toBe("returned");
+    const seed = r.seeds.at(-1) as string[];
+    expect(seed[seed.indexOf("--append") + 1]).toBe(threadOf(r));
+    expect(seed[seed.indexOf("--from") + 1]).toBe(file);
+    expect(seed).not.toContain("--thread");
+    const thread = readFileSync(threadOf(r), "utf8");
+    expect(thread.startsWith(notes)).toBe(true);
+    expect(thread.match(/## Handback recap/g)).toHaveLength(1);
+    expect(herdrRecord(r, "polaris")).toEqual({ history: [file] });
+    expect(returned(r, "polaris")).toHaveLength(1);
+  });
+
+  for (const damage of ["deleted", "corrupt"] as const)
+    it(`Sol B4 / Astra 6: a marker ${damage} after the fence, two real launches: history from the host's copy and the launch dirs (never the old herdr record), a durable tombstone; a restart chooses herdr`, async () => {
+      const old = oldTranscript();
+      const stale = oldTranscript();
+      const r = rig({ lanes: { polaris: { v: 1, history: [old] } }, herdr: { polaris: { sessionFile: stale, history: [] } }, flags: [SETTLED] });
+      const [first, second] = await twoLaunches(r);
+      const marker = join(r.assistantsDir, "polaris.lane.json");
+      // The backout seals and takes the lock synchronously: the marker goes after the fence.
+      const back = r.lanes.backout("polaris", false);
+      if (damage === "deleted") unlinkSync(marker);
+      else writeFileSync(marker, "{corrupt");
+      expect((await back).result).toBe("returned");
+      expect(herdrRecord(r, "polaris")).toEqual({ history: [old, first, second] });
+      const tombstones = returned(r, "polaris");
+      expect(tombstones).toHaveLength(1);
+      expect(existsSync(marker)).toBe(false);
+      if (damage === "deleted") {
+        expect(JSON.parse(readFileSync(join(r.assistantsDir, tombstones[0] as string), "utf8"))).toMatchObject({ sessionFile: second });
+        expect(r.alerts().map((a) => a.kind)).toContain("marker_restored");
+      } else expect(readFileSync(join(r.assistantsDir, tombstones[0] as string), "utf8")).toBe("{corrupt");
+      await r.lanes.shutdown();
+      const restarted = rig({ root: r.root });
+      expect(restarted.lanes.managed("polaris")).toBe(false);
+      expect(restarted.lanes.listing()).toEqual([]);
+      expect(existsSync(marker)).toBe(false);
+    });
+
+  it("Astra 6: a marker corrupt since boot (no host copy) after two real launches: the hand-back lists both launch transcripts from the launch dirs", async () => {
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: [SETTLED] });
+    const [first, second] = await twoLaunches(r);
+    await r.lanes.shutdown();
+    writeFileSync(join(r.assistantsDir, "polaris.lane.json"), "{corrupt");
+    const after = rig({ root: r.root });
+    expect(after.lanes.listing()[0]).toMatchObject({ agent: "polaris", state: "held" });
+    expect((await after.lanes.backout("polaris", false)).result).toBe("returned");
+    expect(herdrRecord(after, "polaris")).toEqual({ history: [first, second] });
+    expect(rig({ root: r.root }).lanes.managed("polaris")).toBe(false);
+  });
+
+  it("Sol B4 / Astra 6: a hand-back whose herdr record write fails is not returned (held, marker kept); the next backout resumes and returns, with one recap section", async () => {
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: [SETTLED] });
+    await r.lanes.submit("polaris", "hi", "user");
+    const file = land(r, 0, "hi");
+    mkdirSync(join(r.assistantsDir, "polaris.json"));
+    expect((await r.lanes.backout("polaris", false)).result).toBe("failed");
+    expect(r.lanes.listing()[0]).toMatchObject({ state: "held" });
+    expect(laneFile(r, "polaris")).toMatchObject({ held: { reason: expect.stringContaining("backout failed") } });
+    expect(returned(r, "polaris")).toHaveLength(0);
+    rmSync(join(r.assistantsDir, "polaris.json"), { recursive: true });
+    expect((await r.lanes.backout("polaris", false)).result).toBe("returned");
+    expect(herdrRecord(r, "polaris")).toEqual({ history: [file] });
+    expect(readFileSync(threadOf(r), "utf8").match(/## Handback recap/g)).toHaveLength(1);
+    expect(r.seeds.filter((argv) => argv.includes("--append"))).toHaveLength(1);
+    expect(rig({ root: r.root }).lanes.managed("polaris")).toBe(false);
+  });
+
+  it("contract 6 / Astra 5: a backout whose answer times out (pending) keeps the transfer lock and the seal until its last write", async () => {
+    const gate = Promise.withResolvers<undefined>();
+    const r = rig({
+      lanes: { polaris: { v: 1, history: [oldTranscript()] } },
+      backoutAnswerMs: 50,
+      seed: async (argv) => {
+        if (argv.includes("--append")) await gate.promise;
+        return fakeSeed(argv);
+      },
+    });
+    const lock = join(r.assistantsDir, "polaris.transfer.lock");
+    expect(await r.lanes.backout("polaris", false)).toMatchObject({ result: "pending", detail: expect.stringContaining("keeps the transfer lock") });
+    expect(await tryTransferLock(lock)).toBe("busy");
+    expect(await r.lanes.backout("polaris", false)).toMatchObject({ result: "busy", detail: expect.stringContaining("already switching") });
+    expect(r.lanes.managed("polaris")).toBe(true);
+    expect(returned(r, "polaris")).toHaveLength(0);
+    gate.resolve(undefined);
+    await until(() => returned(r, "polaris").length === 1 && !r.lanes.managed("polaris"));
+    // The seal (and with it the lock) is lifted in the same step: once the hand-back no longer reads as switching, both are free.
+    await until(() => !r.lanes.flipping("polaris"));
+    expect(await tryTransferLock(lock)).toBe("locked");
+  });
+
+  it("Sol B4 seed: a launch cancelled before its seed ran never starts that seed (an already aborted signal); the backout joins it and returns", async () => {
+    const gate = Promise.withResolvers<undefined>();
+    let reached = false;
+    const r = rig({
+      lanes: { polaris: { v: 1, history: [oldTranscript()] } },
+      preflightGate: async () => {
+        reached = true;
+        await gate.promise;
+      },
+    });
+    const turn = refusal(r.lanes.submit("polaris", "hi", "user"));
+    await until(() => reached);
+    const back = r.lanes.backout("polaris", false);
+    await until(() => r.lanes.listing()[0]?.state === "returning");
+    gate.resolve(undefined);
+    expect((await back).result).toBe("returned");
+    await turn;
+    expect(r.seeds.filter((argv) => argv.includes("--out"))).toEqual([]);
+    expect(r.seeds.filter((argv) => argv.includes("--append"))).toHaveLength(1);
+    expect(r.spawns).toHaveLength(0);
+  });
 });
 
 describe("flip", { timeout: 20_000 }, () => {
@@ -1131,6 +1303,9 @@ describe("flip", { timeout: 20_000 }, () => {
       processes?: (r: Rig) => readonly number[] | Promise<readonly number[]>;
       legacyBusy?: () => boolean;
       herdrPanes?: () => Promise<readonly { paneId: string; agent: string }[]>;
+      /** The recorded transcript (default `/s/live.jsonl`, which does not exist: no lease to check). */
+      file?: string;
+      sessionHolders?: (sessionId: string) => Promise<readonly number[]>;
     } = {},
   ) {
     const omp = spawn("sleep", ["30"]);
@@ -1138,9 +1313,11 @@ describe("flip", { timeout: 20_000 }, () => {
     const pid = omp.pid as number;
     const sessions = [pane("idle")];
     const sealed: boolean[] = [];
+    const file = o.file ?? "/s/live.jsonl";
     const r: Rig = rig({
       sessions,
-      herdr: HERDR,
+      herdr: { polaris: { ...HERDR.polaris, sessionFile: file } },
+      ...(o.sessionHolders === undefined ? {} : { sessionHolders: o.sessionHolders }),
       ...(o.now === undefined ? {} : { now: o.now }),
       ...(o.legacyBusy === undefined ? {} : { legacyBusy: o.legacyBusy }),
       ...(o.herdrPanes === undefined ? {} : { herdrPanes: o.herdrPanes }),
@@ -1164,7 +1341,7 @@ describe("flip", { timeout: 20_000 }, () => {
         return o.unanswered === true ? "unknown" : undefined;
       },
     });
-    r.panes.set("pane-1", { pid, herdrPane: "p1", sessionFile: "/s/live.jsonl" });
+    r.panes.set("pane-1", { pid, herdrPane: "p1", sessionFile: file });
     return { r, pid, omp, sessions, sealed };
   }
   const noLaneFile = (r: Rig): boolean => !existsSync(join(r.assistantsDir, "polaris.lane.json"));
@@ -1334,30 +1511,32 @@ describe("flip", { timeout: 20_000 }, () => {
     expect(await gone.r.lanes.flip("polaris")).toMatchObject({ result: "flipped", detail: expect.stringContaining("never answered") });
   });
 
-  it("C3: the transfer lock held by a live job makes flip and backout busy with nothing done; a dead holder's lock is reclaimed, and the host's own lock is gone after", async () => {
+  it("contract 1: the kernel transfer lock held by a live job makes flip and backout busy with nothing done; a killed holder frees it; the file is never unlinked", async () => {
     const h = preFlip();
     const lock = join(h.r.assistantsDir, "polaris.transfer.lock");
-    const job = anotherPid();
-    writeFileSync(lock, `${String(job)} 2026-11-28T05:30:00.000Z job\n`);
+    // A file an older holder left (naming a live pid) is simply opened and locked by the next one.
+    writeFileSync(lock, `${String(anotherPid())} 2026-11-28T05:30:00.000Z job\n`);
+    const job = await holdTransferLock(lock, procs);
     expect(await h.r.lanes.flip("polaris")).toMatchObject({ result: "busy", detail: expect.stringContaining("job") });
     expect(h.r.closed).toEqual([]);
     expect(alive(h.pid)).toBe(true);
     expect(noLaneFile(h.r)).toBe(true);
-    expect(readFileSync(lock, "utf8")).toContain(" job");
     expect(h.r.lanes.flipping("polaris")).toBe(false);
-    // The job died holding it: reclaimed, flipped, released.
-    const dead = spawn("true");
-    await new Promise((res) => dead.once("exit", res));
-    writeFileSync(lock, `${String(dead.pid)} 2026-11-28T05:30:00.000Z job\n`);
+    // The job dies holding it: the kernel dropped it, nobody reclaims anything.
+    job.kill("SIGKILL");
+    await new Promise((res) => job.once("exit", res));
     expect((await h.r.lanes.flip("polaris")).result).toBe("flipped");
-    expect(existsSync(lock)).toBe(false);
+    expect(existsSync(lock)).toBe(true);
+    expect(readFileSync(lock, "utf8")).toContain(" host-flip");
     // Backout honours it the same way.
-    writeFileSync(lock, `${String(job)} 2026-11-28T05:31:00.000Z job\n`);
+    const again = await holdTransferLock(lock, procs);
     expect((await h.r.lanes.backout("polaris", false)).result).toBe("busy");
     expect(h.r.lanes.managed("polaris")).toBe(true);
-    unlinkSync(lock);
+    again.kill("SIGKILL");
+    await new Promise((res) => again.once("exit", res));
     expect((await h.r.lanes.backout("polaris", false)).result).toBe("returned");
-    expect(existsSync(lock)).toBe(false);
+    // Released by the host: another process takes it at once.
+    (await holdTransferLock(lock, procs)).kill("SIGKILL");
   });
 
   it("Sol B1 / Astra 5 quiesce race: an install cannot answer sealed while a flip awaits herdr; the flip still lands, then the install can seal", async () => {
@@ -1375,6 +1554,110 @@ describe("flip", { timeout: 20_000 }, () => {
     expect((await flipping).result).toBe("flipped");
     expect((await h.r.lanes.quiesce()).result).toBe("sealed");
     await h.r.lanes.unquiesce();
+  });
+
+  /** A real herdr-era transcript whose header names omp session `id` (what the lease is keyed by). */
+  const herdrTranscript = (id: string): string => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "lane-herdr-")));
+    roots.push(dir);
+    const file = join(dir, "live.jsonl");
+    writeFileSync(file, `${JSON.stringify({ type: "session", id })}\n${JSON.stringify({ type: "message", message: { role: "user" } })}\n`);
+    return file;
+  };
+
+  it("Sol B3 / Astra 2 already-admitted generic reply: a write admitted on an unlabelled omp on the thread's file before the flip makes it busy; nothing closed until it settles", async () => {
+    const h = preFlip();
+    // A generic (unlabelled) omp in pane p1 on the recorded transcript: admitted while no flip ran, so no assistant was charged.
+    h.sessions.splice(0, 1, fixtureSession({ id: "pane-1", kind: "manual", status: "idle", herdrPane: "p1" }));
+    const release = h.r.lanes.admit("pane-1", "a reply");
+    expect(h.r.lanes.inFlight("polaris")).toBe(0);
+    expect(await h.r.lanes.flip("polaris")).toMatchObject({ result: "busy", detail: expect.stringContaining("omp session pane-1") });
+    expect(h.r.closed).toEqual([]);
+    expect(alive(h.pid)).toBe(true);
+    expect(noLaneFile(h.r)).toBe(true);
+    release();
+    expect((await h.r.lanes.flip("polaris")).result).toBe("flipped");
+    expect(h.r.closed).toEqual(["p1"]);
+  });
+
+  it("Sol B3 / Astra 2 record replacement: the herdr record is read again before the close; a replaced transcript refuses with nothing closed or published", async () => {
+    const h = preFlip({
+      processes: (r) => {
+        writeFileSync(join(r.assistantsDir, "polaris.json"), JSON.stringify({ sessionFile: "/s/replaced.jsonl", history: [] }));
+        return [4, h.pid];
+      },
+    });
+    expect(await h.r.lanes.flip("polaris")).toMatchObject({ result: "refused", detail: expect.stringContaining("herdr record changed") });
+    expect(h.r.closed).toEqual([]);
+    expect(alive(h.pid)).toBe(true);
+    expect(noLaneFile(h.r)).toBe(true);
+  });
+
+  it("Sol B3 / Astra 2 unlisted live owner: an omp no session lists holding the transcript's session lease refuses the flip; no close, no publication, bystander untouched", async () => {
+    const file = herdrTranscript("herdr-sess-1");
+    const generic = anotherPid();
+    const bystander = anotherPid();
+    const asked: string[] = [];
+    const h = preFlip({
+      file,
+      sessionHolders: (id) => {
+        asked.push(id);
+        return Promise.resolve([h.pid, generic]);
+      },
+    });
+    h.sessions.push(fixtureSession({ id: "nova-1", kind: "assistant", assistant: "nova", status: "idle", herdrPane: "p7" }));
+    h.r.panes.set("nova-1", { pid: bystander, herdrPane: "p7", sessionFile: "/s/nova.jsonl" });
+    expect(await h.r.lanes.flip("polaris")).toMatchObject({ result: "refused", detail: expect.stringContaining(`omp ${String(generic)} holds the session lease`) });
+    expect(asked).toEqual(["herdr-sess-1"]);
+    // With no claimant listed at all, the same lease refuses too; a lease that cannot be checked refuses.
+    const none = rig({ herdr: { polaris: { sessionFile: file, history: [] } }, sessionHolders: () => Promise.resolve([generic]) });
+    expect(await none.lanes.flip("polaris")).toMatchObject({ result: "refused", detail: expect.stringContaining("session lease") });
+    const unknown = rig({ herdr: { polaris: { sessionFile: file, history: [] } }, sessionHolders: () => Promise.reject(new Error("lsof timed out")) });
+    expect(await unknown.lanes.flip("polaris")).toMatchObject({ result: "refused", detail: expect.stringContaining("could not be checked") });
+    for (const r of [h.r, none, unknown]) {
+      expect(r.closed).toEqual([]);
+      expect(noLaneFile(r)).toBe(true);
+    }
+    for (const pid of [h.pid, generic, bystander]) expect(alive(pid)).toBe(true);
+    expect(h.sessions.map((s) => s.id)).toEqual(["pane-1", "nova-1"]);
+  });
+
+  it("Sol B3 / Astra 2: a lease still held once the closed pane's omp is gone is no absence: not published, alerted", async () => {
+    const file = herdrTranscript("herdr-sess-2");
+    const generic = anotherPid();
+    const h = preFlip({ file, sessionHolders: () => Promise.resolve(h.r.closed.length === 0 ? [h.pid] : [generic]) });
+    expect(await h.r.lanes.flip("polaris")).toMatchObject({ result: "failed", detail: expect.stringContaining(`omp ${String(generic)}`) });
+    expect(h.r.closed).toEqual(["p1"]);
+    expect(noLaneFile(h.r)).toBe(true);
+    expect(h.r.lanes.managed("polaris")).toBe(false);
+    expect(h.r.alerts().map((a) => a.kind)).toEqual(["held"]);
+    // Only the pane's own omp held it: flipped.
+    const ok = preFlip({ file, sessionHolders: () => Promise.resolve(ok.r.closed.length === 0 ? [ok.pid] : []) });
+    expect((await ok.r.lanes.flip("polaris")).result).toBe("flipped");
+  });
+
+  it("Sol B3 / Astra 2: a claimant labelled as another assistant on the recorded transcript is refused, never closed", async () => {
+    const h = preFlip();
+    h.sessions.splice(0, 1, fixtureSession({ id: "pane-1", kind: "assistant", assistant: "nova", status: "idle", herdrPane: "p1" }));
+    expect(await h.r.lanes.flip("polaris")).toMatchObject({ result: "refused", detail: expect.stringContaining("is nova's") });
+    expect(h.r.closed).toEqual([]);
+    expect(alive(h.pid)).toBe(true);
+    expect(noLaneFile(h.r)).toBe(true);
+  });
+
+  it("Sol SF publication_failed: a lane file that cannot be written after the pane is gone is alerted; the lane stays herdr", async () => {
+    const h = preFlip();
+    const write = h.r.lanes.store.write.bind(h.r.lanes.store);
+    h.r.lanes.store.write = (id, record) => {
+      if (id === "polaris") throw enospc();
+      write(id, record);
+    };
+    expect(await h.r.lanes.flip("polaris")).toMatchObject({ result: "failed", detail: expect.stringContaining("could not be written") });
+    expect(h.r.closed).toEqual(["p1"]);
+    expect(noLaneFile(h.r)).toBe(true);
+    expect(h.r.lanes.managed("polaris")).toBe(false);
+    expect(h.r.lanes.flipping("polaris")).toBe(false);
+    expect(h.r.alerts()).toEqual([expect.objectContaining({ agent: "polaris", kind: "publication_failed" })]);
   });
 });
 
@@ -1476,6 +1759,118 @@ describe("lane authority: marker, restart, registry", { timeout: 20_000 }, () =>
     expect(() => r.lanes.admit(own, "an answer")).toThrow(/closing/);
     await exiting;
     await until(() => !alive(s.child.identity.pid));
+  });
+
+  it("Sol B1 / Astra 1 contract 2: with a Polaris-only config, a valid or corrupt stray marker or a launch dir for another assistant never routes, holds, parks or renames it, before or after boot or across a restart; one stray_marker alert each", async () => {
+    const r = rig({
+      allowed: ["polaris"],
+      lanes: { polaris: { v: 1, history: [] }, nova: { v: 1, history: [] } },
+      setup: ({ sessionsRoot }) => {
+        // An orphan launch dir (no marker, no tombstone) for Iris.
+        mkdirSync(join(sessionsRoot, "iris", "launch-1"), { recursive: true });
+        writeFileSync(join(sessionsRoot, "iris", "launch-1", "t.jsonl"), `${JSON.stringify({ type: "session", id: "s" })}\n`);
+      },
+    });
+    // After boot: a corrupt Iris marker appears.
+    writeFileSync(join(r.assistantsDir, "iris.lane.json"), "{corrupt");
+    const files = (): string[] => readdirSync(r.assistantsDir).sort();
+    const before = files();
+    const check = async (h: Rig): Promise<void> => {
+      for (const id of ["nova", "iris"]) {
+        for (let n = 0; n < 3; n += 1) expect(h.lanes.managed(id)).toBe(false);
+        // The bridge's own path for its hellos (never quarantined), and the host routes its turns to herdr (not a managed lane).
+        expect(h.lanes.helloGate({ sessionId: `${id}-1`, pid: 4100, kind: "assistant", assistant: id })).toBeNull();
+        expect((await refusal(h.lanes.submit(id, "hi", "user"))).code).toBe("agent_not_found");
+        expect(h.lanes.sessionOf(id)).toBeNull();
+      }
+      expect(h.lanes.helloGate({ sessionId: "d1", kind: "assistant", assistant: "dot" })).toBeNull();
+      expect(h.lanes.listing().map((lane) => lane.agent)).toEqual(["polaris"]);
+      expect(h.rows.filter((row) => row.id !== "polaris")).toEqual([]);
+    };
+    await check(r);
+    await r.lanes.submit("polaris", "still served", "user");
+    // Nothing renamed, deleted, held or written for them.
+    expect(files()).toEqual(before);
+    expect(readFileSync(join(r.assistantsDir, "iris.lane.json"), "utf8")).toBe("{corrupt");
+    expect(laneFile(r, "nova")).toEqual({ v: 1, history: [] });
+    const strays = (): string[] =>
+      r
+        .alerts()
+        .filter((a) => a.kind === "stray_marker")
+        .map((a) => `${a.agent}: ${a.detail.split(" exists")[0] ?? ""}`)
+        .sort();
+    const once = [`iris: iris.lane.json`, `iris: launch dir ${join(r.sessionsRoot, "iris")}`, `nova: nova.lane.json`];
+    expect(strays()).toEqual(once);
+    expect(r.alerts().filter((a) => a.kind !== "stray_marker")).toEqual([]);
+    // A restart on the same files: the same verdicts (and the new host says so once).
+    await r.lanes.shutdown();
+    const restarted = rig({ root: r.root, allowed: ["polaris"] });
+    await check(restarted);
+    expect(files()).toEqual(before);
+    // The new host says so once per stray (Iris's launch dir now has its marker beside it, so that one is the marker's).
+    expect(strays()).toEqual([...once, `iris: iris.lane.json`, `nova: nova.lane.json`].sort());
+  });
+
+  it("contract 2: with child-env.json missing or unparseable, a Polaris marker holds Polaris (recovery authority, never herdr); assistants without one are untouched", async () => {
+    const r = rig({ childEnv: false, lanes: { polaris: { v: 1, history: [] } } });
+    expect(r.lanes.managed("polaris")).toBe(true);
+    expect(r.lanes.listing()[0]).toMatchObject({ agent: "polaris", state: "held", held: expect.stringContaining("child-env.json is missing") });
+    expect((await refusal(r.lanes.submit("polaris", "hi", "user"))).message).toContain("paused");
+    expect(r.spawns).toHaveLength(0);
+    expect(r.lanes.managed("nova")).toBe(false);
+    expect(r.lanes.helloGate({ sessionId: "n1", pid: 4100, kind: "assistant", assistant: "nova" })).toBeNull();
+    expect(r.alerts().map((a) => [a.agent, a.kind])).toEqual([["polaris", "held"]]);
+    writeFileSync(join(r.agentHome, ".omp", "assistant", "child-env.json"), "{not json");
+    await r.lanes.shutdown();
+    const restarted = rig({ root: r.root, childEnv: false });
+    expect(restarted.lanes.listing()[0]).toMatchObject({ agent: "polaris", state: "held", held: expect.stringContaining("child-env.json is unreadable") });
+    // Still the operator's to hand back.
+    expect((await restarted.lanes.backout("polaris", false)).result).toBe("returned");
+  });
+
+  it("Sol SF / Astra 1: every parking raises the quarantine alert, one per reason (a flood is one signal), reverse collisions included", async () => {
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } } });
+    await r.lanes.submit("polaris", "hi", "user");
+    const own = r.lanes.sessionOf("polaris") as string;
+    for (let n = 0; n < 5; n += 1) expect(r.lanes.helloGate({ sessionId: `stray-${String(n)}`, pid: 900_000 + n, kind: "assistant", assistant: "polaris" })).toBe("quarantine");
+    // Reverse collision: another omp claims the own child's session.
+    expect(r.lanes.helloGate({ sessionId: own, pid: 900_100, kind: "manual" })).toBe("quarantine");
+    const parked = r.alerts().filter((a) => a.kind === "quarantine");
+    expect(parked.map((a) => a.detail)).toEqual([expect.stringContaining("claims a managed assistant"), expect.stringContaining("claims the own child's session")]);
+    expect(parked.every((a) => a.agent === "polaris")).toBe(true);
+    expect(r.lanes.listing()[0]?.quarantined).toHaveLength(6);
+  });
+
+  it("Astra SF: a marker that vanished and cannot be rewritten latches a hold (state held, alert); writable again it is rewritten, and stays held until a release writes it", async () => {
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } } });
+    expect(r.lanes.managed("polaris")).toBe(true);
+    const write = r.lanes.store.write.bind(r.lanes.store);
+    let fail = true;
+    r.lanes.store.write = (id, record) => {
+      if (fail && id === "polaris") throw enospc();
+      write(id, record);
+    };
+    unlinkSync(join(r.assistantsDir, "polaris.lane.json"));
+    expect(r.lanes.managed("polaris")).toBe(true);
+    expect(r.lanes.listing()[0]?.state).toBe("held");
+    expect((await refusal(r.lanes.submit("polaris", "hi", "user"))).message).toContain("paused");
+    expect(r.spawns).toHaveLength(0);
+    expect(r.alerts().map((a) => a.kind)).toEqual(["persist_failed"]);
+    fail = false;
+    expect(r.lanes.managed("polaris")).toBe(true);
+    expect(laneFile(r, "polaris")).toEqual({ v: 1, history: [] });
+    expect(r.lanes.listing()[0]?.state).toBe("held");
+    expect((await r.lanes.release("polaris")).result).toBe("released");
+    await r.lanes.submit("polaris", "back", "user");
+    expect(r.spawns).toHaveLength(1);
+  });
+
+  it("Astra SF: a lane file that does not parse is never taken as updated: its release is refused and it stays held, file untouched", async () => {
+    const r = rig({ lanes: { polaris: "{corrupt" } });
+    expect((await r.lanes.release("polaris")).result).toBe("refused");
+    expect(r.lanes.listing()[0]?.state).toBe("held");
+    expect(readFileSync(join(r.assistantsDir, "polaris.lane.json"), "utf8")).toBe("{corrupt");
+    expect(r.alerts().map((a) => a.kind)).toContain("persist_failed");
   });
 });
 
