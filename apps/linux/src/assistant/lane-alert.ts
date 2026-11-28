@@ -27,7 +27,9 @@ export type LaneAlertKind =
   /** A flip closed the herdr pane, then could not write the lane file: the lane stays herdr (its next turn opens a fresh pane). */
   | "publication_failed"
   /** A host-owned lane child-env.json `lanes` no longer names: held (nothing sent or launched) until it is switched back. */
-  | "config_withdrawn";
+  | "config_withdrawn"
+  /** A process the host started for the lane (a child, a seed) could not be proven gone (C2): held, nothing launched, returned or released. */
+  | "orphan_unverified";
 
 /** How long one identical alert (same id, kind and detail) stays quiet after it was raised. */
 export const ALERT_DEDUP_MS = 10 * 60_000;

@@ -1,16 +1,22 @@
-// A Relay Host stand-in for the host-replacement proof (Sol SF failure-bound / Sol B6 runtime): the real
-// `Lanes` with real children (the fake omp, refusing EOF) and a real seed process, in a temp root. Run with bun:
+// A Relay Host stand-in for the host-replacement proof (Sol SF failure-bound / Sol B6 runtime; r8 C2): the
+// real `Lanes` with real children (the fake omp, refusing EOF) and a real seed process, in a temp root. Run with bun:
 //   bun lane-host.ts <root> serve    iris runs an EOF-refusing child, polaris's launch sits in its seed;
 //                                    SIGTERM runs `Lanes.shutdown` first, as `src/main.ts` does, then exits
-//   bun lane-host.ts <root> replace  the replacement host on the same root: iris takes a turn on a fresh
-//                                    child, then is backed out to herdr on this running host (no restart)
+//                                    (a SIGKILL, as a crash, runs nothing)
+//   bun lane-host.ts <root> replace <pid,...>
+//                                    the replacement host on the same root (no restart in between): iris takes a
+//                                    turn on a fresh child, then iris and polaris are backed out to herdr. Each
+//                                    answer carries `oldAlive`: whether each of <pid,...> (the first host's
+//                                    processes) ran at the moment of that answer.
+// Env (replace): LANE_HOST_PS=<path> the `ps` the process record uses (a failing one: nothing can be verified);
+// LANE_HOST_SIGNAL=noop  signals are dropped (a recorded process that will not die).
 // Prints one JSON object per line on stdout.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { OmpChild } from "../../src/agents/omp-rpc";
 import { type HelloFacts, Lanes } from "../../src/assistant/lane";
 
-const [root, mode] = process.argv.slice(2) as [string, string];
+const [root, mode, old] = process.argv.slice(2) as [string, string, string | undefined];
 const FAKE = join(import.meta.dir, "fake-omp-rpc.ts");
 const SEED = join(import.meta.dir, "fake-seed.ts");
 const BUN = process.execPath;
@@ -23,7 +29,33 @@ const pidFile = join(root, "seed.pid");
 const say = (line: Record<string, unknown>): void => {
   process.stdout.write(`${JSON.stringify(line)}\n`);
 };
-
+const oldPids = (old ?? "").split(",").filter((pid) => pid !== "").map(Number);
+const oldAlive = (): boolean[] =>
+  oldPids.map((pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+const childEnv = (seed: string[]): string =>
+  JSON.stringify({
+    v: 1,
+    omp: "/opt/omp/bin/omp",
+    ompSha256: SHA,
+    bridge: "/opt/omp/relay-bridge.ts",
+    bridgeSha256: SHA,
+    config: "/opt/omp/config.yml",
+    configSha256: SHA,
+    path: ["/usr/bin", "/bin"],
+    set: {},
+    fromSecrets: [],
+    secretsFile: "/opt/omp/secrets.env",
+    seed,
+    seedSha256: { [BUN]: SHA, [SEED]: SHA },
+    lanes: ["polaris", "iris"],
+  });
 if (mode === "serve") {
   mkdirSync(assistantsDir, { recursive: true, mode: 0o700 });
   for (const id of ["polaris", "iris"]) {
@@ -33,27 +65,12 @@ if (mode === "serve") {
   // Polaris has a turn to recap, so its launch runs the (never-finishing) seed; Iris has none.
   const transcript = join(root, "old.jsonl");
   writeFileSync(transcript, `${JSON.stringify({ type: "session", id: "old" })}\n${JSON.stringify({ type: "message", message: { role: "user" } })}\n`);
-  writeFileSync(
-    childEnvPath,
-    JSON.stringify({
-      v: 1,
-      omp: "/opt/omp/bin/omp",
-      ompSha256: SHA,
-      bridge: "/opt/omp/relay-bridge.ts",
-      bridgeSha256: SHA,
-      config: "/opt/omp/config.yml",
-      configSha256: SHA,
-      path: ["/usr/bin", "/bin"],
-      set: {},
-      fromSecrets: [],
-      secretsFile: "/opt/omp/secrets.env",
-      seed: [BUN, SEED, `--pidfile=${pidFile}`],
-      seedSha256: { [BUN]: SHA, [SEED]: SHA },
-      lanes: ["polaris", "iris"],
-    }),
-  );
+  writeFileSync(childEnvPath, childEnv([BUN, SEED, `--pidfile=${pidFile}`]));
   writeFileSync(join(assistantsDir, "polaris.lane.json"), JSON.stringify({ v: 1, history: [transcript] }));
   writeFileSync(join(assistantsDir, "iris.lane.json"), JSON.stringify({ v: 1, history: [] }));
+} else {
+  // The replacement's seed answers at once, so a hand-back's recap does not wait out `LANE_SEED_MS`.
+  writeFileSync(childEnvPath, childEnv([BUN, SEED, "--quick"]));
 }
 
 const agents = [
@@ -92,7 +109,13 @@ const lanes: Lanes = new Lanes({
   readSecrets: (file) => (file.endsWith("prime.md") ? readFileSync(file, "utf8") : ""),
   log: () => undefined,
   now: Date.now,
-  // The real seed path (`runSeed`, Bun.spawn) is used: no seam.
+  procs: {
+    ...(process.env["LANE_HOST_PS"] === undefined ? {} : { ps: process.env["LANE_HOST_PS"] }),
+    ...(process.env["LANE_HOST_SIGNAL"] === "noop" ? { signal: () => undefined } : {}),
+    termMs: 500,
+    killMs: 500,
+  },
+  // The real seed path (`runSeed`: its own group, recorded before it is spawned) is used: no seam.
   spawnChild: (spawnOptions) => {
     const child = OmpChild.spawn({
       ...spawnOptions,
@@ -132,9 +155,15 @@ if (mode === "serve") {
   say({ ready: true });
   setInterval(() => undefined, 1 << 30);
 } else {
-  await lanes.submit("iris", "again", "user");
-  say({ iris: irisPid() });
-  const back = await lanes.backout("iris", true);
-  say({ backout: back.result, detail: back.detail });
+  try {
+    await lanes.submit("iris", "again", "user");
+    say({ iris: irisPid(), oldAlive: oldAlive() });
+  } catch (error) {
+    say({ iris: null, refused: String(error), oldAlive: oldAlive() });
+  }
+  const iris = await lanes.backout("iris", true);
+  say({ backout: iris.result, detail: iris.detail, oldAlive: oldAlive() });
+  const polaris = await lanes.backout("polaris", true);
+  say({ polaris: polaris.result, detail: polaris.detail, oldAlive: oldAlive() });
   process.exit(0);
 }

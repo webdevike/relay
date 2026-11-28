@@ -446,10 +446,14 @@ export class OmpChild {
     maxFrameBytes?: number;
     /** Test seam: shortens the close ladder (defaults 5 s EOF, 3 s after SIGTERM, 2 s after SIGKILL). */
     timings?: Partial<LadderTimings>;
+    /** A descriptor the child inherits as its fd 3 (the lane's process record tag, `lane-procs.ts`). */
+    holdFd?: number;
   }): OmpChild {
     const [cmd, ...args] = o.argv;
     if (!cmd) throw new Error("argv is empty");
-    const proc = spawn(cmd, args, { cwd: o.cwd, env: o.env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
+    // `detached`: the leader of its own process group (and session), so the group is the lane's to signal (C2).
+    const stdio: ("pipe" | number)[] = o.holdFd === undefined ? ["pipe", "pipe", "pipe"] : ["pipe", "pipe", "pipe", o.holdFd];
+    const proc = spawn(cmd, args, { cwd: o.cwd, env: o.env, detached: true, stdio });
     // Spawn failure (ENOENT, EACCES) surfaces as an async 'error' with no pid; never leave it unhandled.
     let spawnError: Error | null = null;
     proc.once("error", (e) => {
