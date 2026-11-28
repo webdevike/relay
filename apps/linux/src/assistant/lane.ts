@@ -16,6 +16,7 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
+import { open, readdir, readFile, stat } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import type { AgentApproval, AgentAsk, AgentAskAnswer, AgentSession, AgentSkill, ApprovalConfirmation, AssistantMessage } from "@relay/protocol";
 import { type Actor, createActor, fromPromise, type SnapshotFrom, type StateValue, waitFor } from "xstate";
@@ -193,48 +194,60 @@ function sameFile(a: string, b: string): boolean {
   }
 }
 
-/** Whether a transcript has at least one message row (a launch that never materialized has none). */
-function hasMessages(file: string): boolean {
+/** Whether a transcript has at least one message row (a launch that never materialized has none). Async I/O: transcripts can be large and the host loop serves every lane (r6 Astra 9). */
+async function hasMessages(file: string): Promise<boolean> {
   try {
-    return readFileSync(file, "utf8")
-      .split("\n")
-      .some((line) => line.startsWith("{") && line.includes('"type":"message"'));
+    return (await readFile(file, "utf8")).split("\n").some((line) => line.startsWith("{") && line.includes('"type":"message"'));
   } catch {
     return false;
   }
 }
 
-/** Latest mtime of a transcript and anything under its sibling directory (subagent transcripts), as the rollover job reads busyness. */
-function lastActivityMs(file: string): number {
-  let latest = statSync(file).mtimeMs;
-  const walk = (dir: string): void => {
+/** The first of `files` (newest first) that exists and has a message row. */
+async function newestWithMessages(files: readonly (string | undefined)[]): Promise<string | undefined> {
+  for (const file of files) if (isFile(file) && (await hasMessages(file))) return file;
+  return undefined;
+}
+
+/** Latest mtime of a transcript and anything under its sibling directory (subagent transcripts), as the rollover job reads busyness. Async walk (r6 Astra 9). */
+async function lastActivityMs(file: string): Promise<number> {
+  let latest = (await stat(file)).mtimeMs;
+  const walk = async (dir: string): Promise<void> => {
     let names: string[];
     try {
-      names = readdirSync(dir);
+      names = await readdir(dir);
     } catch {
       return;
     }
     for (const name of names) {
       const p = join(dir, name);
       try {
-        const st = statSync(p);
-        if (st.isDirectory()) walk(p);
+        const st = await stat(p);
+        if (st.isDirectory()) await walk(p);
         else if (st.mtimeMs > latest) latest = st.mtimeMs;
       } catch {
         // vanished while walking
       }
     }
   };
-  walk(file.replace(/\.jsonl$/, ""));
+  await walk(file.replace(/\.jsonl$/, ""));
   return latest;
 }
 
-/** Rows a transcript gained past byte `cursor` that are not omp's own exit marker: something ran after the quiet check. */
-function grewPast(file: string | null, cursor: number): boolean {
+/** Rows a transcript gained past byte `cursor` that are not omp's own exit marker: something ran after the quiet check. Reads only the bytes past the cursor, asynchronously. */
+async function grewPast(file: string | null, cursor: number): Promise<boolean> {
   if (file === null || !isFile(file)) return false;
-  const text = readFileSync(file, "utf8");
-  if (Buffer.byteLength(text) <= cursor) return false;
-  const tail = Buffer.from(text).subarray(cursor).toString("utf8");
+  const handle = await open(file, "r");
+  let tail: string;
+  try {
+    const size = (await handle.stat()).size;
+    if (size <= cursor) return false;
+    const bytes = Buffer.alloc(size - cursor);
+    const { bytesRead } = await handle.read(bytes, 0, bytes.length, cursor);
+    tail = bytes.subarray(0, bytesRead).toString("utf8");
+  } finally {
+    await handle.close();
+  }
   for (const line of tail.split("\n")) {
     if (!line.startsWith("{")) continue;
     try {
@@ -622,7 +635,7 @@ class Lane {
     const record = this.record();
     if (record === null) throw new AckFailure({ code: "agent_launch_failed", message: `${this.title}'s lane file is unreadable` });
     // The newest transcript with a turn in it: a launch that never got a message has nothing to recap.
-    const source = [record.sessionFile, ...[...record.history].reverse()].find((file) => isFile(file) && hasMessages(file));
+    const source = await newestWithMessages([record.sessionFile, ...[...record.history].reverse()]);
     const recap = source === undefined ? null : await this.seed(config, env, source, { out: this.recapPath() }, within(LANE_SEED_MS, "recap"), signal);
     this.lastRecap = recap === null ? "nothing to recap" : "recapped";
     if (signal.aborted) throw new Error("launch cancelled");
@@ -1041,7 +1054,7 @@ class Lane {
       const session = this.session();
       if (session !== undefined && session.status !== "idle") return busy(`status ${session.status}`);
       if ((session?.backgroundJobs?.length ?? 0) > 0) return busy("background jobs running");
-      if (purpose === "rollover" && transcript !== null && this.lanes.deps.now() - lastActivityMs(transcript) < LANE_BUSY_MS)
+      if (purpose === "rollover" && transcript !== null && this.lanes.deps.now() - (await lastActivityMs(transcript)) < LANE_BUSY_MS)
         return busy("active in the last 10 minutes");
       const stateMs = deadline === null ? LANE_STATE_MS : Math.min(LANE_STATE_MS, deadline - this.clock());
       if (stateMs <= 0) return busy("no time left before the close");
@@ -1058,7 +1071,7 @@ class Lane {
       if (deadline !== null && this.clock() >= deadline) return busy("no time left before the close");
     }
     const result = await child.close(mode);
-    const late = grewPast(transcript ?? (isFile(this.record()?.sessionFile) ? (this.record()?.sessionFile ?? null) : null), cursor);
+    const late = await grewPast(transcript ?? (isFile(this.record()?.sessionFile) ? (this.record()?.sessionFile ?? null) : null), cursor);
     this.lanes.deps.log(`assistant ${this.id}: closed omp ${String(child.identity.pid)}: ${result.outcome}${late ? " late" : ""} in ${String(result.ms)} ms`);
     // A forced close the operator asked for (`--force`) is the expected outcome, not an incident.
     if (result.outcome === "stuck" || (result.outcome !== "clean" && mode !== "force") || late)
@@ -1103,8 +1116,7 @@ class Lane {
     const read = this.lanes.store.read(this.id);
     const herdr = herdrStore(deps.assistantsDir, this.id);
     const record = read.kind === "ok" ? read.record : laneFromHerdr(herdr.load());
-    const candidates = [record.sessionFile, ...[...record.history].reverse()];
-    const last = candidates.find((file) => isFile(file) && hasMessages(file));
+    const last = await newestWithMessages([record.sessionFile, ...[...record.history].reverse()]);
     // The herdr lane primes from thread.md: the hand-back keeps today's recap there (C4: legacy recap unchanged).
     let recap: "recapped" | "nothing to recap" | { failed: string } = "nothing to recap";
     if (last !== undefined) {
