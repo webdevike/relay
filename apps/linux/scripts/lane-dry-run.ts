@@ -38,6 +38,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { childArgv, composeEnv, OmpChild, parseChildEnv, preflightLane, primePath, sha256File, type PreflightDeps } from "../src/agents/omp-rpc";
+import { LANE_PROC_ENV } from "../src/assistant/lane-procs";
 import { loadRegistry } from "../src/assistant/registry";
 import { defaultAssistantsDir } from "../src/assistant/store";
 
@@ -134,7 +135,8 @@ const verdict = await preflightLane(config, id, prime, deps, readText);
 const argv = childArgv(config, { sessionDir: join(sessionsRoot, id, "<launch-id>"), ...launchArgs });
 let envNames: string[];
 try {
-  const owned = { RELAY_ASSISTANT: id, RELAY_ASSISTANT_TITLE: agent.title, RELAY_LAUNCH_ID: "<launch-id>", RELAY_AGENTS_SOCKET: "<socket>", RELAY_HOST_URL: "<url>", RELAY_HOST_TOKEN: "<token>" };
+  // The host adds the entry's process token (`lane-procs.ts`) to the composed env of every spawn it records.
+  const owned = { RELAY_ASSISTANT: id, RELAY_ASSISTANT_TITLE: agent.title, RELAY_LAUNCH_ID: "<launch-id>", RELAY_AGENTS_SOCKET: "<socket>", RELAY_HOST_URL: "<url>", RELAY_HOST_TOKEN: "<token>", [LANE_PROC_ENV]: "<token>" };
   envNames = Object.keys(composeEnv(config, hostEnv, owned, readText)).sort();
 } catch (e) {
   envNames = [`(env refused: ${e instanceof Error ? e.message : String(e)})`];
