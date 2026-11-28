@@ -1045,3 +1045,77 @@ describe("r16: one inspection binds every word it shows to one instance", { time
     expect(signals.sent).toEqual([]);
   });
 });
+
+// r17 (reviews/r17.md Sol, reviews/r17-astra.md Astra): one proof may read the same pid more than once (the recorded
+// leader's bracket, then the group and stray scan). A later reading that sees the slot change voids what an earlier one
+// offered (own match, instance, recovery) for that whole proof; a leader reading that saw the slot change is a hold,
+// never a settled recycle. Nothing is ended, audited or advised to stop on such a proof; a later stable one proceeds.
+describe("r17: a slot change seen anywhere in one proof voids what that proof offers for the pid", { timeout: 30_000 }, () => {
+  /** The table's kernel-birth seam, with `pid`'s slot handed to `next` once, right after the `n`th birth read of `pid` returns. */
+  const swapAfter = (t: Table, pid: number, next: TableRow, n: number): ((asked: number) => string | null) => {
+    let reads = 0;
+    return (asked) => {
+      const out = t.kernelBirth(asked);
+      if (asked === pid && ++reads === n) {
+        t.rows[t.rows.findIndex((row) => row.pid === pid)] = next;
+        t.save();
+      }
+      return out;
+    };
+  };
+  const own: TableRow = { pid: 71001, ppid: 1, pgid: 71001, uid: UID, nice: 3, stat: "S", lstart: "Sat Nov 28 12:00:00 2026", comm: "/fixture/polaris-omp", birth: "1795867200.400000" };
+  const entry = { launchId: "L1", role: "child", at: "2026-11-28T12:00:00.000Z", pid: 71001, born: "Sat Nov 28 12:00:00 2026", kernelBirth: "1795867200.400000", coalition: String(HOST_COALITION) };
+  const reset = (t: Table, row: TableRow): void => {
+    t.rows[t.rows.findIndex((one) => one.pid === 71001)] = { ...row };
+    t.save();
+  };
+
+  it("Sol r17 / Astra r17 1 (birth reads .400000, .400000, .400000, then .900000 in the same second): the leader's bracket sees its own process, the group scan sees the slot pass to an unrelated program: no own match, the candidate is unverified with no instance, no stop advice; --keep and --stale of the own instance are refused without 'stop it', nothing audited or ended; a later stable inspection proceeds normally; zero signals", async () => {
+    const r = rig();
+    const unrelated: TableRow = { ...own, nice: 0, comm: "/fixture/unrelated", coalition: OTHER, birth: "1795867200.900000" };
+    const t = table(r.root, [...machine(), { ...own }]);
+    const swapping = (): LaneProcs => new LaneProcs({ dir: r.dir, log: () => undefined, settleMs: 200, ps: t.ps, coalition: t.coalition, kernelBirth: swapAfter(t, 71001, { ...unrelated }, 3) });
+    r.write("polaris", [entry]);
+    const before = readFileSync(join(r.dir, "polaris.json"), "utf8");
+    const proof = await swapping().prove("polaris");
+    expect(proof).toMatchObject({ ok: false, matches: [], candidates: [{ pid: 71001, instance: null, unverified: expect.stringContaining("check again") }] });
+    expect(proof.ok ? "" : proof.reason).not.toContain("stop it");
+    for (const call of [
+      { keep: ["71001@1795867200.400000"], stale: [] },
+      { keep: [], stale: ["71001@1795867200.400000"] },
+    ]) {
+      reset(t, own);
+      const out = await swapping().attest("polaris", { ...call, reason: "x" });
+      expect(out).toMatchObject({ ok: false, reason: expect.stringContaining("check again") });
+      expect(out.ok ? "" : out.reason).not.toContain("stop it");
+    }
+    expect(existsSync(join(r.dir, "polaris.kept.jsonl"))).toBe(false);
+    expect(readFileSync(join(r.dir, "polaris.json"), "utf8")).toBe(before);
+    reset(t, own);
+    expect(await tabled(r.dir, t).prove("polaris")).toMatchObject({ ok: false, matches: [{ pid: 71001, own: true, instance: "71001@1795867200.400000" }] });
+    expect(await tabled(r.dir, t).attest("polaris", { keep: ["71001@1795867200.400000"], stale: [], reason: "x" })).toMatchObject({ ok: false, reason: expect.stringContaining("own recorded process") });
+    reset(t, unrelated);
+    expect(await tabled(r.dir, t).attest("polaris")).toMatchObject({ ok: true, attested: ["L1.child"], kept: [], stale: [] });
+    expect(signals.sent).toEqual([]);
+  });
+
+  it("Astra r17 2 (the slot passes after birth read 1 to a nice-0 bystander started in the next displayed second): the leader reading is unverified, not a settled recycle: the bare clearance is refused (check again), no end or attestedAt written, no audit, no stop advice; a later stable inspection takes it as a recycled pid and clears; zero signals", async () => {
+    const r = rig();
+    const bystander: TableRow = { ...own, nice: 0, comm: "/fixture/bystander", coalition: OTHER, lstart: "Sat Nov 28 12:00:01 2026", birth: "1795867201.100000" };
+    const t = table(r.root, [...machine(), { ...own }]);
+    r.write("polaris", [entry]);
+    const before = readFileSync(join(r.dir, "polaris.json"), "utf8");
+    const out = await new LaneProcs({ dir: r.dir, log: () => undefined, settleMs: 200, ps: t.ps, coalition: t.coalition, kernelBirth: swapAfter(t, 71001, { ...bystander }, 1) }).attest("polaris");
+    expect(out).toMatchObject({ ok: false, reason: expect.stringContaining("check again") });
+    expect(out.ok ? "" : out.reason).not.toContain("stop it");
+    expect(readFileSync(join(r.dir, "polaris.json"), "utf8")).toBe(before);
+    expect(existsSync(join(r.dir, "polaris.kept.jsonl"))).toBe(false);
+    reset(t, own);
+    const proof = await new LaneProcs({ dir: r.dir, log: () => undefined, settleMs: 200, ps: t.ps, coalition: t.coalition, kernelBirth: swapAfter(t, 71001, { ...bystander }, 1) }).prove("polaris");
+    expect(proof).toMatchObject({ ok: false, matches: [], candidates: [{ pid: 71001, instance: null, unverified: expect.stringContaining("check again") }] });
+    expect(proof.ok ? "" : proof.reason).not.toContain("stop it");
+    expect(await tabled(r.dir, t).attest("polaris")).toMatchObject({ ok: true, attested: ["L1.child"], kept: [], stale: [] });
+    expect(r.record("polaris")?.[0]).toMatchObject({ ended: expect.any(String), attestedAt: expect.any(String) });
+    expect(signals.sent).toEqual([]);
+  });
+});
