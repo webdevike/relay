@@ -119,6 +119,22 @@ describe("a board button that names an assistant", () => {
     expect(wire.sent).toHaveLength(1);
   });
 
+  it("captions a turn_unknown as may have reached, and a second tap tries it again under the same clientId (Astra 6c)", async () => {
+    const { targets, outcomes } = board();
+    tap(toPenny, targets);
+    const frame = wire.sent[0];
+    if (frame === undefined) throw new Error("nothing sent");
+    wire.queue.onNack(frame.id, { code: "turn_unknown", message: "Penny did not confirm it in time; check the thread" });
+    await settle();
+    const outcome = await outcomes[0];
+    expect(outcome).toEqual({ kind: "unknown" });
+    if (outcome !== undefined) expect(sendCaption(outcome, "Penny")).toBe("May have reached Penny: check before sending again");
+    expect(threadOf(useAssistantStore.getState(), "penny").pending).toMatchObject([{ text: "Add the lamp to my list", state: "unknown" }]);
+    tap(toPenny, targets);
+    expect(outcomes).toHaveLength(1);
+    expect(wire.sent.map((sent) => sent.id)).toEqual([frame.id, frame.id]);
+  });
+
   it("keeps a plain reply disabled on a board and sends nothing for it", () => {
     expect(buttonEnabled(plainReply, null, false)).toBe(false);
     tap(plainReply, board().targets);

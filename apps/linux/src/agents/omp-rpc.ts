@@ -1,9 +1,23 @@
 /**
  * Managed assistant child: one `omp --mode rpc-ui` process per lane, spoken to over NDJSON on stdin/stdout.
  * Pure parts (env, argv, preflight) take their effects as parameters; `OmpChild` is the only thing that spawns.
+ *
+ * Runtime pin (Sol B4 / Astra 9): `child-env.json` pins omp, the bridge, the config file and every absolute
+ * element of the seed argv by sha256; preflight refuses any mismatch, a relative or missing PATH entry and,
+ * through `preflightLane`, a missing or empty prime. argv loads exactly one extension: `--no-extensions`
+ * turns discovery off (configured, installed and profile extensions included) and `--extension <bridge>`
+ * names the pinned bridge (omp: "Disable extension discovery (explicit -e paths still work)").
+ *
+ * Framing (Sol SF): the host speaks RPC protocol v1 and never sends `negotiate_protocol`, so the lossless
+ * v2 chunked framing is not used. Under v1 omp caps every frame it writes at 1 MiB including the newline
+ * (`MAX_RPC_FRAME_BYTES`, advertised as `maxFrameBytes`); a bigger response becomes an `rpc_frame_error`
+ * and a bigger event is compacted or shrunk (long tool output, large images) before it reaches the host.
+ * The host's own 8 MiB line guard (`DEFAULT_MAX_FRAME_BYTES`) only bounds host memory: it is not omp's
+ * limit, and nothing between 1 MiB and 8 MiB ever arrives intact. Host-to-omp lines are not capped by omp.
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { closeSync, ftruncateSync, openSync, writeSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { closeSync, createReadStream, ftruncateSync, openSync, writeSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 
@@ -18,11 +32,14 @@ export interface ChildEnvConfig {
   bridge: string;
   bridgeSha256: string;
   config: string;
+  configSha256: string;
   path: string[];
   set: Record<string, string>;
   fromSecrets: string[];
   secretsFile: string;
   seed: string[];
+  /** sha256 of every absolute element of `seed` (the executable first, then the script), keyed by that exact element. */
+  seedSha256: Record<string, string>;
   /** The assistant ids that may run as managed omp lanes on this host; every other id is refused a flip and a launch (empty = none). */
   lanes: string[];
 }
@@ -53,19 +70,23 @@ function ambiguousValue(value: string): boolean {
 
 const abs = z.string().refine((s) => isAbsolute(s), "must be an absolute path");
 
+const sha = z.string().regex(SHA_RE, "must be 64 lowercase hex characters");
+
 const childEnvSchema = z
   .object({
     v: z.literal(1),
     omp: abs,
-    ompSha256: z.string().regex(SHA_RE, "must be 64 lowercase hex characters"),
+    ompSha256: sha,
     bridge: abs,
-    bridgeSha256: z.string().regex(SHA_RE, "must be 64 lowercase hex characters"),
+    bridgeSha256: sha,
     config: abs,
-    path: z.array(abs),
+    configSha256: sha,
+    path: z.array(abs).min(1),
     set: z.record(z.string()),
     fromSecrets: z.array(z.string()),
     secretsFile: abs,
-    seed: z.array(z.string().min(1)),
+    seed: z.array(z.string().min(1)).min(2),
+    seedSha256: z.record(sha),
     lanes: z.array(z.string().regex(/^[a-z0-9][a-z0-9-]*$/, "must be an assistant id")),
   })
   .strict();
@@ -90,6 +111,14 @@ export function parseChildEnv(json: unknown): { ok: true; config: ChildEnvConfig
     if (seen.has(name.toUpperCase())) return { ok: false, reason: `${name} is named twice (set / fromSecrets)` };
     seen.add(name.toUpperCase());
   }
+  // The seed executable and its script run with the child's env and write the recap: both are pinned.
+  const [seedExe, seedScript] = config.seed;
+  if (seedExe === undefined || !isAbsolute(seedExe)) return { ok: false, reason: "seed executable must be an absolute path" };
+  if (seedScript === undefined || !isAbsolute(seedScript)) return { ok: false, reason: "seed script (second seed element) must be an absolute path" };
+  for (const element of config.seed)
+    if (isAbsolute(element) && config.seedSha256[element] === undefined) return { ok: false, reason: `seed element ${element} has no seedSha256 pin` };
+  for (const key of Object.keys(config.seedSha256))
+    if (!config.seed.includes(key)) return { ok: false, reason: `seedSha256 names ${key}, which is not in seed` };
   return { ok: true, config };
 }
 
@@ -155,11 +184,14 @@ export function composeEnv(
   return env;
 }
 
-/** PLAN §2.12. Never `--resume`, `--restore` or `--continue`: every launch is a fresh session. */
+/**
+ * PLAN §2.12. Never `--resume`, `--restore` or `--continue`: every launch is a fresh session. Exactly one
+ * extension, the pinned bridge: `--no-extensions` disables discovery, `--extension` names the bridge.
+ */
 export function childArgv(config: ChildEnvConfig, o: { sessionDir: string; profile?: string; model?: string }): string[] {
   if (!isAbsolute(o.sessionDir)) throw new Error("sessionDir must be absolute");
-  const argv = [config.omp, "--mode", "rpc-ui", "--session-dir", o.sessionDir, "--config", config.config];
-  if (o.profile) argv.push("--profile", o.profile, "--extension", config.bridge);
+  const argv = [config.omp, "--mode", "rpc-ui", "--session-dir", o.sessionDir, "--config", config.config, "--no-extensions", "--extension", config.bridge];
+  if (o.profile) argv.push("--profile", o.profile);
   if (o.model) argv.push("--model", o.model);
   return argv;
 }
@@ -169,7 +201,8 @@ export function childArgv(config: ChildEnvConfig, o: { sessionDir: string; profi
 // ---------------------------------------------------------------------------------------------
 
 export interface PreflightDeps {
-  sha256(path: string): string;
+  /** Must not block the host loop (`sha256File`): omp and bun are tens of MiB. */
+  sha256(path: string): Promise<string>;
   realpath(p: string): string;
   exists(p: string): boolean;
   isDir0700(p: string): boolean;
@@ -177,18 +210,64 @@ export interface PreflightDeps {
   home: string;
 }
 
+/** Default bound on one file hash; a slower read fails the preflight instead of stalling a flip or a launch. */
+export const HASH_TIMEOUT_MS = 15_000;
+
+/**
+ * sha256 of a file read as a stream: the loop only hashes one chunk at a time between reads, so other
+ * work keeps running during a 100 MiB binary. Rejects after `timeoutMs`, closing the stream.
+ */
+export function sha256File(path: string, timeoutMs = HASH_TIMEOUT_MS): Promise<string> {
+  const { promise, resolve, reject } = Promise.withResolvers<string>();
+  const hash = createHash("sha256");
+  const stream = createReadStream(path, { highWaterMark: 256 * 1024 });
+  const timer = setTimeout(() => {
+    stream.destroy();
+    reject(new Error(`hashing ${path} took longer than ${String(timeoutMs)} ms`));
+  }, timeoutMs);
+  stream.on("data", (chunk) => hash.update(chunk));
+  stream.on("error", (error) => {
+    clearTimeout(timer);
+    reject(error);
+  });
+  stream.on("end", () => {
+    clearTimeout(timer);
+    resolve(hash.digest("hex"));
+  });
+  return promise;
+}
+
+type Checked = { ok: true } | { ok: false; reason: string };
+
 /** Every spawn. Reasons name paths and secret names, never values. */
-export function preflight(
-  config: ChildEnvConfig,
-  deps: PreflightDeps,
-  readSecrets: (f: string) => string,
-): { ok: true } | { ok: false; reason: string } {
+export async function preflight(config: ChildEnvConfig, deps: PreflightDeps, readSecrets: (f: string) => string): Promise<Checked> {
   const fail = (reason: string) => ({ ok: false as const, reason });
+  const pinned = async (label: string, path: string, want: string): Promise<string | null> => {
+    if (!isAbsolute(path)) return `${label} ${path} is not an absolute path`;
+    if (!deps.exists(path)) return `${label} ${path} missing`;
+    let got: string;
+    try {
+      got = await deps.sha256(deps.realpath(path));
+    } catch (e) {
+      return `${label} ${path} unreadable (${e instanceof Error ? e.message : String(e)})`;
+    }
+    return got === want ? null : `${label} sha256 does not match child-env`;
+  };
   try {
-    if (deps.sha256(deps.realpath(config.omp)) !== config.ompSha256) return fail("omp sha256 does not match child-env");
-    if (deps.sha256(deps.realpath(config.bridge)) !== config.bridgeSha256) return fail("bridge sha256 does not match child-env");
-    if (!deps.exists(config.config)) return fail(`config ${config.config} not readable`);
-    for (const dir of config.path) if (!deps.exists(dir)) return fail(`path directory ${dir} missing`);
+    const pins: [string, string, string][] = [
+      ["omp", config.omp, config.ompSha256],
+      ["bridge", config.bridge, config.bridgeSha256],
+      ["config", config.config, config.configSha256],
+      ...config.seed.filter((element) => isAbsolute(element)).map((element, i): [string, string, string] => [i === 0 ? "seed executable" : "seed script", element, config.seedSha256[element] ?? ""]),
+    ];
+    for (const [label, path, want] of pins) {
+      const bad = await pinned(label, path, want);
+      if (bad !== null) return fail(bad);
+    }
+    for (const dir of config.path) {
+      if (!isAbsolute(dir)) return fail(`path directory ${dir} is not absolute`);
+      if (!deps.exists(dir)) return fail(`path directory ${dir} missing`);
+    }
     if (deps.which("bun", config.path) === null) return fail("bun does not resolve on the child PATH");
     const secrets = loadSecrets(config, readSecrets);
     if (!secrets.ok) return fail(secrets.reason);
@@ -198,6 +277,33 @@ export function preflight(
     return fail(`preflight error: ${e instanceof Error ? e.message : String(e)}`);
   }
   return { ok: true };
+}
+
+/** `<agentHome>/.omp/assistant/agents/<id>/prime.md`, the file every launch primes from. */
+export function primePath(agentHome: string, id: string): string {
+  return join(agentHome, ".omp", "assistant", "agents", id, "prime.md");
+}
+
+/**
+ * Everything a lane needs before anything irreversible (a flip closing the herdr pane): the id is enabled,
+ * `preflight` passes and the prime is present and not blank. `readText` reads secrets and the prime.
+ */
+export async function preflightLane(
+  config: ChildEnvConfig,
+  id: string,
+  prime: string,
+  deps: PreflightDeps,
+  readText: (f: string) => string,
+): Promise<Checked> {
+  if (!config.lanes.includes(id)) return { ok: false, reason: `${id} is not enabled for omp lanes on this host (child-env.json lanes)` };
+  let text: string;
+  try {
+    text = readText(prime);
+  } catch {
+    return { ok: false, reason: `prime ${prime} missing or unreadable` };
+  }
+  if (text.trim().length === 0) return { ok: false, reason: `prime ${prime} is empty` };
+  return preflight(config, deps, readText);
 }
 
 // ---------------------------------------------------------------------------------------------

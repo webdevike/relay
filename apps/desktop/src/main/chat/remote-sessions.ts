@@ -22,6 +22,10 @@ const RELIST_MS = 300
 export const SUBS_POLL_MS = 2_000
 /** What a host lists of a subagent folder: transcripts and their result notes. */
 const SUB_FILE = /\.(?:jsonl|md)$/
+/** The dir a host lists a managed lane's transcript under: `managed~<id>~<position in its record>~<launchId>`. */
+const MANAGED_DIR = /^managed~([A-Za-z0-9][A-Za-z0-9-]*)~(\d+)~([A-Za-z0-9][A-Za-z0-9-]*)$/
+/** Earlier launches of a managed thread fetched in full when its chat opens (newest first). */
+export const MAX_EARLIER_LAUNCHES = 5
 const HASH = /^[0-9a-f]{64}$/
 /**
  * `session.read`s unanswered at once; the rest wait their turn. Relay Host (Bun) silently drops
@@ -208,6 +212,21 @@ export class RemoteSessions {
         name: parts[parts.length - 1]!,
       }
     }
+    // A managed lane's launch (`<relay>/omp-sessions/<id>/<launchId>/<stem>/<name>.jsonl`): the host lists
+    // it under the dir `managed~<id>~<position>~<launchId>`; the position is the listed entry's own.
+    const managed = /\/omp-sessions\/([A-Za-z0-9][A-Za-z0-9-]*)\/([A-Za-z0-9][A-Za-z0-9-]*)\/(.+)$/.exec(file)
+    if (managed) {
+      const parts = managed[3]!.split('/')
+      if (parts.length < 2 || !parts[parts.length - 1]!.endsWith('.jsonl')) return null
+      const top = this.entries.get(`${parts[0]}.jsonl`)
+      const dir = top === undefined ? null : MANAGED_DIR.exec(top.dir)
+      if (top === undefined || dir === null || dir[1] !== managed[1] || dir[3] !== managed[2]) return null
+      return {
+        dir: top.dir,
+        parent: parts.slice(0, -1).join('/'),
+        name: parts[parts.length - 1]!,
+      }
+    }
     const m =
       /\/(?:profiles\/([^/]+)\/)?agent\/sessions\/(.+)$/.exec(file) ??
       /\/sessions\/(.+)$/.exec(file)
@@ -304,6 +323,42 @@ export class RemoteSessions {
     const first = waiters.length === 0
     this.blobWaiters.set(hash, waiters)
     return this.wait(waiters, () => !first || this.link.sendFrame({ t: 'blob.read', hash }))
+  }
+
+  /**
+   * The remote host's managed assistant threads in the mirror: per assistant the listed launches
+   * oldest first (the host numbers them by its lane record's order); the last is the live one.
+   * Only launches mirrored in full count, so a thread never shows a launch's head alone.
+   */
+  managedThreads(): Map<string, string[]> {
+    const byAgent = new Map<string, Array<{ at: number; file: string }>>()
+    for (const e of this.entries.values()) {
+      const m = MANAGED_DIR.exec(e.dir)
+      if (m === null || !e.full || e.have < e.size) continue
+      const list = byAgent.get(m[1]!) ?? []
+      list.push({ at: Number(m[2]), file: this.local(e) })
+      byAgent.set(m[1]!, list)
+    }
+    const out = new Map<string, string[]>()
+    for (const list of byAgent.values()) {
+      const files = list.sort((a, b) => a.at - b.at).map((x) => x.file)
+      const live = files.pop()
+      if (live !== undefined) out.set(live, files)
+    }
+    return out
+  }
+
+  /** The mirrored paths of the managed launches before `file` in its thread, newest first, at most `MAX_EARLIER_LAUNCHES`. */
+  earlierLaunches(file: string): string[] {
+    const entry = this.entries.get(path.basename(file))
+    const m = entry === undefined ? null : MANAGED_DIR.exec(entry.dir)
+    if (entry === undefined || m === null) return []
+    return [...this.entries.values()]
+      .map((e) => ({ e, m: MANAGED_DIR.exec(e.dir) }))
+      .filter((x) => x.m !== null && x.m[1] === m[1] && Number(x.m[2]) < Number(m[2]))
+      .sort((a, b) => Number(b.m![2]) - Number(a.m![2]))
+      .slice(0, MAX_EARLIER_LAUNCHES)
+      .map((x) => this.local(x.e))
   }
 
   /** Resolves when a waiter is called, after WAIT_MS, or at once when `ask` sent nothing. */

@@ -5,8 +5,8 @@
 // all phones as one `catchup.snapshot`.
 //
 // Handoff (`catchup.handoff`): the item goes to the assistant's thread as Isaac's turn, with the
-// instructions in `handoffMessage`, and is marked read and handed at once (a failed delivery puts it
-// back). Bounce (`catchup.bounce`, or `POST /catchup/bounce` from `.omp/tools/catchup.ts`): the
+// instructions in `handoffMessage`, and is marked read and handed at once (a refused delivery puts it
+// back; one whose outcome is unknown, `IndeterminateAck`, stays handed). Bounce (`catchup.bounce`, or `POST /catchup/bounce` from `.omp/tools/catchup.ts`): the
 // assistant hands it back, so it is unread again, no longer handed, and first in the deck with its reason.
 // Note (`catchup.note`): Isaac says why a card does or does not need him; the note and the card's
 // fields are appended as one JSON line to Nova's `catchup-notes.jsonl` (the heartbeat brings each new
@@ -18,6 +18,7 @@ import { basename, dirname, join } from "node:path";
 import { CatchUpFeed, untagged, type CatchUpCard, type CatchUpItem, type CatchUpSignal, type CatchUpSnapshot } from "@relay/protocol";
 import { z } from "zod";
 import { human } from "../host-config";
+import { IndeterminateAck } from "../seams";
 
 /** Marks for ids that left the feed are dropped after this long. */
 export const CATCHUP_READ_TTL_MS = 30 * 86_400_000;
@@ -186,7 +187,14 @@ export class CatchUpService implements CatchUpDeck {
         this.deps.log(`catchup: handed ${id} to ${agent}`);
       },
       (error: unknown) => {
-        this.deps.log(`catchup: handing ${id} to ${agent} failed: ${error instanceof Error ? error.message : String(error)}`);
+        const reason = error instanceof Error ? error.message : String(error);
+        // Astra 6c: written to the assistant, taking it never observed: it may be in the thread, so
+        // the card stays handed. Putting it back would invite a second handoff of the same card.
+        if (error instanceof IndeterminateAck) {
+          this.deps.log(`catchup: handing ${id} to ${agent} is unconfirmed (${reason}); it stays handed`);
+          return;
+        }
+        this.deps.log(`catchup: handing ${id} to ${agent} failed: ${reason}`);
         // Back in the deck, unless something else happened to it meanwhile.
         if (this.state.handed[id]?.at === handed.at) this.update(id, { read: null, handed: null });
       },

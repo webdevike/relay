@@ -1,4 +1,6 @@
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -8,6 +10,8 @@ import {
   OmpChild,
   parseChildEnv,
   preflight,
+  preflightLane,
+  sha256File,
   STDERR_MAX_BYTES,
   type ChildEnvConfig,
   type PreflightDeps,
@@ -16,6 +20,9 @@ import {
 
 const SHA_A = "a".repeat(64);
 const SHA_B = "b".repeat(64);
+const SHA_C = "c".repeat(64);
+const SHA_D = "d".repeat(64);
+const SHA_E = "e".repeat(64);
 
 function baseConfig(over: Partial<ChildEnvConfig> = {}): ChildEnvConfig {
   return {
@@ -25,11 +32,13 @@ function baseConfig(over: Partial<ChildEnvConfig> = {}): ChildEnvConfig {
     bridge: "/opt/omp/relay-bridge.ts",
     bridgeSha256: SHA_B,
     config: "/Users/x/.omp/assistant/config.yml",
+    configSha256: SHA_C,
     path: ["/opt/omp/bin", "/usr/bin"],
     set: { FOO: "bar" },
     fromSecrets: ["API_KEY"],
     secretsFile: "/Users/x/.omp/assistant/secrets.env",
-    seed: ["bun", "/eva/recap.ts"],
+    seed: ["/opt/bun/bin/bun", "/eva/recap.ts"],
+    seedSha256: { "/opt/bun/bin/bun": SHA_D, "/eva/recap.ts": SHA_E },
     lanes: ["polaris"],
     ...over,
   };
@@ -58,6 +67,24 @@ describe("parseChildEnv", () => {
     }
     expect(parseChildEnv("nope").ok).toBe(false);
     expect(parseChildEnv(null).ok).toBe(false);
+  });
+
+  it("Sol B4 / Astra 9: refuses a seed that is not pinned by sha256 (executable and script)", () => {
+    expect(parseChildEnv(rawConfig({ seed: ["bun", "/eva/recap.ts"], seedSha256: { "/eva/recap.ts": SHA_E } })).ok).toBe(false);
+    expect(parseChildEnv(rawConfig({ seed: ["/opt/bun/bin/bun"], seedSha256: { "/opt/bun/bin/bun": SHA_D } })).ok).toBe(false);
+    expect(parseChildEnv(rawConfig({ seedSha256: { "/opt/bun/bin/bun": SHA_D } })).ok).toBe(false);
+    expect(parseChildEnv(rawConfig({ seedSha256: { "/opt/bun/bin/bun": SHA_D, "/eva/recap.ts": SHA_E, "/other": SHA_A } })).ok).toBe(false);
+    expect(parseChildEnv(rawConfig({ seedSha256: { "/opt/bun/bin/bun": SHA_D, "/eva/recap.ts": "nothex" } })).ok).toBe(false);
+    const withoutPins: Record<string, unknown> = rawConfig();
+    delete withoutPins["seedSha256"];
+    expect(parseChildEnv(withoutPins).ok).toBe(false);
+  });
+
+  it("Sol B4 / Astra 9: refuses a config without a configSha256 pin and an empty PATH", () => {
+    const withoutPin: Record<string, unknown> = rawConfig();
+    delete withoutPin["configSha256"];
+    expect(parseChildEnv(withoutPin).ok).toBe(false);
+    expect(parseChildEnv(rawConfig({ path: [] })).ok).toBe(false);
   });
 
   it("refuses a config that does not name its lanes, or names a non-id (managed lanes are off unless listed)", () => {
@@ -152,13 +179,19 @@ describe("composeEnv", () => {
 
 describe("childArgv", () => {
   const cfg = baseConfig();
-  it("unprofiled: no --profile/--extension", () => {
-    expect(childArgv(cfg, { sessionDir: "/s/L1" })).toEqual([cfg.omp, "--mode", "rpc-ui", "--session-dir", "/s/L1", "--config", cfg.config]);
+  const pinned = ["--no-extensions", "--extension", cfg.bridge];
+  it("Sol B4 / Astra 9: unprofiled still loads exactly the pinned bridge, discovery off", () => {
+    expect(childArgv(cfg, { sessionDir: "/s/L1" })).toEqual([cfg.omp, "--mode", "rpc-ui", "--session-dir", "/s/L1", "--config", cfg.config, ...pinned]);
   });
   it("profiled with model", () => {
     expect(childArgv(cfg, { sessionDir: "/s/L1", profile: "polaris", model: "m1" })).toEqual([
-      cfg.omp, "--mode", "rpc-ui", "--session-dir", "/s/L1", "--config", cfg.config, "--profile", "polaris", "--extension", cfg.bridge, "--model", "m1",
+      cfg.omp, "--mode", "rpc-ui", "--session-dir", "/s/L1", "--config", cfg.config, ...pinned, "--profile", "polaris", "--model", "m1",
     ]);
+  });
+  it("Sol B4 / Astra 9: exactly one --extension, never --hook or a discovery-enabling flag", () => {
+    const argv = childArgv(cfg, { sessionDir: "/s/L1", profile: "p", model: "m" });
+    expect(argv.filter((a) => a === "--extension" || a === "-e" || a === "--hook" || a === "--trusted-extension")).toEqual(["--extension"]);
+    expect(argv.includes("--no-extensions")).toBe(true);
   });
   it("never carries resume flags and needs an absolute session dir", () => {
     const argv = childArgv(cfg, { sessionDir: "/s/L1", profile: "p", model: "m" });
@@ -168,9 +201,18 @@ describe("childArgv", () => {
 });
 
 describe("preflight", () => {
+  const real: Record<string, string> = { "/opt/omp/bin/omp": "/real/omp", "/opt/omp/relay-bridge.ts": "/real/bridge" };
+  const hashes: Record<string, string> = {
+    "/real/omp": SHA_A,
+    "/real/bridge": SHA_B,
+    "/Users/x/.omp/assistant/config.yml": SHA_C,
+    "/opt/bun/bin/bun": SHA_D,
+    "/eva/recap.ts": SHA_E,
+  };
+  const flip = (path: string) => (p: string) => Promise.resolve(p === path ? "f".repeat(64) : (hashes[p] ?? "0".repeat(64)));
   const good: PreflightDeps = {
-    sha256: (p) => (p === "/real/omp" ? SHA_A : p === "/real/bridge" ? SHA_B : "0".repeat(64)),
-    realpath: (p) => (p === "/opt/omp/bin/omp" ? "/real/omp" : p === "/opt/omp/relay-bridge.ts" ? "/real/bridge" : p),
+    sha256: (p) => Promise.resolve(hashes[p] ?? "0".repeat(64)),
+    realpath: (p) => real[p] ?? p,
     exists: (p) => p !== "/Users/x/.local/state/omp",
     isDir0700: () => true,
     which: (name) => `/usr/bin/${name}`,
@@ -178,40 +220,125 @@ describe("preflight", () => {
   };
   const secrets = () => "API_KEY=v";
   const cfg = baseConfig();
+  const absent = (path: string) => (p: string) => p !== path && p !== "/Users/x/.local/state/omp";
 
-  const reason = (deps: Partial<PreflightDeps>, c = cfg, s: (f: string) => string = secrets): string => {
-    const r = preflight(c, { ...good, ...deps }, s);
+  const reason = async (deps: Partial<PreflightDeps>, c = cfg, s: (f: string) => string = secrets): Promise<string> => {
+    const r = await preflight(c, { ...good, ...deps }, s);
     return r.ok ? "" : r.reason;
   };
 
-  it("passes with everything in place", () => {
-    expect(preflight(cfg, good, secrets)).toEqual({ ok: true });
+  it("passes with everything in place", async () => {
+    expect(await preflight(cfg, good, secrets)).toEqual({ ok: true });
   });
-  it("omp hash", () => expect(reason({ sha256: () => "f".repeat(64) })).toMatch(/omp sha256/));
-  it("bridge hash", () => expect(reason({ sha256: (p) => (p === "/real/omp" ? SHA_A : "f".repeat(64)) })).toMatch(/bridge sha256/));
-  it("config missing", () => expect(reason({ exists: (p) => p !== cfg.config && p !== "/Users/x/.local/state/omp" })).toMatch(/config .* not readable/));
-  it("path dir missing", () => expect(reason({ exists: (p) => p !== "/usr/bin" && p !== "/Users/x/.local/state/omp" })).toMatch(/path directory \/usr\/bin/));
-  it("bun unresolved", () => expect(reason({ which: () => null })).toMatch(/bun/));
-  it("secret missing, by name", () => {
-    expect(reason({}, baseConfig({ fromSecrets: ["API_KEY", "NOPE"] }))).toMatch(/NOPE/);
-  });
-  it("secrets file unreadable", () => {
+  const refusals: [string, Partial<PreflightDeps>, RegExp, ChildEnvConfig?][] = [
+    ["omp hash", { sha256: flip("/real/omp") }, /omp sha256/],
+    ["bridge hash", { sha256: flip("/real/bridge") }, /bridge sha256/],
+    ["Sol B4 / Astra 9: config hash mismatch refuses", { sha256: flip(cfg.config) }, /config sha256/],
+    ["Sol B4 / Astra 9: seed executable hash mismatch refuses", { sha256: flip("/opt/bun/bin/bun") }, /seed executable sha256/],
+    ["Sol B4 / Astra 9: seed script hash mismatch refuses", { sha256: flip("/eva/recap.ts") }, /seed script sha256/],
+    ["Sol B4 / Astra 9: seed script missing refuses", { exists: absent("/eva/recap.ts") }, /seed script \/eva\/recap.ts missing/],
+    ["config missing", { exists: absent(cfg.config) }, /config .* missing/],
+    ["path dir missing", { exists: absent("/usr/bin") }, /path directory \/usr\/bin missing/],
+    ["Sol B4 / Astra 9: a relative PATH entry refuses even if the config skipped parsing", {}, /path directory bin is not absolute/, baseConfig({ path: ["/usr/bin", "bin"] })],
+    ["bun unresolved", { which: () => null }, /bun/],
+    ["secret missing, by name", {}, /NOPE/, baseConfig({ fromSecrets: ["API_KEY", "NOPE"] })],
+    ["omp state dir present", { exists: () => true }, /local\/state\/omp/],
+    ["session-owners not 0700", { isDir0700: () => false }, /session-owners/],
+    [
+      "a throwing dep is a refusal, not a crash",
+      {
+        realpath: () => {
+          throw new Error("ENOENT");
+        },
+      },
+      /omp .* unreadable \(ENOENT\)/,
+    ],
+    ["a rejected hash (timeout, EACCES) is a refusal", { sha256: () => Promise.reject(new Error("hashing took longer")) }, /unreadable \(hashing took longer\)/],
+  ];
+  for (const [title, deps, want, c] of refusals) {
+    it(title, async () => {
+      expect(await reason(deps, c)).toMatch(want);
+    });
+  }
+  it("secrets file unreadable", async () => {
     expect(
-      reason({}, cfg, () => {
+      await reason({}, cfg, () => {
         throw new Error("boom");
       }),
     ).toMatch(/unreadable/);
   });
-  it("omp state dir present", () => expect(reason({ exists: () => true })).toMatch(/local\/state\/omp/));
-  it("session-owners not 0700", () => expect(reason({ isDir0700: () => false })).toMatch(/session-owners/));
-  it("a throwing dep is a refusal, not a crash", () =>
-    expect(
-      reason({
-        realpath: () => {
-          throw new Error("ENOENT");
-        },
-      }),
-    ).toMatch(/preflight error/));
+
+  describe("preflightLane (before a flip closes the pane)", () => {
+    const files: Record<string, string> = { "/home/prime.md": "You are Polaris.\n" };
+    const text = (f: string) => {
+      const content = files[f];
+      if (content === undefined) throw new Error("ENOENT");
+      return content;
+    };
+    const readAll = (f: string) => (f === cfg.secretsFile ? secrets() : text(f));
+    it("passes with a nonempty prime and a good runtime", async () => {
+      expect(await preflightLane(cfg, "polaris", "/home/prime.md", good, readAll)).toEqual({ ok: true });
+    });
+    it("Sol B4 / Astra 9: refuses a missing prime", async () => {
+      expect(await preflightLane(cfg, "polaris", "/home/none.md", good, readAll)).toEqual({ ok: false, reason: "prime /home/none.md missing or unreadable" });
+    });
+    it("Sol B4 / Astra 9: refuses an empty (whitespace-only) prime", async () => {
+      files["/home/blank.md"] = " \n\t\n";
+      expect(await preflightLane(cfg, "polaris", "/home/blank.md", good, readAll)).toEqual({ ok: false, reason: "prime /home/blank.md is empty" });
+    });
+    it("refuses an id not in lanes", async () => {
+      const r = await preflightLane(cfg, "nova", "/home/prime.md", good, readAll);
+      expect(r.ok ? "" : r.reason).toMatch(/nova is not enabled/);
+    });
+    it("Sol B4 / Astra 9: a runtime pin mismatch refuses even with a good prime", async () => {
+      expect(await preflightLane(cfg, "polaris", "/home/prime.md", { ...good, sha256: flip("/eva/recap.ts") }, readAll)).toMatchObject({ ok: false });
+    });
+  });
+});
+
+describe("sha256File", () => {
+  it("Astra 9: hashes a large file without stalling the event loop", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "omp-hash-"));
+    onTestFinished(() => {
+      rmSync(dir, { recursive: true, force: true });
+    });
+    const file = join(dir, "big.bin");
+    const big = Buffer.alloc(192 * 1024 * 1024, 7);
+    writeFileSync(file, big);
+    const want = createHash("sha256").update(big).digest("hex");
+    let last = performance.now();
+    let worst = 0;
+    let ticks = 0;
+    const timer = setInterval(() => {
+      const now = performance.now();
+      worst = Math.max(worst, now - last);
+      last = now;
+      ticks += 1;
+    }, 5);
+    const started = performance.now();
+    const got = await sha256File(file);
+    const took = performance.now() - started;
+    clearInterval(timer);
+    expect(got).toBe(want);
+    // Real timers on purpose: this measures the real loop. A synchronous hash blocks it for the whole hash
+    // (worst gap ≈ took; measured 64 ms of a 64 ms hash here); streamed, no gap comes near a quarter of it.
+    expect(ticks).toBeGreaterThan(took / 50);
+    expect(worst).toBeLessThan(Math.max(25, took / 4));
+  }, 30_000);
+
+  it("Astra 9: bounded: a read that does not finish in time rejects", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "omp-hash-"));
+    onTestFinished(() => {
+      rmSync(dir, { recursive: true, force: true });
+    });
+    const fifo = join(dir, "never");
+    expect(spawnSync("mkfifo", [fifo]).status).toBe(0);
+    await expect(sha256File(fifo, 200)).rejects.toThrow(/took longer than 200 ms/);
+  });
+
+  it("rejects a missing file", async () => {
+    await expect(sha256File("/nonexistent/omp-hash-test")).rejects.toThrow(/ENOENT/);
+  });
 });
 
 // ---------------------------------------------------------------------------------------------

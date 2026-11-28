@@ -95,14 +95,29 @@ export function startTurn(start: TurnStart): void {
   actor.start();
 }
 
-/** Try again on an unconfirmed echo: the same turn with the same `clientId`. */
+/** Try again on an unconfirmed or unknown echo: the same turn with the same `clientId`. */
 export function retryTurn(agent: string, clientId: string): void {
   live.get(keyOf(agent, clientId))?.actor.send({ type: "turn.retry" });
 }
 
-/** Takes a stuck unconfirmed echo away. */
+/** Takes a stuck unconfirmed or unknown echo away. */
 export function dismissTurn(agent: string, clientId: string): void {
   live.get(keyOf(agent, clientId))?.actor.send({ type: "turn.dismiss" });
+}
+
+/**
+ * The same words (and as many photos) sent again while their echo shows. `waiting`: the turn is
+ * still on its way or sent, so nothing goes. `resent`: it was Not confirmed or may have been
+ * delivered, so it went again as itself, with its `clientId` (the host lands that once; Astra 6c).
+ * `new`: no echo matches; the caller sends a new turn. Reads the store, not the rendered screen, so
+ * taps queued in one frame see the echo the first one added.
+ */
+export function sendAgain(agent: string, text: string, photos: number): "waiting" | "resent" | "new" {
+  const same = threadOf(useAssistantStore.getState(), agent).pending.find((echo) => echo.text === text && echo.images.length === photos);
+  if (same === undefined) return "new";
+  if (same.state !== "unconfirmed" && same.state !== "unknown") return "waiting";
+  retryTurn(agent, same.id);
+  return "resent";
 }
 
 /** A fresh `clientId` for a new turn (`MAX_CLIENT_ID` is 64). */

@@ -156,3 +156,22 @@ describe('ChatWatch', () => {
     expect(got.batches).toHaveLength(0)
   })
 })
+
+describe('ChatWatch files option', () => {
+  it("reports a transcript outside the dirs (a managed lane's live file) when it grows", async () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'evaos-chat-watch-out-'))
+    try {
+      const live = path.join(outside, 'live.jsonl')
+      fs.writeFileSync(live, 'a\n')
+      watch = new ChatWatch({ dirs: [dir], files: () => [live], pollMs: 20, sweepMs: 40, debounceMs: 10 })
+      const got = collect(watch)
+      watch.start()
+      await ready()
+      fs.appendFileSync(live, 'b\n')
+      await until(() => got.batches.flat().includes(live), 3000)
+      expect(got.batches.flat()).toContain(live)
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true })
+    }
+  })
+})

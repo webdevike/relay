@@ -17,7 +17,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { isIP } from "node:net";
 import { homedir, hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -52,7 +52,8 @@ import { Lanes } from "./assistant/lane";
 import { ManagedProvider } from "./assistant/managed-provider";
 import { openBridgeLink, SubagentFileMirrors } from "./agents/subagent-mirrors";
 import { ownedSessions } from "./agents/owned-sessions";
-import { SessionFiles } from "./agents/session-files";
+import { sha256File } from "./agents/omp-rpc";
+import { laneTranscripts, managedLanesOf, SessionFiles } from "./agents/session-files";
 import {
   type AssistantAgentConfig,
   liveVoiceFor,
@@ -128,7 +129,7 @@ import { MODELS } from "@relay/canvas-live/shared";
 import { detectCaller, systemCallerDeps } from "./canvas/caller";
 import { CANVAS_PAGE } from "./canvas/page";
 import { CanvasInvitations } from "./push/canvas-invites";
-import { CanvasService } from "./canvas/service";
+import { type CanvasChats, CanvasService } from "./canvas/service";
 import { detectTextTyper, KeyboardInjector } from "./input/keyboard";
 import { MacInputDevice } from "./input/macos";
 import { ClipboardPaster, systemCopy } from "./input/paste";
@@ -495,9 +496,12 @@ function serve(
           agent: (id) => registry.find((entry) => entry.id === id),
           sessions: () => agents.sessions,
           // The flip's pre-flip pane: identified by the bridge (pid, pane, transcript) and herdr's process list, closed through herdr only.
+          // Every herdr call is bounded (`HERDR_CALL_MS`); a close herdr never answered reads `unknown`.
           paneOf: (sessionId) => agents.paneOf(sessionId),
           paneProcesses: (paneId) => herdrPaneProcesses(paneId),
           closePane: (paneId) => closeHerdrPane(paneId),
+          herdrPanes: async () => (await listHerdrAgents()).agents.map((pane) => ({ paneId: pane.pane_id, agent: pane.agent })),
+          reconnected: () => agents.reconnected(),
           legacyBusy: (id) => assistant?.thread(id)?.legacyBusy() ?? false,
           blocked: (sessionId) => agents.pendingAsk(sessionId) !== null || agents.pendingApproval(sessionId) !== null,
           row: (id, row) => assistant?.thread(id)?.hostRow(row),
@@ -516,7 +520,8 @@ function serve(
             ...(laneHostUrl === null ? {} : { RELAY_HOST_URL: laneHostUrl, RELAY_HOST_TOKEN: hostToken }),
           }),
           preflightDeps: {
-            sha256: (path) => createHash("sha256").update(readFileSync(path)).digest("hex"),
+            // Streamed and bounded: omp/bun are tens of MiB and preflight runs on every flip and spawn (Astra 9).
+            sha256: (path) => sha256File(path),
             realpath: (path) => realpathSync(path),
             exists: (path) => existsSync(path),
             isDir0700: (path) => {
@@ -545,8 +550,13 @@ function serve(
           now: Date.now,
         });
   // Every client-facing path uses `routed`: an own child's session takes input and control over omp RPC.
-  routed = lanes === null ? null : new ManagedProvider(agents, lanes);
-  if (lanes !== null) agents.helloGate = (facts) => lanes.helloGate(facts);
+  routed = lanes === null ? null : new ManagedProvider(agents, lanes, log);
+  if (lanes !== null) {
+    agents.helloGate = (facts) => lanes.helloGate(facts);
+    agents.helloBound = (facts) => {
+      lanes.bound(facts);
+    };
+  }
   const provider = routed ?? agents;
   const pushTokens = new FilePushTokenStore();
   const drops = new FileDropStore(undefined, {
@@ -727,9 +737,9 @@ function serve(
           update: (id: string, patch: unknown) => registryAdmin.update(id, patch),
         }),
     ...(agentHome === null ? {} : { file: (req) => handleAssistantFile(agentHome, req) }),
-    // One assistant brings another into its chat (`assistant consult`): guest rows go in through its bridge.
+    // One assistant brings another into its chat (`assistant consult`): guest rows go in through its bridge, past the lanes' mutation gate.
     guests: {
-      post: (sessionId, content, details) => agents.guest(sessionId, content, details),
+      post: (sessionId, content, details) => provider.guest(sessionId, content, details),
       human,
     },
   });
@@ -740,6 +750,8 @@ function serve(
       : (() => {
           registryAdmin.onChange = (entries) => {
             registry = entries;
+            // Lanes first: a lane whose assistant left (or became external) loses its authority before any thread retires or routes.
+            lanes?.reconcile();
             assistant.reload(entries);
           };
           return registryAdmin.watch();
@@ -762,7 +774,7 @@ function serve(
             };
           },
           sessions: () => agents.sessions,
-          card: (sessionId, content, entry) => agents.guest(sessionId, content, entry),
+          card: (sessionId, content, entry) => provider.guest(sessionId, content, entry),
           push: pushToEveryPhone(pushTokens, new ExpoPushSender(), log),
           runs: agentHome === null ? null : runsDir(agentHome),
           human: human(),
@@ -855,7 +867,7 @@ function serve(
         ? id
         : null;
     },
-    note: (sessionId, text) => agents.note(sessionId, text),
+    note: (sessionId, text) => provider.note(sessionId, text),
     clock: systemClock,
     log,
     reply: {
@@ -873,7 +885,7 @@ function serve(
     path: defaultRenderFailuresPath(),
     assistant: (id) => assistant?.thread(id),
     sessions: () => agents.sessions,
-    reply: (sessionId, text) => agents.reply(sessionId, text, true),
+    reply: (sessionId, text) => provider.reply(sessionId, text, true),
     clock: systemClock,
     log,
   });
@@ -921,6 +933,9 @@ function serve(
       const files = [
         ...(record?.history ?? []),
         ...(record?.sessionFile === undefined ? [] : [record.sessionFile]),
+        // A managed lane's record (`<id>.lane.json`) names its earlier launches and live file; a thread first read
+        // after a rotation finds an older never-indexed managed file only here (Astra: desktop history and artifacts).
+        ...(lanes === null ? [] : laneTranscripts(lanes.store, agent)),
         ...(liveFile === null ? [] : [liveFile]),
         ...ownedFiles,
       ];
@@ -973,7 +988,7 @@ function serve(
             clipboard.expect(mimeType, bytes);
           },
   });
-  const canvas = liveCanvas(canvasDir, agentHome, agents, () => registry, config);
+  const canvas = liveCanvas(canvasDir, agentHome, provider, () => registry, config);
   // Desktops on other Macs open the same boards through the host (`canvas.file.req`).
   const canvasFiles = canvasDir === null ? null : new CanvasFilesService({ dir: canvasDir, log });
   void canvasFiles?.start();
@@ -1051,7 +1066,7 @@ function serve(
         gh: resolveGh(),
         claude: resolveClaude(),
         fetch: globalThis.fetch,
-        agents,
+        agents: provider,
         launch: agentHome === null ? null : (options) => agents.launchJoined(options),
         sessionFile: (sessionId) => agents.sessionFile(sessionId),
         socketPath: defaultSocketPath(),
@@ -1203,7 +1218,7 @@ function serve(
       artifacts,
       activity,
       canvas,
-      sessionFiles: new SessionFiles(),
+      sessionFiles: new SessionFiles(undefined, undefined, lanes === null ? null : managedLanesOf(lanes.store, lanes.deps.sessionsRoot)),
       studio,
       reviews,
       query,
@@ -1365,7 +1380,7 @@ function serve(
 function liveCanvas(
   canvasDir: string | null,
   agentHome: string | null,
-  agents: OmpBridgeProvider,
+  agents: CanvasChats,
   registry: () => readonly AssistantAgentConfig[],
   config: HostConfig | null,
 ): CanvasService | null {

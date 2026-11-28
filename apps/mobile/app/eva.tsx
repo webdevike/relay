@@ -109,7 +109,7 @@ import {
   unsubscribeAgent,
   watchArtifacts,
 } from "@/connection";
-import { dismissTurn, newClientId, retryTurn, startTurn, type TurnStart } from "@/state/turns";
+import { dismissTurn, newClientId, retryTurn, sendAgain, startTurn, type TurnStart } from "@/state/turns";
 import { notifyHaptic } from "@/lib/haptics";
 import { liveReplies } from "@/lib/replyChips";
 import { photoOfImage } from "@/lib/clipboard";
@@ -168,6 +168,7 @@ const ECHO_RECEIPT: Record<PendingTurnState, string> = {
   sending: "Sending",
   sent: "Sent",
   unconfirmed: "Not confirmed",
+  unknown: "May have been delivered: check before sending again",
 };
 /** The header's one row: back, identity and buttons, under the status bar. */
 const HEADER_ROW = 44;
@@ -394,24 +395,19 @@ function Thread({ agent }: { agent: string }) {
    * Sends a turn: the composer's words and photos, or a tapped reply chip's label. Either shows the
    * pending echo at once; a refusal clears it and says why. Only a composer send empties the draft
    * and photos, and gets them back on a refusal; a chip leaves the draft alone and shows again.
-   * The same turn tapped again while its echo shows sends nothing: while the JS thread is busy taps
-   * queue up and each runs before the screen redraws, so this reads the store (`startTurn` adds the
-   * echo there synchronously), not the rendered draft. Its echo Not confirmed, the same words again
-   * are its Try again: the same `clientId`, which the host lands once.
+   * The same turn tapped again while its echo shows sends nothing (`sendAgain` reads the store, which
+   * `startTurn` fills synchronously, so taps queued while the JS thread is busy see it). Its echo Not
+   * confirmed or May have been delivered, the same words again are its Try again: the same
+   * `clientId`, which the host lands once.
    */
   const sendTurn = (words: string, sent: Photo[], fromComposer: boolean): void => {
-    const same = threadOf(useAssistantStore.getState(), agent).pending.find(
-      (echo) => echo.text === words && echo.images.length === sent.length,
-    );
-    if (same !== undefined && same.state !== "unconfirmed") return;
+    const again = sendAgain(agent, words, sent.length);
+    if (again === "waiting") return;
     if (fromComposer) {
       setDraft("");
       setPhotos([]);
     }
-    if (same !== undefined) {
-      retryTurn(agent, same.id);
-      return;
-    }
+    if (again === "resent") return;
     const clientId = newClientId();
     const command = {
       kind: "assistant.turn" as const,
@@ -435,9 +431,10 @@ function Thread({ agent }: { agent: string }) {
   };
 
   /**
-   * Shows a turn in flight as echo `clientId` (`state/turns.ts`): Sending, Sent once acked, and Not
-   * confirmed with Try again once its ack is overdue (it may still land, so the words stay in the
-   * bubble, never back in the composer). A refusal drops it, marks the portrait and hands the error
+   * Shows a turn in flight as echo `clientId` (`state/turns.ts`): Sending, Sent once acked, Not
+   * confirmed with Try again once its ack is overdue, and May have been delivered with Try again
+   * when the host handed it on but never saw it taken (either may have landed, so the words and
+   * photos stay in the bubble, never back in the composer). A refusal drops it, marks the portrait and hands the error
    * to `fail`.
    */
   const trackTurn = (
@@ -692,7 +689,8 @@ function Thread({ agent }: { agent: string }) {
   // Only the newest message Isaac typed carries a receipt: Sending while its echo waits on the host's
   // ack, Sent once the host has it (a turn sent while the assistant works waits there until it is
   // free), Seen once the host's snapshot lists it. Any echo whose ack is overdue says Not confirmed,
-  // with Try again (the same turn, the same `clientId`) and an x for one that will never land.
+  // and one the host handed on but never saw taken says May have been delivered (`turn_unknown`),
+  // both with Try again (the same turn, the same `clientId`) and an x for one that will never land.
   const latestUserId =
     newestFirst.find((message) => message.role === "user" && backgroundOf(message) === null)?.id ??
     null;
@@ -966,8 +964,8 @@ function Thread({ agent }: { agent: string }) {
                             agent={agent}
                             message={item}
                             receipt={
-                              echo?.state === "unconfirmed"
-                                ? ECHO_RECEIPT.unconfirmed
+                              echo?.state === "unconfirmed" || echo?.state === "unknown"
+                                ? ECHO_RECEIPT[echo.state]
                                 : item.id === latestUserId
                                   ? receipt
                                   : null
@@ -989,7 +987,7 @@ function Thread({ agent }: { agent: string }) {
                             onReply={onRowReply}
                             onOpenImages={onOpenImages}
                             onSignIn={openSignIn}
-                            onEcho={echo?.state === "unconfirmed" ? onEcho : null}
+                            onEcho={echo?.state === "unconfirmed" || echo?.state === "unknown" ? onEcho : null}
                             title={title}
                             work={brains.get(item.id) ?? null}
                             onWork={onWork}
@@ -1392,7 +1390,7 @@ function RowView({
           )}
           {receipt !== null && onEcho !== null && (
             <View style={styles.unconfirmed}>
-              <Text variant="label" color="textMuted">
+              <Text variant="label" color="textMuted" style={styles.echoNote}>
                 {receipt}
               </Text>
               <Chip
@@ -1597,6 +1595,8 @@ const styles = StyleSheet.create({
     marginTop: spacing.xs,
     marginRight: spacing.lg,
   },
+  /** "May have been delivered: check before sending again" wraps beside Try again and the x. */
+  echoNote: { flexShrink: 1 },
   evaRow: { paddingHorizontal: spacing.lg },
   tiles: { alignItems: "flex-start" },
   tilesAboveCaption: { marginBottom: GAP_RUN },

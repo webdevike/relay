@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { MAX_SESSION_CHUNK, SessionFiles } from "../src/agents/session-files";
+import { laneTranscripts, managedLanesOf, MAX_SESSION_CHUNK, SessionFiles } from "../src/agents/session-files";
+import { LaneStore } from "../src/assistant/lane-store";
 
 const HASH = "a".repeat(64);
 const PNG = Buffer.from("89504e470d0a1a0a0000", "hex");
@@ -120,5 +121,116 @@ describe("SessionFiles", () => {
     expect(files.read("empty", "-Eva", name, 0)).toBeNull();
     expect(files.fileForSessionId("w1")).toEqual({ profile: "work", path: join(work, "sessions", "-Eva", name) });
     expect(files.blob("c".repeat(64))).toEqual({ mime: "image/png", data: PNG.toString("base64") });
+  });
+});
+
+// Astra "Desktop read-only chat, history and artifacts": a managed lane's transcripts sit under
+// `<relay config>/omp-sessions/<id>/<launchId>/`, outside every omp store, named only by `<id>.lane.json`.
+describe("SessionFiles managed lanes", () => {
+  const L1 = "11111111-1111-4111-8111-111111111111";
+  const L2 = "22222222-2222-4222-8222-222222222222";
+  const OLD = "2026-11-01T00-00-00-000Z_mold.jsonl";
+  const LIVE = "2026-11-02T00-00-00-000Z_mlive.jsonl";
+  let assistants: string;
+  let sessions: string;
+  let store: LaneStore;
+  const launch = (launchId: string, name: string, text: string): string => {
+    const dir = join(sessions, "nova", launchId);
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, name);
+    writeFileSync(file, text);
+    return file;
+  };
+  const managed = (): SessionFiles => new SessionFiles(root, Date.now, managedLanesOf(store, sessions));
+  const decode = (chunk: { data: string } | null): string | null => (chunk === null ? null : Buffer.from(chunk.data, "base64").toString());
+
+  beforeEach(() => {
+    assistants = join(root, "relay", "assistants");
+    sessions = join(root, "relay", "omp-sessions");
+    store = new LaneStore(assistants);
+  });
+
+  it("lists and tails the live managed file, then reads the earlier launches after a rotation (live open + earlier rows)", () => {
+    const oldFile = launch(L1, OLD, "old rows\n");
+    const live = launch(L2, LIVE, "live");
+    store.write("nova", { v: 1, history: [oldFile], sessionFile: live });
+    const f = managed();
+    const listed = f.list().filter((entry) => entry.dir.startsWith("managed~"));
+    expect(listed.map((entry) => [entry.dir, entry.name]).sort()).toEqual([
+      [`managed~nova~0~${L1}`, OLD],
+      [`managed~nova~1~${L2}`, LIVE],
+    ]);
+    const liveDir = `managed~nova~1~${L2}`;
+    expect(decode(f.read(undefined, liveDir, LIVE, 0))).toBe("live");
+    // The tail: bytes appended later are read from the offset the device holds.
+    writeFileSync(live, "live more");
+    expect(decode(f.read(undefined, liveDir, LIVE, 4))).toBe(" more");
+    expect(decode(f.read(undefined, `managed~nova~0~${L1}`, OLD, 0))).toBe("old rows\n");
+  });
+
+  it("reads a managed transcript's subagent folder, only below an allowlisted transcript", () => {
+    const live = launch(L2, LIVE, "live");
+    mkdirSync(join(sessions, "nova", L2, "2026-11-02T00-00-00-000Z_mlive"), { recursive: true });
+    writeFileSync(join(sessions, "nova", L2, "2026-11-02T00-00-00-000Z_mlive", "Sub.jsonl"), "sub\n");
+    mkdirSync(join(sessions, "nova", L2, "stranger"), { recursive: true });
+    writeFileSync(join(sessions, "nova", L2, "stranger", "Sub.jsonl"), "stranger\n");
+    store.write("nova", { v: 1, history: [], sessionFile: live });
+    const dir = `managed~nova~0~${L2}`;
+    const f = managed();
+    expect(f.list().find((entry) => entry.dir === dir)?.subs?.map((sub) => sub.name)).toEqual(["Sub.jsonl"]);
+    expect(decode(f.read(undefined, dir, "Sub.jsonl", 0, undefined, "2026-11-02T00-00-00-000Z_mlive"))).toBe("sub\n");
+    expect(f.read(undefined, dir, "Sub.jsonl", 0, undefined, "stranger")).toBeNull();
+  });
+
+  it("refuses a path outside the lane record's allowlist (a launch file no record names, another root, a symlink, a traversal)", () => {
+    const live = launch(L2, LIVE, "live");
+    launch(L1, "2026-11-01T00-00-00-000Z_unlisted.jsonl", "unlisted");
+    writeFileSync(join(root, "secret.jsonl"), "secret");
+    symlinkSync(join(root, "secret.jsonl"), join(sessions, "nova", L2, "link.jsonl"));
+    // A history entry outside the sessions root, a symlink and another lane's file are never listed.
+    const outside = join(root, "elsewhere.jsonl");
+    writeFileSync(outside, "outside");
+    store.write("nova", {
+      v: 1,
+      history: [outside, join(sessions, "nova", L2, "link.jsonl"), join(sessions, "other", L1, "x.jsonl")],
+      sessionFile: live,
+    });
+    const f = managed();
+    const dir = `managed~nova~3~${L2}`;
+    expect(f.list().filter((entry) => entry.dir.startsWith("managed~")).map((entry) => entry.name)).toEqual([LIVE]);
+    expect(f.read(undefined, dir, "2026-11-01T00-00-00-000Z_unlisted.jsonl", 0)).toBeNull();
+    expect(f.read(undefined, dir, "link.jsonl", 0)).toBeNull();
+    expect(f.read(undefined, `managed~nova~3~${L1}`, LIVE, 0)).toBeNull();
+    expect(f.read(undefined, "managed~other~0~" + L1, "x.jsonl", 0)).toBeNull();
+    expect(f.read(undefined, "managed~nova~0~..", "elsewhere.jsonl", 0)).toBeNull();
+    expect(f.read("work", dir, LIVE, 0)).toBeNull();
+    // No lane record at all: nothing managed is readable (the file is not named by anything).
+    store.retire("nova", new Date());
+    expect(managed().read(undefined, dir, LIVE, 0)).toBeNull();
+    expect(managed().list().filter((entry) => entry.dir.startsWith("managed~"))).toEqual([]);
+  });
+
+  it("never offers a managed file as a generic resume source (session.ts agent.start resume stays refused)", () => {
+    const live = launch(L2, "2026-11-02T00-00-00-000Z_mresume.jsonl", "live");
+    store.write("nova", { v: 1, history: [], sessionFile: live });
+    const f = managed();
+    expect(f.list().some((entry) => entry.name.endsWith("_mresume.jsonl"))).toBe(true);
+    expect(f.fileForSessionId("mresume")).toBeNull();
+    // A store transcript still resumes.
+    expect(f.fileForSessionId("new")).not.toBeNull();
+  });
+
+  it("finds a never-indexed older managed file from the lane record after a rotation (artifact history)", () => {
+    const first = launch(L1, OLD, "first");
+    const second = launch(L2, LIVE, "second");
+    // Rotation: the record's sessionFile moved to the second launch and the first became history.
+    store.write("nova", { v: 1, history: ["/herdr/era.jsonl", first], sessionFile: second });
+    expect(laneTranscripts(store, "nova")).toEqual(["/herdr/era.jsonl", first, second]);
+    // Before omp wrote its file the pointer is the launch directory: not a transcript.
+    store.write("nova", { v: 1, history: [first], sessionFile: join(sessions, "nova", L2) });
+    expect(laneTranscripts(store, "nova")).toEqual([first]);
+    // An unknown lane, a held (unparseable) record and a hostile id read nothing.
+    expect(laneTranscripts(store, "missing")).toEqual([]);
+    expect(laneTranscripts(store, "../x")).toEqual([]);
   });
 });

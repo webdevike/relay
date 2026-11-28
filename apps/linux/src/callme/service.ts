@@ -17,6 +17,7 @@ import { createActor, fromCallback, fromPromise, waitFor, type Actor } from "xst
 import { z } from "zod";
 import type { PushMessage, PushSender } from "../push/notifier";
 import type { PushTokenSource } from "../push/token-store";
+import { IndeterminateAck } from "../seams";
 import type { SessionClock } from "../session";
 import { callRequestMachine, type CallRequestTiming, type WorkOutcome } from "./callRequest.machine";
 import { clip, readRun, runOutcome, runningRuns, sessionOutcome, WorkTarget } from "./work";
@@ -448,7 +449,9 @@ export class CallMeService {
   /**
    * The request's work card in its assistant's thread, in `state` with `title` (and `text` once it
    * ended); `content` is what the assistant reads. With no live session to post into, an `urgent` line
-   * (a miss, a give-up) goes to the assistant as a background line instead.
+   * (a miss, a give-up) goes to the assistant as a background line instead. A line the assistant
+   * refused (a busy managed lane takes no background line) is pushed to the human, so it is never
+   * dropped unseen; one whose outcome is unknown (`IndeterminateAck`) may have landed and goes nowhere else.
    */
   private card(id: string, state: "working" | "done" | "failed", title: string, text: string | undefined, content: string, urgent = false): void {
     const record = this.records.get(id);
@@ -471,7 +474,19 @@ export class CallMeService {
     const fallback = (): void => {
       if (!urgent) return;
       thread.say(`${line}${text === undefined ? "" : ` Tell ${this.deps.human}: ${text}`}`).catch((error: unknown) => {
-        this.deps.log(`call-me ${id}: thread line not delivered: ${error instanceof Error ? error.message : String(error)}`);
+        const reason = error instanceof Error ? error.message : String(error);
+        if (error instanceof IndeterminateAck) {
+          this.deps.log(`call-me ${id}: thread line unconfirmed (${reason}); it may have landed`);
+          return;
+        }
+        // Astra parity (Call Me): the assistant did not get it; its human hears it instead of nobody.
+        this.deps.log(`call-me ${id}: thread line not delivered: ${reason}; pushed to ${this.deps.human}`);
+        this.deps.push({
+          title: thread.title,
+          body: clip(`${thread.title} could not be told: ${text ?? content}`, 240),
+          data: { assistant: true, agent: thread.id },
+          threadId: `call:${id}`,
+        });
       });
     };
     const sessionId = thread.sessionId();

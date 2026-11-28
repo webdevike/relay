@@ -6,10 +6,12 @@
  * still settles it as acked and is reported, so the caller can show the turn delivered.
  *
  * The ack deadline runs only while inflight: a command waiting for a socket has spent none of it.
- * A queued command has its own, longer deadline instead; reaching that is a true failure (`unsent`),
- * since nothing ever left the phone. A socket that drops puts its inflight commands back in
+ * A queued command has its own, longer deadline instead; reaching that is a true failure (`unsent`)
+ * only when nothing ever left the phone. A socket that drops puts its inflight commands back in
  * `queued`; the next welcome sends them again with the same id (the host dedups by id), as does a
- * retry of an unconfirmed one.
+ * retry of an unconfirmed one. One that was on a wire before (`wired`) may have reached the host, so
+ * its queued deadline makes it `unconfirmed`, never `unsent`: a turn's words then stay its own, and
+ * are not handed back to the composer to go again under a new id (Astra 6c).
  *
  * Pure: no timers of its own (the actor's clock runs the delays), no socket. The runtime
  * (`commands.ts` `CommandQueue`) sends the frame, then reports `command.sent`, and listens to the emitted
@@ -35,6 +37,8 @@ export interface CommandContext {
   queuedMs: number;
   /** The nack that settled it, if one did. */
   error: AckError | null;
+  /** It went out on a live socket at least once, so the host may have it. */
+  wired: boolean;
 }
 
 export type CommandEvent =
@@ -66,6 +70,7 @@ export const commandMachine = setup({
   },
   actions: {
     keepError: assign({ error: ({ event }) => (event.type === "command.nacked" ? event.error : null) }),
+    markWired: assign({ wired: true }),
     reportAcked: emit({ type: "outcome.acked", late: false }),
     reportLateAck: emit({ type: "outcome.acked", late: true }),
     reportNacked: emit(({ context }) => ({ type: "outcome.nacked" as const, error: context.error ?? { code: "internal", message: "refused" }, late: false })),
@@ -74,6 +79,9 @@ export const commandMachine = setup({
     reportUnsent: emit({ type: "outcome.unsent" }),
     reportCancelled: emit({ type: "outcome.cancelled" }),
   },
+  guards: {
+    wired: ({ context }) => context.wired,
+  },
   delays: {
     ACK_DEADLINE: ({ context }) => context.ackMs,
     QUEUED_DEADLINE: ({ context }) => context.queuedMs,
@@ -81,13 +89,13 @@ export const commandMachine = setup({
   },
 }).createMachine({
   id: "command",
-  context: ({ input }) => ({ ackMs: input.ackMs, queuedMs: input.queuedMs ?? QUEUED_TIMEOUT_MS, error: null }),
+  context: ({ input }) => ({ ackMs: input.ackMs, queuedMs: input.queuedMs ?? QUEUED_TIMEOUT_MS, error: null, wired: false }),
   initial: "queued",
   states: {
     queued: {
-      after: { QUEUED_DEADLINE: { target: "unsent" } },
+      after: { QUEUED_DEADLINE: [{ guard: "wired", target: "unconfirmed" }, { target: "unsent" }] },
       on: {
-        "command.sent": { target: "inflight" },
+        "command.sent": { target: "inflight", actions: "markWired" },
         // A command whose socket dropped before its ack may still be answered after the welcome replays it.
         "command.acked": { target: "acked", actions: "reportAcked" },
         "command.nacked": { target: "nacked", actions: ["keepError", "reportNacked"] },

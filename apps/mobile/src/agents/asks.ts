@@ -48,7 +48,7 @@ async function deliver(reply: AskReply, onFailed: (reason: string) => void): Pro
           onFailed(error instanceof Error && error.message !== "" ? error.message : "Not sent.");
         },
       });
-    } else if (echo.state === "unconfirmed") {
+    } else if (echo.state === "unconfirmed" || echo.state === "unknown") {
       retryTurn(agent, clientId);
     }
   }

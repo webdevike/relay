@@ -6,11 +6,24 @@
 // that lane alone (`held`); it never turns the lane back into a herdr lane. Backing out writes the
 // herdr record first, then renames the lane file to `<id>.lane.returned-<iso>.json`, kept for
 // inspection, so a crash in between leaves the lane managed and the backout can simply run again.
+// `write` throws on a failed write or rename (ENOSPC, EACCES): the caller holds that lane (`lane.ts`).
 
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { type AssistantRecord, FileAssistantStore } from "./store";
+
+/** The last rollover the host ran for this lane (C2): `fresh` is answered only when this window's line was admitted. */
+const LastRollover = z.object({
+  /** The job's window start (ISO): one night's rollover. */
+  window: z.string().min(1),
+  at: z.string().min(1),
+  result: z.enum(["rolled", "pending", "failed", "held"]),
+  /** omp's admission of the rollover line: seen, not known (written, unanswered), or not taken. */
+  line: z.enum(["admitted", "unknown", "failed"]),
+  detail: z.string().optional(),
+});
+export type LastRollover = z.infer<typeof LastRollover>;
 
 const LaneRecord = z.object({
   v: z.literal(1),
@@ -20,6 +33,7 @@ const LaneRecord = z.object({
   history: z.array(z.string().min(1)),
   /** Set when the host stopped launching this lane (an unclean close, a failed seed); only an operator clears it. */
   held: z.object({ reason: z.string().min(1), at: z.string().min(1) }).optional(),
+  lastRollover: LastRollover.optional(),
 });
 export type LaneRecord = z.infer<typeof LaneRecord>;
 

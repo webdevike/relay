@@ -42,8 +42,10 @@ import type { ActivityRelaying } from "../src/activity/service";
 import type { QueryRelaying } from "../src/query/service";
 import { WorkspaceService, type WorkspaceRelaying } from "../src/workspace/service";
 import { CanvasFilesService, type CanvasFilesRelaying } from "../src/canvas/files";
+import { type AssistantLaneHooks, AssistantService, type AssistantServiceDeps } from "../src/assistant/service";
 import {
   AckFailure,
+  IndeterminateAck,
   type AgentConfigChange,
   type AgentProvider,
   type AssistantRelaying,
@@ -2842,5 +2844,134 @@ describe("reviews", () => {
       ok: false,
       error: "This host runs no Reviews.",
     });
+  });
+});
+
+// Astra 6c / Sol B2 tail: a turn written to a managed lane whose admission omp never confirmed reaches
+// the phone as `turn_unknown` with its clientId, and lands once however often it is sent again.
+describe("assistant.turn whose outcome is unknown", () => {
+  /** A real `AssistantService` on a managed lane whose `submit` the test settles. */
+  function managedNova() {
+    const submits: { text: string; images: number }[] = [];
+    let settle: { resolve: () => void; reject: (error: unknown) => void } | null = null;
+    const lanes: AssistantLaneHooks = {
+      managed: () => true,
+      sessionOf: () => "nova-child",
+      record: () => null,
+      submit: (_id, text, _kind, images) => {
+        submits.push({ text, images: images?.length ?? 0 });
+        // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- Promise<void> resolver
+        const { promise, resolve, reject } = Promise.withResolvers<void>();
+        settle = { resolve, reject };
+        return promise;
+      },
+      close: () => Promise.resolve(),
+      flipping: () => false,
+    };
+    // `turn` reaches only the agent, its lane hooks and the log; the rest of the thread is not under test.
+    const nova = new AssistantService({ agent: { id: "nova", title: "Nova" }, lanes, log: () => undefined } as unknown as AssistantServiceDeps);
+    const assistant: AssistantRelaying = {
+      threads: [nova],
+      thread: (id) => (id === undefined || id === "nova" ? nova : undefined),
+      agents: () => Promise.resolve([]),
+      observe: () => undefined,
+    };
+    return {
+      assistant,
+      submits,
+      settle: (outcome: "unknown" | "refused" | "taken") => {
+        const pending = settle;
+        settle = null;
+        if (pending === null) throw new Error("no submit in flight");
+        if (outcome === "taken") pending.resolve();
+        else if (outcome === "unknown") pending.reject(new IndeterminateAck({ code: "agent_cannot_respond", message: "Nova did not confirm it in time; check the thread" }));
+        else pending.reject(new AckFailure({ code: "agent_cannot_respond", message: "Nova is switching over; nothing was sent" }));
+      },
+    };
+  }
+
+  const image: AgentImage = { mimeType: "image/png", data: "iVBORw0KGgo=" };
+  const turn = (clientId: string): ClientMessage => ({
+    t: "cmd",
+    id: `turn-${clientId}`,
+    cmd: { kind: "assistant.turn", agent: "nova", text: "ship it", images: [image], clientId },
+  });
+  const nacks = (h: Harness): ServerMessage[] => h.sink.sent.filter((message) => message.t === "nack" || message.t === "ack");
+  const unknown = { t: "nack", id: "turn-c1", error: { code: "turn_unknown", message: "Nova did not confirm it in time; check the thread", clientId: "c1" } };
+
+  it("nacks turn_unknown with the clientId, not agent_cannot_respond", async () => {
+    const nova = managedNova();
+    const h = harness({ assistant: nova.assistant });
+    pair(h);
+    const before = h.sink.sent.length;
+    h.session.receive(turn("c1"));
+    await Promise.resolve();
+    nova.settle("unknown");
+    await h.sink.sentCount(before + 1);
+    expect(h.sink.last()).toEqual(unknown);
+    expect(nova.submits).toEqual([{ text: "ship it", images: 1 }]);
+  });
+
+  it("a definite refusal before omp had it stays agent_cannot_respond (the phone gives the draft back)", async () => {
+    const nova = managedNova();
+    const h = harness({ assistant: nova.assistant });
+    pair(h);
+    const before = h.sink.sent.length;
+    h.session.receive(turn("c2"));
+    await Promise.resolve();
+    nova.settle("refused");
+    await h.sink.sentCount(before + 1);
+    expect(h.sink.last()).toEqual({ t: "nack", id: "turn-c2", error: { code: "agent_cannot_respond", message: "Nova is switching over; nothing was sent" } });
+  });
+
+  it("a second tap, a reconnect's replay and a second device get the same unknown and deliver once", async () => {
+    const nova = managedNova();
+    const dedup = new CommandDedupStore();
+    const phone = harness({ assistant: nova.assistant, dedup });
+    pair(phone, "phone-1");
+    const before = phone.sink.sent.length;
+    // Second tap while the first is still out: the same id waits on the first.
+    phone.session.receive(turn("c1"));
+    phone.session.receive(turn("c1"));
+    await Promise.resolve();
+    nova.settle("unknown");
+    await phone.sink.sentCount(before + 2);
+    expect(nacks(phone)).toEqual([unknown, unknown]);
+
+    // The socket drops before the phone heard it; the welcome replays the same command id.
+    const reconnected = harness({ assistant: nova.assistant, dedup });
+    pair(reconnected, "phone-1");
+    reconnected.session.receive(turn("c1"));
+    await Promise.resolve();
+    expect(nacks(reconnected)).toEqual([unknown]);
+
+    // Another device sending that turn (its dedup is per device): the thread's clientId answers it.
+    const ipad = harness({ assistant: nova.assistant, dedup });
+    pair(ipad, "ipad-1");
+    const ipadBefore = ipad.sink.sent.length;
+    ipad.session.receive(turn("c1"));
+    await ipad.sink.sentCount(ipadBefore + 1);
+    expect(nacks(ipad)).toEqual([unknown]);
+
+    expect(nova.submits).toHaveLength(1);
+  });
+
+  it("a late success of the same turn still lands it once: a send after it acks without delivering again", async () => {
+    const nova = managedNova();
+    const h = harness({ assistant: nova.assistant });
+    pair(h);
+    const before = h.sink.sent.length;
+    h.session.receive(turn("c3"));
+    await Promise.resolve();
+    nova.settle("taken");
+    await h.sink.sentCount(before + 1);
+    expect(h.sink.last()).toEqual({ t: "ack", id: "turn-c3" });
+    const other = harness({ assistant: nova.assistant });
+    pair(other, "phone-2");
+    const otherBefore = other.sink.sent.length;
+    other.session.receive(turn("c3"));
+    await other.sink.sentCount(otherBefore + 1);
+    expect(other.sink.last()).toEqual({ t: "ack", id: "turn-c3" });
+    expect(nova.submits).toHaveLength(1);
   });
 });

@@ -16,6 +16,7 @@ const errorMessage: Record<string, string> = {
   accessibility_denied: "Relay needs Accessibility access on your Mac.",
   agent_not_found: "That agent session is gone.",
   agent_cannot_respond: "That agent can't take a reply right now.",
+  turn_unknown: "May have been delivered: check before sending again.",
   invalid_command: "Mac rejected the transcript.",
   internal: "Something went wrong.",
 };

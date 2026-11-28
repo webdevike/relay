@@ -11,6 +11,7 @@
 // is resolved from PATH plus ~/.local/bin, ~/.bun/bin, the Homebrew and Nix profile dirs, and the
 // child's PATH carries the same dirs so the pane's shell finds `omp` and `bun` too.
 
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
@@ -59,27 +60,51 @@ function fail(message: string): AckFailure {
   return new AckFailure({ code: "agent_launch_failed", message });
 }
 
-async function herdr(args: readonly string[]): Promise<Record<string, unknown>> {
-  const bin = resolveTool("herdr");
-  if (bin === null) throw new HerdrError("herdr_missing", "herdr is not installed on the host (not on PATH)");
-  const proc = Bun.spawn([bin, ...args], { stdin: "ignore", stdout: "pipe", stderr: "pipe", env: { ...process.env, PATH: toolPath() } });
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
+/** The longest one herdr CLI call may run (`agent start` gets its own `--timeout` on top): past it the call is killed. */
+export const HERDR_CALL_MS = 10_000;
+
+/**
+ * Runs `bin args` for at most `timeoutMs`: past it the process is killed (SIGKILL) and the call
+ * rejects with `HerdrError` code `herdr_timeout`, so no herdr hang can hold up its caller. Resolves
+ * with herdr's `result` object; rejects with `HerdrError` for herdr's own error or an unreadable reply.
+ */
+export async function runHerdr(bin: string, args: readonly string[], timeoutMs = HERDR_CALL_MS): Promise<Record<string, unknown>> {
+  const done = Promise.withResolvers<{ stdout: string; stderr: string; code: number }>();
+  const proc = spawn(bin, [...args], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, PATH: toolPath() } });
+  let out = "";
+  let err = "";
+  proc.stdout.setEncoding("utf8").on("data", (chunk: string) => (out += chunk));
+  proc.stderr.setEncoding("utf8").on("data", (chunk: string) => (err += chunk));
+  const timer = setTimeout(() => {
+    proc.kill("SIGKILL");
+    done.reject(new HerdrError("herdr_timeout", `herdr ${args.slice(0, 2).join(" ")} did not answer within ${String(timeoutMs)} ms (killed)`));
+  }, timeoutMs);
+  proc.on("error", (error) => {
+    clearTimeout(timer);
+    done.reject(new HerdrError("herdr_output", `herdr could not run: ${error.message}`));
+  });
+  proc.on("close", (exit) => {
+    clearTimeout(timer);
+    done.resolve({ stdout: out, stderr: err, code: exit ?? -1 });
+  });
+  const { stdout, stderr, code } = await done.promise;
   // Server errors are JSON on stderr with exit 1; syntax errors are plain text with exit 2.
   const raw = (code === 0 ? stdout : stderr).trim();
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    throw new HerdrError("herdr_output", raw.length > 0 ? raw : `herdr ${args[0]} exited ${code}`);
+    throw new HerdrError("herdr_output", raw.length > 0 ? raw : `herdr ${args[0] ?? ""} exited ${String(code)}`);
   }
   const reply = Reply.safeParse(parsed);
   if (!reply.success) throw new HerdrError("herdr_output", `unexpected herdr reply: ${raw}`);
   if (reply.data.error !== undefined) throw new HerdrError(reply.data.error.code, reply.data.error.message);
   return reply.data.result ?? {};
+}
+
+async function herdr(args: readonly string[], timeoutMs = HERDR_CALL_MS, bin: string | null = resolveTool("herdr")): Promise<Record<string, unknown>> {
+  if (bin === null) throw new HerdrError("herdr_missing", "herdr is not installed on the host (not on PATH)");
+  return runHerdr(bin, args, timeoutMs);
 }
 
 function result<T>(schema: z.ZodType<T>, value: Record<string, unknown>): T {
@@ -264,7 +289,8 @@ export async function launchInHerdr(home: string, log: (line: string) => void, o
     // A fresh workspace's shell can still be starting (slow rc files); herdr refuses the pane until its prompt is up.
     for (let attempt = 1; ; attempt++) {
       try {
-        await herdr(start);
+        // herdr waits up to `--timeout` for omp itself; the call gets that plus the usual bound.
+        await herdr(start, AGENT_START_TIMEOUT_MS + HERDR_CALL_MS);
         break;
       } catch (error) {
         if (!(error instanceof HerdrError) || !error.message.includes("not an available shell") || attempt === SHELL_READY_ATTEMPTS) throw error;
@@ -280,13 +306,17 @@ export async function launchInHerdr(home: string, log: (line: string) => void, o
 }
 
 /**
- * Closes herdr pane `paneId`, which ends the process running in it. Rejects with `AckFailure`
- * (`agent_launch_failed`) when herdr is missing or refuses.
+ * Closes herdr pane `paneId`, which ends the process running in it, within `timeoutMs`. `closed`:
+ * herdr confirmed. `unknown`: herdr was asked and did not answer in time (the call was killed); the
+ * pane may or may not be closing, so a caller must look again before it acts on either. Rejects
+ * with `AckFailure` (`agent_launch_failed`) when herdr is missing or refuses. `bin` is a test seam.
  */
-export async function closeHerdrPane(paneId: string): Promise<void> {
+export async function closeHerdrPane(paneId: string, timeoutMs = HERDR_CALL_MS, bin: string | null = resolveTool("herdr")): Promise<"closed" | "unknown"> {
   try {
-    await herdr(["pane", "close", paneId]);
+    await herdr(["pane", "close", paneId], timeoutMs, bin);
+    return "closed";
   } catch (error) {
+    if (error instanceof HerdrError && error.code === "herdr_timeout") return "unknown";
     if (error instanceof HerdrError) throw fail(`herdr: ${error.message}`);
     throw error;
   }
@@ -297,12 +327,13 @@ const ProcessInfo = z.object({
 });
 
 /**
- * The pids herdr sees in the foreground of pane `paneId` (`herdr pane process-info`). Rejects with
- * `AckFailure` (`agent_launch_failed`) when herdr is missing, refuses, or answers another shape.
+ * The pids herdr sees in the foreground of pane `paneId` (`herdr pane process-info`), within
+ * `timeoutMs`. Rejects with `AckFailure` (`agent_launch_failed`) when herdr is missing, refuses,
+ * answers another shape, or does not answer in time. `bin` is a test seam.
  */
-export async function herdrPaneProcesses(paneId: string): Promise<number[]> {
+export async function herdrPaneProcesses(paneId: string, timeoutMs = HERDR_CALL_MS, bin: string | null = resolveTool("herdr")): Promise<number[]> {
   try {
-    return result(ProcessInfo, await herdr(["pane", "process-info", "--pane", paneId])).process_info.foreground_processes.map((p) => p.pid);
+    return result(ProcessInfo, await herdr(["pane", "process-info", "--pane", paneId], timeoutMs, bin)).process_info.foreground_processes.map((p) => p.pid);
   } catch (error) {
     if (error instanceof HerdrError) throw fail(`herdr: ${error.message}`);
     throw error;

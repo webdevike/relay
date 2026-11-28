@@ -19,6 +19,8 @@ type Frame = Record<string, unknown>
 class FakeHost {
   files = new Map<string, Buffer>()
   mtimes = new Map<string, number>()
+  /** The dir a host lists a file under (default: an omp store's project dir). */
+  dirs = new Map<string, string>()
   blobs = new Map<string, Buffer>()
   sent: Frame[] = []
   /** Lists each top-level file's direct subagent files, as a current host does. */
@@ -62,7 +64,7 @@ class FakeHost {
               mtime: this.mtimes.get(k) ?? Date.now(),
             }))
           return {
-            dir: '--Users-ike-Eva--',
+            dir: this.dirs.get(name) ?? '--Users-ike-Eva--',
             name,
             size: b.length,
             mtime: this.mtimes.get(name) ?? Date.now(),
@@ -204,6 +206,40 @@ describe('RemoteSessions', () => {
     expect(changed).toHaveBeenCalled()
     // The chat's chip path (already in the mirror) resolves to the same file.
     expect(await mirror.openSubagent(got!)).toBe(got)
+  })
+
+  it("mirrors a managed assistant's launches (host dir managed~id~position~launch): thread order, earlier launches opened, subagent by host path (Astra desktop history)", async () => {
+    const big = Buffer.from(Array.from({ length: 4000 }, (_, i) => `{"n":${i}}\n`).join(''))
+    host.listSubs = true
+    for (const [name, at, launch, mtime] of [
+      ['2026_aaa.jsonl', 0, 'l1', OLD],
+      ['2026_bbb.jsonl', 1, 'l2', OLD],
+      ['2026_ccc.jsonl', 2, 'l3', Date.now()],
+    ] as const) {
+      host.files.set(name, big)
+      host.mtimes.set(name, mtime)
+      host.dirs.set(name, `managed~nova~${String(at)}~${launch}`)
+    }
+    host.files.set('2026_ccc/0-Scout.jsonl', Buffer.from('{"s":1}\n'))
+    mirror.start()
+    // The live launch is recent (mirrored in full); the older two hold only their heads: not shown yet.
+    expect([...mirror.managedThreads()]).toEqual([[local('2026_ccc.jsonl'), []]])
+    await mirror.open(local('2026_ccc.jsonl'))
+    expect(mirror.earlierLaunches(local('2026_ccc.jsonl'))).toEqual([local('2026_bbb.jsonl'), local('2026_aaa.jsonl')])
+    await Promise.all(mirror.earlierLaunches(local('2026_ccc.jsonl')).map((f) => mirror.open(f)))
+    expect([...mirror.managedThreads()]).toEqual([
+      [local('2026_ccc.jsonl'), [local('2026_aaa.jsonl'), local('2026_bbb.jsonl')]],
+    ])
+    expect(fs.readFileSync(local('2026_aaa.jsonl'))).toEqual(big)
+    // The artifact names the host's managed path; the mirror asks under the managed dir.
+    const got = await mirror.openSubagent('/h/.config/relay/omp-sessions/nova/l3/2026_ccc/0-Scout.jsonl')
+    expect(got).toBe(local('2026_ccc/0-Scout.jsonl'))
+    expect(host.sent).toContainEqual(
+      expect.objectContaining({ t: 'session.read', dir: 'managed~nova~2~l3', parent: '2026_ccc' }),
+    )
+    // A managed path of another launch, or a stranger, is not this mirror's.
+    expect(await mirror.openSubagent('/h/.config/relay/omp-sessions/nova/l1/2026_ccc/0-Scout.jsonl')).toBeNull()
+    expect(await mirror.earlierLaunches(local('2026_zzz.jsonl'))).toEqual([])
   })
 
   it('answers null for a subagent the host does not have', async () => {

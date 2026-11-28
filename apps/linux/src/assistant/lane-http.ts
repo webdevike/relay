@@ -5,8 +5,9 @@
 //     its running herdr pane by id, writes the lane file) or back to herdr (from any lane state;
 //     `force` stops only the lane's own child when it is not quiet).
 //   - `POST /assistant/lane/release` `{ agent }`: clears `held` once no child lives.
-//   - `POST /assistant/rollover` `{ agent, since }`: the managed lane's nightly rollover (`since` = the
-//     window start, ISO): `rolled`, `fresh`, `busy`, `held`, `pending` or `not_managed`.
+//   - `POST /assistant/rollover` `{ agent, since, deadlineMs? }`: the managed lane's nightly rollover
+//     (`since` = the window start, ISO, the window's identity; `deadlineMs` = the job's remaining budget,
+//     default 25 s): `rolled`, `pending`, `failed`, `fresh`, `busy`, `held` or `not_managed` (C2).
 //   - `POST /assistant/quiesce` / `DELETE /assistant/quiesce`: seal every lane after a clean close
 //     (install), or unseal.
 // Writes carry the host's bearer token (`guardWrite` in server.ts runs ahead of these).
@@ -14,7 +15,7 @@
 import { z } from "zod";
 import { isLoopback } from "../boards/http";
 import { AckFailure } from "../seams";
-import type { Lanes } from "./lane";
+import { LANE_OP_MS, type Lanes } from "./lane";
 
 export function isLanePath(path: string): boolean {
   return (
@@ -28,7 +29,7 @@ export function isLanePath(path: string): boolean {
 
 const LaneBody = z.object({ agent: z.string().min(1), backend: z.enum(["omp", "herdr"]), force: z.boolean().optional() });
 const AgentBody = z.object({ agent: z.string().min(1) });
-const RolloverBody = z.object({ agent: z.string().min(1), since: z.string().min(1) });
+const RolloverBody = z.object({ agent: z.string().min(1), since: z.string().min(1), deadlineMs: z.number().int().min(0).optional() });
 
 async function body<T>(request: Request, schema: z.ZodType<T>, shape: string): Promise<T | Response> {
   let json: unknown;
@@ -81,11 +82,12 @@ export async function handleLanes(lanes: Lanes | null, request: Request, remote:
       return Response.json(out, { status: out.result === "released" ? 200 : 409 });
     }
     // /assistant/rollover
-    const read = await body(request, RolloverBody, "{ agent, since }");
+    const read = await body(request, RolloverBody, "{ agent, since, deadlineMs? }");
     if (read instanceof Response) return read;
     const since = Date.parse(read.since);
     if (Number.isNaN(since)) return new Response("since is not a date", { status: 400 });
-    return Response.json(await lanes.rollover(read.agent, since));
+    // The answer must come inside the route's 60 s idle timeout (server.ts).
+    return Response.json(await lanes.rollover(read.agent, since, Math.min(read.deadlineMs ?? LANE_OP_MS, 55_000)));
   } catch (error) {
     return failure(error);
   }

@@ -954,6 +954,17 @@ describe("AssistantService turns", () => {
     expect(h.launches).toEqual([]);
   });
 
+  it("Sol B1 legacy accounting: a host close of the herdr pane (retire) counts as busy for a flip until it settles", async () => {
+    const h = harness();
+    h.register("idle");
+    expect(h.service.legacyBusy()).toBe(false);
+    const retiring = h.service.retire();
+    expect(h.service.legacyBusy()).toBe(true);
+    await retiring;
+    expect(h.service.legacyBusy()).toBe(false);
+    expect(h.closed).toEqual(["eva-1"]);
+  });
+
   it("starts a new primed Eva when none is remembered and holds the turn until the prime is underway", async () => {
     const h = harness({ prime: "You are Eva.\n" });
     const turn = h.service.turn("hi");

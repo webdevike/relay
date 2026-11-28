@@ -72,6 +72,7 @@ import {
   type FilePresenceRelaying,
   type FrameSink,
   type ImagePasting,
+  IndeterminateAck,
   type InboxRelaying,
   type InputAccess,
   type InputSink,
@@ -1171,6 +1172,18 @@ export class ClientSession {
       await this.run(id, cmd, deviceId);
       return { t: "ack", id };
     } catch (error) {
+      // Astra 6c / Sol B2: a turn written to the assistant whose admission was never observed may
+      // have landed: `turn_unknown` with its clientId, never a refusal the phone restores as a draft.
+      if (error instanceof IndeterminateAck)
+        return {
+          t: "nack",
+          id,
+          error: {
+            code: "turn_unknown",
+            message: error.error.message,
+            ...(cmd.kind === "assistant.turn" && cmd.clientId !== undefined ? { clientId: cmd.clientId } : {}),
+          },
+        };
       return error instanceof AckFailure
         ? { t: "nack", id, error: error.error }
         : {

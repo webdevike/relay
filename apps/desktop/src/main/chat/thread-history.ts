@@ -1,7 +1,8 @@
 // An assistant's thread is one conversation across its contexts: the Relay Host starts a fresh omp
 // session at each rollover (jobs/eva-rollover) or restart and keeps the ones before in the thread's
-// record, `<relay>/assistants/<id>.json` (`history`, oldest first, and the live `sessionFile`). A
-// chat pane on the live file shows the earlier contexts above it, as the phone does.
+// record, `<relay>/assistants/<id>.json` (`history`, oldest first, and the live `sessionFile`), or for
+// a managed lane (the host's own omp child, transcripts under `<relay>/omp-sessions/<id>/<launch>/`)
+// `<id>.lane.json`. A chat pane on the live file shows the earlier contexts above it, as the phone does.
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { z } from 'zod'
@@ -41,10 +42,15 @@ export class ThreadHistory {
     { key: string; files: string[]; rows: ChatMessage[] }
   >()
 
-  /** `relayDir`: the Relay Host's config dir (`~/.config/relay`), null when this Mac has none. */
+  /**
+   * `relayDir`: the Relay Host's config dir (`~/.config/relay`), null when this Mac has none.
+   * `mirrored`: a remote host's managed threads from its mirror (live file first key, earlier launches
+   * oldest first), null when there is none.
+   */
   constructor(
     private readonly relayDir: string | null,
     private readonly maxRows = EARLIER_ROWS,
+    public mirrored: (() => Map<string, string[]>) | null = null,
   ) {}
 
   /** `file` parsed, with its thread's earlier contexts first when it is an assistant's live session. */
@@ -104,9 +110,23 @@ export class ThreadHistory {
     return out
   }
 
-  /** Each assistant thread's earlier contexts (`history`, oldest first) by its live session's real path. */
+  /**
+   * Each assistant thread's earlier contexts (`history`, oldest first) by its live session's real path.
+   * A managed lane (`<id>.lane.json` exists) is read from its lane record, whatever a herdr-era
+   * `<id>.json` beside it still says; a remote host's managed launches come from the mirror.
+   */
   private threads(): Map<string, string[]> {
     const out = new Map<string, string[]>()
+    for (const r of this.records().values())
+      if (r.sessionFile !== undefined && (!r.managed || r.sessionFile.endsWith('.jsonl')))
+        out.set(real(r.sessionFile), r.history)
+    for (const [live, history] of this.mirrored?.() ?? []) out.set(real(live), history)
+    return out
+  }
+
+  /** The thread records on this Mac by assistant id: the lane record for a managed lane, else the herdr-era record. */
+  private records(): Map<string, { sessionFile?: string; history: string[]; managed: boolean }> {
+    const out = new Map<string, { sessionFile?: string; history: string[]; managed: boolean }>()
     if (this.relayDir === null) return out
     const dir = path.join(this.relayDir, 'assistants')
     let names: string[]
@@ -115,18 +135,101 @@ export class ThreadHistory {
     } catch {
       return out
     }
-    for (const name of names) {
-      // `<id>.json` only: `<id>.asks.json` beside it holds the thread's open asks.
-      if (!/^[a-z0-9][a-z0-9_-]*\.json$/.test(name)) continue
+    const read = (name: string): z.infer<typeof ThreadRecord> | null => {
       let raw: unknown
       try {
         raw = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'))
       } catch {
-        continue
+        return null
       }
       const r = ThreadRecord.safeParse(raw)
-      if (r.success && r.data.sessionFile !== undefined)
-        out.set(real(r.data.sessionFile), r.data.history)
+      return r.success ? r.data : null
+    }
+    for (const name of names) {
+      // `<id>.lane.json` is a managed lane (the host runs it as its own child); it wins over `<id>.json`.
+      const lane = /^([a-z0-9][a-z0-9-]*)\.lane\.json$/.exec(name)
+      if (lane === null) continue
+      const data = read(name)
+      if (data !== null)
+        out.set(lane[1] as string, {
+          ...(data.sessionFile !== undefined && { sessionFile: data.sessionFile }),
+          history: data.history,
+          managed: true,
+        })
+    }
+    for (const name of names) {
+      // `<id>.json` only: `<id>.asks.json` beside it holds the thread's open asks.
+      if (!/^[a-z0-9][a-z0-9_-]*\.json$/.test(name)) continue
+      const id = name.slice(0, -'.json'.length)
+      if (out.has(id)) continue
+      const data = read(name)
+      if (data !== null)
+        out.set(id, {
+          ...(data.sessionFile !== undefined && { sessionFile: data.sessionFile }),
+          history: data.history,
+          managed: false,
+        })
+    }
+    return out
+  }
+
+  /**
+   * The real path of `file` when it is a transcript a managed lane's record names (`sessionFile` or
+   * `history`) and sits under `<relay config>/omp-sessions`: the one read-only allowlist for a managed
+   * assistant's live thread and earlier launches. Null for anything else; it never makes a pane or a resume.
+   */
+  managedTranscript(file: string): string | null {
+    const target = this.insideManaged(file)
+    if (target === null || !target.endsWith('.jsonl')) return null
+    for (const allowed of this.managedFiles()) if (allowed === target) return target
+    return null
+  }
+
+  /** The real path of a subagent transcript below the launch folder of an allowlisted managed transcript; else null. */
+  managedSubagent(file: string): string | null {
+    const target = this.insideManaged(file)
+    if (target === null || !target.endsWith('.jsonl')) return null
+    for (const allowed of this.managedFiles()) {
+      const rel = path.relative(path.dirname(allowed), target)
+      if (!rel.startsWith('..') && !path.isAbsolute(rel) && rel.split(path.sep).length >= 2) return target
+    }
+    return null
+  }
+
+  /** The real path of the regular file `file` when it lies under the omp-sessions root; else null. */
+  private insideManaged(file: string): string | null {
+    if (this.relayDir === null) return null
+    try {
+      const root = fs.realpathSync(path.join(this.relayDir, 'omp-sessions'))
+      const target = fs.realpathSync(file)
+      const rel = path.relative(root, target)
+      if (rel.startsWith('..') || path.isAbsolute(rel) || !fs.statSync(target).isFile()) return null
+      return target
+    } catch {
+      return null
+    }
+  }
+
+  /** The live transcript of each managed lane (its record's `sessionFile`) that exists under the omp-sessions root: what a pane on it watches. */
+  managedLive(): string[] {
+    const out: string[] = []
+    for (const r of this.records().values()) {
+      if (!r.managed || r.sessionFile === undefined) continue
+      const inside = this.insideManaged(r.sessionFile)
+      if (inside !== null && inside.endsWith('.jsonl')) out.push(inside)
+    }
+    return out
+  }
+
+  /** Real paths of every transcript a managed lane record names that lies under the omp-sessions root. */
+  private managedFiles(): string[] {
+    const out: string[] = []
+    for (const r of this.records().values()) {
+      if (!r.managed) continue
+      for (const file of [...r.history, ...(r.sessionFile === undefined ? [] : [r.sessionFile])]) {
+        const inside = this.insideManaged(file)
+        if (inside !== null) out.push(inside)
+      }
     }
     return out
   }

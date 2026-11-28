@@ -1892,6 +1892,14 @@ export const Command = z.discriminatedUnion("kind", [
 ]);
 export type Command = z.infer<typeof Command>;
 
+/**
+ * Why a command was not carried out. `turn_unknown` is not a refusal: an `assistant.turn` was
+ * handed to the assistant but the host never saw it taken, so it may have landed. The phone keeps
+ * that turn (words, photos, `clientId`) as "may have been delivered" and sends it again only on
+ * Isaac's tap, with the same `clientId`, which the host answers once. `clientId` is that turn's.
+ * A phone from before the code fails to parse the frame and drops it, so its turn times out as
+ * Not confirmed (Try again with the same `clientId`), never back to the composer.
+ */
 export const AckError = z.object({
   code: z.enum([
     "accessibility_denied",
@@ -1906,8 +1914,10 @@ export const AckError = z.object({
     "drop_not_found",
     "gate_unavailable",
     "gate_failed",
+    "turn_unknown",
   ]),
   message: z.string(),
+  clientId: z.string().min(1).max(MAX_CLIENT_ID).optional(),
 });
 export type AckError = z.infer<typeof AckError>;
 

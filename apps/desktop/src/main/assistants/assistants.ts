@@ -301,6 +301,15 @@ export function readTail(file: string, bytes = TAIL_BYTES): string | null {
   }
 }
 
+/** A regular file (a symlink counts through its target). */
+function isFile(file: string): boolean {
+  try {
+    return fs.statSync(file).isFile()
+  } catch {
+    return false
+  }
+}
+
 export interface AssistantsDeps {
   evaRoot: string
   /** Every sessions dir the chat list spans; assistant threads live in Eva's. */
@@ -361,11 +370,12 @@ export class AssistantsService {
     const sessions = this.deps.relay()
     const agents: Assistant[] = this.agents().map((agent) => {
       const session = assistantSession(sessions, agent.id)
-      // The file the host reports, when it is on this Mac: a resumed omp keeps its id but writes a
-      // new file, so after a reboot the id names the frozen transcript, not the one that grows.
+      // The file the host reports, when it is a transcript on this Mac (a managed lane's launch directory is not
+      // one, and a thin client's host path is not here): a resumed omp keeps its id but writes a new file, so
+      // after a reboot the id names the frozen transcript, not the one that grows.
       const file = !session
         ? null
-        : session.file !== undefined && fs.existsSync(session.file)
+        : session.file !== undefined && isFile(session.file)
           ? session.file
           : this.fileOf(session.id)
       const own = statusOf(session)

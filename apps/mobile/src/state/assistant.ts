@@ -15,8 +15,11 @@ import { previewText } from "@/agents/markdown";
 import { agentHealth } from "@/lib/signin";
 import { backgroundOf } from "@/lib/background";
 
-/** Where an echo's turn is (`state/turnMachine.ts`): "Sending", "Sent", or "Not confirmed" with Try again. */
-export type PendingTurnState = "sending" | "sent" | "unconfirmed";
+/**
+ * Where an echo's turn is (`state/turn.machine.ts`): "Sending", "Sent", "Not confirmed" with Try
+ * again, or "May have been delivered: check before sending again" with Try again (`unknown`).
+ */
+export type PendingTurnState = "sending" | "sent" | "unconfirmed" | "unknown";
 
 export interface PendingTurn {
   /** The echo row's id, unique per send (the turn's `clientId`). */
@@ -31,6 +34,7 @@ export interface PendingTurn {
   /**
    * `sent`: the host acked it, so it reached the assistant, which takes it as a turn once it is free
    * (a steer waits for the work under way). `unconfirmed`: its ack is overdue; it may still land.
+   * `unknown`: the host handed it to the assistant but never saw it taken (`turn_unknown`); it may have landed.
    */
   state: PendingTurnState;
 }

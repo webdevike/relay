@@ -14,6 +14,8 @@ export interface ChatWatchOptions {
   /** Whole-directory stat sweep period (belt for old files; fs events are the first line). */
   sweepMs?: number
   isLive?: (file: string) => boolean
+  /** Individual transcripts outside `dirs` to watch beside them, asked on every sweep (a managed lane's live file). */
+  files?: () => readonly string[]
   now?: () => number
 }
 
@@ -122,7 +124,7 @@ export class ChatWatch {
     }, this.debounceMs)
   }
 
-  /** Every session file directly in the dirs. */
+  /** Every session file directly in the dirs, and the `files` option's. */
   private files(): string[] {
     const out: string[] = []
     for (const dir of this.o.dirs) {
@@ -132,6 +134,8 @@ export class ChatWatch {
         // a missing store: nothing to watch yet
       }
     }
+    // Transcripts that sit outside every dir (a managed lane's live file), polled and swept like the dirs' own.
+    for (const f of this.o.files?.() ?? []) if (!out.includes(f)) out.push(f)
     return out
   }
 
