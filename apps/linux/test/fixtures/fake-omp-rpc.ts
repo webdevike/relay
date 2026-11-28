@@ -26,6 +26,7 @@
 //   --slow=<message>:<ms> delay the response (and prompt_result) to the `prompt` with exactly this message
 //   --goal-exists        RPC `goal`: a goal is active (`create` is refused, as omp does; other ops answer it)
 //   --commands=<json>    `get_available_commands` answers `{ commands: <json> }`
+//   --models=<json>      `get_available_models` answers `{ models: <json> }`
 
 import { appendFileSync } from "node:fs";
 
@@ -86,6 +87,8 @@ function respond(cmd: Record<string, unknown>): void {
     if (type === "get_state") frame({ id, type: "response", command: type, success: true, data: state });
     else if (type === "get_available_commands" && flags.has("commands"))
       frame({ id, type: "response", command: type, success: true, data: { commands: JSON.parse(flags.get("commands") as string) as unknown } });
+    else if (type === "get_available_models" && flags.has("models"))
+      frame({ id, type: "response", command: type, success: true, data: { models: JSON.parse(flags.get("models") as string) as unknown } });
     else if (type === "goal" && flags.has("goal-exists"))
       frame(
         cmd["op"] === "create"

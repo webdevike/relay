@@ -6,19 +6,30 @@
  * turn) and reports what is *configured*.
  *
  *   bun scripts/lane-dry-run.ts --child-env <child-env.json> --agent <id> --agent-home <dir>
- *       [--sessions-root <dir>] [--home <dir>] [--probe]
+ *       [--sessions-root <dir>] [--home <dir>]
+ *       [--probe --expect-model <provider/id> --expect-effort <level> --expect-tools <name,name,...>]
  *
  * `--sessions-root` defaults to the host's own root (`src/main.ts`: `<dirname(defaultAssistantsDir())>/omp-sessions`).
  *
- * `--probe` (Sol B6): once preflight passes, spawns the exact argv and env of a launch, with the
- * session dir in a fresh temp dir, and asks omp what it actually runs: `get_state` (effective model,
- * thinking level, top-level tool inventory `dumpTools`; omp://rpc.md: `xd://` devices are not listed)
- * and `get_available_commands`, then closes it with EOF and removes the temp dir. It sends no prompt,
- * so no model call and no auth prompt (RPC only prompts for sign-in on a `login` command, never sent).
- * The host-owned links in its env point nowhere (a socket path in the temp dir, a closed local port),
- * so its bridge extension reaches no Relay Host. Writes: the temp dir (removed), plus whatever omp
- * itself writes under the real `~/.omp` for any session (its session-owner lease, its logs); the probe
+ * `--probe` (Sol B6; r8 Sol ledger 'effective runtime', Astra SF): once preflight passes, spawns the
+ * exact argv and env of a launch, with the session dir in a fresh temp dir, and asks omp what it
+ * actually runs: `get_state` (effective model, thinking level, top-level tool inventory `dumpTools`),
+ * `get_available_commands`, and `get_available_models` for auth, then closes it with EOF and removes
+ * the temp dir. It sends no prompt and no `login`, so no model call and no sign-in prompt. The
+ * host-owned links in its env point nowhere (a socket path in the temp dir, a closed local port), so
+ * its bridge extension reaches no Relay Host. Writes: the temp dir (removed), plus whatever omp itself
+ * writes under the real `~/.omp` for any session (its session-owner lease, its logs); the probe
  * writes nothing else.
+ *
+ * The probe passes only on positive answers, each named in `probe.failed` when it is not: the model
+ * equals `--expect-model`, the thinking level equals `--expect-effort`, a non-empty command list,
+ * a top-level tool list holding every `--expect-tools` name, and auth: the effective model is in
+ * `get_available_models`, which omp fills only with models whose provider has a configured
+ * credential (stored, env or config key; omp://rpc.md *Model*, `ModelRegistry.getAvailable`: tokens
+ * are not refreshed or checked, so an expired sign-in is not caught here). `dumpTools` lists only
+ * top-level tools (omp://rpc.md, *get_state payload*): tools mounted as `xd://` devices (MCP and
+ * discoverable tools) are not inventoried, so `--expect-tools` names the expected top-level set only.
+ * An answer omp does not give without a prompt is a failure, never a pass.
  *
  * Exit 0 when preflight (and the probe, if asked) passes, 1 when it refuses, 2 on bad usage.
  */
@@ -41,14 +52,27 @@ const { values } = parseArgs({
     "sessions-root": { type: "string" },
     home: { type: "string" },
     probe: { type: "boolean" },
+    "expect-model": { type: "string" },
+    "expect-effort": { type: "string" },
+    "expect-tools": { type: "string" },
   },
   strict: true,
 });
 const childEnvPath = values["child-env"];
 const id = values.agent;
 const agentHome = values["agent-home"];
-if (childEnvPath === undefined || id === undefined || agentHome === undefined) {
-  process.stderr.write("usage: lane-dry-run.ts --child-env <file> --agent <id> --agent-home <dir> [--sessions-root <dir>] [--home <dir>] [--probe]\n");
+const expectModel = values["expect-model"];
+const expectEffort = values["expect-effort"];
+const expectTools = values["expect-tools"]?.split(",").map((name) => name.trim()).filter((name) => name !== "");
+if (
+  childEnvPath === undefined ||
+  id === undefined ||
+  agentHome === undefined ||
+  (values.probe === true && (expectModel === undefined || expectEffort === undefined || expectTools === undefined || expectTools.length === 0))
+) {
+  process.stderr.write(
+    "usage: lane-dry-run.ts --child-env <file> --agent <id> --agent-home <dir> [--sessions-root <dir>] [--home <dir>] [--probe --expect-model <provider/id> --expect-effort <level> --expect-tools <name,...>]\n",
+  );
   process.exit(2);
 }
 const home = values.home ?? process.env["HOME"] ?? "";
@@ -147,6 +171,7 @@ async function probe(): Promise<{ ok: boolean; report: Record<string, unknown> }
   try {
     const state = await child.getState(PROBE_MS).catch(() => null);
     const listed = await child.request({ type: "get_available_commands" }, PROBE_MS).catch(() => null);
+    const available = await child.request({ type: "get_available_models" }, PROBE_MS).catch(() => null);
     const data = listed?.["data"];
     const commands =
       typeof data === "object" && data !== null && "commands" in data && Array.isArray(data.commands)
@@ -157,18 +182,48 @@ async function probe(): Promise<{ ok: boolean; report: Record<string, unknown> }
     const tools = Array.isArray(state?.["dumpTools"])
       ? state["dumpTools"].flatMap((t: unknown) => (typeof t === "object" && t !== null && "name" in t && typeof t.name === "string" ? [t.name] : []))
       : null;
-    const model = state?.["model"];
+    const modelOf = (m: unknown): string | null =>
+      typeof m === "object" && m !== null && "provider" in m && "id" in m && typeof m.provider === "string" && typeof m.id === "string" && m.id !== "" ? `${m.provider}/${m.id}` : null;
+    const model = modelOf(state?.["model"]);
+    const thinkingLevel = typeof state?.["thinkingLevel"] === "string" && state["thinkingLevel"] !== "" ? state["thinkingLevel"] : null;
+    const models = available?.["data"];
+    const authorized =
+      typeof models === "object" && models !== null && "models" in models && Array.isArray(models.models) ? models.models.flatMap((m: unknown) => modelOf(m) ?? []) : null;
+    const failed: string[] = [];
+    if (state === null) failed.push("omp gave no get_state answer");
+    if (model === null) failed.push("model not reported by get_state");
+    else if (model !== expectModel) failed.push(`model is ${model}, expected ${String(expectModel)}`);
+    if (thinkingLevel === null) failed.push("thinking level not reported by get_state");
+    else if (thinkingLevel !== expectEffort) failed.push(`thinking level is ${thinkingLevel}, expected ${String(expectEffort)}`);
+    if (commands === null || commands.length === 0) failed.push("command list not reported by get_available_commands");
+    if (tools === null || tools.length === 0) failed.push("top-level tool list (dumpTools) not reported by get_state");
+    else {
+      const absent = (expectTools ?? []).filter((name) => !tools.includes(name));
+      if (absent.length > 0) failed.push(`top-level tools missing: ${absent.join(", ")}`);
+    }
+    if (authorized === null) failed.push("auth not reported: no get_available_models answer");
+    else if (model !== null && !authorized.includes(model)) failed.push(`auth: ${model} is not in get_available_models (no configured credential for its provider)`);
     return {
-      ok: state !== null,
+      ok: failed.length === 0,
       report: {
         argv: probeArgv,
         effective: {
-          model: typeof model === "object" && model !== null ? model : "(not reported)",
-          thinkingLevel: state?.["thinkingLevel"] ?? "(not reported)",
+          model: model ?? "(not reported)",
+          thinkingLevel: thinkingLevel ?? "(not reported)",
           topLevelTools: tools ?? "(not reported)",
           commands: commands ?? "(not reported)",
         },
-        ...(state === null ? { failed: "omp gave no get_state answer" } : {}),
+        expected: { model: expectModel, thinkingLevel: expectEffort, topLevelTools: expectTools },
+        tools: "dumpTools lists top-level tools only (omp://rpc.md, get_state payload): tools mounted as xd:// devices are not inventoried",
+        auth:
+          authorized === null
+            ? "(not reported)"
+            : {
+                via: "get_available_models (no prompt, no login, no model call)",
+                effectiveModelAvailable: model !== null && authorized.includes(model),
+                note: "a model is listed only when its provider has a configured credential; omp does not refresh or check tokens here",
+              },
+        ...(failed.length === 0 ? {} : { failed: failed.join("; ") }),
       },
     };
   } finally {

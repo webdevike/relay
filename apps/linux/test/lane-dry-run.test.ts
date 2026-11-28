@@ -1,6 +1,7 @@
 // Sol B6 runtime / Astra SF: `scripts/lane-dry-run.ts` reports the host's own sessions root, and `--probe`
 // asks the exact launch argv for its *effective* runtime (fake omp behind a wrapper), sending no prompt
-// and leaving nothing behind but its removed temp dir.
+// and leaving nothing behind but its removed temp dir. r8 (Sol ledger 'effective runtime', Astra SF): the
+// probe passes only on positive answers that match `--expect-*`; an unreported field fails it.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -18,17 +19,23 @@ afterEach(() => {
 
 const sha = (file: string): string => createHash("sha256").update(readFileSync(file)).digest("hex");
 
-function setup() {
+const EFFECTIVE_STATE = { model: { provider: "anthropic", id: "claude-effective" }, thinkingLevel: "high", dumpTools: [{ name: "read" }, { name: "bash" }] };
+const AVAILABLE = [{ provider: "anthropic", id: "claude-effective" }, { provider: "anthropic", id: "claude-other" }];
+const EXPECT = ["--expect-model", "anthropic/claude-effective", "--expect-effort", "high", "--expect-tools", "read,bash"];
+
+/** `state`: the fake's get_state fields; `models`: its get_available_models list, or null for a fake that does not answer it. */
+function setup(fake: { state?: Record<string, unknown>; models?: unknown[] | null } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "lane-dry-")));
   roots.push(root);
   const bun = realpathSync(spawnSync("which", ["bun"], { encoding: "utf8" }).stdout.trim());
   const bin = join(root, "bin");
   mkdirSync(bin);
   const omp = join(bin, "omp");
-  const state = JSON.stringify({ model: { provider: "anthropic", id: "claude-effective" }, thinkingLevel: "high", dumpTools: [{ name: "read" }, { name: "bash" }] });
+  const state = JSON.stringify(fake.state ?? EFFECTIVE_STATE);
   const commands = JSON.stringify([{ name: "compact", source: "builtin" }, { name: "skill:review", source: "skill" }]);
+  const models = fake.models === null ? "" : ` '--models=${JSON.stringify(fake.models ?? AVAILABLE)}'`;
   const log = join(root, "probe.log");
-  writeFileSync(omp, `#!/bin/sh\nexec '${bun}' '${FAKE}' '--log=${log}' '--state=${state}' '--commands=${commands}' "$@"\n`);
+  writeFileSync(omp, `#!/bin/sh\nexec '${bun}' '${FAKE}' '--log=${log}' '--state=${state}' '--commands=${commands}'${models} "$@"\n`);
   chmodSync(omp, 0o755);
   const bridge = join(bin, "relay-bridge.ts");
   const config = join(bin, "config.yml");
@@ -87,30 +94,66 @@ describe("lane-dry-run (Sol B6 runtime / Astra SF)", { timeout: 60_000 }, () => 
     expect(existsSync(s.log)).toBe(false);
   });
 
-  it("--probe spawns the exact argv in a temp session dir, reports the effective model, thinking level, tools and commands, sends no prompt, and leaves nothing behind", () => {
+  it("--probe spawns the exact argv in a temp session dir, reports the effective model, thinking level, tools, commands and auth, sends no prompt, and leaves nothing behind", () => {
     const s = setup();
     const before = { home: tree(s.home), agentHome: tree(s.agentHome) };
-    const out = s.run("--probe");
+    const out = s.run("--probe", ...EXPECT);
     expect(out.status).toBe(0);
-    const probe = out.report["probe"] as { argv: string[]; effective: Record<string, unknown> };
+    const probe = out.report["probe"] as { argv: string[]; effective: Record<string, unknown>; auth: Record<string, unknown>; tools: string; failed?: string };
     expect(probe.effective).toEqual({
-      model: { provider: "anthropic", id: "claude-effective" },
+      model: "anthropic/claude-effective",
       thinkingLevel: "high",
       topLevelTools: ["read", "bash"],
       commands: ["compact (builtin)", "skill:review (skill)"],
     });
+    expect(probe.auth).toMatchObject({ effectiveModelAvailable: true });
+    expect(probe.tools).toContain("xd://");
+    expect(probe.failed).toBeUndefined();
     // The exact launch argv, with only the session dir moved into the (removed) temp dir.
     const sessionDir = probe.argv[probe.argv.indexOf("--session-dir") + 1] as string;
     expect(probe.argv.slice(0, 3)).toEqual([(out.report["argv"] as string[])[0], "--mode", "rpc-ui"]);
     expect(probe.argv).toContain("--no-extensions");
     expect(probe.argv.slice(-2)).toEqual(["--profile", "personal"]);
     expect(existsSync(dirname(sessionDir))).toBe(false);
-    // What omp was asked: state and commands only. No prompt (no model call), no login.
+    // What omp was asked: state, commands and the authenticated model list only. No prompt (no model call), no login.
     const asked = readFileSync(s.log, "utf8")
       .trim()
       .split("\n")
       .map((line) => (JSON.parse(line) as { type: string }).type);
-    expect(asked).toEqual(["get_state", "get_available_commands"]);
+    expect(asked).toEqual(["get_state", "get_available_commands", "get_available_models"]);
     expect({ home: tree(s.home), agentHome: tree(s.agentHome) }).toEqual(before);
+  });
+
+  // Astra r8 SF: `S3/lane-dry-run-probe.json` passed with `thinkingLevel: "(not reported)"`.
+  it("--probe fails, naming it, when omp reports no thinking level", () => {
+    const { thinkingLevel: _omitted, ...noEffort } = EFFECTIVE_STATE;
+    const out = setup({ state: noEffort }).run("--probe", ...EXPECT);
+    expect(out.status).toBe(1);
+    expect((out.report["probe"] as { failed?: string }).failed).toBe("thinking level not reported by get_state");
+  });
+
+  it("--probe fails on every unreported field it names: model, tool list and auth", () => {
+    const out = setup({ state: { thinkingLevel: "high" }, models: null }).run("--probe", ...EXPECT);
+    expect(out.status).toBe(1);
+    expect((out.report["probe"] as { failed?: string }).failed).toBe(
+      "model not reported by get_state; top-level tool list (dumpTools) not reported by get_state; auth not reported: no get_available_models answer",
+    );
+  });
+
+  it("--probe fails when the effective runtime differs from --expect-model, --expect-effort or --expect-tools, or the model has no credential", () => {
+    const s = setup({ models: [{ provider: "anthropic", id: "claude-other" }] });
+    const out = s.run("--probe", "--expect-model", "anthropic/claude-intended", "--expect-effort", "xhigh", "--expect-tools", "read,bash,todo");
+    expect(out.status).toBe(1);
+    expect((out.report["probe"] as { failed?: string }).failed).toBe(
+      "model is anthropic/claude-effective, expected anthropic/claude-intended; thinking level is high, expected xhigh; top-level tools missing: todo; auth: anthropic/claude-effective is not in get_available_models (no configured credential for its provider)",
+    );
+  });
+
+  it("--probe without the expected model, effort and tools is a usage error and spawns nothing", () => {
+    const s = setup();
+    const out = spawnSync("bun", [SCRIPT, "--child-env", join(s.agentHome, ".omp", "assistant", "child-env.json"), "--agent", "polaris", "--agent-home", s.agentHome, "--home", s.home, "--probe"], { encoding: "utf8", timeout: 60_000 });
+    expect(out.status).toBe(2);
+    expect(out.stderr).toContain("--expect-model");
+    expect(existsSync(s.log)).toBe(false);
   });
 });

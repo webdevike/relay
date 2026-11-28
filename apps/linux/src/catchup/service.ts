@@ -27,7 +27,8 @@ export const CATCHUP_RELOAD_DEBOUNCE_MS = 150;
 
 export const EMPTY_CATCHUP: CatchUpSnapshot = { items: [], unreadCount: 0 };
 
-const Handed = z.object({ agent: z.string().min(1), at: z.string(), note: z.string().optional() });
+/** `managed`: the claim was made by a managed lane (C4): it stays a claim until a bounce or its handoff's definite failure, wherever its holder runs since. */
+const Handed = z.object({ agent: z.string().min(1), at: z.string(), note: z.string().optional(), managed: z.literal(true).optional() });
 const Bounced = z.object({ agent: z.string().min(1), reason: z.string().min(1), at: z.string() });
 /** Per item id: when it was read, who it was handed to, and an open bounce (all ISO times). */
 const CatchUpState = z.object({
@@ -183,12 +184,14 @@ export class CatchUpService implements CatchUpDeck {
     if (item === undefined || deliver === undefined || this.deps.knows?.(agent) === false) return false;
     // Astra 4, managed lanes only (Decision 7): a card handed to a managed lane is the claim. Handed
     // (its handoff on its way, done or of unknown outcome, from this device or another), it is not
-    // handed again; only a bounce or the owning handoff's definite failure frees it.
+    // handed again; only a bounce or the owning handoff's definite failure frees it. C4 (Sol r8 B1,
+    // Astra r8 (b)2): whether the claim is one is fixed when it is made (`managed` on the claim), so
+    // its holder switching back to herdr does not free it.
     const claim = this.state.handed[id];
-    if (claim !== undefined && this.deps.managed?.(claim.agent) === true) return false;
+    if (claim !== undefined && (claim.managed === true || this.deps.managed?.(claim.agent) === true)) return false;
     const owned = this.deps.managed?.(agent) === true;
     const trimmed = note?.trim();
-    const handed = { agent, at: this.stamp(), ...(trimmed === undefined || trimmed === "" ? {} : { note: trimmed }) };
+    const handed = { agent, at: this.stamp(), ...(trimmed === undefined || trimmed === "" ? {} : { note: trimmed }), ...(owned ? { managed: true as const } : {}) };
     this.update(id, { read: this.stamp(), handed, bounced: null });
     deliver(agent, handoffMessage(item, trimmed, this.deps.handoffOptions)).then(
       () => {

@@ -1846,6 +1846,20 @@ export class Lanes {
     return this.lane(id) !== undefined;
   }
 
+  /**
+   * C4 (read-only): `id` was switched back to herdr within the last `withinMs`, by its newest backout
+   * tombstone (`lastReturned`). An unreadable assistants dir answers for a canary-eligible id that it
+   * may have been (fail closed) and for any other id that it was not (its herdr path is unchanged).
+   */
+  formerlyManaged(id: string, withinMs: number): boolean {
+    try {
+      const returned = lastReturned(this.deps.assistantsDir, id);
+      return returned !== null && returned >= this.deps.now() - withinMs;
+    } catch {
+      return this.eligibility(id).kind === "eligible";
+    }
+  }
+
   /** A flip of herdr lane `id` is under way: its herdr path takes no turn, line, start or control until it ends. */
   flipping(id: string): boolean {
     return this.switching.has(id) && this.lanes.get(id) === undefined;
