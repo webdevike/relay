@@ -6,6 +6,7 @@ import type { AgentSession, GuestEntry } from "@relay/protocol";
 import type { PushMessage } from "../src/push/notifier";
 import type { SessionClock } from "../src/session";
 import { CallMeError, CallMeService, type CallMeDeps } from "../src/callme/service";
+import { AckFailure, IndeterminateAck } from "../src/seams";
 
 /** Timers that run only when the test advances time. */
 class ManualClock implements SessionClock {
@@ -49,6 +50,12 @@ function writeRun(id: string, state: string, extra: Record<string, unknown> = {}
   writeFileSync(join(runs, `${id}.json`), JSON.stringify({ id, owner: "nova", title: `Run ${id}`, state, ...extra }));
 }
 
+/** How the thread takes a background line, and whether its card can go in (`cardPosted`). */
+let say: (text: string) => Promise<void>;
+let said: string[];
+let cardPosted: boolean;
+let logs: string[];
+
 function service(path: string | null = null): CallMeService {
   const deps: CallMeDeps = {
     thread: (agent) =>
@@ -57,13 +64,16 @@ function service(path: string | null = null): CallMeService {
             id: "nova",
             title: "Nova",
             sessionId: () => "nova-session",
-            say: () => Promise.resolve(),
+            say: (text) => {
+              said.push(text);
+              return say(text);
+            },
           }
         : undefined,
     sessions: () => sessions,
     card: (_sessionId, _content, entry) => {
       cards.push(entry);
-      return Promise.resolve(true);
+      return Promise.resolve(cardPosted);
     },
     push: (message) => pushes.push(message),
     runs,
@@ -71,12 +81,16 @@ function service(path: string | null = null): CallMeService {
     path,
     timing: { ringMs: 60_000, maxWaitMs: 3_600_000, pollMs: 1_000 },
     clock,
-    log: () => undefined,
+    log: (line) => logs.push(line),
   };
   return new CallMeService(deps);
 }
 
 const rings = (): Omit<PushMessage, "to">[] => pushes.filter((push) => push.title?.endsWith("is calling") === true);
+/** Lets the card's and the thread line's promise chains run. */
+async function settled(): Promise<void> {
+  for (let tick = 0; tick < 5; tick += 1) await Promise.resolve();
+}
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "callme-"));
@@ -86,6 +100,10 @@ beforeEach(() => {
   sessions = [session("nova-session", "working", { kind: "assistant", assistant: "nova" })];
   pushes = [];
   cards = [];
+  say = () => Promise.resolve();
+  said = [];
+  cardPosted = true;
+  logs = [];
 });
 
 afterEach(() => {
@@ -176,5 +194,34 @@ describe("call me when it's done", () => {
     writeRun("r1", "done");
     clock.advance(1_000);
     expect(rings()).toHaveLength(1);
+  });
+
+  // Astra parity (Call Me): a busy managed lane refuses a background line; the urgent nudge must not vanish.
+  it("pushes a missed call's thread line to Isaac when the busy assistant refuses it, and only then", async () => {
+    const calls = service();
+    const request = await calls.add({ agent: "nova", about: "the CI build", on: "manual" });
+    cardPosted = false;
+    say = () => Promise.reject(new AckFailure({ code: "agent_cannot_respond", message: "Nova is busy; nothing was sent" }));
+    calls.settle(request.id, { status: "failed", result: "2 tests failed" });
+    clock.advance(60_000);
+    await settled();
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain("Tell Isaac: Missed call. The CI build: didn't finish. 2 tests failed");
+    const surfaced = pushes.filter((push) => push.body?.startsWith("Nova could not be told:") === true);
+    expect(surfaced).toHaveLength(1);
+    expect(surfaced[0]).toMatchObject({ title: "Nova", body: "Nova could not be told: Missed call. The CI build: didn't finish. 2 tests failed", data: { assistant: true, agent: "nova" } });
+  });
+
+  it("leaves a thread line whose outcome is unknown at that: no push, no second line (Astra 6c)", async () => {
+    const calls = service();
+    const request = await calls.add({ agent: "nova", about: "the CI build", on: "manual" });
+    cardPosted = false;
+    say = () => Promise.reject(new IndeterminateAck({ code: "agent_cannot_respond", message: "did not confirm in time; check the thread" }));
+    calls.settle(request.id, { status: "failed", result: "2 tests failed" });
+    clock.advance(60_000);
+    await settled();
+    expect(said).toHaveLength(1);
+    expect(pushes.filter((push) => push.body?.includes("could not be told") === true)).toEqual([]);
+    expect(logs.some((line) => line.includes("unconfirmed"))).toBe(true);
   });
 });

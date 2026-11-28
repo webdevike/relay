@@ -67,6 +67,20 @@ describe("commandMachine", () => {
     expect(h.emitted).toEqual(["outcome.unsent"]);
   });
 
+  it("a command whose socket dropped after it went out is unconfirmed at the queued deadline, never unsent (Astra 6c)", () => {
+    const h = harness();
+    h.actor.send({ type: "command.sent" });
+    h.actor.send({ type: "socket.closed" });
+    h.clock.increment(QUEUED_TIMEOUT_MS);
+    expect(h.value()).toBe("unconfirmed");
+    expect(h.emitted).toEqual(["outcome.unconfirmed"]);
+    // Tried again with no socket: still not unsent.
+    h.actor.send({ type: "command.retry" });
+    h.clock.increment(QUEUED_TIMEOUT_MS);
+    expect(h.value()).toBe("unconfirmed");
+    expect(h.emitted).toEqual(["outcome.unconfirmed", "outcome.unconfirmed"]);
+  });
+
   it("goes back to queued when its socket closes, with no ack deadline running", () => {
     const h = harness();
     h.actor.send({ type: "command.sent" });

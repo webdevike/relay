@@ -26,11 +26,13 @@ function harness(options: { canRetry?: boolean; idle?: boolean } = {}) {
     guards: { threadIdle: () => options.idle ?? true },
   });
   const actor = createActor(machine, { input: { agent: "nova", clientId: "k1", canRetry: options.canRetry ?? true }, clock }).start();
-  const reach = (state: "sent" | "unconfirmed" | "refused") => waitFor(actor, (snapshot) => snapshot.matches(state));
+  const reach = (state: "sent" | "unconfirmed" | "unknown" | "refused") => waitFor(actor, (snapshot) => snapshot.matches(state));
   return { actor, clock, attempts, refusals, reach, snapshot: () => actor.getSnapshot(), value: () => actor.getSnapshot().value };
 }
 
 const timeout = new CommandError("timeout", "command timed out waiting for an ack");
+/** The host's nack for a turn handed to the assistant whose taking it never saw. */
+const mayHaveLanded = new CommandError("turn_unknown", "Nova did not confirm it in time; check the thread");
 
 /** A turn whose first attempt timed out. */
 async function unconfirmed(options: { canRetry?: boolean } = {}) {
@@ -97,6 +99,40 @@ describe("turnMachine", () => {
     const h = await unconfirmed();
     h.actor.send({ type: "turn.dismiss" });
     expect(h.value()).toBe("dismissed");
+  });
+
+  // Astra 6c: unknown is not a refusal; the words, photos and clientId stay with the echo.
+  it("keeps a turn_unknown nack as unknown without reporting a refusal, and tries it again as itself", async () => {
+    const h = harness();
+    h.attempts[0]?.reject(mayHaveLanded);
+    await h.reach("unknown");
+    expect(h.refusals).toEqual([]);
+    expect(h.snapshot().can({ type: "turn.dismiss" })).toBe(true);
+    h.actor.send({ type: "turn.retry" });
+    expect(h.value()).toBe("sending");
+    expect(h.attempts.map((a) => a.attempt)).toEqual([0, 1]);
+    expect(h.snapshot().context.clientId).toBe("k1");
+    // The host answers the same clientId with unknown again: still no refusal.
+    h.attempts[1]?.reject(mayHaveLanded);
+    await h.reach("unknown");
+    expect(h.refusals).toEqual([]);
+    h.actor.send({ type: "turn.landed" });
+    expect(h.value()).toBe("settled");
+  });
+
+  it("takes a late turn_unknown after a timeout as unknown, not refused", async () => {
+    const h = await unconfirmed();
+    h.actor.send({ type: "command.lateNack", error: mayHaveLanded });
+    expect(h.value()).toBe("unknown");
+    expect(h.refusals).toEqual([]);
+  });
+
+  it("a definite refusal still reports it (the runtime gives the draft back)", async () => {
+    const h = harness();
+    const refusal = new CommandError("agent_cannot_respond", "Nova is switching over; nothing was sent");
+    h.attempts[0]?.reject(refusal);
+    await h.reach("refused");
+    expect(h.refusals).toEqual([refusal]);
   });
 
   it("settles from any state once its row lands", () => {

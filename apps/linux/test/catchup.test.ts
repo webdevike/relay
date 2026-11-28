@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { CATCHUP_READ_TTL_MS, CatchUpService } from "../src/catchup/service";
 import { handleCatchUpBounce } from "../src/catchup/http";
+import { IndeterminateAck } from "../src/seams";
 
 const item = (id: string, importance: 1 | 2 | 3, ts: string): CatchUpItem => ({ id, source: "work", label: id, title: `title ${id}`, body: "", ts, importance });
 
@@ -184,6 +185,25 @@ describe("CatchUpService", () => {
     await Promise.resolve();
     expect(deck.snapshot().items[0]).toMatchObject({ id: "a", read: false });
     expect(deck.snapshot().items[0]?.handedTo).toBeUndefined();
+  });
+
+  it("keeps a card handed when its handoff's outcome is unknown, so no second handoff is invited (Astra 6c)", async () => {
+    writeFeed([item("a", 2, "2026-10-24T10:00:00Z")]);
+    // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- Promise<void> resolver
+    const { promise, reject } = Promise.withResolvers<void>();
+    deliverResult = promise;
+    const deck = service();
+    expect(deck.handoff("a", "nova")).toBe(true);
+    const shown = emitted.length;
+    reject(new IndeterminateAck({ code: "agent_cannot_respond", message: "did not confirm in time; check the thread" }));
+    await promise.catch(() => undefined);
+    await Promise.resolve();
+    expect(deck.snapshot().items[0]).toMatchObject({ id: "a", read: true, handedTo: "nova" });
+    expect(emitted).toHaveLength(shown);
+    expect(delivered).toHaveLength(1);
+    expect(logged.some((line) => line.includes("unconfirmed"))).toBe(true);
+    // A restarted host still shows it handed.
+    expect(service().snapshot().items[0]).toMatchObject({ id: "a", read: true, handedTo: "nova" });
   });
 
   it("takes a bounce: unread, no longer handed, first in the deck with its reason, until Isaac reads it", () => {

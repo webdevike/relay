@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { ServerMessage } from "@relay/protocol";
 import { REACTION_NOTE_DELAY_MS, REPLY_COOLDOWN_MS, REPLY_DEBOUNCE_MS, ReactionService, reactionNote, replyReactionsFromEnv, type ReactionFeedback } from "../src/reactions/service";
 import type { SessionClock } from "../src/session";
+import { IndeterminateAck } from "../src/seams";
 
 class FakeClock implements SessionClock {
   private timers: { at: number; fn: () => void; cancelled: boolean }[] = [];
@@ -44,7 +45,7 @@ function setup(options: { sessions?: Record<string, string>; takes?: (sessionId:
   const sent: ServerMessage[] = [];
   const notes: [string, string][] = [];
   const turns: [string, string][] = [];
-  const state = { busy: false, failTurn: false };
+  const state = { busy: false, failTurn: false, unknownTurn: false };
   const sessions: Record<string, string> = { ...options.sessions };
   const logged: string[] = [];
   const make = (): ReactionService =>
@@ -67,6 +68,10 @@ function setup(options: { sessions?: Record<string, string>; takes?: (sessionId:
               busy: () => state.busy,
               turn: (thread: string, text: string) => {
                 if (state.failTurn) return Promise.reject(new Error("launch failed"));
+                if (state.unknownTurn) {
+                  turns.push([thread, text]);
+                  return Promise.reject(new IndeterminateAck({ code: "agent_cannot_respond", message: "did not confirm in time; check the thread" }));
+                }
                 turns.push([thread, text]);
                 return Promise.resolve();
               },
@@ -209,6 +214,32 @@ describe("reply-worthy reactions", () => {
     expect(notes).toHaveLength(1);
     expect(notes[0]?.[1]).toContain("[Isaac reacted ❓ to your message");
     expect(notes[0]?.[1]).toContain(QUIET_NOTE_TAIL);
+  });
+
+  it("adds no quiet note after a turn whose outcome is unknown, now or with the thread's next note (Astra 6c)", async () => {
+    const { service, clock, turns, notes, state, logged } = setup({ sessions: { [THREAD]: "nova-1" }, replies });
+    state.unknownTurn = true;
+    service.set(THREAD, "assistant@5", "❓", "a");
+    clock.advance(REPLY_DEBOUNCE_MS);
+    await flush();
+    clock.advance(REACTION_NOTE_DELAY_MS);
+    await flush();
+    expect(turns).toHaveLength(1);
+    expect(notes).toEqual([]);
+    expect(logged.some((line) => line.includes("unconfirmed") && line.includes("no quiet note"))).toBe(true);
+    // A later quiet reaction's note carries only itself, not the ❓ whose turn may be running.
+    service.set(THREAD, "assistant@9", "👍", "b");
+    clock.advance(REACTION_NOTE_DELAY_MS);
+    await flush();
+    expect(notes).toHaveLength(1);
+    expect(notes[0]?.[1]).toContain('[Isaac reacted 👍 to your message: "b"]');
+    expect(notes[0]?.[1]).not.toContain("❓");
+    // Nor does it fire again inside the cooldown.
+    service.clear(THREAD, "assistant@5");
+    service.set(THREAD, "assistant@5", "❓", "a");
+    clock.advance(REPLY_DEBOUNCE_MS);
+    await flush();
+    expect(turns).toHaveLength(1);
   });
 });
 

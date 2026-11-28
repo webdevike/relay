@@ -9,11 +9,14 @@
 import { sendCommand } from "@/connection";
 import { CommandError } from "@/connection/commands";
 import { threadOf, useAssistantStore } from "@/state/assistant";
-import { newClientId, startTurn } from "@/state/turns";
+import { newClientId, retryTurn, startTurn } from "@/state/turns";
 
-/** What became of a send: acked, refused (with the host's reason), or no answer in time (it may still land). */
+/**
+ * What became of a send: acked, refused (with the host's reason), no answer in time (it may still
+ * land), or handed to the assistant but never seen taken (`unknown`: it may have landed).
+ */
 export type SendOutcome =
-  { kind: "sent" } | { kind: "refused"; message: string } | { kind: "unconfirmed" };
+  { kind: "sent" } | { kind: "refused"; message: string } | { kind: "unconfirmed" } | { kind: "unknown" };
 
 /** Where a widget's reply goes: the session it sits in (null where there is none) or an assistant's thread. */
 export interface ReplyTargets {
@@ -29,13 +32,18 @@ export function routeReply(text: string, agent: string | undefined, targets: Rep
 
 /**
  * Sends `text` as Isaac's turn to `agent` and settles with the outcome (never rejects). Null when
- * the same words to that thread are still on their way, so a double tap sends once.
+ * the same words to that thread are still on their way, so a double tap sends once, or when their
+ * echo is Not confirmed or may have been delivered: the tap is its Try again, with the same
+ * `clientId` (Astra 6c), and the thread's echo shows how that goes.
  */
 export function sendToAssistant(agent: string, text: string): Promise<SendOutcome> | null {
-  const inFlight = threadOf(useAssistantStore.getState(), agent).pending.some(
-    (echo) => echo.text === text && echo.state === "sending",
+  const same = threadOf(useAssistantStore.getState(), agent).pending.find(
+    (echo) => echo.text === text && echo.state !== "sent",
   );
-  if (inFlight) return null;
+  if (same !== undefined) {
+    if (same.state !== "sending") retryTurn(agent, same.id);
+    return null;
+  }
   const clientId = newClientId();
   const command = { kind: "assistant.turn" as const, agent, text, clientId };
   const delivery = sendCommand(command);
@@ -45,6 +53,7 @@ export function sendToAssistant(agent: string, text: string): Promise<SendOutcom
     (): SendOutcome => ({ kind: "sent" }),
     (error: unknown): SendOutcome => {
       if (error instanceof CommandError && error.code === "timeout") return { kind: "unconfirmed" };
+      if (error instanceof CommandError && error.code === "turn_unknown") return { kind: "unknown" };
       return {
         kind: "refused",
         message:
@@ -63,6 +72,8 @@ export function sendCaption(outcome: SendOutcome, title: string): string {
       return `Sent to ${title}`;
     case "unconfirmed":
       return `Not confirmed by ${title} yet`;
+    case "unknown":
+      return `May have reached ${title}: check before sending again`;
     case "refused":
       return `Not sent: ${outcome.message}`;
   }

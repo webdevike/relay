@@ -16,7 +16,8 @@
 // ❓ only) on an assistant's reply in its own thread starts a turn right away, once the reaction has
 // stayed REPLY_DEBOUNCE_MS (a toggle off and on, or a change of emoji, never double-fires). If the
 // thread's session is mid-turn the turn waits for it to go idle. That reaction is then not also sent as a
-// quiet note.
+// quiet note, also when the turn's outcome is unknown (`IndeterminateAck`: it may be running); only a
+// refused turn falls back to the note.
 //
 // A 👎 or ❓ on an assistant's reply in its own thread is also feedback: one JSON line in
 // `<agentHome>/work/eva/agents/<id>/reactions.jsonl`, next to the Catch Up notes, for the agent to learn from.
@@ -26,7 +27,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { FEEDBACK_REACTIONS, ISAAC_REACTOR, Reaction, ReactionKey, Reactor, reactionRole, type ServerMessage, type ThreadReactions } from "@relay/protocol";
-import type { AgentProviderChange } from "../seams";
+import { type AgentProviderChange, IndeterminateAck } from "../seams";
 import type { SessionClock } from "../session";
 
 /** How long a thread's reactions settle before the agent hears them, so a quick change of mind is one line. */
@@ -293,19 +294,31 @@ export class ReactionService implements ReactionRelaying {
     // Mid-turn: stay queued; `observe` fires it once the session is idle.
     if (reply.busy(entry.thread)) return;
     this.replied.set(id, { emoji: entry.emoji, at: this.deps.clock.now() });
+    // The agent heard this reaction (or may have): no quiet note ever repeats it.
+    const told = (): void => {
+      this.replies.delete(id);
+      this.state.told = { ...this.state.told, [entry.thread]: { ...this.state.told[entry.thread], [entry.key]: { emoji: entry.emoji, excerpt: entry.excerpt } } };
+      this.save();
+    };
     void reply
       .turn(entry.thread, reactionTurn(entry.emoji, entry.excerpt, instruction))
       .then(
         () => {
-          this.replies.delete(id);
-          this.state.told = { ...this.state.told, [entry.thread]: { ...this.state.told[entry.thread], [entry.key]: { emoji: entry.emoji, excerpt: entry.excerpt } } };
-          this.save();
+          told();
           this.deps.log(`reactions: ${entry.emoji} on ${entry.thread} ${entry.key} started a turn`);
         },
         (error: unknown) => {
+          const reason = error instanceof Error ? error.message : String(error);
+          // Astra 6c: the turn was written but its taking never observed; it may be running, so a
+          // quiet note as well would be a second effect. Counted as heard; the cooldown stands.
+          if (error instanceof IndeterminateAck) {
+            told();
+            this.deps.log(`reactions: turn for ${entry.emoji} on ${entry.thread} ${entry.key} is unconfirmed (${reason}); no quiet note`);
+            return;
+          }
           this.replies.delete(id);
           this.replied.delete(id);
-          this.deps.log(`reactions: turn for ${entry.emoji} on ${entry.thread} failed: ${error instanceof Error ? error.message : String(error)}; it goes as a quiet note`);
+          this.deps.log(`reactions: turn for ${entry.emoji} on ${entry.thread} failed: ${reason}; it goes as a quiet note`);
           if (!this.timers.has(entry.thread)) this.deliver(entry.thread);
         },
       );

@@ -7,10 +7,16 @@
  * which sends the same turn with the same `clientId` (the host lands a `clientId` once), never the
  * draft. A late ack then makes it `sent`.
  *
+ * A `turn_unknown` nack, at once or after a timeout, is `unknown`: the host handed the turn to the
+ * assistant and never saw it taken, so it may be in the thread. The bubble keeps the words and
+ * photos, reads "May have been delivered: check before sending again" and offers the same Try again
+ * (same `clientId`; the host answers it without a second delivery). Never `refused`: the composer
+ * would get the words back and a send of them would mint a new id (Astra 6c).
+ *
  * The echo leaves when the thread lists the turn as a row (`landed`: `state/assistant.ts`
- * `settlePending` decides that from the snapshot), when Isaac dismisses a stuck unconfirmed one,
- * or, once sent, after `ACKED_ECHO_MS` of an idle thread (a slash command, or a turn omp drops,
- * leaves no row of his).
+ * `settlePending` decides that from the snapshot), when Isaac dismisses a stuck unconfirmed or
+ * unknown one, or, once sent, after `ACKED_ECHO_MS` of an idle thread (a slash command, or a turn
+ * omp drops, leaves no row of his).
  *
  * Pure: the runtime (`state/turns.ts`) supplies `deliver` (the first attempt's delivery, then a
  * resend), `threadIdle` and `reportRefusal`, and projects the state into the store.
@@ -33,9 +39,9 @@ export interface TurnContext extends TurnInput {
 }
 
 export type TurnEvent =
-  /** Try again on an unconfirmed echo: the same turn, the same `clientId`. */
+  /** Try again on an unconfirmed or unknown echo: the same turn, the same `clientId`. */
   | { type: "turn.retry" }
-  /** Isaac took a stuck unconfirmed echo away. */
+  /** Isaac took a stuck unconfirmed or unknown echo away. */
   | { type: "turn.dismiss" }
   /** The thread lists the turn as a row of Isaac's. */
   | { type: "turn.landed" }
@@ -45,6 +51,11 @@ export type TurnEvent =
 
 function notProvided(name: string): never {
   throw new Error(`turn machine "${name}" not provided`);
+}
+
+/** The `code` of a failed delivery's error (`CommandError`), if it has one. */
+function codeOf(event: object): unknown {
+  return "error" in event && typeof event.error === "object" && event.error !== null && "code" in event.error ? event.error.code : undefined;
 }
 
 export const turnMachine = setup({
@@ -64,7 +75,9 @@ export const turnMachine = setup({
   },
   guards: {
     // The command queue's `CommandError` with code "timeout": the outcome is unknown, not a refusal.
-    timedOut: ({ event }) => "error" in event && typeof event.error === "object" && event.error !== null && "code" in event.error && event.error.code === "timeout",
+    timedOut: ({ event }) => codeOf(event) === "timeout",
+    // The host's `turn_unknown`: handed to the assistant, taking it never seen; it may have landed.
+    mayHaveLanded: ({ event }) => codeOf(event) === "turn_unknown",
     canRetry: ({ context }) => context.canRetry,
     threadIdle: () => true,
   },
@@ -86,6 +99,7 @@ export const turnMachine = setup({
         onDone: { target: "sent" },
         onError: [
           { guard: "timedOut", target: "unconfirmed" },
+          { guard: "mayHaveLanded", target: "unknown" },
           { target: "refused", actions: { type: "reportRefusal", params: ({ event }) => ({ error: event.error }) } },
         ],
       },
@@ -97,7 +111,16 @@ export const turnMachine = setup({
       on: {
         "turn.retry": { guard: "canRetry", target: "sending", actions: "nextAttempt" },
         "command.lateAck": { target: "sent" },
-        "command.lateNack": { target: "refused", actions: { type: "reportRefusal", params: ({ event }) => ({ error: event.error }) } },
+        "command.lateNack": [
+          { guard: "mayHaveLanded", target: "unknown" },
+          { target: "refused", actions: { type: "reportRefusal", params: ({ event }) => ({ error: event.error }) } },
+        ],
+        "turn.dismiss": { target: "dismissed" },
+      },
+    },
+    unknown: {
+      on: {
+        "turn.retry": { guard: "canRetry", target: "sending", actions: "nextAttempt" },
         "turn.dismiss": { target: "dismissed" },
       },
     },
