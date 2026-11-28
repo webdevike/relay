@@ -135,9 +135,9 @@ const verdict = await preflightLane(config, id, prime, deps, readText);
 const argv = childArgv(config, { sessionDir: join(sessionsRoot, id, "<launch-id>"), ...launchArgs });
 let envNames: string[];
 try {
+  const owned = { RELAY_ASSISTANT: id, RELAY_ASSISTANT_TITLE: agent.title, RELAY_LAUNCH_ID: "<launch-id>", RELAY_AGENTS_SOCKET: "<socket>", RELAY_HOST_URL: "<url>", RELAY_HOST_TOKEN: "<token>" };
   // The host adds the entry's process token (`lane-procs.ts`) to the composed env of every spawn it records.
-  const owned = { RELAY_ASSISTANT: id, RELAY_ASSISTANT_TITLE: agent.title, RELAY_LAUNCH_ID: "<launch-id>", RELAY_AGENTS_SOCKET: "<socket>", RELAY_HOST_URL: "<url>", RELAY_HOST_TOKEN: "<token>", [LANE_PROC_ENV]: "<token>" };
-  envNames = Object.keys(composeEnv(config, hostEnv, owned, readText)).sort();
+  envNames = [...Object.keys(composeEnv(config, hostEnv, owned, readText)), LANE_PROC_ENV].sort();
 } catch (e) {
   envNames = [`(env refused: ${e instanceof Error ? e.message : String(e)})`];
 }

@@ -94,6 +94,12 @@ describe("lane-dry-run (Sol B6 runtime / Astra SF)", { timeout: 60_000 }, () => 
     expect(existsSync(s.log)).toBe(false);
   });
 
+  it("lists the launch's env names as the host spawns it, RELAY_LANE_PROC included (the token every recorded spawn carries, lane-procs.ts)", () => {
+    const env = setup().run().report["env"];
+    expect(env).toContain("RELAY_LANE_PROC");
+    expect(env).toContain("RELAY_LAUNCH_ID");
+  });
+
   it("--probe spawns the exact argv in a temp session dir, reports the effective model, thinking level, tools, commands and auth, sends no prompt, and leaves nothing behind", () => {
     const s = setup();
     const before = { home: tree(s.home), agentHome: tree(s.agentHome) };
