@@ -207,7 +207,7 @@ describe("SessionFiles managed lanes", () => {
     // A returned lane (its file renamed to a tombstone) keeps its history readable; remove the tombstone and no record names anything.
     const tombstone = store.retire("nova", new Date());
     expect(managed().read(undefined, dir, LIVE, 0)).not.toBeNull();
-    rmSync(tombstone ?? "", { force: true });
+    rmSync(tombstone.path, { force: true });
     expect(managed().read(undefined, dir, LIVE, 0)).toBeNull();
     expect(managed().list().filter((entry) => entry.dir.startsWith("managed~"))).toEqual([]);
   });
