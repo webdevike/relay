@@ -70,6 +70,7 @@ const lanes: Lanes = new Lanes({
   sessions: () => [],
   paneOf: () => null,
   paneProcesses: () => Promise.resolve([]),
+  sessionHolders: () => Promise.resolve([]),
   closePane: () => Promise.resolve("closed"),
   herdrPanes: () => Promise.resolve([]),
   reconnected: () => Promise.resolve(),

@@ -525,7 +525,7 @@ function serve(
           }),
           preflightDeps: {
             // Streamed and bounded: omp/bun are tens of MiB and preflight runs on every flip and spawn (Astra 9).
-            sha256: (path) => sha256File(path),
+            sha256: (path, signal) => sha256File(path, undefined, signal),
             realpath: (path) => realpathSync(path),
             exists: (path) => existsSync(path),
             isDir0700: (path) => {

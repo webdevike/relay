@@ -1399,6 +1399,7 @@ describe("backout", { timeout: 20_000 }, () => {
     const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: [SETTLED] });
     await r.lanes.submit("polaris", "hi", "user");
     const file = land(r, 0, "hi");
+    await finish(r, 0, "hi");
     const notes = "# Polaris\n\n## Promised\n- call the dentist\n";
     mkdirSync(dirname(threadOf(r)), { recursive: true });
     writeFileSync(threadOf(r), notes);
@@ -1457,6 +1458,7 @@ describe("backout", { timeout: 20_000 }, () => {
     const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: [SETTLED] });
     await r.lanes.submit("polaris", "hi", "user");
     const file = land(r, 0, "hi");
+    await finish(r, 0, "hi");
     mkdirSync(join(r.assistantsDir, "polaris.json"));
     expect((await r.lanes.backout("polaris", false)).result).toBe("failed");
     expect(r.lanes.listing()[0]).toMatchObject({ state: "held" });

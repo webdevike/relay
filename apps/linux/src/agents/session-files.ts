@@ -65,7 +65,7 @@ export interface ManagedLanes {
 const RETURNED_RECORD = /^([a-z0-9][a-z0-9-]*)\.lane\.returned-.+\.json$/;
 /** The pointer fields every record flavour (lane file, tombstone, herdr record) shares; anything else is ignored. */
 const Pointers = z.object({ history: z.array(z.string().min(1)).default([]), sessionFile: z.string().min(1).optional() });
-function pointersOf(path: string): { history: string[]; sessionFile?: string } | null {
+function pointersOf(path: string): { history: string[]; sessionFile?: string | undefined } | null {
   try {
     const parsed = Pointers.safeParse(JSON.parse(readFileSync(path, "utf8")));
     return parsed.success ? parsed.data : null;
