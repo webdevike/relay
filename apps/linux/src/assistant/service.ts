@@ -73,7 +73,7 @@ import { type AssistantAgentConfig, RegistryError } from "./registry";
 import { CONSULT_TURN, type ConsultDeps, Consults } from "./consult";
 import { splitReplies } from "./replies";
 import { type FillSpawn, runFill } from "./signin";
-import type { TurnReceiptStore } from "./turn-receipts";
+import { RECEIPT_TTL_MS, type TurnReceipt, type TurnReceiptStore } from "./turn-receipts";
 import type { AssistantStore } from "./store";
 import { errorRow, type FailingAgent, pendingFailure, providerOfModel } from "./turn-failure";
 import { splitVoiceTurn, withoutDetailsMarker } from "./voice";
@@ -180,6 +180,12 @@ export interface AssistantLaneHooks {
   close(id: string): Promise<unknown>;
   /** A flip of herdr lane `id` is under way: its herdr path refuses turns, lines, starts and stray resumes until it ends. */
   flipping(id: string): boolean;
+  /**
+   * C4: lane `id` was switched back to herdr within the last `withinMs` (its newest backout
+   * tombstone): a turn the managed lane may have taken can still be sent again, so a retry the
+   * receipts do not know is `turn_unknown`, never a herdr delivery.
+   */
+  formerlyManaged(id: string, withinMs: number): boolean;
 }
 
 /** "No AI account" as the start fails with it: what failed, what to do, where the log is. */
@@ -741,15 +747,38 @@ export class AssistantService implements AssistantThread {
     };
   }
 
+  /**
+   * A phone turn. C4 (Sol r8 B1, Astra r8 (b)2): a receipt belongs to the operation, not to the
+   * lane's backend today. A turn the durable receipts (`TurnReceipts`) know is answered from its
+   * receipt before a transport is chosen, managed now or not (after a backout, a host replacement
+   * or an evicted in-memory id): delivered acks, pending or unknown nacks `turn_unknown`, refused
+   * nacks the refusal to a `retry` (a send without `retry` of a refused turn is a new attempt:
+   * nothing of it was written). Nothing is dispatched in any of these cases, for both wire versions
+   * (`retry: true` and the pre-`retry` phone's plain resend). Without a receipt: a managed lane goes
+   * on to `managedTurn`; a lane switched back to herdr within the receipts' retention answers a
+   * `retry` `turn_unknown` (it may have reached the managed lane); a lane never managed has no
+   * receipt and takes the herdr path below unchanged.
+   */
   async turn(text: string, images?: readonly AgentImage[], clientId?: string, retry?: boolean): Promise<void> {
     const receipts = this.deps.receipts;
-    if (receipts !== undefined && this.deps.lanes?.managed(this.id) === true)
-      return this.managedTurn(receipts, text, images, clientId, retry === true);
-    if (clientId === undefined) return this.deliver(text, images);
+    const managed = receipts !== undefined && this.deps.lanes?.managed(this.id) === true;
+    if (clientId === undefined) {
+      if (managed && retry === true) throw this.unknownTurn("sent again without an id to look up");
+      return this.deliver(text, images);
+    }
     const known = this.turns.get(clientId);
     if (known !== undefined) {
       this.deps.log(`assistant ${this.id}: turn ${clientId} sent again; delivered once`);
       return known;
+    }
+    if (receipts !== undefined) {
+      const receipt = receipts.get(this.id, clientId);
+      if (receipt !== undefined && (retry === true || receipt.state !== "refused")) return this.fromReceipt(receipts, clientId, receipt);
+      if (managed) return this.managedTurn(receipts, text, images, clientId, retry === true);
+      if (retry === true && this.deps.lanes?.formerlyManaged(this.id, RECEIPT_TTL_MS) === true) {
+        this.deps.log(`assistant ${this.id}: turn ${clientId} sent again with no receipt after its lane was switched back; not delivered`);
+        throw this.unknownTurn("it may have reached its managed lane before it was switched back");
+      }
     }
     return this.once(clientId, this.deliver(text, images));
   }
@@ -772,39 +801,40 @@ export class AssistantService implements AssistantThread {
     }
   }
 
+  private unknownTurn(why: string): IndeterminateAck {
+    return new IndeterminateAck({ code: "agent_cannot_respond", message: `${this.title} may already have this message (${why}); check the thread before sending it again.` });
+  }
+
   /**
-   * A turn to a managed lane (r7 contract 4, Sol B2 / Astra 3a). A turn this host has a receipt for
-   * (`TurnReceipts`, durable across restarts) is answered from it and never handed to the child
-   * again: delivered acks, pending or unknown nacks `turn_unknown`, refused nacks the refusal to a
-   * `retry` (a send without `retry` of a refused turn is a new attempt: nothing of it was written).
-   * A `retry` with no receipt nacks `turn_unknown` (it may have reached an earlier lane or host).
-   * Otherwise the receipt is fsync'd as `pending` before the child gets a byte, and its outcome
-   * appended after; a turn whose receipt cannot be written is refused with nothing sent.
-   * A phone from before `retry` gets the same answers for every id with a receipt; only its send
-   * again of a turn this host never recorded is delivered, as it was before.
+   * Answers a send again of `clientId` from its receipt; nothing is dispatched. The receipt is
+   * written again (same state) so its retention runs from the phone's latest send of it, not its
+   * first: a phone that keeps asking within `RECEIPT_TTL_MS` never outlives the receipt. A failed
+   * rewrite still answers from the receipt in memory.
    */
-  private async managedTurn(receipts: TurnReceiptStore, text: string, images: readonly AgentImage[] | undefined, clientId: string | undefined, retry: boolean): Promise<void> {
-    const unknown = (why: string): IndeterminateAck =>
-      new IndeterminateAck({ code: "agent_cannot_respond", message: `${this.title} may already have this message (${why}); check the thread before sending it again.` });
-    if (clientId === undefined) {
-      if (retry) throw unknown("sent again without an id to look up");
-      return this.deliver(text, images);
+  private fromReceipt(receipts: TurnReceiptStore, clientId: string, receipt: TurnReceipt): Promise<void> {
+    this.deps.log(`assistant ${this.id}: turn ${clientId} sent again; answered from its ${receipt.state} receipt`);
+    try {
+      receipts.record(this.id, clientId, receipt.state, receipt.error);
+    } catch (error) {
+      this.deps.log(`assistant ${this.id}: turn ${clientId} receipt not renewed: ${error instanceof Error ? error.message : String(error)}`);
     }
-    const known = this.turns.get(clientId);
-    if (known !== undefined) {
-      this.deps.log(`assistant ${this.id}: turn ${clientId} sent again; delivered once`);
-      return known;
-    }
-    const receipt = receipts.get(this.id, clientId);
-    if (receipt !== undefined && (retry || receipt.state !== "refused")) {
-      this.deps.log(`assistant ${this.id}: turn ${clientId} sent again; answered from its ${receipt.state} receipt`);
-      if (receipt.state === "delivered") return;
-      if (receipt.state === "refused") throw new AckFailure(receipt.error ?? { code: "agent_cannot_respond", message: `${this.title} did not take this message; nothing was sent.` });
-      throw unknown("it was handed over before and never confirmed");
-    }
-    if (receipt === undefined && retry) {
+    if (receipt.state === "delivered") return Promise.resolve();
+    if (receipt.state === "refused")
+      return Promise.reject(new AckFailure(receipt.error ?? { code: "agent_cannot_respond", message: `${this.title} did not take this message; nothing was sent.` }));
+    return Promise.reject(this.unknownTurn("it was handed over before and never confirmed"));
+  }
+
+  /**
+   * A turn to a managed lane the receipts do not answer (r7 contract 4, Sol B2 / Astra 3a). A
+   * `retry` nacks `turn_unknown` (it may have reached an earlier lane or host). Otherwise the
+   * receipt is fsync'd as `pending` before the child gets a byte, and its outcome appended after; a
+   * turn whose receipt cannot be written is refused with nothing sent. A phone from before `retry`
+   * has only its send again of a turn this host never recorded delivered, as it was before.
+   */
+  private async managedTurn(receipts: TurnReceiptStore, text: string, images: readonly AgentImage[] | undefined, clientId: string, retry: boolean): Promise<void> {
+    if (retry) {
       this.deps.log(`assistant ${this.id}: turn ${clientId} sent again with no receipt; not delivered`);
-      throw unknown("this host has no record of it");
+      throw this.unknownTurn("this host has no record of it");
     }
     try {
       receipts.record(this.id, clientId, "pending");

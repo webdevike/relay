@@ -251,6 +251,31 @@ describe("CatchUpService", () => {
     expect(delivered.map((entry) => entry.agent)).toEqual(["nova", "astra", "nova"]);
   });
 
+  // C4 (Sol r8 B1 end, Astra r8 (b)2): the claim records that a managed lane made it; the holder's backout to herdr
+  // (and a host restart after it) does not free it. Only a bounce does.
+  it("keeps a managed lane's claim after that lane is switched back to herdr: a second handoff after the return is refused", async () => {
+    managedAgents = new Set(["nova"]);
+    writeFeed([item("a", 2, "2026-10-24T10:00:00Z")]);
+    // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- Promise<void> resolver
+    const { promise, reject } = Promise.withResolvers<void>();
+    deliverResult = promise;
+    const deck = service();
+    expect(deck.handoff("a", "nova")).toBe(true);
+    reject(new IndeterminateAck({ code: "agent_cannot_respond", message: "did not confirm in time; check the thread" }));
+    await promise.catch(() => undefined);
+    await Promise.resolve();
+    // Nova's lane is backed out: a herdr lane again.
+    managedAgents = new Set();
+    deliverResult = Promise.resolve();
+    expect(deck.handoff("a", "nova")).toBe(false);
+    expect(deck.handoff("a", "astra")).toBe(false);
+    expect(service().handoff("a", "nova")).toBe(false);
+    expect(delivered.map((entry) => entry.agent)).toEqual(["nova"]);
+    expect(deck.bounce("a", "nova", "not mine")).toBe(true);
+    expect(deck.handoff("a", "astra")).toBe(true);
+    expect(delivered.map((entry) => entry.agent)).toEqual(["nova", "astra"]);
+  });
+
   it("hands a herdr assistant's card again on a second submit, as before the canary (Decision 7)", async () => {
     writeFeed([item("a", 2, "2026-10-24T10:00:00Z")]);
     // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- Promise<void> resolver

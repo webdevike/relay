@@ -5,7 +5,12 @@
 // a host restart they would take an already-executed turn as new. For a managed lane the thread
 // therefore appends `{agent, clientId, at, state}` here and fsyncs it **before** the input is
 // written to the child, then appends the outcome. A later send of that `clientId` is answered from
-// the newest line and never dispatched again; a retry with no line is answered `turn_unknown`.
+// the newest line and never dispatched again, also once the lane is back on herdr (C4: the receipt
+// belongs to the turn, not to the backend); a retry with no line is answered `turn_unknown`.
+// A send answered from a receipt writes it again, so its retention runs from the phone's latest
+// send: the phone resends on its own only within minutes (`apps/mobile/src/connection/commands.ts`:
+// 45 s ack, 120 s queued per socket, 10 min unconfirmed), but its Try again on a stuck echo has no
+// deadline while the app lives.
 //
 // One JSON line per change in `<relayConfigDir>/omp-lanes/turn-receipts.jsonl` (0600). At startup
 // the file is read once, the newest line per (agent, clientId) wins, and lines older than
@@ -17,7 +22,7 @@ import { dirname } from "node:path";
 import { z } from "zod";
 import type { AckFailure } from "../seams";
 
-/** How long a receipt answers a send again; older lines are pruned at startup. */
+/** How long a receipt answers a send again, from its newest line (written again by every answered send); older lines are pruned at startup. */
 export const RECEIPT_TTL_MS = 24 * 60 * 60_000;
 
 /**
