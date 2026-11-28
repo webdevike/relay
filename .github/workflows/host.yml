@@ -1,14 +1,14 @@
 name: host
 
-# Relay Host (apps/linux): the suites that cover the assistant lanes, the omp RPC child, the agent bridge
-# and the ASR worker's no-bytecode rule. Runs on macOS (the host's platform; the lane tests spawn real
-# child processes and signal process groups). The rest of apps/linux has no CI job yet; these files are
-# the ones a host release (build.sh) must not regress.
+# Relay Host (apps/linux): the suites that cover the assistant lanes, the omp RPC child, the agent bridge,
+# the phone/desktop surfaces of a managed lane and the ASR worker's no-bytecode rule. Runs on macOS (the
+# host's platform; the lane tests spawn real child processes and signal process groups). The rest of
+# apps/linux has no CI job yet; these files are the ones a host release (build.sh) must not regress.
 on:
   push:
-    paths: ["apps/linux/**", "packages/**", "pnpm-lock.yaml", ".github/workflows/host.yml"]
+    paths: ["apps/linux/**", "apps/mobile/src/**", "apps/desktop/src/main/**", "packages/**", "pnpm-lock.yaml", ".github/workflows/host.yml"]
   pull_request:
-    paths: ["apps/linux/**", "packages/**", "pnpm-lock.yaml", ".github/workflows/host.yml"]
+    paths: ["apps/linux/**", "apps/mobile/src/**", "apps/desktop/src/main/**", "packages/**", "pnpm-lock.yaml", ".github/workflows/host.yml"]
   workflow_dispatch:
 
 permissions:
@@ -27,9 +27,17 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - name: Install
         run: pnpm install --frozen-lockfile
-      - name: Host lane, RPC, bridge and ASR suites
+      - name: Host lane, RPC, bridge, turn-outcome and ASR suites
         working-directory: apps/linux
         run: >-
           npx vitest run --no-cache
-          test/lane.test.ts test/lane.machine.test.ts test/omp-rpc.test.ts test/omp-ui.test.ts
-          test/bridge.test.ts test/managed-provider.test.ts test/assistant.test.ts test/asr-bundle.test.ts
+          test/lane.test.ts test/lane.machine.test.ts test/lane-slash.test.ts test/omp-rpc.test.ts test/omp-ui.test.ts
+          test/bridge.test.ts test/managed-provider.test.ts test/assistant.test.ts test/herdr-bounds.test.ts
+          test/session.test.ts test/session-files.test.ts test/catchup.test.ts test/callme.test.ts test/reactions.test.ts
+          test/asr-bundle.test.ts
+      - name: Phone turn and command reducers
+        working-directory: apps/mobile
+        run: npx vitest run --no-cache src/state src/connection src/boards
+      - name: Desktop read-only assistant history
+        working-directory: apps/desktop
+        run: npx vitest run --no-cache src/main/chat src/main/assistants
