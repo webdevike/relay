@@ -88,7 +88,7 @@ export interface ProcEntry {
   readonly coalition?: string;
   /** When the spawning host saw it exit after an orderly close (or the operator cleared it, `attestedAt`), ISO. */
   readonly ended?: string;
-  /** The operator's clearance (`attest`): its leader was gone and a listing showed no lane work left (no stray, no token carrier). */
+  /** The operator's clearance (`attest`): its leader was gone and a listing showed no lane work left (no stray, no live recorded leader). */
   readonly attestedAt?: string;
 }
 
