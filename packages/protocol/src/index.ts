@@ -1828,6 +1828,11 @@ export const Command = z.discriminatedUnion("kind", [
    * Give a persistent assistant (`agent`, default the registry's first) a new turn. Text may be empty only when images are present (the host nacks a turn with neither).
    * `clientId` names the message, not the attempt: a phone sends it again with the same id after a send it never heard back on,
    * and a host that already delivered that id acks without delivering it twice. Hosts before it ignore it.
+   * `retry: true` marks such a send again of a turn already written to a socket and never acked (same `clientId`). A host running
+   * the agent as a managed lane keeps a durable receipt per `clientId` written before the turn reaches the agent, and never
+   * delivers a retry: it answers from the receipt, or nacks `turn_unknown` (with the `clientId`) when it has none (the turn
+   * may have reached an earlier lane or host whose record is gone). A turn without `retry` and without a receipt is new.
+   * Other lanes and hosts before it ignore `retry`.
    */
   z.object({
     kind: z.literal("assistant.turn"),
@@ -1835,6 +1840,7 @@ export const Command = z.discriminatedUnion("kind", [
     text: z.string().trim().max(MAX_DROP_TEXT),
     images: z.array(AgentImage).min(1).max(MAX_REPLY_IMAGES).optional(),
     clientId: z.string().min(1).max(MAX_CLIENT_ID).optional(),
+    retry: z.literal(true).optional(),
   }),
   /**
    * Credentials for the sign-in an assistant (`agent`, default the registry's first) asked for in

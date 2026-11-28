@@ -61,6 +61,7 @@ import {
   REGISTRY_FILE,
 } from "./assistant/registry";
 import { AssistantService, AssistantThreads, type AssistantThreadsDeps } from "./assistant/service";
+import { TurnReceipts } from "./assistant/turn-receipts";
 import { spawnFill } from "./assistant/signin";
 import { AskStore, defaultAsksPath } from "./assistant/ask-store";
 import { ago } from "./query/tools";
@@ -692,11 +693,13 @@ function serve(
     },
     env: process.env,
   });
+  // Managed lanes' phone-turn receipts (r7 contract 4): read and pruned once here, shared by every thread.
+  const receipts = lanes === null ? null : new TurnReceipts(join(relayConfigDir(), "omp-lanes", "turn-receipts.jsonl"), Date.now, log);
   const thread = (agent: AssistantAgentConfig): AssistantService =>
     new AssistantService({
       agent,
       agents: provider,
-      ...(lanes === null ? {} : { lanes }),
+      ...(lanes === null || receipts === null ? {} : { lanes, receipts }),
       launch: (options) => agents.launchWith(options),
       sessionFile: (sessionId) => agents.sessionFile(sessionId),
       holder: (file) => agents.sessionForFile(file),
@@ -1798,7 +1801,9 @@ async function assistantSay(agent: string | undefined, positionals: string[]): P
     console.error(await response.text());
     process.exit(1);
   }
-  console.log(`told ${agent}`);
+  // 202: handed over, taking it never seen; it may have landed, so this is no failure to retry (Astra 4).
+  if (response.status === 202) console.log(`handed to ${agent}, not confirmed (${await response.text()}); do not send it again`);
+  else console.log(`told ${agent}`);
 }
 
 /**

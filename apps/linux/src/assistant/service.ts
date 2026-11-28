@@ -73,6 +73,7 @@ import { type AssistantAgentConfig, RegistryError } from "./registry";
 import { CONSULT_TURN, type ConsultDeps, Consults } from "./consult";
 import { splitReplies } from "./replies";
 import { type FillSpawn, runFill } from "./signin";
+import type { TurnReceiptStore } from "./turn-receipts";
 import type { AssistantStore } from "./store";
 import { errorRow, type FailingAgent, pendingFailure, providerOfModel } from "./turn-failure";
 import { splitVoiceTurn, withoutDetailsMarker } from "./voice";
@@ -162,6 +163,11 @@ export interface AssistantServiceDeps {
    * herdr lane and the code below is unchanged.
    */
   readonly lanes?: AssistantLaneHooks;
+  /**
+   * Durable receipts of phone turns to managed lanes (`turn-receipts.ts`, r7 contract 4). Absent:
+   * managed turns dedup in memory only, as herdr lanes always do.
+   */
+  readonly receipts?: TurnReceiptStore;
 }
 
 /** What the thread needs from the managed lanes (`Lanes`). */
@@ -735,14 +741,24 @@ export class AssistantService implements AssistantThread {
     };
   }
 
-  async turn(text: string, images?: readonly AgentImage[], clientId?: string): Promise<void> {
+  async turn(text: string, images?: readonly AgentImage[], clientId?: string, retry?: boolean): Promise<void> {
+    const receipts = this.deps.receipts;
+    if (receipts !== undefined && this.deps.lanes?.managed(this.id) === true)
+      return this.managedTurn(receipts, text, images, clientId, retry === true);
     if (clientId === undefined) return this.deliver(text, images);
     const known = this.turns.get(clientId);
     if (known !== undefined) {
       this.deps.log(`assistant ${this.id}: turn ${clientId} sent again; delivered once`);
       return known;
     }
-    const delivery = this.deliver(text, images);
+    return this.once(clientId, this.deliver(text, images));
+  }
+
+  /**
+   * Shares `delivery` with every send of `clientId` while it runs and after (`turns`); a failed
+   * delivery forgets its id, unless its outcome is unknown (`IndeterminateAck`).
+   */
+  private async once(clientId: string, delivery: Promise<void>): Promise<void> {
     this.turns.set(clientId, delivery);
     for (const id of this.turns.keys()) {
       if (this.turns.size <= MAX_TURN_IDS) break;
@@ -754,6 +770,70 @@ export class AssistantService implements AssistantThread {
       if (this.turns.get(clientId) === delivery && !(error instanceof IndeterminateAck)) this.turns.delete(clientId);
       throw error;
     }
+  }
+
+  /**
+   * A turn to a managed lane (r7 contract 4, Sol B2 / Astra 3a). A turn this host has a receipt for
+   * (`TurnReceipts`, durable across restarts) is answered from it and never handed to the child
+   * again: delivered acks, pending or unknown nacks `turn_unknown`, refused nacks the refusal to a
+   * `retry` (a send without `retry` of a refused turn is a new attempt: nothing of it was written).
+   * A `retry` with no receipt nacks `turn_unknown` (it may have reached an earlier lane or host).
+   * Otherwise the receipt is fsync'd as `pending` before the child gets a byte, and its outcome
+   * appended after; a turn whose receipt cannot be written is refused with nothing sent.
+   * A phone from before `retry` gets the same answers for every id with a receipt; only its send
+   * again of a turn this host never recorded is delivered, as it was before.
+   */
+  private async managedTurn(receipts: TurnReceiptStore, text: string, images: readonly AgentImage[] | undefined, clientId: string | undefined, retry: boolean): Promise<void> {
+    const unknown = (why: string): IndeterminateAck =>
+      new IndeterminateAck({ code: "agent_cannot_respond", message: `${this.title} may already have this message (${why}); check the thread before sending it again.` });
+    if (clientId === undefined) {
+      if (retry) throw unknown("sent again without an id to look up");
+      return this.deliver(text, images);
+    }
+    const known = this.turns.get(clientId);
+    if (known !== undefined) {
+      this.deps.log(`assistant ${this.id}: turn ${clientId} sent again; delivered once`);
+      return known;
+    }
+    const receipt = receipts.get(this.id, clientId);
+    if (receipt !== undefined && (retry || receipt.state !== "refused")) {
+      this.deps.log(`assistant ${this.id}: turn ${clientId} sent again; answered from its ${receipt.state} receipt`);
+      if (receipt.state === "delivered") return;
+      if (receipt.state === "refused") throw new AckFailure(receipt.error ?? { code: "agent_cannot_respond", message: `${this.title} did not take this message; nothing was sent.` });
+      throw unknown("it was handed over before and never confirmed");
+    }
+    if (receipt === undefined && retry) {
+      this.deps.log(`assistant ${this.id}: turn ${clientId} sent again with no receipt; not delivered`);
+      throw unknown("this host has no record of it");
+    }
+    try {
+      receipts.record(this.id, clientId, "pending");
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      this.deps.log(`assistant ${this.id}: turn ${clientId} not recorded (${reason}); nothing sent`);
+      throw new AckFailure({ code: "agent_cannot_respond", message: `${this.title} could not record this message, so nothing was sent. Send it again in a minute.` });
+    }
+    const settle = (state: "delivered" | "unknown" | "refused", error?: AckFailure["error"]): void => {
+      try {
+        receipts.record(this.id, clientId, state, error);
+      } catch (failure) {
+        // The `pending` line stays: a send again is answered `turn_unknown`, never delivered twice.
+        this.deps.log(`assistant ${this.id}: turn ${clientId} outcome ${state} not recorded: ${failure instanceof Error ? failure.message : String(failure)}`);
+      }
+    };
+    return this.once(
+      clientId,
+      this.deliver(text, images).then(
+        () => {
+          settle("delivered");
+        },
+        (error: unknown) => {
+          const refused = error instanceof AckFailure && !(error instanceof IndeterminateAck);
+          settle(refused ? "refused" : "unknown", refused ? error.error : undefined);
+          throw error;
+        },
+      ),
+    );
   }
 
   /**
@@ -769,7 +849,7 @@ export class AssistantService implements AssistantThread {
     const lanes = this.deps.lanes;
     if (lanes?.managed(this.id) === true) {
       this.deps.log(`assistant ${this.id}: turn to its managed lane`);
-      return lanes.submit(this.id, text, "user", images);
+      return this.submitManaged(lanes, text, "user", images);
     }
     // A flip closes this thread's pane: nothing may reach it, or start another, until the flip ends.
     if (lanes?.flipping(this.id) === true)
@@ -786,8 +866,26 @@ export class AssistantService implements AssistantThread {
 
   say(text: string): Promise<void> {
     // A job line to a managed lane is refused, not held, while the lane is busy (the caller sees it was not delivered).
-    if (this.deps.lanes?.managed(this.id) === true) return this.deps.lanes.submit(this.id, `${this.prefix}${text}`, "background");
+    const lanes = this.deps.lanes;
+    if (lanes?.managed(this.id) === true) return this.submitManaged(lanes, `${this.prefix}${text}`, "background");
     return this.turn(`${this.prefix}${text}`);
+  }
+
+  /**
+   * A managed lane's input. Its refusals (`AckFailure`) and unknowns (`IndeterminateAck`) pass as
+   * they are; any other error is unknown too (Astra 4: unknown is not definitely unwritten), so no
+   * caller takes it as a refusal it may repeat or replace.
+   */
+  private async submitManaged(lanes: AssistantLaneHooks, text: string, kind: "user" | "background", images?: readonly AgentImage[]): Promise<void> {
+    try {
+      await lanes.submit(this.id, text, kind, images);
+    } catch (error) {
+      if (error instanceof AckFailure) throw error;
+      throw new IndeterminateAck({
+        code: "agent_cannot_respond",
+        message: `${this.title} may have this message (${error instanceof Error ? error.message : String(error)}); check the thread before sending it again.`,
+      });
+    }
   }
 
   /**

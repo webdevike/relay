@@ -173,9 +173,10 @@ export interface AssistantThread {
   listing(): Promise<AssistantAgent>;
   /**
    * Delivers `text` and any `images` as Isaac's next turn, starting or resuming the agent first. A `clientId` already
-   * delivered (or on its way) is not delivered again. Rejects with `AckFailure` (`agent_launch_failed`).
+   * delivered (or on its way) is not delivered again. `retry`: the phone sends again a turn it wrote and never heard
+   * back on; a managed lane answers it from its receipt and never delivers it (r7 contract 4). Rejects with `AckFailure` (`agent_launch_failed`).
    */
-  turn(text: string, images?: readonly AgentImage[], clientId?: string): Promise<void>;
+  turn(text: string, images?: readonly AgentImage[], clientId?: string, retry?: boolean): Promise<void>;
   /** A background job's message to the agent, delivered as a turn it then tells Isaac about. Rejects like `turn`. */
   say(text: string): Promise<void>;
   /** Types Isaac's credentials into the login page `url` the agent asked him to sign in to (message `messageId`). Rejects with `AckFailure`. */

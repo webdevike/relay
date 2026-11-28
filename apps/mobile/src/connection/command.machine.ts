@@ -11,7 +11,8 @@
  * `queued`; the next welcome sends them again with the same id (the host dedups by id), as does a
  * retry of an unconfirmed one. One that was on a wire before (`wired`) may have reached the host, so
  * its queued deadline makes it `unconfirmed`, never `unsent`: a turn's words then stay its own, and
- * are not handed back to the composer to go again under a new id (Astra 6c).
+ * are not handed back to the composer to go again under a new id (Astra 6c). The runtime sends a
+ * `wired` turn again as `retry: true`, which a managed lane never delivers twice (r7 contract 4).
  *
  * Pure: no timers of its own (the actor's clock runs the delays), no socket. The runtime
  * (`commands.ts` `CommandQueue`) sends the frame, then reports `command.sent`, and listens to the emitted

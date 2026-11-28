@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   defaultTabs,
   RENDER_REPORT_FEATURE,
@@ -23,9 +23,11 @@ import {
 } from "@relay/protocol";
 import { AgentsDeltaTracker } from "../src/agents/delta-tracker";
 import type { SessionFiles } from "../src/agents/session-files";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { CommandQueue } from "../../mobile/src/connection/commands";
+import { TurnReceipts } from "../src/assistant/turn-receipts";
 import { FileBoardStore } from "../src/boards/store";
 import { CommandDedupStore } from "../src/dedup";
 import { PairingCoordinator } from "../src/pairing";
@@ -2973,5 +2975,218 @@ describe("assistant.turn whose outcome is unknown", () => {
     await other.sink.sentCount(otherBefore + 1);
     expect(other.sink.last()).toEqual({ t: "ack", id: "turn-c3" });
     expect(nova.submits).toHaveLength(1);
+  });
+});
+
+// r7 contract 4 (Sol B2 / Astra 3a): the phone's real command queue sends a turn whose ack it never heard
+// again after the host was replaced (fresh dedup, thread memory and receipt store on the same file).
+// A managed lane answers it from the durable receipt and never hands it to the child a second time.
+describe("managed turn receipts across a host replacement", () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+  const receiptsPath = (): string => {
+    const dir = mkdtempSync(join(tmpdir(), "relay-receipts-"));
+    dirs.push(dir);
+    return join(dir, "omp-lanes", "turn-receipts.jsonl");
+  };
+
+  /** One host process: a paired session over a fresh thread, dedup and receipt store; `submits` counts what reached the child across processes. */
+  function host(path: string, submits: string[], outcome: "taken" | "hang" | "refused" = "taken"): Harness {
+    const lanes: AssistantLaneHooks = {
+      managed: () => true,
+      sessionOf: () => "nova-child",
+      record: () => null,
+      submit: (_id, text) => {
+        submits.push(text);
+        if (outcome === "taken") return Promise.resolve();
+        if (outcome === "refused") return Promise.reject(new AckFailure({ code: "agent_cannot_respond", message: "Nova is still working on your last message; send this once it replies" }));
+        return new Promise<void>(() => undefined);
+      },
+      close: () => Promise.resolve(),
+      flipping: () => false,
+    };
+    const nova = new AssistantService({ agent: { id: "nova", title: "Nova" }, lanes, receipts: new TurnReceipts(path), log: () => undefined } as unknown as AssistantServiceDeps);
+    const assistant: AssistantRelaying = {
+      threads: [nova],
+      thread: (id) => (id === undefined || id === "nova" ? nova : undefined),
+      agents: () => Promise.resolve([]),
+      observe: () => undefined,
+    };
+    const h = harness({ assistant });
+    pair(h);
+    return h;
+  }
+
+  /** The phone's `send` to host `h`: every frame is kept in `frames` and handed to the host. */
+  const wire = (h: Harness, frames: ClientMessage[]) => (message: ClientMessage): boolean => {
+    frames.push(message);
+    h.session.receive(message);
+    return true;
+  };
+  const turnCmd = { kind: "assistant.turn", agent: "nova", text: "ship it", clientId: "c1" } as const;
+  const cmds = (frames: ClientMessage[]): unknown[] => frames.map((frame) => (frame.t === "cmd" ? frame.cmd : frame.t));
+
+  it("a turn the first host delivered but whose ack was lost is acked by the next host from its receipt, not delivered again", async () => {
+    const path = receiptsPath();
+    const submits: string[] = [];
+    const frames: ClientMessage[] = [];
+    const queue = new CommandQueue();
+    const first = host(path, submits);
+    const firstBefore = first.sink.sent.length;
+    const sent = queue.enqueue(turnCmd, wire(first, frames));
+    await first.sink.sentCount(firstBefore + 1);
+    // The ack is written to a socket that dies before the phone reads it; then the host itself is replaced.
+    expect(first.sink.last()).toEqual({ t: "ack", id: "turn-c1" });
+    queue.onDisconnect();
+    const second = host(path, submits);
+    const secondBefore = second.sink.sent.length;
+    queue.onReconnect(wire(second, frames));
+    await second.sink.sentCount(secondBefore + 1);
+    expect(second.sink.last()).toEqual({ t: "ack", id: "turn-c1" });
+    queue.onAck("turn-c1");
+    await expect(sent).resolves.toBeUndefined();
+    expect(cmds(frames)).toEqual([turnCmd, { ...turnCmd, retry: true }]);
+    expect(submits).toEqual(["ship it"]);
+  });
+
+  it("a turn written to the child when the first host died, outcome never recorded, is turn_unknown on the next host", async () => {
+    const path = receiptsPath();
+    const submits: string[] = [];
+    const frames: ClientMessage[] = [];
+    const queue = new CommandQueue();
+    const first = host(path, submits, "hang");
+    const sent = queue.enqueue(turnCmd, wire(first, frames));
+    await Promise.resolve();
+    expect(submits).toEqual(["ship it"]);
+    queue.onDisconnect();
+    const second = host(path, submits);
+    const before = second.sink.sent.length;
+    queue.onReconnect(wire(second, frames));
+    await second.sink.sentCount(before + 1);
+    const answer = second.sink.last();
+    expect(answer).toMatchObject({ t: "nack", id: "turn-c1", error: { code: "turn_unknown", clientId: "c1" } });
+    if (answer.t !== "nack") throw new Error("expected a nack");
+    queue.onNack("turn-c1", answer.error);
+    await expect(sent).rejects.toMatchObject({ code: "turn_unknown" });
+    expect(submits).toEqual(["ship it"]);
+  });
+
+  it("a retry the host has no receipt for is turn_unknown and reaches no child; a retry after the in-memory ids are evicted is answered from the receipt", async () => {
+    const path = receiptsPath();
+    const submits: string[] = [];
+    const h = host(path, submits);
+    // The phone's command id for a turn is `turn-<clientId>` on every send, as `commandIdOf` names it.
+    const frame = (clientId: string, retry?: true): ClientMessage => ({ t: "cmd", id: `turn-${clientId}`, cmd: { kind: "assistant.turn", agent: "nova", text: clientId, clientId, ...(retry === true ? { retry } : {}) } });
+    let count = h.sink.sent.length;
+    h.session.receive(frame("never", true));
+    await h.sink.sentCount((count += 1));
+    expect(h.sink.last()).toMatchObject({ t: "nack", error: { code: "turn_unknown", clientId: "never" } });
+    // 257 turns push the first out of the thread's id map (256) and the device's command dedup (256).
+    for (let index = 0; index <= 256; index += 1) {
+      h.session.receive(frame(`k${String(index)}`));
+      await h.sink.sentCount((count += 1));
+    }
+    expect(submits).toHaveLength(257);
+    h.session.receive(frame("k0", true));
+    await h.sink.sentCount((count += 1));
+    expect(h.sink.last()).toEqual({ t: "ack", id: "turn-k0" });
+    expect(submits).toHaveLength(257);
+    expect(submits).not.toContain("never");
+  });
+
+  it("a phone from before `retry` gets its sends again of a recorded turn answered from the receipt; only an unrecorded id is delivered, as before", async () => {
+    const path = receiptsPath();
+    const submits: string[] = [];
+    const legacy = (clientId: string): ClientMessage => ({ t: "cmd", id: `turn-${clientId}`, cmd: { kind: "assistant.turn", agent: "nova", text: clientId, clientId } });
+    const first = host(path, submits);
+    let count = first.sink.sent.length;
+    first.session.receive(legacy("old1"));
+    await first.sink.sentCount(count + 1);
+    const second = host(path, submits);
+    count = second.sink.sent.length;
+    second.session.receive(legacy("old1"));
+    await second.sink.sentCount((count += 1));
+    expect(second.sink.last()).toEqual({ t: "ack", id: "turn-old1" });
+    second.session.receive(legacy("old2"));
+    await second.sink.sentCount((count += 1));
+    expect(submits).toEqual(["old1", "old2"]);
+  });
+
+  it("answers a retry of a refused turn with its refusal; a plain send of it again is a new attempt", async () => {
+    const path = receiptsPath();
+    const submits: string[] = [];
+    const first = host(path, submits, "refused");
+    let count = first.sink.sent.length;
+    first.session.receive({ t: "cmd", id: "turn-c1", cmd: turnCmd });
+    await first.sink.sentCount(count + 1);
+    const refusal = { code: "agent_cannot_respond", message: "Nova is still working on your last message; send this once it replies" };
+    expect(first.sink.last()).toEqual({ t: "nack", id: "turn-c1", error: refusal });
+    const second = host(path, submits);
+    count = second.sink.sent.length;
+    second.session.receive({ t: "cmd", id: "turn-c1", cmd: { ...turnCmd, retry: true } });
+    await second.sink.sentCount((count += 1));
+    expect(second.sink.last()).toEqual({ t: "nack", id: "turn-c1", error: refusal });
+    expect(submits).toHaveLength(1);
+    second.session.receive({ t: "cmd", id: "turn-c1b", cmd: turnCmd });
+    await second.sink.sentCount((count += 1));
+    expect(second.sink.last()).toEqual({ t: "ack", id: "turn-c1b" });
+    expect(submits).toHaveLength(2);
+  });
+
+  it("refuses a managed turn whose receipt cannot be written, with nothing sent", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "relay-receipts-"));
+    dirs.push(dir);
+    // The receipts' directory is a file: no line can be appended.
+    writeFileSync(join(dir, "omp-lanes"), "");
+    const submits: string[] = [];
+    const h = host(join(dir, "omp-lanes", "turn-receipts.jsonl"), submits);
+    const before = h.sink.sent.length;
+    h.session.receive({ t: "cmd", id: "turn-c1", cmd: turnCmd });
+    await h.sink.sentCount(before + 1);
+    expect(h.sink.last()).toMatchObject({ t: "nack", error: { code: "agent_cannot_respond", message: "Nova could not record this message, so nothing was sent. Send it again in a minute." } });
+    expect(submits).toEqual([]);
+  });
+
+  it("leaves a lane that is not managed on its own path: `retry` is ignored and no receipt is written", async () => {
+    const path = receiptsPath();
+    const lanes: AssistantLaneHooks = {
+      managed: () => false,
+      sessionOf: () => null,
+      record: () => null,
+      submit: () => Promise.reject(new Error("not managed")),
+      close: () => Promise.resolve(),
+      // The herdr path's first refusal: proves the turn went the herdr way without a herdr fixture.
+      flipping: () => true,
+    };
+    const astra = new AssistantService({ agent: { id: "astra", title: "Astra" }, lanes, receipts: new TurnReceipts(path), log: () => undefined } as unknown as AssistantServiceDeps);
+    await expect(astra.turn("hi", undefined, "c1", true)).rejects.toMatchObject({ error: { code: "agent_cannot_respond", message: "Astra is switching over; nothing was sent. Send again in a minute." } });
+    expect(existsSync(path)).toBe(false);
+  });
+
+  // Astra 4: unknown is not definitely unwritten. A managed lane's untyped failure reaches every caller (phone, job line,
+  // reaction, Catch Up) as `IndeterminateAck`, so none of them repeats or replaces it; its receipt answers a send again `turn_unknown`.
+  it("takes a managed lane's untyped failure as unknown on every path, never as a refusal", async () => {
+    const path = receiptsPath();
+    const submitted: string[] = [];
+    const lanes: AssistantLaneHooks = {
+      managed: () => true,
+      sessionOf: () => "nova-child",
+      record: () => null,
+      submit: (_id, text) => {
+        submitted.push(text);
+        return Promise.reject(new Error("write EPIPE"));
+      },
+      close: () => Promise.resolve(),
+      flipping: () => false,
+    };
+    const nova = new AssistantService({ agent: { id: "nova", title: "Nova" }, lanes, receipts: new TurnReceipts(path), log: () => undefined } as unknown as AssistantServiceDeps);
+    await expect(nova.say("build done")).rejects.toBeInstanceOf(IndeterminateAck);
+    await expect(nova.turn("reacted")).rejects.toBeInstanceOf(IndeterminateAck);
+    await expect(nova.turn("ship it", undefined, "c1")).rejects.toBeInstanceOf(IndeterminateAck);
+    expect(new TurnReceipts(path).get("nova", "c1")?.state).toBe("unknown");
+    await expect(new AssistantService({ agent: { id: "nova", title: "Nova" }, lanes, receipts: new TurnReceipts(path), log: () => undefined } as unknown as AssistantServiceDeps).turn("ship it", undefined, "c1")).rejects.toBeInstanceOf(IndeterminateAck);
+    expect(submitted).toHaveLength(3);
   });
 });

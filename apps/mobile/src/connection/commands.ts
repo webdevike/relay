@@ -9,6 +9,10 @@
  * (`unsent`), or with code `"timeout"` once it is unconfirmed. An unconfirmed command lives on: a
  * late ack or nack is reported to `onReport` listeners, and enqueueing the same id again (an
  * `assistant.turn` with the same `clientId`) sends it again with that id instead of a new one.
+ *
+ * A turn that already went out on a socket goes again as `retry: true` (r7 contract 4): a host that
+ * restarted since may have delivered it and forgotten the id, so a managed lane answers it from its
+ * receipt, or `turn_unknown`, and never delivers it a second time. Other commands go out unchanged.
  */
 import { createActor, type Actor } from "xstate";
 import type { AckError, ClientMessage, Command } from "@relay/protocol";
@@ -168,7 +172,8 @@ export class CommandQueue {
   }
 
   private put(entry: Entry, send: (message: ClientMessage) => unknown): void {
-    if (send({ t: "cmd", id: entry.id, cmd: entry.cmd }) !== false) entry.actor.send({ type: "command.sent" });
+    const cmd = entry.cmd.kind === "assistant.turn" && entry.actor.getSnapshot().context.wired ? { ...entry.cmd, retry: true as const } : entry.cmd;
+    if (send({ t: "cmd", id: entry.id, cmd }) !== false) entry.actor.send({ type: "command.sent" });
   }
 
   private settle(entry: Entry, outcome: { error: CommandError } | null): void {

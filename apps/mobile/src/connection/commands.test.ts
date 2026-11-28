@@ -209,6 +209,36 @@ describe("CommandQueue", () => {
       queue.onAck("turn-k2");
       await expect(Promise.all([a, b])).resolves.toEqual([undefined, undefined]);
     });
+
+    // r7 contract 4 (Sol B2 / Astra 3a): a turn that was on a wire goes again as `retry: true`, so a restarted host's
+    // managed lane answers it from its receipt instead of delivering it twice; its first send and other commands are unmarked.
+    it("marks a turn sent again after it was on a wire `retry: true`, on reconnect and on a retry of an unconfirmed one", async () => {
+      const queue = new CommandQueue();
+      const turn: Command = { kind: "assistant.turn", agent: "nova", text: "ship it", clientId: "k3" };
+      const { sent, send } = wire();
+      const first = queue.enqueue(turn, send);
+      queue.enqueue(insertText, send).catch(() => undefined);
+      queue.onDisconnect();
+      queue.onReconnect(send);
+      const turns = (): Command[] => sent.flatMap((message) => (message.t === "cmd" && message.cmd.kind === "assistant.turn" ? [message.cmd] : []));
+      expect(turns()).toEqual([turn, { ...turn, retry: true }]);
+      expect(sent.flatMap((message) => (message.t === "cmd" && message.cmd.kind === "text.insert" ? [message.cmd] : []))).toEqual([insertText, insertText]);
+      const timedOut = expect(first).rejects.toMatchObject({ code: "timeout" });
+      await vi.advanceTimersByTimeAsync(TURN_TIMEOUT_MS);
+      await timedOut;
+      queue.enqueue(turn, send).catch(() => undefined);
+      expect(turns()).toEqual([turn, { ...turn, retry: true }, { ...turn, retry: true }]);
+      expect(idsFromSent(sent).filter((id) => id === "turn-k3")).toHaveLength(3);
+    });
+
+    it("sends a turn that never reached a wire without `retry`, also on its first send after a reconnect", () => {
+      const queue = new CommandQueue();
+      const turn: Command = { kind: "assistant.turn", agent: "nova", text: "offline", clientId: "k4" };
+      const sent: ClientMessage[] = [];
+      void queue.enqueue(turn, () => false);
+      queue.onReconnect((message) => sent.push(message));
+      expect(sent).toEqual([{ t: "cmd", id: "turn-k4", cmd: turn }]);
+    });
   });
 
   it("rejects what is pending and forgets the unconfirmed when the phone switches hosts", async () => {
