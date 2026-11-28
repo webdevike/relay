@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -450,6 +450,19 @@ describe("OmpChild requests", () => {
     const { child } = start();
     expect(child.identity.pgid).toBe(child.identity.pid);
     expect(child.identity.launchId).toBe("L-test");
+    expect((await child.close("quiet")).outcome).toBe("clean");
+  });
+
+  it("r8 C2: the lane's record tag (holdFd) is the child's fd 3, so lsof names the child (and only it) as its holder", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "omp-rpc-tag-"));
+    dirs.push(dir);
+    const tag = join(dir, "polaris.L-test.child.tag");
+    const fd = openSync(tag, "w");
+    const { child } = start([], { holdFd: fd });
+    closeSync(fd);
+    const holders = spawnSync("/usr/sbin/lsof", ["-t", "--", tag], { encoding: "utf8" }).stdout.trim().split("\n");
+    expect(holders).toEqual([String(child.identity.pid)]);
+    expect(spawnSync("/bin/ps", ["-o", "pgid=", "-p", String(child.identity.pid)], { encoding: "utf8" }).stdout.trim()).toBe(String(child.identity.pid));
     expect((await child.close("quiet")).outcome).toBe("clean");
   });
 

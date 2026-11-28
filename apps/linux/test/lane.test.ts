@@ -131,15 +131,19 @@ function transcript(path: string): string {
 
 /**
  * The seed as recap.ts behaves: `--out <file>` (C4) gets the launch's recap; the hand-back's
- * `--append <thread.md>` (contract 3) appends one section to the thread, nothing else.
+ * `--append <thread.md> --id <id>` (contract 3, r8 C3) appends one section to the thread, nothing else,
+ * and nothing at all when that id's section is already there (eva-stage `recap.test.ts` proves the real one).
  */
 function fakeSeed(argv: string[]): { code: number | null; out: string } {
   const agent = argv[argv.indexOf("--agent") + 1] ?? "?";
   const appendAt = argv.indexOf("--append");
   const thread = appendAt === -1 ? undefined : argv[appendAt + 1];
   if (thread !== undefined) {
+    const idAt = argv.indexOf("--id");
+    const id = idAt === -1 ? "test" : argv[idAt + 1];
+    if (idAt !== -1 && existsSync(thread) && readFileSync(thread, "utf8").includes(`## Handback recap (${id ?? ""}, `)) return { code: 0, out: '{"ok":true,"already":true}\n' };
     mkdirSync(dirname(thread), { recursive: true });
-    appendFileSync(thread, `\n## Handback recap (test)\n\nRECAP ${agent}\n`);
+    appendFileSync(thread, `\n## Handback recap (${id ?? "test"}, ${new Date().toISOString()})\n\nRECAP ${agent}\n`);
     return { code: 0, out: '{"ok":true,"appended":true}\n' };
   }
   const at = argv.indexOf("--out");
@@ -1112,8 +1116,9 @@ describe("rollover (C2)", { timeout: 20_000 }, () => {
     expect(lastRollover(r)).toBeUndefined();
     r.sessions.splice(0, 1, fixtureSession({ id: sessionId, status: "idle" }));
     expect(await r.lanes.rollover("polaris", since, 300)).toMatchObject({ result: "pending" });
-    // The host dies here (old child closing). Its replacement reads only the lane file.
-    const replacement = new Lanes(r.lanes.deps);
+    // The host dies here (old child closing). Its replacement reads only the lane file; its process record is kept
+    // apart, since this "dead" host goes on in the same test process (a real replacement would reap its child, C2).
+    const replacement = new Lanes({ ...r.lanes.deps, sessionsRoot: join(r.root, "replacement-sessions") });
     expect(await replacement.rollover("polaris", since, 200)).toMatchObject({ result: "pending", detail: expect.stringContaining("started") });
     expect(r.spawns).toHaveLength(1);
     await until(() => lastRollover(r)?.["line"] === "admitted", 8_000);
@@ -1468,8 +1473,30 @@ describe("backout", { timeout: 20_000 }, () => {
     expect((await r.lanes.backout("polaris", false)).result).toBe("returned");
     expect(herdrRecord(r, "polaris")).toEqual({ history: [file] });
     expect(readFileSync(threadOf(r), "utf8").match(/## Handback recap/g)).toHaveLength(1);
-    expect(r.seeds.filter((argv) => argv.includes("--append"))).toHaveLength(1);
+    // The retry ran the seed again; recap.ts (C3) found the hand-back's own section by its id and appended nothing.
+    expect(r.seeds.filter((argv) => argv.includes("--append"))).toHaveLength(2);
     expect(rig({ root: r.root }).lanes.managed("polaris")).toBe(false);
+  });
+
+  it("Sol B3 / Astra (b)4, C3: a hand-back that stopped after its recap append and before its tombstone, retried by a NEW host on the same files, leaves exactly one recap section", async () => {
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: [SETTLED] });
+    await r.lanes.submit("polaris", "hi", "user");
+    const file = land(r, 0, "hi");
+    await finish(r, 0, "hi");
+    // The durable herdr record cannot be written: the hand-back stops after the append, before the tombstone.
+    mkdirSync(join(r.assistantsDir, "polaris.json"));
+    expect((await r.lanes.backout("polaris", false)).result).toBe("failed");
+    expect(readFileSync(threadOf(r), "utf8").match(/## Handback recap/g)).toHaveLength(1);
+    expect(returned(r, "polaris")).toHaveLength(0);
+    rmSync(join(r.assistantsDir, "polaris.json"), { recursive: true });
+    // A replacement host: a new `Lanes` on the same files, with no memory of the first append.
+    const replacement = rig({ root: r.root, flags: [SETTLED] });
+    expect((await replacement.lanes.backout("polaris", false)).result).toBe("returned");
+    expect(herdrRecord(replacement, "polaris")).toEqual({ history: [file] });
+    expect(readFileSync(threadOf(r), "utf8").match(/## Handback recap/g)).toHaveLength(1);
+    // The id is the launch the recap is of: the same on both hosts.
+    const ids = [...r.seeds, ...replacement.seeds].filter((argv) => argv.includes("--append")).map((argv) => argv[argv.indexOf("--id") + 1]);
+    expect(ids).toEqual([(r.spawns[0] as Spawned).launchId, (r.spawns[0] as Spawned).launchId]);
   });
 
   it("contract 6 / Astra 5: a backout whose answer times out (pending) keeps the transfer lock and the seal until its last write", async () => {
