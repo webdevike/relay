@@ -320,8 +320,10 @@ describe("hello gate (managed lanes)", () => {
       paneProcesses: () => Promise.resolve([]),
       closePane: (pane) => {
         closed.push(pane);
-        return Promise.resolve();
+        return Promise.resolve("closed" as const);
       },
+      herdrPanes: () => Promise.resolve([]),
+      reconnected: () => Promise.resolve(),
       legacyBusy: () => false,
       blocked: () => false,
       row: () => undefined,
@@ -329,7 +331,7 @@ describe("hello gate (managed lanes)", () => {
       providerChange: () => undefined,
       hostEnv: { HOME: root, USER: "u", LOGNAME: "u", SHELL: "/bin/sh", TMPDIR: root, LANG: "C" },
       hostOwnedEnv: () => ({}),
-      preflightDeps: { sha256: () => "", realpath: (p) => p, exists: () => false, isDir0700: () => false, which: () => null, home: root },
+      preflightDeps: { sha256: () => Promise.resolve(""), realpath: (p) => p, exists: () => false, isDir0700: () => false, which: () => null, home: root },
       readSecrets: () => "",
       log: () => undefined,
       now: Date.now,
@@ -338,7 +340,12 @@ describe("hello gate (managed lanes)", () => {
         throw new Error("no spawn in this test");
       },
     });
-    if (gated) provider.helloGate = (facts) => lanes.helloGate(facts);
+    if (gated) {
+      provider.helloGate = (facts) => lanes.helloGate(facts);
+      provider.helloBound = (facts) => {
+        lanes.bound(facts);
+      };
+    }
     const changes: string[] = [];
     provider.onChange = (change) => changes.push(change.kind);
     return { provider, closed, spawned, lanes, changes };
@@ -404,5 +411,37 @@ describe("hello gate (managed lanes)", () => {
     link(provider).send({ ...hello, kind: "assistant", assistant: "polaris", pid: 900 });
     expect(provider.sessions).toHaveLength(1);
     expect(closed).toEqual([]);
+  });
+
+  it("Sol B1 bind-before-publish: an own hello reaches its lane (`helloBound`) only once this connection is the one its session routes to, before the sessions are published", () => {
+    const provider = new OmpBridgeProvider("/unused.sock", () => undefined, null, () => Promise.resolve());
+    provider.helloGate = (facts) => (facts.pid === 900 ? "own" : null);
+    const atBind: { pid: number | null | undefined; listed: string[] }[] = [];
+    provider.helloBound = (facts) => atBind.push({ pid: provider.paneOf(facts.sessionId)?.pid, listed: provider.sessions.map((s) => s.id) });
+    link(provider).send({ ...hello, kind: "manual", pid: 700, herdrPane: "w1:p1" });
+    link(provider).send({ ...hello, kind: "assistant", assistant: "polaris", pid: 900, launchId: "L1" });
+    // At the bind: routing by "s1" reaches the own pid (the other connection is parked), and nothing published it yet.
+    expect(atBind).toEqual([{ pid: 900, listed: [] }]);
+    expect(provider.sessions.map((s) => [s.id, s.kind])).toEqual([["s1", "assistant"]]);
+  });
+
+  it("Sol B1 containment: a gate that throws parks only that hello; a bind hook that throws is logged; the bridge and every other session carry on", () => {
+    const logs: string[] = [];
+    const provider = new OmpBridgeProvider("/unused.sock", (line) => logs.push(line), null, () => Promise.resolve());
+    provider.helloGate = (facts) => {
+      if (facts.pid === 666) throw new Error("EACCES: polaris.lane.json");
+      return facts.pid === 900 ? "own" : null;
+    };
+    provider.helloBound = () => {
+      throw new Error("ENOSPC");
+    };
+    expect(() => {
+      link(provider).send({ ...hello, sessionId: "bad", kind: "assistant", assistant: "polaris", pid: 666 });
+      link(provider).send({ ...hello, sessionId: "own", kind: "assistant", assistant: "polaris", pid: 900, launchId: "L1" });
+    }).not.toThrow();
+    link(provider).send({ ...hello, sessionId: "n1", kind: "assistant", assistant: "nova", pid: 700 });
+    expect(provider.sessions.map((s) => s.id).sort()).toEqual(["n1", "own"]);
+    expect(logs.some((line) => line.includes("hello gate failed") && line.includes("parked"))).toBe(true);
+    expect(logs.some((line) => line.includes("not taken by its lane"))).toBe(true);
   });
 });

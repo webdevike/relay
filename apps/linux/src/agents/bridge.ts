@@ -245,13 +245,24 @@ export class OmpBridgeProvider implements AgentProvider {
   onChange: ((change: AgentProviderChange) => void) | null = null;
   /**
    * Consulted first on every hello (`Lanes.helloGate`): `quarantine` parks the connection,
-   * `own` and null take the normal path below. Unset, every hello takes the normal path.
+   * `own` and null take the normal path below. Unset, every hello takes the normal path. It decides
+   * only: an `own` connection is announced to its lane through `helloBound`, once it is bound.
+   * A gate that throws parks the connection (fail closed) and the bridge carries on.
    */
   helloGate:
     | ((facts: { sessionId: string; pid?: number; launchId?: string; kind?: string; assistant?: string; sessionFile?: string }) =>
         | "own"
         | "quarantine"
         | null)
+    | null = null;
+  /**
+   * Called for an `own` hello once this connection is bound (its pid and session set, every other
+   * connection on its session dropped or parked) and before the sessions are published: the lane
+   * learns its child's session only when routing by that session id reaches this very connection.
+   * A hook that throws is logged; the bridge carries on.
+   */
+  helloBound:
+    | ((facts: { sessionId: string; pid?: number; launchId?: string; kind?: string; assistant?: string; sessionFile?: string }) => void)
     | null = null;
 
   private readonly connections = new Set<Connection>();
@@ -278,7 +289,7 @@ export class OmpBridgeProvider implements AgentProvider {
     /** Directory a phone-started session opens in; `null` disables `agent.start`. */
     private readonly home: string | null,
     /** Closes a herdr pane (and the omp in it); `closeHerdrPane` outside tests. */
-    private readonly closePane: (paneId: string) => Promise<void> = closeHerdrPane,
+    private readonly closePane: (paneId: string) => Promise<unknown> = closeHerdrPane,
   ) {}
 
   get isAvailable(): boolean {
@@ -714,15 +725,22 @@ export class OmpBridgeProvider implements AgentProvider {
     if (connection.retired && frame.t !== "result") return;
     switch (frame.t) {
       case "hello": {
-        const verdict =
-          this.helloGate?.({
-            sessionId: frame.sessionId,
-            ...(frame.pid === undefined ? {} : { pid: frame.pid }),
-            ...(frame.launchId === undefined ? {} : { launchId: frame.launchId }),
-            ...(frame.kind === undefined ? {} : { kind: frame.kind }),
-            ...(frame.assistant === undefined ? {} : { assistant: frame.assistant }),
-            ...(frame.sessionFile === undefined ? {} : { sessionFile: frame.sessionFile }),
-          }) ?? null;
+        const facts = {
+          sessionId: frame.sessionId,
+          ...(frame.pid === undefined ? {} : { pid: frame.pid }),
+          ...(frame.launchId === undefined ? {} : { launchId: frame.launchId }),
+          ...(frame.kind === undefined ? {} : { kind: frame.kind }),
+          ...(frame.assistant === undefined ? {} : { assistant: frame.assistant }),
+          ...(frame.sessionFile === undefined ? {} : { sessionFile: frame.sessionFile }),
+        };
+        let verdict: "own" | "quarantine" | null;
+        try {
+          verdict = this.helloGate?.(facts) ?? null;
+        } catch (error) {
+          // The gate could not decide (a lane's file unreadable): this omp is parked, every other connection is untouched.
+          this.log(`agent session ${frame.sessionId}: hello gate failed (${error instanceof Error ? error.message : String(error)}); omp ${String(frame.pid ?? "?")} parked`);
+          verdict = "quarantine";
+        }
         if (verdict === "quarantine") {
           connection.quarantined = true;
           connection.pid = frame.pid ?? null;
@@ -802,6 +820,14 @@ export class OmpBridgeProvider implements AgentProvider {
           ...(frame.sessionFile === undefined ? {} : { sessionFile: frame.sessionFile }),
         };
         connection.sessionFile = frame.sessionFile ?? null;
+        // Bound: routing by this session id now reaches this connection. Only now does its lane take it as its child's.
+        if (verdict === "own") {
+          try {
+            this.helloBound?.(facts);
+          } catch (error) {
+            this.log(`agent session ${frame.sessionId}: own hello not taken by its lane: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }
         this.log(
           `agent session ${frame.sessionId} (${frame.title}) ${frame.status}${frame.account === undefined ? "" : ` on ${frame.account.profile}${frame.account.email === undefined ? "" : ` (${frame.account.email})`}`}`,
         );

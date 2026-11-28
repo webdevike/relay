@@ -756,9 +756,13 @@ export class AssistantService implements AssistantThread {
     }
   }
 
-  /** A herdr-lane start or delivery of this thread is in flight (a flip refuses until none is). */
+  /**
+   * A herdr-lane start, delivery or host close of this thread is in flight (a flip refuses until none
+   * is). Every other write to its session (generic replies, notes, guest rows, settings, answers) is
+   * counted by the lanes' mutation gate (`Lanes.admit`), which the flip checks as well.
+   */
   legacyBusy(): boolean {
-    return this.starting !== null || this.delivering > 0;
+    return this.starting !== null || this.delivering > 0 || this.closing;
   }
 
   private async deliver(text: string, images?: readonly AgentImage[]): Promise<void> {

@@ -465,8 +465,10 @@ export class AckFailure extends Error {
 
 /**
  * The command was handed on but its outcome is unknown (a managed lane wrote the input to omp and
- * got no answer, or omp stopped while taking it). The phone sees an ordinary `nack`; the host keeps
- * the turn's client id, so the same turn sent again gets this answer instead of a second delivery.
+ * got no answer, or omp stopped while taking it). The phone sees a `turn_unknown` nack with the
+ * turn's `clientId` (`session.ts`); the host keeps that client id, so the same turn sent again gets
+ * this answer instead of a second delivery. In-host callers (Catch Up, reactions, Call Me) take it
+ * as "may have landed": no fallback, no second effect.
  */
 export class IndeterminateAck extends AckFailure {
   readonly indeterminate = true;
