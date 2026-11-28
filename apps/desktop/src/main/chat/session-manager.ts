@@ -50,6 +50,8 @@ import { windowFromShare } from './context-window'
 
 /** The log row of an answer sent from here that Relay has not settled yet. */
 const sentRowId = (dialogId: string): string => `${dialogRowId(dialogId)}-sent`
+/** The log row of a card Stop cancelled from here that Relay has not settled yet. */
+const stoppingRowId = (dialogId: string): string => `${dialogRowId(dialogId)}-stopping`
 
 export class CodedError extends Error {
   constructor(
@@ -224,6 +226,8 @@ export class SessionManager {
   private blockers = new Map<string, Blocker>()
   /** Cards answered here whose answer Relay has not confirmed yet, with what their row says after. */
   private answering = new Map<string, string>()
+  /** Cards whose cancel Stop sent from here, until Relay's resolved frame. */
+  private stopping = new Set<string>()
   private firsts: FirstPrompt[] = []
   private remoteSeq = 0
 
@@ -911,23 +915,30 @@ export class SessionManager {
   private settle(session: string, dialogId: string, outcome?: DialogOutcome): void {
     const b = this.blockers.get(session)
     if (b && blockerDialog(b).id === dialogId) this.blockers.delete(session)
+    const stopped = this.stopping.delete(dialogId)
     const summary = this.answering.get(dialogId)
-    if (summary === undefined) return
+    if (summary === undefined) {
+      if (stopped) this.note(session, null, stoppingRowId(dialogId))
+      return
+    }
     this.answering.delete(dialogId)
+    // After a Stop, only omp's own word that it took the answer logs it as answered.
     const text =
       outcome === 'cancelled'
         ? `Not used: it had already stopped waiting (${summary})`
-        : outcome === 'unknown'
+        : outcome === 'unknown' || (stopped && outcome === undefined)
           ? `Not confirmed: check the thread before answering again (${summary})`
           : answerRowText(summary)
-    this.note(session, makeMessage(dialogRowId(dialogId), 'notice', text), sentRowId(dialogId))
+    this.note(session, makeMessage(dialogRowId(dialogId), 'notice', text), sentRowId(dialogId), stoppingRowId(dialogId))
   }
 
-  /** Puts `note` in the log of every pane showing `session`, replacing a note of the same id (and of `drop`). */
-  private note(session: string, note: ChatMessage, drop?: string): void {
+  /** Puts `note` (if any) in the log of every pane showing `session`, replacing a note of the same id and of each of `drop`. */
+  private note(session: string, note: ChatMessage | null, ...drop: string[]): void {
     for (const pane of this.panes.values()) {
       const r = pane.remote
-      if (r?.session === session) r.notes = [...r.notes.filter((n) => n.id !== note.id && n.id !== drop), note]
+      if (r?.session !== session) continue
+      const kept = r.notes.filter((n) => n.id !== note?.id && !drop.includes(n.id))
+      r.notes = note === null ? kept : [...kept, note]
     }
   }
 
@@ -1069,15 +1080,19 @@ export class SessionManager {
   /** Stops a session running elsewhere; a question or approval it waits on is cancelled first. */
   private async abortAway(pane: Pane, session: string): Promise<boolean> {
     const relay = this.deps.relay!
+    // A card already Stopping is not cancelled again; Stop then only aborts.
     const b = this.blockers.get(session)
-    const cancel = b ? answerFor(session, b, { kind: 'cancel' }) : null
+    const cancel = b && !this.stopping.has(blockerDialog(b).id) ? answerFor(session, b, { kind: 'cancel' }) : null
     if (b && cancel) {
       const cancelled = await relay.command(cancel.cmd).then(
         () => true,
         () => false,
       )
+      // The ack means the cancel was sent, not taken: the card stays, "Stopping…", until Relay's resolved frame.
       if (cancelled) {
-        this.settle(session, blockerDialog(b).id)
+        const id = blockerDialog(b).id
+        this.stopping.add(id)
+        this.note(session, makeMessage(stoppingRowId(id), 'notice', 'Stopping…'))
         this.renderSession(session)
       }
     }

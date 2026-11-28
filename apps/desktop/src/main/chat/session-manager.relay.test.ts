@@ -493,6 +493,30 @@ describe('SessionManager with Relay: chats omp runs outside this app', () => {
       relay.emit({ kind: 'askResolved', session: 'out', id: 'k1', outcome: 'unknown' })
       expect(shown()).toEqual(['user:hi', 'notice:Not confirmed: check the thread before answering again (Blue)'])
     })
+
+    it('Stop with a sent answer pending: the cancel ack shows Stopping and keeps the card; a delayed resolve without outcome is not logged as answered', async () => {
+      const { mgr, relay, shown } = asked()
+      await mgr.answerUi('pane-1', 'ask:k1', blue)
+      expect(await mgr.abort('pane-1')).toBe(true)
+      expect(mgr.snapshot('pane-1').dialog?.id).toBe('ask:k1')
+      expect(shown()).toEqual(['user:hi', 'notice:Sent: Blue', 'notice:Stopping…', 'notice:Which color?'])
+      relay.emit({ kind: 'askResolved', session: 'out', id: 'k1' })
+      expect(mgr.snapshot('pane-1').dialog).toBeNull()
+      expect(shown()).toEqual(['user:hi', 'notice:Not confirmed: check the thread before answering again (Blue)'])
+    })
+
+    it('Stop then a resolve naming the outcome: cancelled is not used; with nothing pending the card just goes', async () => {
+      const h = asked()
+      await h.mgr.answerUi('pane-1', 'ask:k1', blue)
+      await h.mgr.abort('pane-1')
+      h.relay.emit({ kind: 'askResolved', session: 'out', id: 'k1', outcome: 'cancelled' })
+      expect(h.shown()).toEqual(['user:hi', 'notice:Not used: it had already stopped waiting (Blue)'])
+      const q = asked()
+      await q.mgr.abort('pane-1')
+      expect(q.shown()).toEqual(['user:hi', 'notice:Stopping…', 'notice:Which color?'])
+      q.relay.emit({ kind: 'askResolved', session: 'out', id: 'k1' })
+      expect(q.shown()).toEqual(['user:hi'])
+    })
   })
 
   it('shows an approval as a confirm card: Confirm approves from the desktop, Decline denies', async () => {
