@@ -34,10 +34,11 @@ jobs:
           test/lane.test.ts test/lane.machine.test.ts test/lane-slash.test.ts test/omp-rpc.test.ts test/omp-ui.test.ts
           test/bridge.test.ts test/managed-provider.test.ts test/assistant.test.ts test/herdr-bounds.test.ts
           test/session.test.ts test/session-files.test.ts test/catchup.test.ts test/callme.test.ts test/reactions.test.ts
-          test/asr-bundle.test.ts
+          test/transfer-lock.test.ts test/session-lease.test.ts test/turn-receipts.test.ts test/lane-host.test.ts
+          test/lane-dry-run.test.ts test/asr-bundle.test.ts
       - name: Phone turn and command reducers
         working-directory: apps/mobile
-        run: npx vitest run --no-cache src/state src/connection src/boards
+        run: npx vitest run --no-cache src/state src/connection src/boards src/agents
       - name: Desktop read-only assistant history
         working-directory: apps/desktop
         run: npx vitest run --no-cache src/main/chat src/main/assistants
