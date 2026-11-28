@@ -20,13 +20,24 @@ describe("classifySlash (Sol B4 / Astra parity)", () => {
     expect(classifySlash("look", photo, available)).toEqual({ kind: "prompt", message: "look" });
   });
 
-  it("skills and file commands go through prompt and keep photos", () => {
-    expect(classifySlash("/skill:review the diff", photo, available)).toEqual({
-      kind: "prompt",
-      message: "/skill:review the diff",
-    });
+  it("skills and file commands go through prompt as typed", () => {
+    expect(classifySlash("/skill:review the diff", [], available)).toEqual({ kind: "prompt", message: "/skill:review the diff" });
     expect(classifySlash("/skill:unlisted x", [], available)).toEqual({ kind: "prompt", message: "/skill:unlisted x" });
-    expect(classifySlash("/ship now", photo, available)).toEqual({ kind: "prompt", message: "/ship now" });
+    expect(classifySlash("/ship now", [], available)).toEqual({ kind: "prompt", message: "/ship now" });
+  });
+
+  it("Sol SF slash / Astra 7: a skill or file command captioning photos is literalized before dispatch, photos kept", () => {
+    expect(classifySlash("/skill:review the diff", photo, available)).toEqual({ kind: "prompt", message: " /skill:review the diff" });
+    expect(classifySlash("/skill:unlisted x", photo, available)).toEqual({ kind: "prompt", message: " /skill:unlisted x" });
+    expect(classifySlash("/ship now", photo, available)).toEqual({ kind: "prompt", message: " /ship now" });
+    expect(classifySlash("/shrug ok", photo, available)).toEqual({ kind: "prompt", message: " /shrug ok" });
+  });
+
+  it("Sol SF slash / Astra 7: inherited object keys are unknown words, never a lane operation or a refusal", () => {
+    for (const name of ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf", "isPrototypeOf", "__defineGetter__"]) {
+      expect(classifySlash(`/${name}`, [], available), name).toEqual({ kind: "prompt", message: `/${name}` });
+      expect(classifySlash(`/${name} x`, [], []), name).toEqual({ kind: "prompt", message: `/${name} x` });
+    }
   });
 
   it("extension and mcp commands go through prompt; with photos the caption goes literally", () => {
@@ -63,12 +74,8 @@ describe("classifySlash (Sol B4 / Astra parity)", () => {
     expect(classifySlash("/goal clear", [], available)).toEqual({ kind: "rpc", command: { type: "goal", op: "drop" } });
   });
 
-  it("/goal <objective> and set/create replace the goal: drop prelude, then create", () => {
-    const create = (objective: string) => ({
-      kind: "rpc",
-      prelude: { type: "goal", op: "drop" },
-      command: { type: "goal", op: "create", objective },
-    });
+  it("Sol SF slash: /goal <objective> and set/create are one RPC goal create, never a drop first (omp refuses it while a goal exists)", () => {
+    const create = (objective: string) => ({ kind: "rpc", command: { type: "goal", op: "create", objective } });
     expect(classifySlash("/goal ship the beta", [], available)).toEqual(create("ship the beta"));
     expect(classifySlash("/goal set ship the beta", [], available)).toEqual(create("ship the beta"));
     expect(classifySlash("/goal create ship it", [], available)).toEqual(create("ship it"));
@@ -93,10 +100,21 @@ describe("classifySlash (Sol B4 / Astra parity)", () => {
   });
 
   it("TUI-only builtins are refused visibly with what to do instead", () => {
-    for (const text of ["/resume", "/tree", "/fork", "/btw what is x", "/plan", "/settings", "/rewind", "/status"]) {
+    for (const text of ["/plan", "/settings", "/status", "/hotkeys"]) {
       const decision = classifySlash(text, [], available);
       expect(decision.kind, text).toBe("refuse");
       if (decision.kind === "refuse") expect(decision.message, text).toMatch(/only works in the omp terminal\. \S/);
+    }
+  });
+
+  it("Sol SF slash: builtins omp offers over RPC but Relay does not wire say so, not 'terminal-only'", () => {
+    for (const text of ["/btw what is x", "/live", "/login", "/logout", "/resume", "/tree", "/fork", "/rewind", "/branch"]) {
+      const decision = classifySlash(text, [], available);
+      expect(decision.kind, text).toBe("refuse");
+      if (decision.kind === "refuse") {
+        expect(decision.message, text).toMatch(/isn't wired in Relay\. \S/);
+        expect(decision.message, text).not.toContain("terminal");
+      }
     }
   });
 

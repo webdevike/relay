@@ -9,6 +9,7 @@ import {
   composeEnv,
   OmpChild,
   parseChildEnv,
+  MAX_INPUT_FRAME_BYTES,
   preflight,
   preflightLane,
   sha256File,
@@ -268,6 +269,28 @@ describe("preflight", () => {
     ).toMatch(/unreadable/);
   });
 
+  it("Sol SF failure-bound / Astra SF clock: an abort during a hash (deadline or cancelled launch) refuses at once, naming why; later pins are never hashed", async () => {
+    const hashed: string[] = [];
+    const stop = new AbortController();
+    // A dep that never answers and ignores its signal is still cut off by preflight itself.
+    const hanging: Partial<PreflightDeps> = {
+      sha256: (p) => {
+        hashed.push(p);
+        return new Promise<string>(() => undefined);
+      },
+    };
+    const out = preflight(cfg, { ...good, ...hanging }, secrets, stop.signal);
+    expect(hashed).toEqual(["/real/omp"]);
+    stop.abort(new Error("it ran out of time checking its runtime"));
+    expect(await out).toEqual({ ok: false, reason: "it ran out of time checking its runtime" });
+    expect(hashed).toEqual(["/real/omp"]);
+    // Already aborted: nothing is hashed at all.
+    const none: string[] = [];
+    const aborted = AbortSignal.abort(new Error("the launch was cancelled"));
+    expect(await preflight(cfg, { ...good, sha256: (p) => (none.push(p), Promise.resolve(SHA_A)) }, secrets, aborted)).toEqual({ ok: false, reason: "the launch was cancelled" });
+    expect(none).toEqual([]);
+  });
+
   describe("preflightLane (before a flip closes the pane)", () => {
     const files: Record<string, string> = { "/home/prime.md": "You are Polaris.\n" };
     const text = (f: string) => {
@@ -338,6 +361,20 @@ describe("sha256File", () => {
 
   it("rejects a missing file", async () => {
     await expect(sha256File("/nonexistent/omp-hash-test")).rejects.toThrow(/ENOENT/);
+  });
+
+  it("Sol SF failure-bound: aborting its signal stops a hash at once and closes the stream", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "omp-hash-"));
+    onTestFinished(() => {
+      rmSync(dir, { recursive: true, force: true });
+    });
+    const fifo = join(dir, "never");
+    expect(spawnSync("mkfifo", [fifo]).status).toBe(0);
+    const stop = new AbortController();
+    const hashing = sha256File(fifo, 60_000, stop.signal);
+    stop.abort(new Error("cancelled"));
+    await expect(hashing).rejects.toThrow("cancelled");
+    await expect(sha256File(fifo, 60_000, AbortSignal.abort(new Error("already")))).rejects.toThrow("already");
   });
 });
 
@@ -476,6 +513,37 @@ describe("OmpChild requests", () => {
     const unwritten = await child.request({ type: "abort" }, 1000).catch((e: unknown) => e);
     expect(unwritten).not.toBeInstanceOf(Unanswered);
     expect(String(unwritten)).toMatch(/closed/);
+  });
+
+  it("Astra 3c: a success, a late error and the result coalesced in one read are handled in order: the caller's onAnswer runs before the next frame", async () => {
+    const { child, frames } = start();
+    const order: string[] = [];
+    child.onFrame = (f) => {
+      frames.push(f);
+      if (f["id"] === "p1") order.push(`frame ${String(f["type"])} ${String(f["success"] ?? f["status"] ?? "")}`);
+    };
+    const answered = child.request({ type: "fake_silent", id: "p1" }, 3000, (f) => order.push(`answer ${String(f["success"])}`));
+    const lines = [
+      { id: "p1", type: "response", command: "prompt", success: true },
+      { id: "p1", type: "response", command: "prompt", success: false, error: "failed after admission" },
+      { type: "prompt_result", id: "p1", agentInvoked: true, status: "error" },
+    ];
+    child.send({ type: "fake_raw", raw: lines.map((l) => `${JSON.stringify(l)}\n`).join("") });
+    const first = await answered;
+    order.push("caller resumed");
+    expect(first["success"]).toBe(true);
+    expect(order).toEqual(["answer true", "frame response false", "frame prompt_result error", "caller resumed"]);
+  });
+
+  it("Sol B5: a line longer than MAX_INPUT_FRAME_BYTES is refused before anything is written (a plain error, not Unanswered)", async () => {
+    const { child } = start();
+    const huge = "x".repeat(MAX_INPUT_FRAME_BYTES);
+    const refused = await child.request({ type: "prompt", message: huge }, 1000).catch((e: unknown) => e);
+    expect(refused).not.toBeInstanceOf(Unanswered);
+    expect(String(refused)).toMatch(/too large for omp/);
+    // The phone's largest turn (4 photos at the protocol's cap) still fits.
+    expect(MAX_INPUT_FRAME_BYTES).toBeGreaterThanOrEqual(4 * 6 * 1024 * 1024 + 64 * 1024);
+    expect((await child.request({ type: "abort" }, 3000))["success"]).toBe(true);
   });
 });
 

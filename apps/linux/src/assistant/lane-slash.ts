@@ -24,21 +24,28 @@
 // | Input                                              | Result                                                        |
 // |----------------------------------------------------|---------------------------------------------------------------|
 // | plain text (no leading "/")                        | prompt, text as is (photos ride along)                        |
-// | `/skill:<n>` or a listed skill / file command      | prompt as is, photos too (both paths pass images)             |
-// | listed extension / custom / mcp_prompt command      | prompt as is; with photos: literal prompt (would drop photos)  |
+// | ANY slash caption WITH photos                      | literal prompt " " + text, photos kept: nothing is dispatched |
+// |                                                    | as a command (relay-bridge.ts sendUserMessage did the same)   |
+// | `/skill:<n>` or a listed skill / file command      | prompt as is                                                  |
+// | listed extension / custom / mcp_prompt command      | prompt as is                                                  |
 // | headless builtin (listed `source: "builtin"`)       | prompt as is (omp runs it, `command_output`, agentInvoked)     |
 // | `/compact [instructions]`                          | rpc `compact {customInstructions?}`                           |
 // | `/goal`, `/goal status|get|show`, objectiveless set| rpc `goal get`                                                |
 // | `/goal pause|resume|drop`, `/goal clear`           | rpc `goal pause|resume|drop` (clear = drop; no confirm in RPC) |
-// | `/goal <objective>`, `/goal set|create <obj>`      | rpc `goal create {objective}` after prelude `goal drop`        |
-// |                                                    | (TUI `set` replaces; a failed prelude = there was none)        |
+// | `/goal <objective>`, `/goal set|create <obj>`      | rpc `goal create {objective}` only: omp refuses it while a     |
+// |                                                    | goal is active or paused, so the existing goal is kept and     |
+// |                                                    | Isaac is told to `/goal drop` first (never a drop + create)    |
 // | `/goal budget ...`                                 | refuse (RPC sets a budget only at create)                      |
 // | `/new`                                             | lane `new` (fresh seeded launch, never resume)                 |
 // | `/exit`, `/quit`, `/q`                             | lane `exit` (managed close)                                    |
 // | `/new x`, `/exit x` (arguments)                    | refuse (the commands take none)                                |
-// | other TUI-only builtin (table below)               | refuse with what to do instead (never a model prompt)          |
+// | other TUI-only builtin (table below)               | refuse with what to do instead (never a model prompt): "only   |
+// |                                                    | works in the omp terminal", or "isn't wired in Relay" where     |
+// |                                                    | omp://rpc.md has an RPC for it Relay does not use              |
 // | unknown `/word` (not builtin, not listed)          | prompt as is (omp sends it to the model, as the TUI would)     |
-// | any consumed slash (rpc/lane/refuse/builtin/ext.)  | WITH photos: literal prompt " " + text, photos kept, as today  |
+//
+// Every table is a Map: a name is looked up as an own key only, so `/constructor`, `/toString` or
+// `/__proto__` is an unknown word (sent to the model as typed) and can never become a lane operation.
 //
 // The literal form puts one space before the "/": omp parses commands only at position 0
 // (parse.ts:23, agent-session.ts:9037), so the model gets the caption and the photos unchanged.
@@ -61,11 +68,8 @@ export type SlashRpcCommand =
 export type SlashDecision =
   /** Send `message` as an RPC `prompt` with the submission's images. */
   | { readonly kind: "prompt"; readonly message: string }
-  /**
-   * Send `command` (no images). With `prelude`, send it first and ignore its failure (a `goal drop`
-   * with no goal fails); then send `command` and report its result.
-   */
-  | { readonly kind: "rpc"; readonly command: SlashRpcCommand; readonly prelude?: SlashRpcCommand }
+  /** Send `command` (no images) and report its result. */
+  | { readonly kind: "rpc"; readonly command: SlashRpcCommand }
   /** A lane operation: `new` = fresh seeded launch, `exit` = managed close. Never a resume. */
   | { readonly kind: "lane"; readonly op: "new" | "exit" }
   /** Nothing sent; show `message` in the thread. */
@@ -80,53 +84,60 @@ export interface SlashCapability {
 
 /**
  * TUI-only builtins (no headless `handle` in omp 18.22.2; names and aliases from
- * slash-commands/builtin-*.ts) other than the ones mapped above, with what to do instead.
+ * slash-commands/builtin-*.ts) other than the ones mapped above, with what to do instead. `rpc`: omp
+ * offers it over RPC (omp://rpc.md: `btw`, `live_start`, `login`/`logout`, `fork`, `branch`,
+ * `navigate_tree`, `switch_session`), but Relay does not wire it for a managed lane.
  */
-const TUI_ONLY: Readonly<Record<string, string>> = {
-  btw: "Ask it as a normal message instead.",
-  branch: "Rewinding a managed thread is not supported; use /new for a fresh thread.",
-  rewind: "Rewinding a managed thread is not supported; use /new for a fresh thread.",
-  fork: "Forking a managed thread is not supported; use /new for a fresh thread.",
-  tree: "Rewinding a managed thread is not supported; use /new for a fresh thread.",
-  resume: "A managed thread never resumes another session; use /new for a fresh thread.",
-  clear: "Use /new for a fresh thread.",
-  delete: "Deleting sessions is not available from the phone.",
-  restart: "Use /exit, then send a message to start the thread again.",
-  "guided-goal": "Use /goal <objective> instead.",
-  plan: "Plan mode needs the terminal; describe the plan you want in a message instead.",
-  "plan-review": "Plan mode needs the terminal.",
-  vibe: "Vibe mode needs the terminal.",
-  loop: "Loops need the terminal.",
-  queue: "Send the message normally; it queues behind the running turn.",
-  pause: "Use the stop button instead.",
-  live: "Live voice needs the terminal.",
-  record: "Recording needs the terminal.",
-  settings: "Settings need the terminal.",
-  setup: "Provider setup needs the terminal.",
-  providers: "Provider setup needs the terminal.",
-  login: "Sign-in needs the terminal.",
-  logout: "Sign-out needs the terminal.",
-  hotkeys: "Hotkeys only exist in the terminal.",
-  extensions: "Ask for the extension status in a message instead.",
-  status: "Ask for the status in a message instead.",
-  agents: "Agent management needs the terminal.",
-  hub: "The subagent hub needs the terminal.",
-  subagents: "The subagent hub needs the terminal.",
-  git: "Ask for the git action in a message instead.",
-  local: "This command needs the terminal.",
-  skills: "Run a skill with /skill:<name> instead.",
-  debug: "The debug menu needs the terminal.",
-  tan: "This command needs the terminal.",
-  omfg: "This command needs the terminal.",
-  cleanse: "This command needs the terminal.",
-  collab: "Collaboration needs the terminal.",
-  join: "Collaboration needs the terminal.",
-  leave: "Collaboration needs the terminal.",
-  copy: "Copying needs the terminal.",
-  open: "Opening files needs the terminal.",
-};
+const TUI_ONLY: ReadonlyMap<string, { readonly instead: string; readonly rpc?: true }> = new Map([
+  ["btw", { instead: "Ask it as a normal message instead.", rpc: true }],
+  ["branch", { instead: "Rewinding a managed thread is not supported; use /new for a fresh thread.", rpc: true }],
+  ["rewind", { instead: "Rewinding a managed thread is not supported; use /new for a fresh thread.", rpc: true }],
+  ["fork", { instead: "Forking a managed thread is not supported; use /new for a fresh thread.", rpc: true }],
+  ["tree", { instead: "Rewinding a managed thread is not supported; use /new for a fresh thread.", rpc: true }],
+  ["resume", { instead: "A managed thread never resumes another session; use /new for a fresh thread.", rpc: true }],
+  ["clear", { instead: "Use /new for a fresh thread." }],
+  ["delete", { instead: "Deleting sessions is not available from the phone." }],
+  ["restart", { instead: "Use /exit, then send a message to start the thread again." }],
+  ["guided-goal", { instead: "Use /goal <objective> instead." }],
+  ["plan", { instead: "Plan mode needs the terminal; describe the plan you want in a message instead." }],
+  ["plan-review", { instead: "Plan mode needs the terminal." }],
+  ["vibe", { instead: "Vibe mode needs the terminal." }],
+  ["loop", { instead: "Loops need the terminal." }],
+  ["queue", { instead: "Send the message normally once it has replied." }],
+  ["pause", { instead: "Use the stop button instead." }],
+  ["live", { instead: "Start a call from the phone instead.", rpc: true }],
+  ["record", { instead: "Recording needs the terminal." }],
+  ["settings", { instead: "Settings need the terminal." }],
+  ["setup", { instead: "Provider setup needs the terminal." }],
+  ["providers", { instead: "Provider setup needs the terminal." }],
+  ["login", { instead: "Sign in on the Mini instead.", rpc: true }],
+  ["logout", { instead: "Sign out on the Mini instead.", rpc: true }],
+  ["hotkeys", { instead: "Hotkeys only exist in the terminal." }],
+  ["extensions", { instead: "Ask for the extension status in a message instead." }],
+  ["status", { instead: "Ask for the status in a message instead." }],
+  ["agents", { instead: "Agent management needs the terminal." }],
+  ["hub", { instead: "The subagent hub needs the terminal." }],
+  ["subagents", { instead: "The subagent hub needs the terminal." }],
+  ["git", { instead: "Ask for the git action in a message instead." }],
+  ["local", { instead: "This command needs the terminal." }],
+  ["skills", { instead: "Run a skill with /skill:<name> instead." }],
+  ["debug", { instead: "The debug menu needs the terminal." }],
+  ["tan", { instead: "This command needs the terminal." }],
+  ["omfg", { instead: "This command needs the terminal." }],
+  ["cleanse", { instead: "This command needs the terminal." }],
+  ["collab", { instead: "Collaboration needs the terminal." }],
+  ["join", { instead: "Collaboration needs the terminal." }],
+  ["leave", { instead: "Collaboration needs the terminal." }],
+  ["copy", { instead: "Copying needs the terminal." }],
+  ["open", { instead: "Opening files needs the terminal." }],
+]);
 
-const LANE_OPS: Readonly<Record<string, "new" | "exit">> = { new: "new", exit: "exit", quit: "exit", q: "exit" };
+const LANE_OPS: ReadonlyMap<string, "new" | "exit"> = new Map([
+  ["new", "new"],
+  ["exit", "exit"],
+  ["quit", "exit"],
+  ["q", "exit"],
+]);
 
 /** parse.ts:22-36: the name ends at the first whitespace or ":"; null when not a command. */
 function parse(text: string): { name: string; token: string; args: string } | null {
@@ -145,11 +156,8 @@ function goal(args: string): SlashDecision {
   const space = args.search(/\s/);
   const word = space === -1 ? args : args.slice(0, space);
   const tail = space === -1 ? "" : args.slice(space).trim();
-  const create = (objective: string): SlashDecision => ({
-    kind: "rpc",
-    prelude: { type: "goal", op: "drop" },
-    command: { type: "goal", op: "create", objective },
-  });
+  // omp's `create` is refused while a goal is active or paused: the existing goal stays untouched.
+  const create = (objective: string): SlashDecision => ({ kind: "rpc", command: { type: "goal", op: "create", objective } });
   switch (word) {
     case "":
     case "status":
@@ -190,37 +198,32 @@ export function classifySlash(
   const asIs: SlashDecision = { kind: "prompt", message: text };
   const parsed = parse(text);
   if (parsed === null) return asIs;
-  const withPhotos = attachments.length > 0;
-  // A consumed command would drop the photos: send the caption literally, as today's bridge did.
-  const consumed = (decision: SlashDecision): SlashDecision =>
-    withPhotos ? { kind: "prompt", message: ` ${text}` } : decision;
+  // A slash caption on photos is never dispatched (skills and file commands included): the model gets
+  // the caption literally next to the photos, as today's bridge sent it (Sol SF / Astra 7).
+  if (attachments.length > 0) return { kind: "prompt", message: ` ${text}` };
 
-  // Skills run first in RPC (rpc-mode.ts:1932-1945) and file commands expand to text; both keep images.
+  // Skills run first in RPC (rpc-mode.ts:1932-1945); file commands expand to text.
   if (parsed.token.startsWith("skill:")) return asIs;
   const listed =
     available.find((c) => c.name === parsed.token || (c.aliases?.includes(parsed.token) ?? false)) ??
     available.find((c) => c.name === parsed.name || (c.aliases?.includes(parsed.name) ?? false));
   if (listed !== undefined && (listed.source === "skill" || listed.source === "file")) return asIs;
 
-  if (parsed.name === "compact") {
-    return consumed({
-      kind: "rpc",
-      command: parsed.args === "" ? { type: "compact" } : { type: "compact", customInstructions: parsed.args },
-    });
-  }
-  if (parsed.name === "goal") return consumed(goal(parsed.args));
-  const lane = LANE_OPS[parsed.name];
+  if (parsed.name === "compact")
+    return { kind: "rpc", command: parsed.args === "" ? { type: "compact" } : { type: "compact", customInstructions: parsed.args } };
+  if (parsed.name === "goal") return goal(parsed.args);
+  const lane = LANE_OPS.get(parsed.name);
   if (lane !== undefined) {
-    if (parsed.args !== "" || parsed.token !== parsed.name) {
-      return consumed({ kind: "refuse", message: `/${parsed.name} takes no arguments here.` });
-    }
-    return consumed({ kind: "lane", op: lane });
+    if (parsed.args !== "" || parsed.token !== parsed.name) return { kind: "refuse", message: `/${parsed.name} takes no arguments here.` };
+    return { kind: "lane", op: lane };
   }
-  if (listed !== undefined) return consumed(asIs);
-  const instead = TUI_ONLY[parsed.name];
-  if (instead !== undefined) {
-    return consumed({ kind: "refuse", message: `/${parsed.name} only works in the omp terminal. ${instead}` });
-  }
+  if (listed !== undefined) return asIs;
+  const tuiOnly = TUI_ONLY.get(parsed.name);
+  if (tuiOnly !== undefined)
+    return {
+      kind: "refuse",
+      message: tuiOnly.rpc === true ? `/${parsed.name} isn't wired in Relay. ${tuiOnly.instead}` : `/${parsed.name} only works in the omp terminal. ${tuiOnly.instead}`,
+    };
   return asIs;
 }
 

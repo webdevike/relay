@@ -29,10 +29,11 @@ export interface LaneChildRef {
 }
 
 /**
- * One input for omp. `user`: Isaac's turn or an answer follow-up (steers into a running turn).
- * `background`: a job line (`/assistant/say`), never queued behind work: omp must be settled, also
- * right after a cold launch (it never steers behind the prime). `rollover`: the rollover's own trigger
- * line, the one input that steers in right behind the prime.
+ * One input for omp. `user`: Isaac's turn or an answer follow-up; while one is unfinished (no
+ * `prompt_result` yet) the runtime refuses the next before anything is written (contract 5: one
+ * unfinished user input, never steered in behind it). `background`: a job line (`/assistant/say`), never
+ * queued behind work: omp must be settled, also right after a cold launch (it never steers behind the
+ * prime). `rollover`: the rollover's own trigger line, the one input that steers in right behind the prime.
  */
 export interface LaneInputItem {
   readonly opId: string;

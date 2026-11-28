@@ -1,13 +1,26 @@
 // Managed lanes (`src/assistant/lane.ts`) against a fake `omp --mode rpc-ui` child: launch, hello gate,
 // one unobserved input, slash commands, exits, rollover, flip and backout from every lane state.
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { spawn, type ChildProcess } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentMessage, AgentSession, AssistantMessage } from "@relay/protocol";
 import { OmpChild } from "../src/agents/omp-rpc";
-import { type HelloFacts, LANE_ADMIT_MIN_MS, LANE_DELIVER_MS, LANE_TURN_MS, type LaneAgent, Lanes } from "../src/assistant/lane";
+import {
+  grewPast,
+  hasMessages,
+  type HelloFacts,
+  LANE_ADMIT_MIN_MS,
+  LANE_DELIVER_MS,
+  LANE_TURN_MS,
+  type LaneAgent,
+  Lanes,
+  LATE_TAIL_BYTES,
+  lastActivityMs,
+  SCAN_BYTES,
+  WALK_DEPTH,
+} from "../src/assistant/lane";
 import { AckFailure, type AgentProviderChange, IndeterminateAck } from "../src/seams";
 import { holdTransferLock, tryTransferLock } from "./fixtures/transfer-lock-holder";
 
@@ -172,6 +185,8 @@ function rig(o: {
   /** Called on every lane change, as the host's listeners are: they read the lanes back at once. */
   changed?: (lanes: Lanes, id: string) => void;
   paneProcesses?: (paneId: string) => Promise<readonly number[]>;
+  /** Each preflight hash: answers `pin` (the matching sha) when it likes, or never; `signal` aborts with the turn's deadline or a cancel. */
+  hash?: (path: string, pin: string, signal?: AbortSignal) => Promise<string>;
   /** Herdr's close of a pane (after the rig records it in `closed`); `unknown`: herdr never answered. */
   closePane?: (paneId: string) => Promise<"closed" | "unknown" | undefined>;
   /** Every agent pane herdr lists (`herdr agent list`); default none. */
@@ -291,9 +306,10 @@ function rig(o: {
     hostEnv: { HOME: join(root, "home"), USER: "rig", LOGNAME: "rig", SHELL: "/bin/zsh", TMPDIR: join(root, "tmp"), LANG: "en_US.UTF-8" },
     hostOwnedEnv: () => ({ RELAY_AGENTS_SOCKET: join(root, "agents.sock") }),
     preflightDeps: {
-      sha256: async (path) => {
+      sha256: async (path, signal) => {
         await o.preflightGate?.();
-        return path.includes("relay-bridge") ? SHA_BRIDGE : path.endsWith("config.yml") ? SHA_CONFIG : path === SEED_EXE || path === SEED_SCRIPT ? SHA_SEED : (o.ompSha ?? SHA_OMP);
+        const pin = path.includes("relay-bridge") ? SHA_BRIDGE : path.endsWith("config.yml") ? SHA_CONFIG : path === SEED_EXE || path === SEED_SCRIPT ? SHA_SEED : (o.ompSha ?? SHA_OMP);
+        return o.hash === undefined ? pin : o.hash(path, pin, signal);
       },
       realpath: (path) => path,
       exists: (path) => !path.endsWith(".local/state/omp"),
@@ -673,17 +689,60 @@ const PNG = { mimeType: "image/png", data: "iVBORw0KGgo=" };
 const WORKING = '--state={"isSettled":false,"isStreaming":true,"queuedMessageCount":0}';
 const ROLLOVER_LINE = "[From Polaris's background jobs] Rollover: fresh context. Your recap of the last conversation is above; your notes are in work/eva/agents/polaris/thread.md";
 const enospc = (): Error => Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
+const JPG = { mimeType: "image/jpeg", data: "/9j/4AAQSkZJRgABAQ==" };
+const STILL_WORKING = "Polaris is still working on your last message; send this once it replies.";
+/** Waits until the lane has read every frame spawn `i` wrote so far: a later answer of the same pipe is a barrier. */
+const drain = async (r: Rig, i: number): Promise<void> => {
+  await (r.spawns[i] as Spawned).child.request({ type: "get_available_thinking_levels" }, 5_000);
+};
+/** omp completes the prompt `message` of spawn `i` (`prompt_result` with `status`), and the lane has read it. */
+const finish = async (r: Rig, i: number, message: string, status = "completed"): Promise<void> => {
+  emit(r, i, { type: "prompt_result", id: requestOf(r, i, message), agentInvoked: true, status, ...(status === "error" ? { error: { message: "rate limited" } } : {}) });
+  await drain(r, i);
+};
 
 describe("one unconfirmed input (Sol B2 / Astra 6)", { timeout: 20_000 }, () => {
-  it("Sol B2 / Astra 6a: omp's admission is the receipt, so steering goes on through a long-running turn, the same words twice included", async () => {
-    // The turn runs on: no prompt_result, no transcript row.
+  it("Sol B2 / Astra 3c contract 5: while omp has not completed a user input, the next is refused with nothing written (never steered); its prompt_result frees the lane", async () => {
+    // The turn runs on: no prompt_result yet.
     const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: [WORKING] });
     await r.lanes.submit("polaris", "start the long job", "user");
+    for (const [text, images] of [
+      ["also check the logs", undefined],
+      ["and this photo", [PNG]],
+      ["/compact", undefined],
+    ] as const) {
+      const refused = await refusal(r.lanes.submit("polaris", text, "user", images));
+      expect(refused).toEqual({ code: "agent_cannot_respond", message: STILL_WORKING });
+    }
+    expect(prompts(r, 0)).toEqual(["PRIME polaris", "start the long job"]);
+    expect(r.commands(0).some((c) => c["type"] === "compact")).toBe(false);
+    await finish(r, 0, "start the long job");
     await r.lanes.submit("polaris", "also check the logs", "user");
-    await r.lanes.submit("polaris", "again", "user");
-    await r.lanes.submit("polaris", "again", "user");
-    expect(prompts(r, 0)).toEqual(["PRIME polaris", "start the long job", "also check the logs", "again", "again"]);
+    expect(prompts(r, 0)).toEqual(["PRIME polaris", "start the long job", "also check the logs"]);
     expect(r.lanes.listing()[0]).toMatchObject({ state: "ready.open", unobserved: null });
+  });
+
+  it("Astra 3c: a success, a late error and the result coalesced in one read: the error is shown once and the lane is free (phases moved before the next frame)", async () => {
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: ["--coalesce=risky"] });
+    await r.lanes.submit("polaris", "risky", "user");
+    await drain(r, 0);
+    const errors = r.rows.filter((row) => row.text.includes("“risky”"));
+    expect(errors.map((row) => row.text)).toEqual(["Polaris took “risky” but then reported an error (provider failed after queueing). Check what completed before sending it again."]);
+    await r.lanes.submit("polaris", "next", "user");
+    expect(prompts(r, 0)).toEqual(["PRIME polaris", "risky", "next"]);
+  });
+
+  it("Sol B2: a correlated prompt_result abort or error is not a delivered turn: it is said so, once, and the lane is free", async () => {
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } } });
+    await r.lanes.submit("polaris", "first", "user");
+    await finish(r, 0, "first", "aborted");
+    expect(r.rows.at(-1)?.text).toBe("Polaris stopped working on “first” before finishing it (aborted). Check what completed before sending it again.");
+    await r.lanes.submit("polaris", "second", "user");
+    await finish(r, 0, "second", "error");
+    expect(r.rows.at(-1)?.text).toBe("Polaris could not finish “second” (rate limited). Check what completed before sending it again.");
+    await finish(r, 0, "second", "error");
+    expect(r.rows.filter((row) => row.text.includes("“second”"))).toHaveLength(1);
+    await r.lanes.submit("polaris", "third", "user");
   });
 
   it("a written input omp did not confirm in time stays the one unconfirmed input until omp's own answer for that request id", async () => {
@@ -691,10 +750,11 @@ describe("one unconfirmed input (Sol B2 / Astra 6)", { timeout: 20_000 }, () => 
     await expect(r.lanes.submit("polaris", "first", "user")).rejects.toBeInstanceOf(IndeterminateAck);
     expect(r.lanes.listing()[0]).toMatchObject({ state: "ready.unconfirmed", unobserved: "first" });
     // Nothing else is written meanwhile: a second turn and a job line are refused.
-    expect((await refusal(r.lanes.submit("polaris", "second", "user"))).message).toContain("hasn't confirmed your last message");
+    expect((await refusal(r.lanes.submit("polaris", "second", "user"))).message).toBe(STILL_WORKING);
     expect((await refusal(r.lanes.submit("polaris", "job line", "background"))).message).toContain("busy");
     expect(prompts(r, 0)).toEqual(["PRIME polaris", "first"]);
     await until(() => r.lanes.listing()[0]?.state === "ready.open", 4000);
+    await drain(r, 0);
     await r.lanes.submit("polaris", "second", "user");
   });
 
@@ -733,8 +793,9 @@ describe("one unconfirmed input (Sol B2 / Astra 6)", { timeout: 20_000 }, () => 
   it("Sol B2 / Astra 6a: the same words on disk are no receipt: repeated text with other photos, a delayed identical prime row, a retained transcript under a moved pointer", async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "lane-old-")));
     roots.push(root);
-    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: ["--slow=look at this:60000"], admitMs: 300 });
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: ["--prompt-result", "--slow=look at this:60000"], admitMs: 300 });
     await r.lanes.submit("polaris", "warm up", "user");
+    await drain(r, 0);
     await expect(r.lanes.submit("polaris", "look at this", "user", [PNG])).rejects.toBeInstanceOf(IndeterminateAck);
     // An earlier "look at this" (other photos) persisted late, the prime's own row persisted late.
     land(r, 0, "look at this");
@@ -746,15 +807,16 @@ describe("one unconfirmed input (Sol B2 / Astra 6)", { timeout: 20_000 }, () => 
     r.lanes.observe({ kind: "sessions" });
     await new Promise((res) => setTimeout(res, 700));
     expect(r.lanes.listing()[0]).toMatchObject({ state: "ready.unconfirmed", unobserved: "look at this" });
-    expect((await refusal(r.lanes.submit("polaris", "next", "user"))).message).toContain("hasn't confirmed your last message");
+    expect((await refusal(r.lanes.submit("polaris", "next", "user"))).message).toBe(STILL_WORKING);
     // omp's own answer for that request id is the receipt.
     emit(r, 0, { type: "response", id: requestOf(r, 0, "look at this"), command: "prompt", success: true });
     await until(() => r.lanes.listing()[0]?.state === "ready.open");
   });
 
   it("Astra 6b: a builtin's late local completion (agentInvoked:false, no prompt_result) settles it", async () => {
-    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: ["--builtin=/dirs", "--slow=/dirs:1200"], admitMs: 300 });
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: ["--prompt-result", "--builtin=/dirs", "--slow=/dirs:1200"], admitMs: 300 });
     await r.lanes.submit("polaris", "warm up", "user");
+    await drain(r, 0);
     await expect(r.lanes.submit("polaris", "/dirs", "user")).rejects.toBeInstanceOf(IndeterminateAck);
     expect(r.lanes.listing()[0]?.state).toBe("ready.unconfirmed");
     await until(() => r.lanes.listing()[0]?.state === "ready.open", 4000);
@@ -764,6 +826,7 @@ describe("one unconfirmed input (Sol B2 / Astra 6)", { timeout: 20_000 }, () => 
   it("Astra 6b: a late refusal (its first answer) says it was not delivered; a failure after admission says check what completed, never to send it again", async () => {
     const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: ["--slow=risky:60000"], admitMs: 300 });
     await r.lanes.submit("polaris", "warm up", "user");
+    await finish(r, 0, "warm up");
     await expect(r.lanes.submit("polaris", "risky", "user")).rejects.toBeInstanceOf(IndeterminateAck);
     emit(r, 0, { type: "response", id: requestOf(r, 0, "risky"), command: "prompt", success: false, error: "image too large" });
     await until(() => r.lanes.listing()[0]?.state === "ready.open");
@@ -781,19 +844,19 @@ describe("one unconfirmed input (Sol B2 / Astra 6)", { timeout: 20_000 }, () => 
     expect(prompts(r, 0)).toEqual(["PRIME polaris"]);
   });
 
-  it("refuses a job line while omp says it is working, but lets Isaac's turn steer in", async () => {
+  it("refuses a job line while omp says it is working, and Isaac's next turn while his last is unfinished (contract 5)", async () => {
     const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: [WORKING] });
     await r.lanes.submit("polaris", "first", "user");
     const line = await refusal(r.lanes.submit("polaris", "job line", "background"));
     expect(line.message).toContain("busy");
-    await r.lanes.submit("polaris", "steer this", "user");
-    await until(() => r.commands(0).some((c) => c["message"] === "steer this"));
-    expect(r.commands(0).some((c) => c["message"] === "job line")).toBe(false);
+    expect((await refusal(r.lanes.submit("polaris", "steer this", "user"))).message).toBe(STILL_WORKING);
+    expect(r.commands(0).some((c) => c["message"] === "steer this" || c["message"] === "job line")).toBe(false);
   });
 
   it("runs a slash command through the same RPC prompt and shows its output as a row", async () => {
-    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: ["--builtin=/dirs"] });
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: ["--prompt-result", "--builtin=/dirs"] });
     await r.lanes.submit("polaris", "warm up", "user");
+    await drain(r, 0);
     await r.lanes.submit("polaris", "/dirs", "user");
     await until(() => r.rows.some((row) => row.text === "ran /dirs"));
     expect(r.lanes.listing()[0]?.state).toBe("ready.open");
@@ -801,16 +864,16 @@ describe("one unconfirmed input (Sol B2 / Astra 6)", { timeout: 20_000 }, () => 
     expect(sent.at(-1)).toMatchObject({ message: "/dirs", streamingBehavior: "steer" });
   });
 
-  it("refuses a job line while a question is open; Isaac's turn steers in over it, with no explicit cancel (omp interrupts the ask, the turn goes on)", async () => {
+  it("refuses a job line while a question is open, and a new turn while the asking one is unfinished: the card is the answer path, nothing is written", async () => {
     const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: ["--ui-on=start"] });
     await r.lanes.submit("polaris", "start", "user");
     await until(() => r.lanes.listing()[0]?.openDialogs === 1);
     const line = await refusal(r.lanes.submit("polaris", "job", "background"));
     expect(line.message).toContain("waiting on Isaac");
-    await r.lanes.submit("polaris", "never mind, do this", "user");
-    expect(r.commands(0).at(-1)).toMatchObject({ type: "prompt", message: "never mind, do this", streamingBehavior: "steer" });
+    expect((await refusal(r.lanes.submit("polaris", "never mind, do this", "user"))).message).toBe(STILL_WORKING);
+    expect(prompts(r, 0)).toEqual(["PRIME polaris", "start"]);
     expect(r.commands(0).some((c) => c["type"] === "extension_ui_response")).toBe(false);
-    await until(() => r.lanes.listing()[0]?.openDialogs === 0);
+    expect(r.lanes.listing()[0]?.openDialogs).toBe(1);
   });
 });
 
@@ -829,13 +892,35 @@ describe("child exit", { timeout: 20_000 }, () => {
   });
 
   it("Sol B2 / Astra 6b: a forced backout over an unconfirmed input shows its recovery row, quoting it and naming its picture, never advising a blind resend", async () => {
-    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: ["--slow=send the report:60000"], admitMs: 300 });
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: ["--prompt-result", "--slow=send the report:60000"], admitMs: 300 });
     await r.lanes.submit("polaris", "warm up", "user");
+    await drain(r, 0);
     await expect(r.lanes.submit("polaris", "send the report", "user", [PNG])).rejects.toBeInstanceOf(IndeterminateAck);
     expect((await r.lanes.backout("polaris", true)).result).toBe("returned");
-    expect(r.rows.map((row) => row.text)).toContain(
-      "Polaris stopped before your message was confirmed: “send the report” with 1 picture (image/png). Check what completed before sending it again.",
-    );
+    const row = r.rows.map((entry) => entry.text).find((text) => text.startsWith("Polaris stopped before your message was confirmed: “send the report” with 1 picture (image/png)"));
+    expect(row).toMatch(/kept for review in .+\. Check what completed before sending it again\.$/);
+  });
+
+  it("Sol B2 / Astra 3c: a kill with an admitted, unfinished turn with photos keeps the exact turn (full text, every photo) for review, never replayed; the refused second one is not in it", async () => {
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } } });
+    const text = `${"the whole report, every word of it ".repeat(12)}end`;
+    await r.lanes.submit("polaris", text, "user", [PNG, JPG]);
+    expect((await refusal(r.lanes.submit("polaris", "and this other photo", "user", [JPG]))).message).toBe(STILL_WORKING);
+    process.kill((r.spawns[0] as Spawned).child.identity.pid, "SIGKILL");
+    await until(() => r.lanes.listing()[0]?.state === "idle");
+    const rows = r.rows.filter((row) => row.text.startsWith("Polaris stopped"));
+    expect(rows).toHaveLength(1);
+    const row = rows[0]?.text ?? "";
+    expect(row).toContain(`stopped while working on your message “${text}” with 2 pictures (image/png, image/jpeg)`);
+    const dir = /kept for review in (\S+)\. Check what completed before sending it again;/.exec(row)?.[1] ?? "";
+    expect(dir.startsWith(join(r.root, "logs", "recovery", "polaris"))).toBe(true);
+    expect(readFileSync(join(dir, "message.txt"), "utf8")).toBe(text);
+    expect(readFileSync(join(dir, "photo-1.png"))).toEqual(Buffer.from(PNG.data, "base64"));
+    expect(readFileSync(join(dir, "photo-2.jpeg"))).toEqual(Buffer.from(JPG.data, "base64"));
+    expect(readdirSync(dir).sort()).toEqual(["message.txt", "photo-1.png", "photo-2.jpeg"]);
+    // Nothing was replayed: the next turn launches fresh with only its own text.
+    await r.lanes.submit("polaris", "next", "user");
+    expect(prompts(r, 1)).toEqual(["PRIME polaris", "next"]);
   });
 
   it("Sol B2: open asks settle under the old session id when the child exits (the phone's card is closed, not left dead)", async () => {
@@ -854,10 +939,11 @@ describe("child exit", { timeout: 20_000 }, () => {
 
 describe("rollover (C2)", { timeout: 20_000 }, () => {
   it("Sol B3 / Astra 8: rolled only once the new child's prime (with the recap, C4) and the line were admitted; lastRollover recorded; the same window is then fresh", async () => {
-    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: [SETTLED] });
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: [SETTLED, "--prompt-result"] });
     expect(await r.lanes.rollover("nova", 0)).toEqual({ result: "not_managed" });
     const since = Date.now();
     await r.lanes.submit("polaris", "hi", "user");
+    await drain(r, 0);
     const sessionId = r.lanes.sessionOf("polaris") as string;
     // A child that started inside the window is not `fresh`: only this window's admitted line is.
     const file = land(r, 0, "hi");
@@ -915,8 +1001,9 @@ describe("rollover (C2)", { timeout: 20_000 }, () => {
   });
 
   it("holds only the lane whose close was not clean; another managed lane keeps taking turns", async () => {
-    const r = rig({ lanes: { polaris: { v: 1, history: [] }, iris: { v: 1, history: [] } }, flags: [SETTLED, "--exit-on-eof=1"] });
+    const r = rig({ lanes: { polaris: { v: 1, history: [] }, iris: { v: 1, history: [] } }, flags: [SETTLED, "--prompt-result", "--exit-on-eof=1"] });
     await r.lanes.submit("polaris", "hi", "user");
+    await drain(r, 0);
     aged(land(r, 0, "hi"));
     const out = await r.lanes.rollover("polaris", Date.now() + 1, 5_000);
     expect(out.result).toBe("held");
@@ -933,6 +1020,130 @@ describe("rollover (C2)", { timeout: 20_000 }, () => {
     expect((await r.lanes.rollover("polaris", 0)).result).toBe("held");
     expect((await refusal(r.lanes.submit("polaris", "hi", "user"))).message).toContain("lane file unreadable");
     await r.lanes.submit("iris", "fine", "user");
+  });
+
+  /** Polaris with one finished turn on an aged transcript, its child quiet: ready for a rollover. `flags(n)`: spawn n's fake. */
+  const rollable = async (flags: (n: number) => string[], o: Partial<Parameters<typeof rig>[0]> = {}) => {
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags, timings: { eofMs: 5_000, termMs: 600, killMs: 600 }, ...o });
+    await r.lanes.submit("polaris", "hi", "user");
+    await drain(r, 0);
+    aged(land(r, 0, "hi"));
+    return r;
+  };
+  /** The bridge reaches `sessionId` through spawn `i`'s own pid (the gate's bound-identity check). */
+  const bind = (r: Rig, i: number): string => {
+    const sessionId = `sess-${(r.spawns[i] as Spawned).launchId}`;
+    r.panes.set(sessionId, { pid: (r.spawns[i] as Spawned).child.identity.pid, herdrPane: null, sessionFile: null });
+    return sessionId;
+  };
+  const lastRollover = (r: Rig): Record<string, unknown> | undefined => laneFile(r, "polaris")["lastRollover"] as Record<string, unknown> | undefined;
+  const quiet = [SETTLED, "--prompt-result"];
+
+  it("Sol B3 / Astra 5 contract 6: after `pending` while the old child still closes, the fence holds (no control, no turn); a same-window call only reads; the fence lifts once the op is over", async () => {
+    const r = await rollable((n) => (n === 0 ? [...quiet, "--eof-delay=1500"] : quiet));
+    const old = bind(r, 0);
+    const since = Date.now();
+    expect(await r.lanes.rollover("polaris", since, 300)).toMatchObject({ result: "pending" });
+    expect(r.lanes.listing()[0]?.state).toBe("closing");
+    // Recorded as started before EOF: a host that died now would never start a second rollover that night.
+    expect(lastRollover(r)).toMatchObject({ window: new Date(since).toISOString(), result: "pending", line: "unknown" });
+    expect(() => r.lanes.admit(old, "a settings change")).toThrow(/rolling over/);
+    expect((await refusal(r.lanes.submit("polaris", "late turn", "user"))).message).toContain("switching over");
+    expect((await r.lanes.rollover("polaris", since, 50)).result).toBe("pending");
+    expect(r.spawns).toHaveLength(1);
+    await until(() => lastRollover(r)?.["line"] === "admitted", 8_000);
+    await until(() => r.lanes.listing()[0]?.state === "ready.open");
+    r.lanes.admit(bind(r, 1), "a settings change")();
+    expect(await r.lanes.rollover("polaris", since, 100)).toMatchObject({ result: "fresh" });
+    expect(r.spawns).toHaveLength(2);
+    expect(prompts(r, 0)).toEqual(["PRIME polaris", "hi"]);
+  });
+
+  it("Sol B3 contract 6: after `pending` while the new child is bound but not primed, nothing reaches it until its prime and line are admitted", async () => {
+    const r = await rollable((n) => (n === 0 ? quiet : [...quiet, "--delay=600"]));
+    const since = Date.now();
+    expect(await r.lanes.rollover("polaris", since, 300)).toMatchObject({ result: "pending" });
+    await until(() => r.spawns.length === 2 && r.lanes.sessionOf("polaris") === `sess-${(r.spawns[1] as Spawned).launchId}`);
+    expect(r.lanes.listing()[0]?.state).toBe("starting");
+    const fresh = bind(r, 1);
+    expect(r.lanes.owns(fresh)).toBe(true);
+    expect(() => r.lanes.admit(fresh, "a note")).toThrow(/rolling over/);
+    await until(() => lastRollover(r)?.["line"] === "admitted", 8_000);
+    await until(() => r.lanes.listing()[0]?.state === "ready.open");
+    r.lanes.admit(fresh, "a note")();
+    expect(r.commands(1).map((c) => c["type"])).not.toContain("extension_ui_response");
+  });
+
+  it("contract 6: a session-addressed control to a bound but unprimed child is refused by its phase alone (a cold turn, no fence)", async () => {
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: ["--delay=600"] });
+    const turn = r.lanes.submit("polaris", "hi", "user");
+    await until(() => r.lanes.sessionOf("polaris") !== null);
+    const session = bind(r, 0);
+    expect(r.lanes.listing()[0]?.state).toBe("starting");
+    expect(() => r.lanes.admit(session, "a settings change")).toThrow(/is starting, not ready for it; nothing was sent/);
+    await turn;
+    r.lanes.admit(session, "a settings change")();
+  });
+
+  it("contract 6 / C2: a line whose admission was unknown and then refused late: the fence holds until then; failed is recorded and alerted, never fresh", async () => {
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: [`--slow=${ROLLOVER_LINE}:60000`], admitMs: 300 });
+    const since = Date.now();
+    expect(await r.lanes.rollover("polaris", since, 5_000)).toMatchObject({ result: "pending" });
+    const session = bind(r, 0);
+    expect(r.lanes.listing()[0]?.state).toBe("ready.unconfirmed");
+    expect(() => r.lanes.admit(session, "a note")).toThrow(/rolling over/);
+    expect((await r.lanes.rollover("polaris", since, 50)).result).toBe("pending");
+    emit(r, 0, { type: "response", id: requestOf(r, 0, ROLLOVER_LINE), command: "prompt", success: false, error: "line refused" });
+    await until(() => lastRollover(r)?.["result"] === "failed");
+    expect(lastRollover(r)).toMatchObject({ result: "failed", line: "failed" });
+    expect((await r.lanes.rollover("polaris", since, 50)).result).toBe("failed");
+    expect(r.alerts().map((alert) => alert.kind)).toContain("rollover_failed");
+    await until(() => r.lanes.listing()[0]?.state === "ready.open");
+    r.lanes.admit(session, "a note")();
+    expect(r.spawns).toHaveLength(1);
+  });
+
+  it("Sol B3 crash/retry: busy before EOF records nothing; once EOF is near the window is recorded as started, and a replacement host answers pending and starts nothing; later fresh", async () => {
+    const r = await rollable((n) => (n === 0 ? [...quiet, "--eof-delay=1500"] : quiet));
+    const sessionId = r.lanes.sessionOf("polaris") as string;
+    const since = Date.now();
+    r.sessions.push(fixtureSession({ id: sessionId, status: "working" }));
+    expect((await r.lanes.rollover("polaris", since, 2_000)).result).toBe("busy");
+    expect(lastRollover(r)).toBeUndefined();
+    r.sessions.splice(0, 1, fixtureSession({ id: sessionId, status: "idle" }));
+    expect(await r.lanes.rollover("polaris", since, 300)).toMatchObject({ result: "pending" });
+    // The host dies here (old child closing). Its replacement reads only the lane file.
+    const replacement = new Lanes(r.lanes.deps);
+    expect(await replacement.rollover("polaris", since, 200)).toMatchObject({ result: "pending", detail: expect.stringContaining("started") });
+    expect(r.spawns).toHaveLength(1);
+    await until(() => lastRollover(r)?.["line"] === "admitted", 8_000);
+    expect(await replacement.rollover("polaris", since, 200)).toMatchObject({ result: "fresh" });
+    expect(r.spawns).toHaveLength(2);
+  });
+
+  it("Astra SF: a rollover whose result the lane file cannot record is never answered rolled: held, the window stays started (pending), no second op", async () => {
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: quiet });
+    const write = r.lanes.store.write.bind(r.lanes.store);
+    r.lanes.store.write = (id, record) => {
+      if (record.lastRollover?.result === "rolled") throw enospc();
+      write(id, record);
+    };
+    const since = Date.now();
+    expect(await r.lanes.rollover("polaris", since, 5_000)).toMatchObject({ result: "held", detail: expect.stringContaining("could not record this window") });
+    expect(lastRollover(r)).toMatchObject({ window: new Date(since).toISOString(), result: "pending", line: "unknown" });
+    expect((await r.lanes.rollover("polaris", since, 1_000)).result).toBe("pending");
+    expect(r.spawns).toHaveLength(1);
+    expect(r.alerts().map((alert) => alert.kind)).toContain("persist_failed");
+  });
+
+  it("Sol SF failure-bound: a quiet check whose get_state never answers is busy inside the run's deadline: nothing closed or recorded, the fence lifts", async () => {
+    const r = await rollable(() => [...quiet, "--silent-state"]);
+    const t0 = performance.now();
+    expect(await r.lanes.rollover("polaris", Date.now(), 800)).toMatchObject({ result: "busy", detail: "no get_state answer" });
+    expect(performance.now() - t0).toBeLessThan(2_500);
+    expect(alive((r.spawns[0] as Spawned).child.identity.pid)).toBe(true);
+    expect(lastRollover(r)).toBeUndefined();
+    r.lanes.admit(bind(r, 0), "a note")();
   });
 });
 
@@ -979,8 +1190,9 @@ describe("lane file writes fail lane-locally (Astra 4)", { timeout: 20_000 }, ()
   });
 
   it("Astra 4: a transcript pointer the lane file cannot record leaves the running child alone, and holds the lane once it exits", async () => {
-    const r = rig({ lanes: { polaris: { v: 1, history: [] } } });
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: ["--prompt-result"] });
     await r.lanes.submit("polaris", "hi", "user");
+    await drain(r, 0);
     const s = r.spawns[0] as Spawned;
     const write = r.lanes.store.write.bind(r.lanes.store);
     r.lanes.store.write = (id, record) => {
@@ -999,8 +1211,9 @@ describe("lane file writes fail lane-locally (Astra 4)", { timeout: 20_000 }, ()
 
 describe("phone slash commands on the managed path (lane-slash.ts)", { timeout: 20_000 }, () => {
   it("/compact is RPC compact, a TUI-only builtin is refused with nothing sent, /new starts a fresh seeded child, /exit closes it", async () => {
-    const r = rig({ lanes: { polaris: { v: 1, history: [] } } });
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: ["--prompt-result"] });
     await r.lanes.submit("polaris", "hi", "user");
+    await drain(r, 0);
     await r.lanes.submit("polaris", "/compact keep the decisions", "user");
     expect(r.commands(0).some((c) => c["type"] === "compact" && c["customInstructions"] === "keep the decisions")).toBe(true);
     await until(() => r.rows.some((row) => row.text === "Compacted the conversation."));
@@ -1014,6 +1227,36 @@ describe("phone slash commands on the managed path (lane-slash.ts)", { timeout: 
     await until(() => r.lanes.listing()[0]?.state === "idle");
     await until(() => !alive((r.spawns[1] as Spawned).child.identity.pid));
     expect(r.spawns).toHaveLength(2);
+  });
+
+  it("Sol SF slash: /goal <obj> while a goal exists is one goal create omp refuses: the old goal is kept (never dropped first) and Isaac is told to /goal drop", async () => {
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: ["--prompt-result", "--goal-exists"] });
+    await r.lanes.submit("polaris", "hi", "user");
+    await drain(r, 0);
+    const refused = await refusal(r.lanes.submit("polaris", "/goal ship the beta", "user"));
+    expect(refused.message).toBe(
+      "Polaris did not start that goal (A goal is already active; drop it first); any goal it already had is unchanged. To replace it, send /goal drop first, then /goal <objective>.",
+    );
+    const goals = r.commands(0).filter((c) => c["type"] === "goal");
+    expect(goals.map((c) => c["op"])).toEqual(["create"]);
+    await r.lanes.submit("polaris", "/goal", "user");
+    await until(() => r.rows.some((row) => row.text === "Goal: keep the old goal (active)"));
+  });
+
+  it("Sol SF slash / Astra 7: /constructor and other inherited names never close the lane; a skill caption on photos goes literally with the photos", async () => {
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: ["--prompt-result"] });
+    await r.lanes.submit("polaris", "hi", "user");
+    await drain(r, 0);
+    for (const text of ["/constructor", "/toString", "/__proto__"]) {
+      await r.lanes.submit("polaris", text, "user");
+      await drain(r, 0);
+    }
+    await r.lanes.submit("polaris", "/skill:review this", "user", [PNG]);
+    expect(r.lanes.listing()[0]?.state).toBe("ready.open");
+    expect(alive((r.spawns[0] as Spawned).child.identity.pid)).toBe(true);
+    expect(r.spawns).toHaveLength(1);
+    expect(prompts(r, 0)).toEqual(["PRIME polaris", "hi", "/constructor", "/toString", "/__proto__", " /skill:review this"]);
+    expect(r.commands(0).at(-1)?.["images"]).toEqual([{ type: "image", data: PNG.data, mimeType: PNG.mimeType }]);
   });
 });
 
@@ -1082,8 +1325,9 @@ describe("backout", { timeout: 20_000 }, () => {
   });
 
   it("fails a backout whose child outlives its close: lane file kept, held with the child, nothing handed to herdr; a later backout returns once it is gone", async () => {
-    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: ["--ignore-eof", SETTLED], stuckCloses: 1 });
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: ["--ignore-eof", SETTLED, "--prompt-result"], stuckCloses: 1 });
     await r.lanes.submit("polaris", "hi", "user");
+    await drain(r, 0);
     land(r, 0, "hi");
     const pid = (r.spawns[0] as Spawned).child.identity.pid;
     const out = await r.lanes.backout("polaris", false);
@@ -1895,5 +2139,112 @@ describe("shutdown", { timeout: 20_000 }, () => {
     await r.lanes.shutdown();
     expect(alive(pid)).toBe(false);
     expect(Date.now() - t0).toBeLessThan(3_000 + 600 + 600 + 500);
+  });
+});
+
+describe("bounded transcript scans (Sol B5)", { timeout: 20_000 }, () => {
+  const scratch = (): string => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "lane-scan-")));
+    roots.push(dir);
+    return dir;
+  };
+
+  it("hasMessages streams with an early exit: a message row across a chunk boundary is found; none is false; a file past the budget is taken to have turns without being read whole", async () => {
+    const dir = scratch();
+    // The needle `"type":"message"` starts 5 bytes before the first 64 KiB chunk ends.
+    const straddle = join(dir, "straddle.jsonl");
+    writeFileSync(straddle, `{"type":"custom","d":"${"x".repeat(65_505)}"}\n{"type":"message","message":{}}\n`);
+    expect(await hasMessages(straddle)).toBe(true);
+    const none = join(dir, "none.jsonl");
+    writeFileSync(none, `{"type":"session","id":"s"}\n{"type":"custom","d":"x"}\n`);
+    expect(await hasMessages(none)).toBe(false);
+    const huge = join(dir, "huge.jsonl");
+    writeFileSync(huge, Buffer.alloc(SCAN_BYTES + 1024 * 1024, 0x78));
+    expect(await hasMessages(huge)).toBe(true);
+    expect(await hasMessages(join(dir, "missing.jsonl"))).toBe(false);
+  });
+
+  it("lastActivityMs never follows a link (a loop ends), and past its depth or time budget answers null (read as busy)", async () => {
+    const dir = scratch();
+    const file = join(dir, "t.jsonl");
+    writeFileSync(file, "{}\n");
+    const sub = join(dir, "t");
+    mkdirSync(sub);
+    writeFileSync(join(sub, "agent.jsonl"), "{}\n");
+    const future = new Date(Date.now() + 60_000);
+    utimesSync(join(sub, "agent.jsonl"), future, future);
+    symlinkSync(sub, join(sub, "loop"));
+    expect(await lastActivityMs(file, Number.POSITIVE_INFINITY, () => 0)).toBe(future.getTime());
+    // Out of time: the walk stops and cannot tell.
+    expect(await lastActivityMs(file, 0, () => 1)).toBeNull();
+    // Deeper than the budget with something in it: cannot tell.
+    let deep = sub;
+    for (let depth = 0; depth <= WALK_DEPTH; depth += 1) {
+      deep = join(deep, `d${String(depth)}`);
+      mkdirSync(deep);
+    }
+    writeFileSync(join(deep, "x.jsonl"), "{}\n");
+    expect(await lastActivityMs(file, Number.POSITIVE_INFINITY, () => 0)).toBeNull();
+  });
+
+  it("grewPast reads at most LATE_TAIL_BYTES past the cursor: omp's exit marker alone is not late, any other row or a large growth is", async () => {
+    const dir = scratch();
+    const file = join(dir, "t.jsonl");
+    writeFileSync(file, `${JSON.stringify({ type: "session", id: "s" })}\n`);
+    const cursor = readFileSync(file).length;
+    appendFileSync(file, `${JSON.stringify({ type: "custom", customType: "session_exit" })}\n`);
+    expect(await grewPast(file, cursor)).toBe(false);
+    appendFileSync(file, `${JSON.stringify({ type: "message", message: { role: "assistant" } })}\n`);
+    expect(await grewPast(file, cursor)).toBe(true);
+    const big = join(dir, "big.jsonl");
+    writeFileSync(big, Buffer.alloc(LATE_TAIL_BYTES + 1, 0x20));
+    expect(await grewPast(big, 0)).toBe(true);
+  });
+});
+
+describe("launch failure bounds (Sol SF)", { timeout: 20_000 }, () => {
+  it("preflight cancellation: a backout during a launch's slow preflight cancels it at once: nothing spawned or seeded, the sender told, returned", async () => {
+    const hashing = Promise.withResolvers<undefined>();
+    const aborted: string[] = [];
+    const r = rig({
+      lanes: { polaris: { v: 1, history: [] } },
+      hash: (_path, _pin, signal) => {
+        hashing.resolve(undefined);
+        const never = Promise.withResolvers<string>();
+        signal?.addEventListener("abort", () => {
+          aborted.push(String((signal.reason as Error).message));
+          never.reject(signal.reason);
+        });
+        return never.promise;
+      },
+    });
+    const turn = refusal(r.lanes.submit("polaris", "hi", "user"));
+    await hashing.promise;
+    expect((await r.lanes.backout("polaris", false)).result).toBe("returned");
+    expect((await turn).message).toContain("switching back");
+    expect(aborted).toEqual(["the launch was cancelled; nothing was sent"]);
+    expect(r.spawns).toHaveLength(0);
+    expect(r.seeds).toHaveLength(0);
+  });
+
+  it("superseded launch: a cold turn whose one deadline runs out during preflight is refused with nothing spawned; the next turn launches fresh", async () => {
+    // Every clock read after the turn's arrival is 150 ms short of its deadline: the preflight has 150 ms.
+    let squeeze = true;
+    let reads = 0;
+    let slow = true;
+    const r = rig({
+      lanes: { polaris: { v: 1, history: [] } },
+      clock: () => performance.now() + (squeeze && (reads += 1) > 1 ? LANE_TURN_MS - 150 : 0),
+      hash: (_path, pin) => (slow ? Promise.withResolvers<string>().promise : Promise.resolve(pin)),
+    });
+    const refused = await refusal(r.lanes.submit("polaris", "hi", "user"));
+    expect(refused).toEqual({ code: "agent_launch_failed", message: "Polaris can't start: it ran out of time checking its runtime; nothing was sent. Send it again." });
+    expect(r.spawns).toHaveLength(0);
+    expect(r.seeds).toHaveLength(0);
+    squeeze = false;
+    slow = false;
+    await r.lanes.submit("polaris", "again", "user");
+    expect(r.spawns).toHaveLength(1);
+    expect(prompts(r, 0)).toEqual(["PRIME polaris", "again"]);
   });
 });

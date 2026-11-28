@@ -19,7 +19,13 @@
 //                        extension_ui_request (id "ui-2"): a question opened mid-turn. A later `prompt`
 //                        while it is open cancels it first (`method:"cancel"`), as omp's steer does (F31)
 //   --refuse-prompt      answer every `prompt` with success:false
+//   --coalesce=<message> answer the `prompt` with exactly this message with its success response, a later
+//                        error response for the same id and its prompt_result (status error), all in one write
+//   --silent-state       never answer `get_state` (a quiet check that times out)
+//   --eof-delay=<ms>     on stdin EOF, exit (cleanly) only after this long: an old child still closing
 //   --slow=<message>:<ms> delay the response (and prompt_result) to the `prompt` with exactly this message
+//   --goal-exists        RPC `goal`: a goal is active (`create` is refused, as omp does; other ops answer it)
+//   --commands=<json>    `get_available_commands` answers `{ commands: <json> }`
 
 import { appendFileSync } from "node:fs";
 
@@ -58,6 +64,19 @@ function respond(cmd: Record<string, unknown>): void {
   const id = cmd["id"];
   if (flags.has("log")) appendFileSync(flags.get("log") as string, `${JSON.stringify(cmd)}\n`);
   if (type === "fake_silent") return;
+  if (type === "get_state" && flags.has("silent-state")) return;
+  if (type === "prompt" && flags.get("coalesce") === cmd["message"]) {
+    out(
+      [
+        { id, type: "response", command: type, success: true },
+        { id, type: "response", command: type, success: false, error: "provider failed after queueing" },
+        { type: "prompt_result", id, agentInvoked: true, status: "error", error: { message: "provider failed after queueing" } },
+      ]
+        .map((f) => `${JSON.stringify(f)}\n`)
+        .join(""),
+    );
+    return;
+  }
   if (type === "extension_ui_response" && cmd["id"] === openUi) openUi = null;
   const send = () => {
     if (type === "fake_raw") out(String(cmd["raw"]));
@@ -65,6 +84,14 @@ function respond(cmd: Record<string, unknown>): void {
     if (type === "fake_exit") process.exit(Number(cmd["code"] ?? 0));
     const builtin = flags.get("builtin");
     if (type === "get_state") frame({ id, type: "response", command: type, success: true, data: state });
+    else if (type === "get_available_commands" && flags.has("commands"))
+      frame({ id, type: "response", command: type, success: true, data: { commands: JSON.parse(flags.get("commands") as string) as unknown } });
+    else if (type === "goal" && flags.has("goal-exists"))
+      frame(
+        cmd["op"] === "create"
+          ? { id, type: "response", command: type, success: false, error: "A goal is already active; drop it first" }
+          : { id, type: "response", command: type, success: true, data: { goal: { objective: "keep the old goal", status: "active" }, state: null } },
+      );
     else if (type === "prompt" && flags.has("refuse-prompt")) frame({ id, type: "response", command: type, success: false, error: "refused by the fake" });
     else if (type === "prompt" && builtin !== undefined && String(cmd["message"]).startsWith(builtin)) {
       frame({ id, type: "response", command: type, success: true, data: { agentInvoked: false } });
@@ -82,7 +109,9 @@ function respond(cmd: Record<string, unknown>): void {
       }
     }
   };
-  const slow = flags.get("slow")?.split(":");
+  // Split on the last ":" so a message may contain colons (the rollover line does).
+  const slowFlag = flags.get("slow");
+  const slow = slowFlag === undefined ? undefined : [slowFlag.slice(0, slowFlag.lastIndexOf(":")), slowFlag.slice(slowFlag.lastIndexOf(":") + 1)];
   const delay =
     typeof cmd["delayMs"] === "number"
       ? cmd["delayMs"]
@@ -110,5 +139,8 @@ process.stdin.on("end", () => {
     setInterval(() => {}, 1_000_000);
     return;
   }
-  process.exit(num("exit-on-eof", 0));
+  const exit = (): never => process.exit(num("exit-on-eof", 0));
+  const delay = num("eof-delay", 0);
+  if (delay > 0) setTimeout(exit, delay);
+  else exit();
 });
