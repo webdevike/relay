@@ -480,6 +480,8 @@ function serve(
   // this host's own `omp --mode rpc-ui` child. Without an agent home there are no assistants to manage.
   // The child's env is built from nothing, so the host hands it its own socket, URL and token.
   let laneHostUrl: string | null = null;
+  // Set right after `lanes`: lanes already on disk load (and report a change) inside the constructor, before it exists.
+  let routed: ManagedProvider | null = null;
   const lanes =
     agentHome === null
       ? null
@@ -539,7 +541,7 @@ function serve(
           now: Date.now,
         });
   // Every client-facing path uses `routed`: an own child's session takes input and control over omp RPC.
-  const routed = lanes === null ? null : new ManagedProvider(agents, lanes);
+  routed = lanes === null ? null : new ManagedProvider(agents, lanes);
   if (lanes !== null) agents.helloGate = (facts) => lanes.helloGate(facts);
   const provider = routed ?? agents;
   const pushTokens = new FilePushTokenStore();

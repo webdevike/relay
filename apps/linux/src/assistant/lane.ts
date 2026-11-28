@@ -277,6 +277,10 @@ class Lane {
       deps.log(`assistant ${id}: lane ${value}`);
       deps.changed(id);
     });
+  }
+
+  /** Starts the actor. Called once the lane is in `Lanes`' map: its first `changed` makes listeners read the lanes, which must find it. */
+  start(): void {
     this.actor.start();
   }
 
@@ -670,6 +674,7 @@ export class Lanes {
     const lane = new Lane(id, this, held);
     this.lanes.set(id, lane);
     this.deps.log(`assistant ${id}: managed lane${held === null ? "" : ` (held: ${held})`}`);
+    lane.start();
     return lane;
   }
 

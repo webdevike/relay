@@ -95,6 +95,8 @@ function rig(o: {
   ompSha?: string;
   sessions?: AgentSession[];
   childEnv?: boolean;
+  /** Called on every lane change, as the host's listeners are: they read the lanes back at once. */
+  changed?: (lanes: Lanes, id: string) => void;
 }): Rig {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "lane-")));
   roots.push(root);
@@ -168,7 +170,10 @@ function rig(o: {
     },
     blocked: () => false,
     row: (id, row: AssistantMessage) => rows.push({ id, text: row.text }),
-    changed: () => undefined,
+    // As in the host, listeners attach after construction: changes while `Lanes` loads its lanes reach nobody.
+    changed: (id) => {
+      if (lanes !== null) o.changed?.(lanes, id);
+    },
     providerChange: () => undefined,
     hostEnv: { HOME: join(root, "home"), USER: "rig", LOGNAME: "rig", SHELL: "/bin/zsh", TMPDIR: join(root, "tmp"), LANG: "en_US.UTF-8" },
     hostOwnedEnv: () => ({ RELAY_AGENTS_SOCKET: join(root, "agents.sock") }),
@@ -306,6 +311,23 @@ describe("managed launch", { timeout: 20_000 }, () => {
     expect(back.result).toBe("returned");
     expect((await pending).message).toContain("switching back");
     await until(() => !alive(pid));
+  });
+});
+
+describe("lane changes", { timeout: 20_000 }, () => {
+  it("lets a change listener read the lanes while a lane loads (no re-entrant load)", async () => {
+    const seen: string[] = [];
+    const r = rig({
+      lanes: { polaris: { v: 1, history: [] } },
+      changed: (lanes, id) => {
+        seen.push(`${id} ${String(lanes.managed(id))} ${String(lanes.listing().length)}`);
+      },
+    });
+    expect(r.lanes.managed("polaris")).toBe(true);
+    await r.lanes.submit("polaris", "hi", "user");
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((line) => line === "polaris true 1")).toBe(true);
+    expect(r.logs.filter((line) => line.includes("managed lane"))).toHaveLength(1);
   });
 });
 
