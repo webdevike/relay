@@ -446,16 +446,16 @@ export class OmpChild {
     maxFrameBytes?: number;
     /** Test seam: shortens the close ladder (defaults 5 s EOF, 3 s after SIGTERM, 2 s after SIGKILL). */
     timings?: Partial<LadderTimings>;
-    /** A descriptor the child inherits as its fd 3 (the lane's process record tag, `lane-procs.ts`). */
+    /** A descriptor the child inherits as its fd 3 (the lane's process record tag, `lane-procs.ts`: its launcher writes its birth record there). */
     holdFd?: number;
-    /** Started through `/usr/bin/nice -n <nice>` (the lane tag, `lane-procs.ts`); the pid is omp's, nice execs it. */
-    nice?: number;
+    /** An argv prefix that execs `argv` (the lane tag's self-check, `LaneProcs.launcher`); the pid stays omp's. */
+    launcher?: readonly string[];
   }): OmpChild {
-    const [cmd, ...args] = o.argv;
-    if (!cmd) throw new Error("argv is empty");
+    const [cmd, ...args] = o.launcher === undefined ? o.argv : [...o.launcher, ...o.argv];
+    if (!cmd || o.argv.length === 0) throw new Error("argv is empty");
     // `detached`: its own process group and session, apart from the host's; its signals name its pid (D1: no group is signalled).
     const stdio: ("pipe" | number)[] = o.holdFd === undefined ? ["pipe", "pipe", "pipe"] : ["pipe", "pipe", "pipe", o.holdFd];
-    const proc = o.nice === undefined ? spawn(cmd, args, { cwd: o.cwd, env: o.env, detached: true, stdio }) : spawn("/usr/bin/nice", ["-n", String(o.nice), ...o.argv], { cwd: o.cwd, env: o.env, detached: true, stdio });
+    const proc = spawn(cmd, args, { cwd: o.cwd, env: o.env, detached: true, stdio });
     // Spawn failure (ENOENT, EACCES) surfaces as an async 'error' with no pid; never leave it unhandled.
     let spawnError: Error | null = null;
     proc.once("error", (e) => {

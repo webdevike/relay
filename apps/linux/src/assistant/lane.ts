@@ -161,8 +161,8 @@ export interface LanesDeps {
   /** Test seams. */
   readonly spawnChild?: typeof OmpChild.spawn;
   readonly runSeed?: (argv: string[], env: Record<string, string>, timeoutMs: number, signal?: AbortSignal, hold?: SeedHold) => Promise<{ code: number | null; out: string }>;
-  /** Test seams of the lanes' process record (`lane-procs.ts`): the `ps`/`lsof` paths, how a signal is sent, the wait after SIGKILL, the lane nice tag. */
-  readonly procs?: Pick<LaneProcsDeps, "ps" | "lsof" | "signal" | "killMs" | "nice">;
+  /** Test seams of the lanes' process record (`lane-procs.ts`): the `ps` path, how a signal is sent, the wait after SIGKILL, the lane nice tag, a pid's coalition. */
+  readonly procs?: Pick<LaneProcsDeps, "ps" | "signal" | "killMs" | "nice" | "coalition">;
   /** Test seam: the canary set (default `CANARY_LANES`). */
   readonly canary?: readonly string[];
   /** Test seam: the longest wait for omp's admission of one input (default `LANE_DELIVER_MS`). */
@@ -172,14 +172,15 @@ export interface LanesDeps {
 }
 
 /**
- * A seed's record-then-spawn (D1): the record's tag `fd` for the seed's fd 3; `nice` the `nice -n` increment
- * that starts it at the lane tag (r10 E3); `spawned` with its pid right after the spawn; `stop` reaps its tree
+ * A seed's record-then-spawn (D1): the record's tag `fd` for the seed's fd 3; `launcher` the argv prefix that
+ * starts it at the lane tag and has it check itself and write its birth record before it runs (r12,
+ * `LaneProcs.launcher`); `spawned` with its pid right after the spawn; `stop` reaps its tree
  * (its timeout, an abort; true once all of it is seen gone); `ended` once its own handle saw it exit by itself
  * or after `stop` succeeded (it sweeps the seed's token first).
  */
 export interface SeedHold {
   readonly fd: number;
-  readonly nice: number;
+  readonly launcher: readonly string[];
   readonly spawned: (pid: number) => void;
   readonly stop: (pid: number) => Promise<boolean>;
   readonly ended: () => Promise<unknown>;
@@ -752,9 +753,9 @@ class Lane {
     const run = this.lanes.deps.runSeed ?? runSeed;
     const procs = this.lanes.procs;
     let tag: { readonly fd: number; readonly token: string };
-    let nice: number;
+    let launcher: string[];
     try {
-      nice = procs.increment();
+      launcher = procs.launcher();
       tag = procs.intent(this.id, launchId, "seed");
     } catch (error) {
       throw refused(`its process could not be recorded before it ran: ${errorText(error)}`);
@@ -770,7 +771,7 @@ class Lane {
     try {
       ran = await run(argv, { ...env, [LANE_PROC_ENV]: tag.token }, timeoutMs, signal, {
         fd: tag.fd,
-        nice,
+        launcher,
         spawned: (pid) => {
           letGo();
           seed.spawned = true;
@@ -895,9 +896,9 @@ class Lane {
     const registerMs = within(LANE_REGISTER_MS, "spawn");
     // Record-then-spawn (C2): the child is in the lane's process record, and holds its tag, before anything else can happen.
     let tag: { readonly fd: number; readonly token: string };
-    let nice: number;
+    let launcher: string[];
     try {
-      nice = this.lanes.procs.increment();
+      launcher = this.lanes.procs.launcher();
       tag = this.lanes.procs.intent(this.id, launchId, "child");
     } catch (error) {
       throw new AckFailure({ code: "agent_launch_failed", message: `${this.title} could not record its process before starting (${errorText(error)}); nothing was started.` });
@@ -912,7 +913,7 @@ class Lane {
         stderrPath: join(deps.logDir, `omp-${this.id}-${launchId}.stderr`),
         log: deps.log,
         holdFd: tag.fd,
-        nice,
+        launcher,
       });
     } catch (error) {
       this.lanes.procs.forget(this.id, launchId, "child");
@@ -1727,11 +1728,11 @@ class StillRunning extends Error {
 }
 
 /**
- * The seed process, holding the record's tag (`hold.fd`) as its fd 3 and started at the lane tag
- * (`/usr/bin/nice -n hold.nice`, which execs it: the pid is the seed's); `hold.spawned` hears its pid right
- * after the spawn. Its timeout and an abort reap its tree (`hold.stop`; without a hold, SIGKILL to its pid).
- * Its record entry is `ended` once its exit is seen: by itself (a seed never backgrounds work) or after
- * its tree was reaped.
+ * The seed process, holding the record's tag (`hold.fd`) as its fd 3 and started through `hold.launcher` (r12:
+ * `/usr/bin/nice` and the self-check, which exec it: the pid is the seed's; below the lane tag it exits
+ * `LAUNCH_REFUSED` having run nothing); `hold.spawned` hears its pid right after the spawn. Its timeout and an
+ * abort reap its tree (`hold.stop`; without a hold, SIGKILL to its pid). Its record entry is `ended` once its exit
+ * is seen: by itself (a seed never backgrounds work) or after its tree was reaped, and only with a birth record.
  */
 async function runSeed(argv: string[], env: Record<string, string>, timeoutMs: number, signal?: AbortSignal, hold?: SeedHold): Promise<{ code: number | null; out: string }> {
   const [cmd, ...args] = argv;
@@ -1741,7 +1742,7 @@ async function runSeed(argv: string[], env: Record<string, string>, timeoutMs: n
   const proc =
     hold === undefined
       ? spawnProcess(cmd, args, { env, detached: true, stdio: ["ignore", "pipe", "pipe"] })
-      : spawnProcess("/usr/bin/nice", ["-n", String(hold.nice), ...argv], { env, detached: true, stdio: ["ignore", "pipe", "pipe", hold.fd] });
+      : spawnProcess(hold.launcher[0] as string, [...hold.launcher.slice(1), ...argv], { env, detached: true, stdio: ["ignore", "pipe", "pipe", hold.fd] });
   const failed = Promise.withResolvers<Error>();
   proc.once("error", failed.resolve);
   const pid = proc.pid;
