@@ -459,6 +459,8 @@ describe("OmpChild close ladder", () => {
   it("a stuck ladder is not cached: the next close runs again and reports the observed exit", async () => {
     // A SIGKILL wait of 0 ms ends the first ladder before the exit can be seen (as a child surviving SIGKILL would).
     const { child } = start(["--ignore-eof", "--ignore-term"], { timings: { eofMs: 50, termMs: 50, killMs: 0 } });
+    // Its SIGTERM handler is installed once it answers; a SIGTERM before that would end it as `forced`.
+    expect(await child.getState()).not.toBeNull();
     const first = await child.close("operator");
     expect(first.outcome).toBe("stuck");
     await child.exited;
