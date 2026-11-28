@@ -46,7 +46,12 @@ import { ThreadHistory } from './thread-history'
 import type { Place } from '@evaos/chat-core/work'
 import { machineLabel, tagged } from '@evaos/chat-core/tagged'
 import { surfaceDetail, type Assistants, type NoteOwner } from '@evaos/contract'
-import { relayImages, replyCommand } from '../relay/commands'
+import {
+  ASSISTANT_TURN_TIMEOUT_MS,
+  relayImages,
+  replyCommand,
+  turnCommand,
+} from '../relay/commands'
 import { CodedError } from './session-ops'
 import type { RelaySession } from '../relay/feed'
 import { registerComputer } from '../computer'
@@ -100,8 +105,6 @@ export interface ChatHandles {
 }
 
 const STATUS_COALESCE_MS = 30
-/** An assistant turn may have to start the thread first (assistants-ipc START_TIMEOUT_MS). */
-const ASSISTANT_TURN_TIMEOUT_MS = 45_000
 
 export function registerChat(ctx: MainContext, queue: WriteQueue): ChatHandles {
   // Before the manager: a chat omp runs elsewhere is driven through Relay.
@@ -152,6 +155,7 @@ export function registerChat(ctx: MainContext, queue: WriteQueue): ChatHandles {
       if (ifIdle && (status === 'working' || status === 'waiting' || status === 'needs_permission'))
         return false
       try {
+        // A background line, not Isaac's turn: no `clientId`, so a busy managed lane refuses it (never queued).
         await relay.command({ kind: 'assistant.turn', agent, text }, ASSISTANT_TURN_TIMEOUT_MS)
         return true
       } catch (e) {
@@ -312,7 +316,8 @@ export function registerChat(ctx: MainContext, queue: WriteQueue): ChatHandles {
     post: async (owner, text, images = []) => {
       if ('assistant' in owner) {
         const agent = owner.assistant
-        await relay.command({ kind: 'assistant.turn', agent, text }, ASSISTANT_TURN_TIMEOUT_MS)
+        // Isaac's own note: his turn, with a `clientId` (queued by a busy managed lane, as the phone's).
+        await relay.command(turnCommand(agent, text), ASSISTANT_TURN_TIMEOUT_MS)
         return assistants.list().agents.find((a) => a.id === agent)?.title ?? agent
       }
       const id = sessionId(owner.file)

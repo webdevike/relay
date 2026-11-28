@@ -31,7 +31,14 @@ import {
 } from '@evaos/chat-core/launch'
 import type { LaunchPatch, LaunchState } from '@evaos/contract'
 import type { RelayLink, RelaySessionEvent } from '../relay/client'
-import { configureCommand, relayImages, replyCommand, type RelayImage } from '../relay/commands'
+import {
+  ASSISTANT_TURN_TIMEOUT_MS,
+  configureCommand,
+  relayImages,
+  replyCommand,
+  turnCommand,
+  type RelayImage,
+} from '../relay/commands'
 import type { RelaySession } from '../relay/feed'
 import {
   answerFor,
@@ -553,28 +560,53 @@ export class SessionManager {
     return null
   }
 
-  /** Sends text and images into a session omp runs elsewhere (native reply_away). */
+  /**
+   * Sends text and images into a session omp runs elsewhere (native reply_away). A registry
+   * assistant's session gets Isaac's words as his turn to that assistant (`assistant.turn` with a
+   * `clientId`, as the phone sends it), so a managed lane that is working queues it durably instead
+   * of refusing it; any other session gets them as `agent.reply`.
+   */
   private async replyAway(
     pane: Pane,
     text: string,
     images: ReadonlyArray<{ mimeType: string; data: string }> | undefined,
   ): Promise<void> {
-    const session = pane.remote!.away!.id
+    const away = pane.remote!.away!
     const sending = relayImagesOrThrow(images)
     const sent = this.addPrompt(pane, text, images)
+    const words = tagged(text, this.deps.machineLabel, this.deps.surfaceDetail?.())
+    const agent = this.turnAgent(away)
     try {
-      await this.deps.relay!.command(
-        replyCommand(
-          session,
-          tagged(text, this.deps.machineLabel, this.deps.surfaceDetail?.()),
-          sending,
-        ),
-      )
+      if (agent !== null)
+        await this.deps.relay!.command(
+          turnCommand(agent, words, sending),
+          ASSISTANT_TURN_TIMEOUT_MS,
+        )
+      else await this.deps.relay!.command(replyCommand(away.id, words, sending))
     } catch (e) {
       this.dropPrompt(pane, sent)
       throw relayFailure(e)
     }
     pane.prompted = true
+  }
+
+  /**
+   * The registry agent whose turn a send into `away` is, or null for a plain `agent.reply`. The host
+   * delivers `assistant.turn` to the agent's live session, so a turn only stands in for the reply
+   * when `away` is the one live session Relay lists for that agent; with a second one (a stray omp
+   * naming the agent) the reply goes to the session shown, as before.
+   */
+  private turnAgent(away: RelaySession): string | null {
+    if (away.kind !== 'assistant' || away.assistant === null) return null
+    for (const s of this.deps.relay?.sessions()?.values() ?? [])
+      if (
+        s.id !== away.id &&
+        s.status !== 'ended' &&
+        s.kind === 'assistant' &&
+        s.assistant === away.assistant
+      )
+        return null
+    return away.assistant
   }
 
   /** A send while herdr starts a new chat's omp waits behind its first prompt. */
