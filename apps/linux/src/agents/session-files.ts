@@ -9,8 +9,9 @@
 // dirs is ever opened.
 import { closeSync, lstatSync, openSync, readdirSync, readFileSync, readSync, type Dirent, type Stats } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import type { SessionFile } from "@relay/protocol";
+import { type LaneStore, withHistory } from "../assistant/lane-store";
 import { OMP_CHANGE_LOG } from "@relay/protocol/omp-files";
 /** Largest raw slice one `session.chunk` carries (base64 on the wire). */
 export const MAX_SESSION_CHUNK = 256 * 1024;
@@ -44,6 +45,44 @@ export interface SessionLocation {
 function segment(value: string): boolean {
   return value.length > 0 && !value.startsWith(".") && !value.includes("/") && !value.includes("\\") && !value.includes("\0");
 }
+/**
+ * A managed assistant lane's transcripts (`<relay config>/omp-sessions/<id>/<launchId>/<name>.jsonl`): the
+ * host's own `omp --mode rpc-ui` children write there, outside every omp store. ONE allowlist: the files
+ * a lane record (`<id>.lane.json`) names, `history` then `sessionFile`, and only when they sit exactly
+ * at that depth under `sessionsRoot`. Listed and read like a store's transcripts, under a synthetic
+ * `dir` of `managed~<id>~<position in the lane's record>~<launchId>` (position keeps the thread's
+ * order for a device that has only this list). Never a resume source: `fileForSessionId` skips them.
+ */
+export interface ManagedLanes {
+  readonly sessionsRoot: string;
+  /** Each managed lane's recorded transcripts, oldest first. */
+  readonly threads: () => readonly { readonly id: string; readonly files: readonly string[] }[];
+}
+/**
+ * The transcripts a managed lane's record names, oldest first (`history`, then the live `sessionFile`);
+ * empty when the lane has no readable record. Before omp wrote its file `sessionFile` is the launch
+ * directory, not a transcript: skipped. The one reader of the lane record's files, for Artifacts and the allowlist.
+ */
+export function laneTranscripts(store: Pick<LaneStore, "read">, id: string): string[] {
+  if (!MANAGED_PART.test(id)) return [];
+  const read = store.read(id);
+  if (read.kind !== "ok") return [];
+  return withHistory(read.record.history, read.record.sessionFile).filter((file) => file.endsWith(".jsonl"));
+}
+/** `ManagedLanes` over a host's lane records (`<assistants dir>/<id>.lane.json`). */
+export function managedLanesOf(store: Pick<LaneStore, "read" | "ids">, sessionsRoot: string): ManagedLanes {
+  return { sessionsRoot, threads: () => store.ids().map((id) => ({ id, files: laneTranscripts(store, id) })) };
+}
+interface ManagedFile {
+  readonly dir: string;
+  readonly name: string;
+  readonly path: string;
+  readonly launchDir: string;
+  readonly id: string;
+  readonly launchId: string;
+}
+const MANAGED_PART = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
+const MANAGED_DIR = /^managed~([A-Za-z0-9][A-Za-z0-9-]*)~\d+~([A-Za-z0-9][A-Za-z0-9-]*)$/;
 function lstat(path: string): Stats | null {
   try {
     return lstatSync(path);
@@ -62,9 +101,23 @@ export class SessionFiles {
   constructor(
     private readonly ompDir: string = join(homedir(), ".omp"),
     private readonly now: () => number = Date.now,
+    /** Managed assistant lanes' transcripts, listed and read beside the stores'; null on a host with none. */
+    private readonly managed: ManagedLanes | null = null,
   ) {}
-  /** Every top-level transcript of every store, newest first; recent ones with their subagent files. */
+  /** Every top-level transcript of every store and every managed lane record, newest first; recent ones with their subagent files. */
   list(): SessionFile[] {
+    const recent = this.now() - SUBS_RECENT_MS;
+    const files = this.storeList();
+    for (const file of this.managedFiles()) {
+      const stats = lstat(file.path);
+      if (stats === null) continue;
+      const subs = stats.mtimeMs >= recent ? this.subs(join(file.launchDir, file.name.slice(0, -".jsonl".length))) : [];
+      files.push({ dir: file.dir, name: file.name, size: stats.size, mtime: stats.mtimeMs, ...(subs.length > 0 && { subs }) });
+    }
+    return files.sort((a, b) => b.mtime - a.mtime);
+  }
+  /** The omp stores' top-level transcripts, newest first (never a managed lane's: only these can be resumed). */
+  private storeList(): SessionFile[] {
     const files: SessionFile[] = [];
     const recent = this.now() - SUBS_RECENT_MS;
     for (const profile of this.profiles()) {
@@ -82,6 +135,28 @@ export class SessionFiles {
       }
     }
     return files.sort((a, b) => b.mtime - a.mtime);
+  }
+  /** The transcripts the lane records name that sit at `<root>/<id>/<launchId>/<name>.jsonl` as regular files: the managed allowlist. */
+  private managedFiles(): ManagedFile[] {
+    const managed = this.managed;
+    if (managed === null) return [];
+    const out: ManagedFile[] = [];
+    const seen = new Set<string>();
+    for (const { id, files } of managed.threads()) {
+      files.forEach((file, position) => {
+        if (seen.has(file)) return;
+        const parts = relative(managed.sessionsRoot, file).split(sep);
+        const [lane, launchId, name] = parts;
+        if (parts.length !== 3 || lane !== id || launchId === undefined || name === undefined) return;
+        if (!MANAGED_PART.test(id) || !MANAGED_PART.test(launchId) || !segment(name) || !name.endsWith(".jsonl")) return;
+        const launchDir = join(managed.sessionsRoot, id, launchId);
+        if (lstat(join(managed.sessionsRoot, id))?.isDirectory() !== true || lstat(launchDir)?.isDirectory() !== true) return;
+        if (lstat(file)?.isFile() !== true) return;
+        seen.add(file);
+        out.push({ dir: `managed~${id}~${String(position)}~${launchId}`, name, path: file, launchDir, id, launchId });
+      });
+    }
+    return out;
   }
   /** The direct `.jsonl`/`.md` files of a transcript's subagent folder (not omp's change journal). */
   private subs(folder: string): NonNullable<SessionFile["subs"]> {
@@ -123,7 +198,7 @@ export class SessionFiles {
   /** The transcript of omp session `id` (`<stamp>_<id>.jsonl`) in any store; null when none exists. */
   fileForSessionId(id: string): SessionLocation | null {
     const suffix = `_${id}.jsonl`;
-    const file = this.list().find((entry) => entry.name.endsWith(suffix));
+    const file = this.storeList().find((entry) => entry.name.endsWith(suffix));
     if (file === undefined) return null;
     const path = join(this.agentDir(file.profile), "sessions", file.dir, file.name);
     return file.profile === undefined ? { path } : { profile: file.profile, path };
@@ -143,11 +218,27 @@ export class SessionFiles {
     // A subagent's result note (`.md`) is read like its transcript; top-level files are transcripts only.
     const allowed = parent === undefined ? name.endsWith(".jsonl") : SUB_FILE.test(name);
     if (!segment(dir) || !segment(name) || !allowed || !folders.every(segment)) return null;
+    if (profile === undefined && MANAGED_DIR.test(dir)) return this.managedTranscript(dir, name, folders);
     if (profile !== undefined && (!segment(profile) || lstat(join(this.ompDir, "profiles", profile))?.isDirectory() !== true)) return null;
     const agentDir = this.agentDir(profile);
     if (lstat(agentDir)?.isDirectory() !== true || lstat(join(agentDir, "sessions"))?.isDirectory() !== true) return null;
     let folder = join(agentDir, "sessions", dir);
     if (lstat(folder)?.isDirectory() !== true) return null;
+    for (const part of folders) {
+      folder = join(folder, part);
+      if (lstat(folder)?.isDirectory() !== true) return null;
+    }
+    const path = join(folder, name);
+    return lstat(path)?.isFile() === true ? path : null;
+  }
+  /** A listed managed transcript (`name` at the top, or below the folder of an allowlisted transcript's stem); null for anything else. */
+  private managedTranscript(dir: string, name: string, folders: readonly string[]): string | null {
+    const [, id, launchId] = MANAGED_DIR.exec(dir) ?? [];
+    const files = this.managedFiles().filter((file) => file.id === id && file.launchId === launchId);
+    if (folders.length === 0) return files.find((file) => file.name === name)?.path ?? null;
+    const top = files.find((file) => file.name === `${folders[0] ?? ""}.jsonl`);
+    if (top === undefined) return null;
+    let folder = top.launchDir;
     for (const part of folders) {
       folder = join(folder, part);
       if (lstat(folder)?.isDirectory() !== true) return null;

@@ -116,6 +116,8 @@ export function registerChat(ctx: MainContext, queue: WriteQueue): ChatHandles {
   const sessionsDirs = chatSessionsDirs(ctx.env)
   // A remote host's chats are mirrored as files (re-listed and tailed on every connection).
   const remote = ctx.env.relayRemote ? new RemoteSessions(relay, sessionsDirs[0] as string) : null
+  // A remote host's managed assistant launches (host `managed~...` listings) join its thread's earlier rows.
+  if (remote) thread.mirrored = () => remote.managedThreads()
   remote?.start()
   ctx.onBeforeQuit(async () => remote?.stop())
   const extras = new ExtrasService({ manager, emit: (e) => emit(ctx, 'chat.extras', e) })
@@ -230,6 +232,8 @@ export function registerChat(ctx: MainContext, queue: WriteQueue): ChatHandles {
   const watch = new ChatWatch({
     dirs: sessionsDirs,
     isLive: (f) => manager.liveFiles().has(f),
+    // A managed lane's live transcript sits under the Relay config, outside the sessions dirs.
+    files: () => thread.managedLive(),
   })
   watch.onChange((files) => {
     for (const f of files) list.invalidate(f)

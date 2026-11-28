@@ -10,7 +10,8 @@ vi.mock('electron', () => ({
   WebContentsView: class {},
 }))
 
-import { resolveInsideSessionsDir, resolveSubagentTranscript } from './transcript-ipc'
+import { resolveInsideSessionsDir, resolveOpenable, resolveSubagentTranscript } from './transcript-ipc'
+import { ThreadHistory } from './thread-history'
 
 let root: string
 let sessions: string
@@ -56,5 +57,46 @@ describe('resolveInsideSessionsDir', () => {
   it('still accepts top-level sessions only', () => {
     expect(resolveInsideSessionsDir([sessions], session)).toBe(session)
     expect(() => resolveInsideSessionsDir([sessions], sub)).toThrow()
+  })
+})
+
+describe('resolveOpenable (managed lane history, Astra desktop read-only chat)', () => {
+  function managedThread(): { thread: ThreadHistory; live: string; earlier: string; unlisted: string } {
+    const relay = path.join(root, 'relay')
+    const mk = (launch: string, name: string): string => {
+      const dir = path.join(relay, 'omp-sessions', 'nova', launch)
+      fs.mkdirSync(dir, { recursive: true })
+      const file = path.join(dir, `${name}.jsonl`)
+      fs.writeFileSync(file, '')
+      return file
+    }
+    const earlier = mk('l1', 'a')
+    const live = mk('l2', 'b')
+    const unlisted = mk('l3', 'c')
+    fs.mkdirSync(path.join(relay, 'assistants'), { recursive: true })
+    fs.writeFileSync(
+      path.join(relay, 'assistants', 'nova.lane.json'),
+      JSON.stringify({ v: 1, history: [earlier], sessionFile: live }),
+    )
+    return { thread: new ThreadHistory(relay), live, earlier, unlisted }
+  }
+
+  it('opens the live managed file and an earlier launch, outside the chat list dirs', () => {
+    const { thread, live, earlier } = managedThread()
+    expect(() => resolveInsideSessionsDir([sessions], live)).toThrow()
+    expect(resolveOpenable([sessions], live, thread)).toBe(fs.realpathSync(live))
+    expect(resolveOpenable([sessions], earlier, thread)).toBe(fs.realpathSync(earlier))
+    // Plain sessions still open as before.
+    expect(resolveOpenable([sessions], session, thread)).toBe(session)
+  })
+
+  it('refuses a path outside the allowlist: an unlisted launch file, any other file, or without a thread history', () => {
+    const { thread, live, unlisted } = managedThread()
+    const outside = path.join(root, 'x.jsonl')
+    fs.writeFileSync(outside, '')
+    expect(() => resolveOpenable([sessions], unlisted, thread)).toThrow()
+    expect(() => resolveOpenable([sessions], outside, thread)).toThrow()
+    expect(() => resolveOpenable([sessions], sub, thread)).toThrow()
+    expect(() => resolveOpenable([sessions], live, undefined)).toThrow()
   })
 })

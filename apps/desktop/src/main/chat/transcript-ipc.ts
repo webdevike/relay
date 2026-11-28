@@ -93,6 +93,25 @@ function resolveOwnedTranscript(file: string): string {
   return real
 }
 
+/**
+ * The file a chat pane opens: a top-level session of the chat list's dirs, or a transcript a managed
+ * lane's record names under the Relay config's omp-sessions (the live thread and its earlier launches,
+ * read only). Anything else is refused as outside the sessions dir.
+ */
+export function resolveOpenable(
+  sessionsDirs: readonly string[],
+  file: string,
+  thread: ThreadHistory | undefined,
+): string {
+  try {
+    return resolveInsideSessionsDir(sessionsDirs, file)
+  } catch (e) {
+    const managed = thread?.managedTranscript(file)
+    if (managed === undefined || managed === null) throw e
+    return managed
+  }
+}
+
 export function registerTranscriptIpc(
   ctx: MainContext,
   sessionsDirs: readonly string[],
@@ -108,7 +127,9 @@ export function registerTranscriptIpc(
   handle(ctx, 'chat.listSessions', () => ({ sessions: listSessionFiles(ctx.env.sessionsDir) }))
   handle(ctx, 'chat.open', async ({ paneId, file }) => {
     await remote?.open(file)
-    const real = resolveInsideSessionsDir(sessionsDirs, file)
+    // A managed lane's earlier launches are mirrored in full before they are read (newest first, bounded).
+    if (remote && thread) await Promise.all(remote.earlierLaunches(file).map((f) => remote.open(f)))
+    const real = resolveOpenable(sessionsDirs, file, thread)
     const parsed = thread?.read(real) ?? parseSession(fs.readFileSync(real, 'utf8'))
     onOpened?.(paneId, real, parsed)
     return { ...parsed, owner: ownerOf?.(real) ?? null }
@@ -123,13 +144,15 @@ export function registerTranscriptIpc(
     await remote.blob(token.slice('blob:sha256:'.length))
     return readBlobImage(agentDirs, token)
   })
-  /** A subagent's transcript, or one an assistant registered (it sits outside the list's dirs). */
+  /** A subagent's transcript, or one an assistant registered (it sits outside the list's dirs), or one below a managed lane's launch. */
   const transcriptOf = async (file: string): Promise<string> => {
     // Remote host: the artifact names the host's path; fetch it (and tail it) into the mirror first.
     const mirrored = remote ? await remote.openSubagent(file) : null
     try {
       return resolveSubagentTranscript(sessionsDirs, mirrored ?? file)
     } catch (e) {
+      const managed = thread?.managedSubagent(file)
+      if (managed !== undefined && managed !== null) return managed
       if (!owned?.owns(file)) throw e
       return resolveOwnedTranscript(file)
     }

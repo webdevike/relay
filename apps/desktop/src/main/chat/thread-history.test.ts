@@ -126,3 +126,111 @@ describe('ThreadHistory', () => {
     expect(texts(new ThreadHistory(relay), live)).toEqual(['live'])
   })
 })
+
+// Astra "Desktop read-only chat, history and artifacts": a managed lane's transcripts sit under
+// `<relay>/omp-sessions/<id>/<launch>/` and only `<id>.lane.json` names them.
+describe('ThreadHistory managed lanes', () => {
+  let omp: string
+  beforeEach(() => {
+    omp = path.join(relay, 'omp-sessions')
+  })
+  /** A managed launch's session file `<omp>/<id>/<launch>/<name>.jsonl`. */
+  function launch(id: string, launchId: string, name: string, texts: string[]): string {
+    const dir = path.join(omp, id, launchId)
+    fs.mkdirSync(dir, { recursive: true })
+    const lines = [j({ type: 'session', id: name, cwd: '/x' })]
+    texts.forEach((text, i) =>
+      lines.push(
+        j({
+          type: 'message',
+          id: `${name}-${String(i)}`,
+          parentId: i === 0 ? null : `${name}-${String(i - 1)}`,
+          message: { role: 'user', content: text, attribution: 'user' },
+        }),
+      ),
+    )
+    const file = path.join(dir, `${name}.jsonl`)
+    fs.writeFileSync(file, lines.join('\n') + '\n')
+    return file
+  }
+  function lane(id: string, history: string[], sessionFile?: string): void {
+    fs.writeFileSync(
+      path.join(relay, 'assistants', `${id}.lane.json`),
+      j({ v: 1, history, ...(sessionFile === undefined ? {} : { sessionFile }) }),
+    )
+  }
+
+  it("shows a managed assistant's earlier launches above its live file after a rotation (Astra desktop history)", () => {
+    const first = launch('nova', 'l1', 'first', ['a1', 'a2'])
+    const second = launch('nova', 'l2', 'second', ['b1'])
+    const live = launch('nova', 'l3', 'live', ['now'])
+    lane('nova', [first, second], live)
+    const thread = new ThreadHistory(relay)
+    expect(texts(thread, live)).toEqual(['a1', 'a2', 'b1', 'now'])
+  })
+
+  it('reads the lane record over a herdr-era record the flip left beside it', () => {
+    const herdr = session('herdr-era', ['old pane'])
+    const first = launch('nova', 'l1', 'first', ['m1'])
+    const live = launch('nova', 'l2', 'live', ['now'])
+    record('nova', [], herdr)
+    lane('nova', [herdr, first], live)
+    const thread = new ThreadHistory(relay)
+    expect(texts(thread, live)).toEqual(['old pane', 'm1', 'now'])
+    // The stale pane file is no thread's live file any more.
+    expect(texts(thread, herdr)).toEqual(['old pane'])
+  })
+
+  it('allows only transcripts a lane record names under omp-sessions, and subagents below their launch', () => {
+    const first = launch('nova', 'l1', 'first', ['m1'])
+    const live = launch('nova', 'l2', 'live', ['now'])
+    const unlisted = launch('nova', 'l9', 'unlisted', ['x'])
+    const herdr = session('herdr-era', ['old pane'])
+    lane('nova', [herdr, first], live)
+    fs.mkdirSync(path.join(omp, 'nova', 'l2', 'live'))
+    const sub = path.join(omp, 'nova', 'l2', 'live', '0-Scout.jsonl')
+    fs.writeFileSync(sub, '')
+    const stranger = path.join(omp, 'nova', 'l9', 'unlisted', '0-Scout.jsonl')
+    fs.mkdirSync(path.dirname(stranger))
+    fs.writeFileSync(stranger, '')
+    const outside = path.join(dir, 'outside.jsonl')
+    fs.writeFileSync(outside, '')
+    const link = path.join(omp, 'nova', 'l2', 'link.jsonl')
+    fs.symlinkSync(outside, link)
+    const thread = new ThreadHistory(relay)
+    const real = (f: string): string => fs.realpathSync(f)
+    expect(thread.managedTranscript(live)).toBe(real(live))
+    expect(thread.managedTranscript(first)).toBe(real(first))
+    expect(thread.managedSubagent(sub)).toBe(real(sub))
+    expect(thread.managedLive()).toEqual([real(live)])
+    // Refused: a launch file no record names, a herdr-era file (a store's, not this root's), a file elsewhere,
+    // a symlink out, a subagent of an unlisted launch, a top-level file as a subagent, a non-transcript.
+    for (const f of [unlisted, herdr, outside, link, path.join(omp, 'nova', 'l2', 'gone.jsonl'), omp])
+      expect(thread.managedTranscript(f)).toBeNull()
+    expect(thread.managedSubagent(stranger)).toBeNull()
+    expect(thread.managedSubagent(live)).toBeNull()
+    expect(thread.managedSubagent(link)).toBeNull()
+    expect(thread.managedSubagent(path.join(omp, 'nova', 'l2', 'live', 'notes.md'))).toBeNull()
+    // A host with no managed lane on this Mac allows nothing.
+    expect(new ThreadHistory(null).managedTranscript(live)).toBeNull()
+    fs.rmSync(path.join(relay, 'assistants', 'nova.lane.json'))
+    expect(new ThreadHistory(relay).managedTranscript(live)).toBeNull()
+  })
+
+  it("skips a lane whose live pointer is still its launch directory, and a held record it cannot read", () => {
+    const first = launch('nova', 'l1', 'first', ['m1'])
+    lane('nova', [first], path.join(omp, 'nova', 'l2'))
+    fs.writeFileSync(path.join(relay, 'assistants', 'luna.lane.json'), '{ not json')
+    const thread = new ThreadHistory(relay)
+    expect(thread.managedLive()).toEqual([])
+    expect(thread.managedTranscript(first)).toBe(fs.realpathSync(first))
+    expect(thread.earlier(first)).toEqual([])
+  })
+
+  it("shows a remote host's mirrored launches above its live one", () => {
+    const first = session('mirror-first', ['m1'])
+    const live = session('mirror-live', ['now'])
+    const thread = new ThreadHistory(null, undefined, () => new Map([[live, [first]]]))
+    expect(texts(thread, live)).toEqual(['m1', 'now'])
+  })
+})

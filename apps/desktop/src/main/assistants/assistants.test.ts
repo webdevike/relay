@@ -247,6 +247,19 @@ describe('assistant status like native', () => {
     expect(nova('/on/the/mini/s-nova-fork.jsonl')?.file).toBe(frozen)
   })
 
+  it("falls back to the id's transcript when the host's reported file is a launch directory, not a transcript (managed lane before omp wrote its file)", () => {
+    const s = setup()
+    const frozen = s.write('s-nova', [reply('Hello.')])
+    const launchDir = path.join(s.root, 'omp-sessions', 'nova', 'l1')
+    fs.mkdirSync(launchDir, { recursive: true })
+    const t = { ...thread('s-nova', 'nova', 'idle'), file: launchDir }
+    s.relay.sessions = new Map([['s-nova', t]])
+    expect(s.svc.list().agents.find((a) => a.id === 'nova')).toMatchObject({
+      file: frozen,
+      reply: { text: 'Hello.' },
+    })
+  })
+
   it('rereads the registry when its file changes', () => {
     const s = setup([{ id: 'astra', title: 'Astra' }])
     expect(s.svc.list().agents.map((a) => a.title)).toEqual(['Astra'])
