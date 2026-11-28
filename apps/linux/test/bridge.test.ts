@@ -316,7 +316,13 @@ describe("hello gate (managed lanes)", () => {
       logDir: join(root, "logs"),
       agent: (id) => (id === "dot" ? { id, title: "Dot", external: true } : { id, title: id }),
       sessions: () => provider.sessions,
-      closeSession: (sessionId) => provider.close(sessionId),
+      paneOf: (sessionId) => provider.paneOf(sessionId),
+      paneProcesses: () => Promise.resolve([]),
+      closePane: (pane) => {
+        closed.push(pane);
+        return Promise.resolve();
+      },
+      legacyBusy: () => false,
       blocked: () => false,
       row: () => undefined,
       changed: () => undefined,
@@ -372,5 +378,31 @@ describe("hello gate (managed lanes)", () => {
     stray.close();
     expect(h.closed).toEqual([]);
     expect(h.lanes.listing()[0]?.quarantined.map((q) => q.sessionId)).toEqual(["p-stray"]);
+  });
+
+  it("parks, never closes, a connection already listed on the session an own child then claims; the own child's reconnect replaces its socket", () => {
+    const closed: string[] = [];
+    const provider = new OmpBridgeProvider("/unused.sock", () => undefined, null, (pane) => {
+      closed.push(pane);
+      return Promise.resolve();
+    });
+    // The lane's gate as it answers for its spawned pid 900; everything else is not a managed hello.
+    provider.helloGate = (facts) => (facts.pid === 900 ? "own" : null);
+    const manual = link(provider);
+    manual.send({ ...hello, kind: "manual", pid: 700, herdrPane: "w1:p1", sessionFile: "/s/x_s1.jsonl" });
+    expect(provider.sessions.map((s) => s.kind)).toEqual(["manual"]);
+    const own = link(provider);
+    own.send({ ...hello, kind: "assistant", assistant: "polaris", pid: 900, launchId: "L1" });
+    expect(closed).toEqual([]);
+    expect(provider.sessions).toHaveLength(1);
+    expect(provider.sessions[0]).toMatchObject({ id: "s1", kind: "assistant", assistant: "polaris" });
+    expect(provider.paneOf("s1")).toMatchObject({ pid: 900 });
+    // The parked connection is not heard and its exit ends nothing.
+    manual.send({ t: "status", status: "working", lastActivity: "", lastActivityAt: 9 });
+    manual.close();
+    expect(provider.sessions[0]?.status).toBe("idle");
+    link(provider).send({ ...hello, kind: "assistant", assistant: "polaris", pid: 900 });
+    expect(provider.sessions).toHaveLength(1);
+    expect(closed).toEqual([]);
   });
 });

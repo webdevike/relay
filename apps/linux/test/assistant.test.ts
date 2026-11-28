@@ -23,6 +23,7 @@ import { handleAssistantAsks, handleAssistantSay } from "../src/assistant/http";
 import {
   assistantStatus,
   backgroundOf,
+  type AssistantLaneHooks,
   AssistantService,
   AssistantThreads,
   lastReplyOf,
@@ -42,7 +43,7 @@ import {
 } from "../src/assistant/store";
 import { voiceTurn } from "../src/assistant/voice";
 import type { PushMessage } from "../src/push/notifier";
-import { AckFailure, type AgentProvider } from "../src/seams";
+import { AckFailure, type AgentProvider, IndeterminateAck } from "../src/seams";
 import type { SessionClock } from "../src/session";
 
 class FakeClock implements SessionClock {
@@ -240,6 +241,8 @@ interface HarnessOptions {
   activity?: () => readonly ActivityItem[];
   /** The profiles' sign-ins as the monitor reads them; default none. */
   auth?: (profile: string | undefined, provider: string | undefined) => ProfileAuth | undefined;
+  /** The host's managed lanes as the thread sees them; default none. */
+  lanes?: AssistantLaneHooks;
 }
 
 function harness(options: HarnessOptions = {}) {
@@ -301,6 +304,7 @@ function harness(options: HarnessOptions = {}) {
     asks,
     ...(options.activity === undefined ? {} : { activity: options.activity }),
     ...(options.auth === undefined ? {} : { auth: options.auth }),
+    ...(options.lanes === undefined ? {} : { lanes: options.lanes }),
     tokens: {
       tokens: () => tokens,
       unregister: (deviceId) => {
@@ -904,6 +908,50 @@ describe("AssistantService turns", () => {
     h.agents.reply = reply;
     await h.service.turn("again", undefined, "c3");
     expect(h.agents.replies.at(-1)).toEqual(["eva-1", "again", true]);
+  });
+
+  it("keeps a turn's clientId when its outcome is unknown: the same turn sent again gets that answer, not a second delivery", async () => {
+    const h = harness();
+    h.register("idle");
+    const reply = h.agents.reply;
+    let calls = 0;
+    h.agents.reply = () => {
+      calls += 1;
+      return Promise.reject(new IndeterminateAck({ code: "agent_cannot_respond", message: "did not confirm in time; check the thread" }));
+    };
+    await expect(h.service.turn("maybe", undefined, "c1")).rejects.toBeInstanceOf(IndeterminateAck);
+    h.agents.reply = reply;
+    await expect(h.service.turn("maybe", undefined, "c1")).rejects.toBeInstanceOf(IndeterminateAck);
+    expect(calls).toBe(1);
+    expect(h.agents.replies).toEqual([]);
+  });
+
+  it("refuses a turn or job line on the herdr path while a flip of the thread is under way, and counts a delivery in flight as busy", async () => {
+    let flipping = false;
+    const lanes: AssistantLaneHooks = {
+      managed: () => false,
+      sessionOf: () => null,
+      record: () => null,
+      submit: () => Promise.reject(new Error("not managed")),
+      close: () => Promise.resolve(),
+      flipping: () => flipping,
+    };
+    const h = harness({ lanes });
+    h.register("idle");
+    const reply = h.agents.reply.bind(h.agents);
+    const held = Promise.withResolvers<void>();
+    h.agents.reply = (...args) => held.promise.then(() => reply(...args));
+    const inFlight = h.service.turn("first");
+    await flush();
+    expect(h.service.legacyBusy()).toBe(true);
+    held.resolve();
+    await inFlight;
+    expect(h.service.legacyBusy()).toBe(false);
+    flipping = true;
+    await expect(h.service.turn("during the flip")).rejects.toThrow("switching over");
+    await expect(h.service.say("job line")).rejects.toThrow("switching over");
+    expect(h.agents.replies).toEqual([["eva-1", "first", true]]);
+    expect(h.launches).toEqual([]);
   });
 
   it("starts a new primed Eva when none is remembered and holds the turn until the prime is underway", async () => {

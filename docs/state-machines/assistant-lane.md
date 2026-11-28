@@ -31,24 +31,30 @@ stateDiagram-v2
   starting --> returning : lane.backout
   starting --> admitting : done launch
   starting --> held : error launch [guard]
+  starting --> held : error launch [guard]
   starting --> idle : error launch
   admitting --> idle : child.exited
-  admitting --> closing : lane.backout
   admitting --> ready_open : done deliver [guard]
   admitting --> ready_awaitingRow : done deliver
+  admitting --> ready_awaitingRow : error deliver [guard]
   admitting --> ready_open : error deliver
   ready --> idle : child.exited
-  ready --> closing : lane.close
-  ready --> closing : lane.rollover
-  ready --> closing : lane.backout
-  ready --> closing : lane.quiesce
   ready_open --> ready_delivering : input.submit
+  ready_open --> closing : lane.close
+  ready_open --> closing : lane.rollover
+  ready_open --> closing : lane.backout
+  ready_open --> closing : lane.quiesce
   ready_delivering --> ready_open : done deliver [guard]
   ready_delivering --> ready_awaitingRow : done deliver
+  ready_delivering --> ready_awaitingRow : error deliver [guard]
   ready_delivering --> ready_open : error deliver
   ready_awaitingRow --> ready_open : row.observed
+  ready_awaitingRow --> closing : lane.close
+  ready_awaitingRow --> closing : lane.rollover
+  ready_awaitingRow --> closing : lane.backout
+  ready_awaitingRow --> closing : lane.quiesce
   closing --> ready_hist : done close [guard]
-  closing --> returning : done close [purposeIs]
+  closing --> returning : done close [guard]
   closing --> closed : done close [guard]
   closing --> held : done close
   closing --> held : error close

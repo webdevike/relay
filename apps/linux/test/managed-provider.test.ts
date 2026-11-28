@@ -6,7 +6,7 @@ import { AckFailure, type AgentProvider } from "../src/seams";
 import type { Lanes } from "../src/assistant/lane";
 import { ManagedProvider } from "../src/assistant/managed-provider";
 
-function setup() {
+function setup(o: { sealed?: string } = {}) {
   const bridgeCalls: string[] = [];
   const laneCalls: string[] = [];
   const observed: AgentProviderChange[] = [];
@@ -24,6 +24,7 @@ function setup() {
   };
   // Only what ManagedProvider calls on its lanes; `own` is the one session an own child runs.
   const lanes = {
+    sealedSession: (sessionId: string) => sessionId === o.sealed,
     owns: (sessionId: string) => sessionId === "own",
     observe: (change: AgentProviderChange) => void observed.push(change),
     submitTo: async (sessionId: string, text: string) => void laneCalls.push(`submit ${sessionId} ${text}`),
@@ -55,6 +56,21 @@ describe("ManagedProvider", () => {
       "close own",
     ]);
     expect(h.bridgeCalls).toEqual(["reply herdr-1 hi true", "abort herdr-1", "end herdr-1"]);
+  });
+
+  it("refuses every mutating control on a pane whose flip is closing it, sending nothing to the bridge", async () => {
+    const h = setup({ sealed: "herdr-1" });
+    for (const call of [
+      () => h.provider.reply("herdr-1", "hi", true),
+      () => h.provider.note("herdr-1", "note"),
+      () => h.provider.abort("herdr-1"),
+      () => h.provider.end("herdr-1"),
+      () => h.provider.configure({ sessionId: "herdr-1", thinkingLevel: "high" } as never),
+    ])
+      await expect(call()).rejects.toBeInstanceOf(AckFailure);
+    expect(h.bridgeCalls).toEqual([]);
+    await h.provider.reply("herdr-2", "hi", true);
+    expect(h.bridgeCalls).toEqual(["reply herdr-2 hi true"]);
   });
 
   it("refuses an editor-only draft (submit false) for an own child, and sends nothing", async () => {

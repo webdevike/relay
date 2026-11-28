@@ -217,3 +217,102 @@ describe("lane machine: backout from every state", () => {
     expect(h.actor.getSnapshot().context.child).toBeNull();
   });
 });
+
+describe("lane machine: an input being written is never interrupted or written twice", () => {
+  it("takes no close, rollover, quiesce or backout while delivering; a busy close afterwards does not run the delivery again", async () => {
+    const h = harness();
+    await toReady(h, true);
+    h.actor.send({ type: "input.submit", input: input("effectful") });
+    expect(h.actor.getSnapshot().value).toEqual({ ready: "delivering" });
+    for (const event of [
+      { type: "lane.close", opId: "c" } as const,
+      { type: "lane.rollover", opId: "r", line: input("line", "background") } as const,
+      { type: "lane.quiesce", opId: "q" } as const,
+      { type: "lane.backout", opId: "b", force: true } as const,
+    ])
+      expect(h.actor.getSnapshot().can(event), event.type).toBe(false);
+    h.deliveries[1]?.resolve({ landed: false });
+    await h.settle();
+    expect(h.actor.getSnapshot().value).toEqual({ ready: "awaitingRow" });
+    h.actor.send({ type: "lane.quiesce", opId: "q" });
+    h.closes[0]?.done.resolve({ outcome: "busy", late: false, detail: "an input is still waiting to land" });
+    await h.settle();
+    expect(h.actor.getSnapshot().value).toEqual({ ready: "awaitingRow" });
+    expect(h.actor.getSnapshot().context.result).toMatchObject({ opId: "q", ok: false, code: "busy" });
+    expect(h.deliveries).toHaveLength(2);
+  });
+
+  it("a busy rollover from awaitingRow drops its line, keeps the unobserved input and leaves the actor running", async () => {
+    const h = harness();
+    await toReady(h, false);
+    h.actor.send({ type: "lane.rollover", opId: "r", line: input("line", "background") });
+    h.closes[0]?.done.resolve({ outcome: "busy", late: false });
+    await h.settle();
+    const snapshot = h.actor.getSnapshot();
+    expect(snapshot.status).toBe("active");
+    expect(snapshot.value).toEqual({ ready: "awaitingRow" });
+    expect(snapshot.context).toMatchObject({ pending: null, unobserved: { opId: "i1" }, result: { opId: "r", code: "busy" } });
+    expect(h.deliveries).toHaveLength(1);
+  });
+
+  it("an indeterminate delivery (written, unanswered) is answered as such and stays the one unobserved input", async () => {
+    const h = harness();
+    await toReady(h, true);
+    h.actor.send({ type: "input.submit", input: input("maybe") });
+    h.deliveries[1]?.reject(Object.assign(new Error("did not confirm in time"), { indeterminate: true }));
+    await h.settle();
+    const snapshot = h.actor.getSnapshot();
+    expect(snapshot.value).toEqual({ ready: "awaitingRow" });
+    expect(snapshot.context.result).toMatchObject({ opId: "maybe", ok: false, code: "indeterminate" });
+    expect(snapshot.context.unobserved?.opId).toBe("maybe");
+    expect(snapshot.can({ type: "input.submit", input: input("next") })).toBe(false);
+  });
+
+  it("the child exiting while the launch's input is written answers it indeterminate", async () => {
+    const h = harness();
+    h.actor.send({ type: "input.submit", input: input("i1") });
+    h.launches[0]?.resolve(CHILD);
+    await h.settle();
+    expect(h.actor.getSnapshot().value).toBe("admitting");
+    h.actor.send({ type: "child.exited" });
+    expect(h.actor.getSnapshot().value).toBe("idle");
+    expect(h.actor.getSnapshot().context.result).toMatchObject({ opId: "i1", ok: false, code: "indeterminate" });
+  });
+});
+
+describe("lane machine: the lane is never handed back or freed with its child alive", () => {
+  it("a backout whose close ends stuck holds with the child kept: no return, no release, no install seal", async () => {
+    const h = harness();
+    await toReady(h, true);
+    h.actor.send({ type: "lane.backout", opId: "b", force: true });
+    h.closes[0]?.done.resolve({ outcome: "stuck", late: false });
+    await h.settle();
+    const snapshot = h.actor.getSnapshot();
+    expect(snapshot.value).toBe("held");
+    expect(h.returns).toHaveLength(0);
+    expect(snapshot.context.child).toEqual(CHILD);
+    expect(snapshot.context.result).toMatchObject({ opId: "b", ok: false });
+    expect(snapshot.can({ type: "lane.release", opId: "rel" })).toBe(false);
+    h.actor.send({ type: "lane.quiesce", opId: "q" });
+    expect(h.actor.getSnapshot().context.result).toMatchObject({ opId: "q", ok: false, code: "busy" });
+    // Once it exits, release is possible and a backout goes straight to the return.
+    h.actor.send({ type: "child.exited" });
+    expect(h.actor.getSnapshot().can({ type: "lane.release", opId: "rel" })).toBe(true);
+    h.actor.send({ type: "lane.backout", opId: "b2", force: false });
+    expect(h.actor.getSnapshot().value).toBe("returning");
+  });
+
+  it("a launch whose child did not stop holds with that child kept, and never launches over it", async () => {
+    const h = harness();
+    h.actor.send({ type: "input.submit", input: input("i1") });
+    h.launches[0]?.reject(Object.assign(new Error("could not start, and its omp did not stop"), { childStuck: true, child: CHILD }));
+    await h.settle();
+    const snapshot = h.actor.getSnapshot();
+    expect(snapshot.value).toBe("held");
+    expect(snapshot.context.child).toEqual(CHILD);
+    expect(snapshot.context.result).toMatchObject({ opId: "i1", ok: false });
+    expect(snapshot.can({ type: "input.submit", input: input("i2") })).toBe(false);
+    expect(snapshot.can({ type: "lane.release", opId: "rel" })).toBe(false);
+    expect(h.launches).toHaveLength(1);
+  });
+});

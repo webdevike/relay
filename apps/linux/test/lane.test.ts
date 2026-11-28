@@ -1,6 +1,6 @@
 // Managed lanes (`src/assistant/lane.ts`) against a fake `omp --mode rpc-ui` child: launch, hello gate,
 // one unobserved input, slash commands, exits, rollover, flip and backout from every lane state.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { spawn, type ChildProcess } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { AgentMessage, AgentSession, AssistantMessage } from "@relay/protocol";
 import { OmpChild } from "../src/agents/omp-rpc";
 import { type HelloFacts, type LaneAgent, Lanes } from "../src/assistant/lane";
-import { AckFailure } from "../src/seams";
+import { AckFailure, IndeterminateAck } from "../src/seams";
 
 const FAKE = join(__dirname, "fixtures/fake-omp-rpc.ts");
 const SHA_OMP = "a".repeat(64);
@@ -39,11 +39,20 @@ interface Rig {
   readonly spawns: Spawned[];
   readonly seeds: string[][];
   readonly rows: { id: string; text: string }[];
+  /** Herdr pane ids the lanes asked herdr to close (`closePane`). */
   readonly closed: string[];
+  /** What the bridge knows of each live connection (`paneOf`), by session id; tests edit it. */
+  readonly panes: Map<string, PaneFacts>;
   readonly sessions: AgentSession[];
   readonly logs: string[];
   /** Commands the fake omp of spawn `i` received. */
   commands(i: number): Record<string, unknown>[];
+}
+
+interface PaneFacts {
+  pid: number | null;
+  herdrPane: string | null;
+  sessionFile: string | null;
 }
 
 const roots: string[] = [];
@@ -97,6 +106,14 @@ function rig(o: {
   childEnv?: boolean;
   /** Called on every lane change, as the host's listeners are: they read the lanes back at once. */
   changed?: (lanes: Lanes, id: string) => void;
+  paneProcesses?: (paneId: string) => Promise<readonly number[]>;
+  /** Herdr's close of a pane (after the rig records it in `closed`). */
+  closePane?: (paneId: string) => Promise<void>;
+  legacyBusy?: (id: string) => boolean;
+  now?: () => number;
+  /** The first n closes of every spawned child end `stuck` and leave it running (a child that outlives its ladder). */
+  stuckCloses?: number;
+  admitMs?: number;
 }): Rig {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "lane-")));
   roots.push(root);
@@ -132,6 +149,7 @@ function rig(o: {
   const seeds: string[][] = [];
   const rows: { id: string; text: string }[] = [];
   const closed: string[] = [];
+  const panes = new Map<string, PaneFacts>();
   const logs: string[] = [];
   const sessions: AgentSession[] = o.sessions ?? [];
   let lanes: Lanes | null = null;
@@ -146,6 +164,7 @@ function rig(o: {
     seeds,
     rows,
     closed,
+    panes,
     sessions,
     logs,
     commands: (i) => {
@@ -165,9 +184,13 @@ function rig(o: {
     logDir: join(root, "logs"),
     agent: (id) => AGENTS.find((agent) => agent.id === id),
     sessions: () => sessions,
-    closeSession: async (sessionId) => {
-      closed.push(sessionId);
+    paneOf: (sessionId) => panes.get(sessionId) ?? null,
+    paneProcesses: o.paneProcesses ?? (() => Promise.resolve([])),
+    closePane: async (paneId) => {
+      closed.push(paneId);
+      await o.closePane?.(paneId);
     },
+    legacyBusy: o.legacyBusy ?? (() => false),
     blocked: () => false,
     row: (id, row: AssistantMessage) => rows.push({ id, text: row.text }),
     // As in the host, listeners attach after construction: changes while `Lanes` loads its lanes reach nobody.
@@ -187,7 +210,8 @@ function rig(o: {
     },
     readSecrets: () => "",
     log: (line) => logs.push(line),
-    now: Date.now,
+    now: o.now ?? Date.now,
+    ...(o.admitMs === undefined ? {} : { admitMs: o.admitMs }),
     runSeed: async (argv) => {
       seeds.push(argv);
       return o.seed?.(argv) ?? { code: 0, out: "" };
@@ -202,6 +226,15 @@ function rig(o: {
         env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin" },
         timings: { eofMs: 600, termMs: 600, killMs: 600 },
       });
+      let stuck = o.stuckCloses ?? 0;
+      if (stuck > 0) {
+        const real = child.close.bind(child);
+        child.close = (mode) => {
+          if (stuck <= 0 || !child.alive()) return real(mode);
+          stuck -= 1;
+          return Promise.resolve({ outcome: "stuck", code: null, signal: null, ms: 0 });
+        };
+      }
       const dirAt = spawnOptions.argv.indexOf("--session-dir");
       const launchDir = spawnOptions.argv[dirAt + 1] as string;
       const id = spawnOptions.env["RELAY_ASSISTANT"] as string;
@@ -218,11 +251,27 @@ function rig(o: {
   return created;
 }
 
-const userRow = (sessionId: string): { kind: "conversation"; sessionId: string; appended: AgentMessage[] } => ({
+/** A bridge row for `sessionId` (role user, text `text`): what the phone sees, not a durable receipt on its own. */
+const userRow = (sessionId: string, text = "x"): { kind: "conversation"; sessionId: string; appended: AgentMessage[] } => ({
   kind: "conversation",
   sessionId,
-  appended: [{ id: `u-${String(Math.random())}`, role: "user", text: "x", at: Date.now() } as unknown as AgentMessage],
+  appended: [{ id: `u-${String(Math.random())}`, role: "user", text, at: Date.now() } as unknown as AgentMessage],
 });
+
+/** omp persisted a user row `text` in spawn `i`'s transcript (`<launchDir>/t.jsonl`), and the bridge reported it. Returns the file. */
+function land(r: Rig, i: number, text: string): string {
+  const s = r.spawns[i] as Spawned;
+  const file = join(s.launchDir, "t.jsonl");
+  appendFileSync(file, `${JSON.stringify({ type: "message", message: { role: "user", content: [{ type: "text", text }] } })}\n`);
+  r.lanes.observe(userRow(r.lanes.sessionOf(s.env["RELAY_ASSISTANT"] as string) as string, text));
+  return file;
+}
+
+/** The transcript last written an hour ago: past the rollover job's busy window. */
+function aged(file: string): void {
+  const hourAgo = new Date(Date.now() - 3_600_000);
+  utimesSync(file, hourAgo, hourAgo);
+}
 
 const refusal = async (promise: Promise<unknown>): Promise<{ code: string; message: string }> => {
   try {
@@ -377,10 +426,49 @@ describe("hello gate", { timeout: 20_000 }, () => {
     expect(r.lanes.helloGate({ sessionId: "early", pid: 999_999, kind: "assistant", assistant: "polaris" })).toBe("quarantine");
     expect(r.spawns).toHaveLength(0);
   });
+
+  it("registers the launch only on the spawned pid's hello with its launch id and a transcript of its own session", async () => {
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, hello: () => null });
+    const launching = r.lanes.submit("polaris", "hi", "user");
+    await until(() => r.spawns.length === 1);
+    const s = r.spawns[0] as Spawned;
+    const pid = s.child.identity.pid;
+    const file = join(s.launchDir, "t.jsonl");
+    // First hello without the launch id: not proof it is this launch.
+    expect(r.lanes.helloGate({ sessionId: "a", pid, kind: "assistant", assistant: "polaris", sessionFile: file })).toBe("quarantine");
+    // A transcript already on disk whose header names another session.
+    writeFileSync(file, `${JSON.stringify({ type: "session", id: "someone-else" })}\n`);
+    expect(r.lanes.helloGate({ sessionId: "b", pid, launchId: s.launchId, kind: "assistant", assistant: "polaris", sessionFile: file })).toBe("quarantine");
+    expect(r.lanes.listing()[0]?.state).toBe("starting");
+    writeFileSync(file, `${JSON.stringify({ type: "session", id: "c" })}\n`);
+    expect(r.lanes.helloGate({ sessionId: "c", pid, launchId: s.launchId, kind: "assistant", assistant: "polaris", sessionFile: file })).toBe("own");
+    await launching;
+    expect(r.lanes.sessionOf("polaris")).toBe("c");
+  });
+
+  it("never loads, gates or flips an external or unknown assistant, whatever lane file exists for it", async () => {
+    const r = rig({ lanes: { dot: { v: 1, history: [] }, ghost: { v: 1, history: [] } } });
+    expect(r.lanes.managed("dot")).toBe(false);
+    expect(r.lanes.managed("ghost")).toBe(false);
+    expect(r.lanes.listing()).toEqual([]);
+    expect(r.lanes.helloGate({ sessionId: "d1", pid: 5151, kind: "assistant", assistant: "dot" })).toBeNull();
+    expect(r.lanes.helloGate({ sessionId: "g1", pid: 5152, kind: "assistant", assistant: "ghost" })).toBeNull();
+    expect((await refusal(r.lanes.flip("dot"))).code).toBe("invalid_command");
+    expect(r.logs.some((line) => line.includes("dot.lane.json ignored"))).toBe(true);
+  });
+
+  it("keeps at most the newest 32 quarantined connections per lane", () => {
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } } });
+    for (let n = 0; n < 40; n += 1) r.lanes.helloGate({ sessionId: `stray-${String(n)}`, pid: 900_000 + n, kind: "assistant", assistant: "polaris" });
+    const kept = r.lanes.listing()[0]?.quarantined.map((q) => q.sessionId) ?? [];
+    expect(kept).toHaveLength(32);
+    expect(kept[0]).toBe("stray-8");
+    expect(kept.at(-1)).toBe("stray-39");
+  });
 });
 
 describe("one unobserved input", { timeout: 20_000 }, () => {
-  it("refuses a second turn and a job line until omp reports the first, sending nothing for them", async () => {
+  it("refuses a second turn and a job line until omp persists the first, sending nothing for them; another row is no receipt", async () => {
     const r = rig({ lanes: { polaris: { v: 1, history: [] } } });
     await r.lanes.submit("polaris", "first", "user");
     const second = await refusal(r.lanes.submit("polaris", "second", "user"));
@@ -390,9 +478,33 @@ describe("one unobserved input", { timeout: 20_000 }, () => {
     await new Promise((res) => setTimeout(res, 100));
     expect(r.commands(0).filter((c) => c["type"] === "prompt").map((c) => c["message"])).toEqual(["PRIME polaris", "first"]);
 
-    r.lanes.observe(userRow(r.lanes.sessionOf("polaris") as string));
+    // A bridge row (no disk row), the prime's own row and another input's row on disk do not release "first".
+    const sessionId = r.lanes.sessionOf("polaris") as string;
+    r.lanes.observe(userRow(sessionId, "first"));
+    land(r, 0, "PRIME polaris");
+    land(r, 0, "something else");
+    // Real time on purpose: the lane re-checks the disk 50 and 500 ms after a row (F34), against a real child.
+    await new Promise((res) => setTimeout(res, 700));
+    expect(r.lanes.listing()[0]).toMatchObject({ state: "ready.awaitingRow", unobserved: "first" });
+    expect((await refusal(r.lanes.submit("polaris", "second", "user"))).message).toContain("hasn't taken your last message");
+
+    land(r, 0, "first");
+    expect(r.lanes.listing()[0]?.state).toBe("ready.open");
     await r.lanes.submit("polaris", "second", "user");
     await until(() => r.commands(0).some((c) => c["message"] === "second"));
+  });
+
+  it("answers a written input omp did not confirm in time as indeterminate, and keeps it the one unobserved input until omp's result for it", async () => {
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: ["--prompt-result", "--slow=first:1500"], admitMs: 400 });
+    const first = r.lanes.submit("polaris", "first", "user");
+    await expect(first).rejects.toBeInstanceOf(IndeterminateAck);
+    expect(r.lanes.listing()[0]).toMatchObject({ state: "ready.awaitingRow", unobserved: "first" });
+    // The sender may not send another until omp settles the first: nothing else is written meanwhile.
+    expect((await refusal(r.lanes.submit("polaris", "second", "user"))).message).toContain("hasn't taken your last message");
+    expect(r.commands(0).filter((c) => c["type"] === "prompt").map((c) => c["message"])).toEqual(["PRIME polaris", "first"]);
+    // omp's late answer and prompt_result for that request id release it.
+    await until(() => r.lanes.listing()[0]?.state === "ready.open", 4000);
+    await r.lanes.submit("polaris", "second", "user");
   });
 
   it("takes omp's prompt_result as the input landing", async () => {
@@ -402,14 +514,12 @@ describe("one unobserved input", { timeout: 20_000 }, () => {
     await r.lanes.submit("polaris", "two", "user");
   });
 
-  it("refuses a job line while the child is working, but lets Isaac's turn steer in", async () => {
-    const r = rig({ lanes: { polaris: { v: 1, history: [] } } });
+  it("refuses a job line while omp says it is working, but lets Isaac's turn steer in", async () => {
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: ['--state={"isSettled":false,"isStreaming":true,"queuedMessageCount":0}'] });
     await r.lanes.submit("polaris", "first", "user");
-    const sessionId = r.lanes.sessionOf("polaris") as string;
-    r.lanes.observe(userRow(sessionId));
-    r.sessions.push(fixtureSession({ id: sessionId, status: "working" }));
+    land(r, 0, "first");
     const line = await refusal(r.lanes.submit("polaris", "job line", "background"));
-    expect(line.message).toContain("busy (working)");
+    expect(line.message).toContain("busy");
     await r.lanes.submit("polaris", "steer this", "user");
     await until(() => r.commands(0).some((c) => c["message"] === "steer this"));
     expect(r.commands(0).some((c) => c["message"] === "job line")).toBe(false);
@@ -418,7 +528,7 @@ describe("one unobserved input", { timeout: 20_000 }, () => {
   it("runs a slash command through the same RPC prompt and shows its output as a row", async () => {
     const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: ["--builtin=/dirs"] });
     await r.lanes.submit("polaris", "warm up", "user");
-    r.lanes.observe(userRow(r.lanes.sessionOf("polaris") as string));
+    land(r, 0, "warm up");
     await r.lanes.submit("polaris", "/dirs", "user");
     await until(() => r.rows.some((row) => row.text === "ran /dirs"));
     // A builtin leaves no user row to wait for: the lane is open again.
@@ -427,17 +537,17 @@ describe("one unobserved input", { timeout: 20_000 }, () => {
     expect(prompts.at(-1)).toMatchObject({ message: "/dirs", streamingBehavior: "steer" });
   });
 
-  it("refuses a job line while a question is open; Isaac's turn cancels the question, then goes in", async () => {
+  it("refuses a job line while a question is open; Isaac's turn steers in over it, with no explicit cancel (omp interrupts the ask, the turn goes on)", async () => {
     const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: ["--ui-on=start"] });
     await r.lanes.submit("polaris", "start", "user");
     await until(() => r.lanes.listing()[0]?.openDialogs === 1);
-    r.lanes.observe(userRow(r.lanes.sessionOf("polaris") as string));
+    land(r, 0, "start");
     const line = await refusal(r.lanes.submit("polaris", "job", "background"));
     expect(line.message).toContain("waiting on Isaac");
     await r.lanes.submit("polaris", "never mind, do this", "user");
-    const tail = r.commands(0).slice(-2);
-    expect(tail[0]).toMatchObject({ type: "extension_ui_response", id: "ui-2", cancelled: true });
-    expect(tail[1]).toMatchObject({ type: "prompt", message: "never mind, do this" });
+    expect(r.commands(0).at(-1)).toMatchObject({ type: "prompt", message: "never mind, do this", streamingBehavior: "steer" });
+    expect(r.commands(0).some((c) => c["type"] === "extension_ui_response")).toBe(false);
+    await until(() => r.lanes.listing()[0]?.openDialogs === 0);
   });
 });
 
@@ -448,7 +558,7 @@ describe("child exit", { timeout: 20_000 }, () => {
     const first = r.spawns[0] as Spawned;
     process.kill(first.child.identity.pid, "SIGKILL");
     await until(() => r.lanes.listing()[0]?.state === "idle");
-    expect(r.rows.at(-1)?.text).toContain("stopped before taking: “do the thing”");
+    expect(r.rows.at(-1)?.text).toContain("stopped before your message was confirmed: “do the thing”");
     await r.lanes.submit("polaris", "again", "user");
     const second = r.spawns[1] as Spawned;
     expect(second.launchId).not.toBe(first.launchId);
@@ -462,16 +572,14 @@ describe("rollover", { timeout: 20_000 }, () => {
     expect(await r.lanes.rollover("nova", 0)).toEqual({ result: "not_managed" });
     await r.lanes.submit("polaris", "hi", "user");
     const sessionId = r.lanes.sessionOf("polaris") as string;
-    // omp wrote the transcript; the job's busy rule reads its age, so it is made an hour old.
-    const file = join((r.spawns[0] as Spawned).launchDir, "t.jsonl");
-    transcript(file);
-    const hourAgo = new Date(Date.now() - 3_600_000);
-    utimesSync(file, hourAgo, hourAgo);
     expect(await r.lanes.rollover("polaris", Date.now() - 60_000)).toEqual({ result: "fresh" });
-    // An input not yet reported: busy, nothing closed.
+    // An input not yet persisted: busy, nothing closed, and the lane is unchanged.
     const since = Date.now() + 1;
     expect((await r.lanes.rollover("polaris", since)).result).toBe("busy");
-    r.lanes.observe(userRow(sessionId));
+    expect(r.lanes.listing()[0]?.state).toBe("ready.awaitingRow");
+    // omp persisted it; the job's busy rule reads the transcript's age, so it is made an hour old.
+    const file = land(r, 0, "hi");
+    aged(file);
     r.sessions.push(fixtureSession({ id: sessionId, status: "working" }));
     expect((await r.lanes.rollover("polaris", since)).result).toBe("busy");
     expect(alive((r.spawns[0] as Spawned).child.identity.pid)).toBe(true);
@@ -491,7 +599,7 @@ describe("rollover", { timeout: 20_000 }, () => {
   it("holds only the lane whose close was not clean; another managed lane keeps taking turns", async () => {
     const r = rig({ lanes: { polaris: { v: 1, history: [] }, iris: { v: 1, history: [] } }, flags: [SETTLED, "--exit-on-eof=1"] });
     await r.lanes.submit("polaris", "hi", "user");
-    r.lanes.observe(userRow(r.lanes.sessionOf("polaris") as string));
+    aged(land(r, 0, "hi"));
     const out = await r.lanes.rollover("polaris", Date.now() + 1);
     expect(out.result).toBe("held");
     expect(laneFile(r, "polaris")["held"]).toMatchObject({ reason: "close exit_error" });
@@ -567,16 +675,55 @@ describe("backout", { timeout: 20_000 }, () => {
 
     const hard = await r.lanes.backout("polaris", true);
     expect(hard.result).toBe("returned");
-    await until(() => !alive(pid));
+    // `returned` only once the child's exit was seen: it is gone at the answer, not later.
+    expect(alive(pid)).toBe(false);
     expect(alive(bystander.pid as number)).toBe(true);
     expect(r.closed).toEqual([]);
     expect(herdrRecord(r, "polaris")["sessionFile"]).toBeUndefined();
   });
+
+  it("fails a backout whose child outlives its close: lane file kept, held with the child, nothing handed to herdr; a later backout returns once it is gone", async () => {
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: ["--ignore-eof", SETTLED], stuckCloses: 1 });
+    await r.lanes.submit("polaris", "hi", "user");
+    land(r, 0, "hi");
+    const pid = (r.spawns[0] as Spawned).child.identity.pid;
+    const out = await r.lanes.backout("polaris", false);
+    expect(out.result).toBe("failed");
+    expect(alive(pid)).toBe(true);
+    expect(existsSync(join(r.assistantsDir, "polaris.lane.json"))).toBe(true);
+    expect(existsSync(join(r.assistantsDir, "polaris.json"))).toBe(false);
+    expect(returned(r, "polaris")).toHaveLength(0);
+    expect(r.lanes.managed("polaris")).toBe(true);
+    expect(r.lanes.listing()[0]).toMatchObject({ state: "held", owner: { pid } });
+    // Nothing treats the lane as free while its child runs: no release, no install seal, no new turn.
+    expect((await r.lanes.release("polaris")).result).toBe("refused");
+    expect((await r.lanes.quiesce()).result).toBe("refused");
+    expect((await refusal(r.lanes.submit("polaris", "more", "user"))).message).toContain("paused");
+    expect(r.spawns).toHaveLength(1);
+
+    const again = await r.lanes.backout("polaris", false);
+    expect(again.result).toBe("returned");
+    expect(alive(pid)).toBe(false);
+    expect(returned(r, "polaris")).toHaveLength(1);
+  });
+
+  it("holds a lane whose launch failed with a child that did not stop: no second spawn over it, no install seal; backout returns once it is gone", async () => {
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: ["--refuse-prompt", "--ignore-eof"], stuckCloses: 1 });
+    const refused = await refusal(r.lanes.submit("polaris", "hi", "user"));
+    expect(refused.message).toContain("did not stop");
+    const pid = (r.spawns[0] as Spawned).child.identity.pid;
+    expect(alive(pid)).toBe(true);
+    expect(r.lanes.listing()[0]).toMatchObject({ state: "held", owner: { pid } });
+    expect((await refusal(r.lanes.submit("polaris", "again", "user"))).message).toContain("paused");
+    expect((await r.lanes.release("polaris")).result).toBe("refused");
+    expect((await r.lanes.quiesce()).result).toBe("refused");
+    expect(r.spawns).toHaveLength(1);
+    expect((await r.lanes.backout("polaris", false)).result).toBe("returned");
+    expect(alive(pid)).toBe(false);
+  });
 });
 
 describe("flip", { timeout: 20_000 }, () => {
-  const pane = (status: string): AgentSession => fixtureSession({ id: "pane-1", kind: "assistant", assistant: "polaris", status, herdrPane: "p1" });
-
   it("refuses external, unknown and already-managed ids", async () => {
     const r = rig({ lanes: { iris: { v: 1, history: [] } } });
     expect((await refusal(r.lanes.flip("dot"))).code).toBe("invalid_command");
@@ -584,17 +731,98 @@ describe("flip", { timeout: 20_000 }, () => {
     expect((await refusal(r.lanes.flip("iris"))).message).toContain("already runs on omp");
   });
 
-  it("refuses with nothing written while the pane is busy; closes the idle pane by id and writes the lane file", async () => {
-    const sessions = [pane("working")];
-    const r = rig({ sessions, herdr: { polaris: { sessionFile: "/s/live.jsonl", history: ["/s/a.jsonl"] } } });
+  const pane = (status: string, id = "pane-1"): AgentSession => fixtureSession({ id, kind: "assistant", assistant: "polaris", status, herdrPane: "p1" });
+  const HERDR = { polaris: { sessionFile: "/s/live.jsonl", history: ["/s/a.jsonl"] } };
+
+  /** The pre-flip omp: a real process in pane p1 on the recorded transcript, which herdr's close ends. */
+  function preFlip(o: { closes?: boolean; refuses?: boolean; now?: () => number; processes?: () => Promise<readonly number[]>; legacyBusy?: () => boolean } = {}) {
+    const omp = spawn("sleep", ["30"]);
+    procs.push(omp);
+    const pid = omp.pid as number;
+    const sessions = [pane("idle")];
+    const sealed: boolean[] = [];
+    const r = rig({
+      sessions,
+      herdr: HERDR,
+      ...(o.now === undefined ? {} : { now: o.now }),
+      ...(o.legacyBusy === undefined ? {} : { legacyBusy: o.legacyBusy }),
+      paneProcesses: o.processes ?? (() => Promise.resolve([4, pid])),
+      closePane: async () => {
+        sealed.push(r.lanes.flipping("polaris"), r.lanes.sealedSession("pane-1"));
+        if (o.refuses === true) throw new Error("no such pane");
+        if (o.closes === false) return;
+        omp.kill("SIGKILL");
+        await new Promise((res) => omp.once("exit", res));
+        r.panes.delete("pane-1");
+      },
+    });
+    r.panes.set("pane-1", { pid, herdrPane: "p1", sessionFile: "/s/live.jsonl" });
+    return { r, pid, sessions, sealed };
+  }
+  const noLaneFile = (r: Rig): boolean => !existsSync(join(r.assistantsDir, "polaris.lane.json"));
+
+  it("refuses with nothing done while the herdr thread has a start or delivery in flight, or its pane is busy", async () => {
+    let busy = true;
+    const { r, pid, sessions } = preFlip({ legacyBusy: () => busy });
+    expect((await r.lanes.flip("polaris")).result).toBe("busy");
+    busy = false;
+    sessions.splice(0, 1, pane("working"));
     expect((await r.lanes.flip("polaris")).result).toBe("busy");
     expect(r.closed).toEqual([]);
-    expect(existsSync(join(r.assistantsDir, "polaris.lane.json"))).toBe(false);
-    sessions.splice(0, 1, pane("idle"));
-    expect(await r.lanes.flip("polaris")).toEqual({ result: "flipped" });
-    expect(r.closed).toEqual(["pane-1"]);
+    expect(alive(pid)).toBe(true);
+    expect(noLaneFile(r)).toBe(true);
+    expect(r.lanes.flipping("polaris")).toBe(false);
+  });
+
+  it("closes nothing unless the pane is exactly the thread's: one claimant, the recorded transcript, an omp pid herdr lists in that pane", async () => {
+    const two = preFlip();
+    two.sessions.push(pane("idle", "pane-2"));
+    expect((await two.r.lanes.flip("polaris")).result).toBe("refused");
+
+    const other = preFlip();
+    other.r.panes.set("pane-1", { pid: other.pid, herdrPane: "p1", sessionFile: "/s/other.jsonl" });
+    expect(await other.r.lanes.flip("polaris")).toMatchObject({ result: "refused", detail: expect.stringContaining("/s/other.jsonl") });
+
+    const notInPane = preFlip({ processes: () => Promise.resolve([4, 5]) });
+    expect(await notInPane.r.lanes.flip("polaris")).toMatchObject({ result: "refused", detail: expect.stringContaining("does not run omp") });
+
+    const herdrSilent = preFlip({ processes: () => Promise.reject(new Error("herdr: no server")) });
+    expect((await herdrSilent.r.lanes.flip("polaris")).result).toBe("refused");
+
+    for (const h of [two, other, notInPane, herdrSilent]) {
+      expect(h.r.closed).toEqual([]);
+      expect(alive(h.pid)).toBe(true);
+      expect(noLaneFile(h.r)).toBe(true);
+    }
+  });
+
+  it("closes exactly that pane through herdr with the herdr path sealed, and writes the lane file only once its omp is disconnected and gone", async () => {
+    const { r, pid, sealed } = preFlip();
+    expect(await r.lanes.flip("polaris")).toMatchObject({ result: "flipped", detail: expect.stringContaining(`omp ${String(pid)}`) });
+    expect(r.closed).toEqual(["p1"]);
+    expect(sealed).toEqual([true, true]);
+    expect(alive(pid)).toBe(false);
     expect(laneFile(r, "polaris")).toEqual({ v: 1, history: ["/s/a.jsonl", "/s/live.jsonl"] });
     expect(r.lanes.managed("polaris")).toBe(true);
+    expect(r.lanes.flipping("polaris")).toBe(false);
+  });
+
+  it("answers failed when herdr refuses the close and unknown when the omp outlives it; neither flips, and the seal lifts", async () => {
+    const refused = preFlip({ refuses: true });
+    expect((await refused.r.lanes.flip("polaris")).result).toBe("failed");
+
+    // The clock runs 10 s per look once the close was asked for: the wait for the omp to go ends.
+    let asked = 0;
+    const lingering = preFlip({ closes: false, now: () => Date.now() + (lingering?.r.closed.length === 1 ? (asked += 10_000) : 0) });
+    const out = await lingering.r.lanes.flip("polaris");
+    expect(out).toMatchObject({ result: "unknown", detail: expect.stringContaining("still runs") });
+
+    for (const h of [refused, lingering]) {
+      expect(h.r.closed).toEqual(["p1"]);
+      expect(noLaneFile(h.r)).toBe(true);
+      expect(h.r.lanes.managed("polaris")).toBe(false);
+      expect(h.r.lanes.flipping("polaris")).toBe(false);
+    }
   });
 });
 

@@ -615,7 +615,7 @@ class Lane {
       const closed = await child.close("force");
       if (child.alive()) {
         deps.log(`assistant ${this.id}: omp ${String(ref.pid)} outlived its failed launch (${closed.outcome}); lane held`);
-        throw new ChildStuck({ code: "agent_launch_failed", message: `${this.title} could not start, and its omp ${String(ref.pid)} did not stop` });
+        throw new ChildStuck({ code: "agent_launch_failed", message: `${this.title} could not start, and its omp ${String(ref.pid)} did not stop` }, ref);
       }
       throw error;
     } finally {
@@ -858,6 +858,13 @@ class Lane {
 /** A failed launch whose child did not exit: the lane holds with the child kept (`lane.machine.ts`). */
 class ChildStuck extends AckFailure {
   readonly childStuck = true;
+
+  constructor(
+    error: AckFailure["error"],
+    readonly child: LaneChildRef,
+  ) {
+    super(error);
+  }
 }
 
 async function runSeed(argv: string[], env: Record<string, string>, timeoutMs: number, signal?: AbortSignal): Promise<{ code: number | null; out: string }> {

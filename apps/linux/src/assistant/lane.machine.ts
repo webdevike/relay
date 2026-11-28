@@ -212,6 +212,11 @@ export const laneMachine = setup({
             actions: [
               assign({
                 held: ({ event }) => `launch failed and its child did not stop: ${errorText(event.error)}`,
+                // The child that did not stop: held keeps it, so release and the install seal refuse until it exits.
+                child: ({ event }) => {
+                  const error = event.error;
+                  return typeof error === "object" && error !== null && "child" in error ? (error.child as LaneChildRef) : null;
+                },
                 result: ({ context, event }) =>
                   context.pending === null ? null : fail(context.pending.opId, errorCode(event.error), errorText(event.error)),
                 pending: null,
