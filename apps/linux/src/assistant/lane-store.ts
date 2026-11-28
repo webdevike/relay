@@ -167,8 +167,10 @@ export function laneFromHerdr(record: AssistantRecord | null): LaneRecord {
 // The host's ownership ledger (C1): `<assistantsDir>/lanes-owned.json`, `{"v":1,"owned":{"<id>":{"since":"<iso>"}}}`.
 // Only the host writes it (tmp + fsync + rename + dir fsync): an id is added before a flip first publishes its
 // lane file and removed only after a durable return (herdr record and tombstone fsync'd). An owned lane stays
-// managed whatever child-env.json `lanes` says later (held while it no longer names it); a lane file with no
-// entry for an id `lanes` excludes is a stray. The rollover job reads it, never writes it.
+// managed whatever child-env.json `lanes` says later (held while it does not positively name it). A valid entry is
+// the only recovery authority for an id `lanes` excludes: its lane file, launch dir or process record alone is a
+// stray, and so is any of them while the ledger cannot be read (r9 D3). `since` is the ownership's generation: a
+// backout tombstone older than it is an earlier flip's return, never this one's. The rollover job reads it, never writes it.
 
 export const OWNED_LEDGER = "lanes-owned.json";
 
@@ -180,8 +182,14 @@ const OwnedLedger = z
   .strict();
 type OwnedLedger = z.infer<typeof OwnedLedger>;
 
-/** What reading the ledger found: the owned ids, no ledger yet, or one that cannot be read or parsed (fail closed). */
-export type OwnedRead = { readonly kind: "ok"; readonly owned: Set<string> } | { readonly kind: "absent" } | { readonly kind: "invalid"; readonly reason: string };
+/**
+ * What reading the ledger found: the owned ids with when each was taken (`since`, ms; NaN when its stamp does not
+ * parse, which no tombstone is ever newer than), no ledger yet, or one that cannot be read or parsed (fail closed).
+ */
+export type OwnedRead =
+  | { readonly kind: "ok"; readonly owned: Set<string>; readonly since: ReadonlyMap<string, number> }
+  | { readonly kind: "absent" }
+  | { readonly kind: "invalid"; readonly reason: string };
 
 function parseOwned(assistantsDir: string): { readonly kind: "ok"; readonly ledger: OwnedLedger } | { readonly kind: "absent" } | { readonly kind: "invalid"; readonly reason: string } {
   let raw: string;
@@ -204,7 +212,9 @@ function parseOwned(assistantsDir: string): { readonly kind: "ok"; readonly ledg
 
 export function readOwnedLedger(assistantsDir: string): OwnedRead {
   const read = parseOwned(assistantsDir);
-  return read.kind === "ok" ? { kind: "ok", owned: new Set(Object.keys(read.ledger.owned)) } : read;
+  if (read.kind !== "ok") return read;
+  const entries = Object.entries(read.ledger.owned);
+  return { kind: "ok", owned: new Set(entries.map(([id]) => id)), since: new Map(entries.map(([id, entry]) => [id, Date.parse(entry.since)])) };
 }
 
 /**
