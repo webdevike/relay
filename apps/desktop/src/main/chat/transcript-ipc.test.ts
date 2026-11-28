@@ -99,4 +99,24 @@ describe('resolveOpenable (managed lane history, Astra desktop read-only chat)',
     expect(() => resolveOpenable([sessions], sub, thread)).toThrow()
     expect(() => resolveOpenable([sessions], live, undefined)).toThrow()
   })
+
+  it('opens a returned launch directly after a backout, from the herdr record and the tombstone, still read-only', () => {
+    const { live: liveFile, earlier } = managedThread()
+    const relay = path.join(root, 'relay')
+    // Backout: the lane file is renamed to a tombstone and the herdr record holds the history.
+    fs.renameSync(
+      path.join(relay, 'assistants', 'nova.lane.json'),
+      path.join(relay, 'assistants', 'nova.lane.returned-2026-11-27T03-00-00-000Z.json'),
+    )
+    fs.writeFileSync(path.join(relay, 'assistants', 'nova.json'), JSON.stringify({ history: [earlier, liveFile] }))
+    const thread = new ThreadHistory(relay)
+    expect(thread.managedTranscript(liveFile)).not.toBeNull()
+    expect(resolveOpenable([sessions], liveFile, thread)).toBe(fs.realpathSync(liveFile))
+    expect(resolveOpenable([sessions], earlier, thread)).toBe(fs.realpathSync(earlier))
+    // Tombstone only (the herdr record not written yet): still readable.
+    fs.rmSync(path.join(relay, 'assistants', 'nova.json'))
+    expect(resolveOpenable([sessions], earlier, new ThreadHistory(relay))).toBe(fs.realpathSync(earlier))
+    // Never a pane's live file.
+    expect(thread.managedLive()).toEqual([])
+  })
 })

@@ -6,7 +6,7 @@ import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
 import { OptionRow } from "@/ui/OptionRow";
 import { radii, spacing, useColors } from "@/theme";
-import { advancesOnPick, answersOf, firstUnanswered, initialDraft, isAnswered, reduceAsk, type AskAction, type AskAnswer, type AskDraft } from "@/agents/askState";
+import { advancesOnPick, answersOf, firstUnanswered, initialDraft, isAnswered, isComplete, reduceAsk, type AskAction, type AskAnswer, type AskDraft } from "@/agents/askState";
 
 export type { AskAnswer };
 
@@ -110,7 +110,7 @@ export function AskCard({ ask, onSubmit, onCancel, embedded }: AskCardProps) {
   const multi = question.multi === true;
   const current = draft.selections[question.id] ?? [];
   const isLast = index >= total - 1;
-  const canAdvance = isAnswered(draft, question.id);
+  const canAdvance = isComplete(ask, draft, question.id);
   const missing = firstUnanswered(ask, draft);
 
   const onToggle = (label: string): void => {

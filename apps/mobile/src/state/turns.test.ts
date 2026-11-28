@@ -193,27 +193,83 @@ describe("turns", () => {
       expect(restored).toEqual([]);
     });
 
-    it("a second tap of the same words is nothing while it is on its way and its Try again once unknown", async () => {
+    const lamp2: Photo = { image: { mimeType: "image/jpeg", data: "/9j/OTHER" }, uri: "file:///other.jpg", width: 4, height: 3 };
+    const turnFrame = (index: number) => {
+      const cmd = wire.sent[index]?.cmd;
+      return cmd?.kind === "assistant.turn" ? cmd : null;
+    };
+    /** The thread as the host's snapshot subscription delivers it: Isaac's rows only, each from some device. */
+    const snapshotWith = (rev: number, rows: { id: string; at: number }[]) =>
+      useAssistantStore.getState().set("nova", {
+        rev,
+        busy: false,
+        sessionId: "s",
+        messages: rows.map((row) => ({ id: row.id, role: "user" as const, text: "x", at: row.at })),
+      });
+
+    it("a second tap of the same words and photo is nothing while it is on its way and its Try again once unknown", async () => {
       sendWithPhoto("u4", "again");
-      expect(sendAgain("nova", "again", 1)).toBe("waiting");
+      expect(sendAgain("nova", "again", [photo])).toBe("waiting");
       expect(turnFrames()).toHaveLength(1);
       wire.queue.onNack("turn-u4", unknown);
       await settle();
-      expect(sendAgain("nova", "again", 1)).toBe("resent");
+      expect(sendAgain("nova", "again", [photo])).toBe("resent");
       expect(turnFrames()).toEqual([
         { id: "turn-u4", clientId: "u4", images: 1 },
         { id: "turn-u4", clientId: "u4", images: 1 },
       ]);
       // Other words, or the same words without the photo, are a new turn.
-      expect(sendAgain("nova", "again", 0)).toBe("new");
+      expect(sendAgain("nova", "again", [])).toBe("new");
     });
 
-    it("the echo goes once its row lands in the thread", async () => {
-      sendWithPhoto("u5", "landed");
-      wire.queue.onNack("turn-u5", unknown);
+    it("the first send is not a retry; Try again is, and carries the photo it was first sent with", async () => {
+      sendWithPhoto("u7", "marked");
+      wire.queue.onNack("turn-u7", unknown);
       await settle();
-      useAssistantStore.getState().dropPending("nova", "u5");
-      expect(echoes()).toEqual([]);
+      retryTurn("nova", "u7");
+      expect(turnFrame(0)).not.toHaveProperty("retry");
+      expect(turnFrame(1)).toMatchObject({ clientId: "u7", retry: true, images: [photo.image] });
+    });
+
+    it("another device's row after an unknown A does not retire it, and Try again still resends A", async () => {
+      sendWithPhoto("a1", "from the phone");
+      wire.queue.onNack("turn-a1", unknown);
+      await settle();
+      // Delayed A: the thread has not listed it. B is another device's turn, newer than A's send.
+      snapshotWith(1, [{ id: "b-from-mac", at: Date.now() + 10 }]);
+      snapshotWith(2, [{ id: "b-from-mac", at: Date.now() + 10 }]);
+      expect(echoes()).toMatchObject([{ id: "a1", state: "unknown" }]);
+      expect(sendAgain("nova", "from the phone", [photo])).toBe("resent");
+      expect(turnFrame(1)).toMatchObject({ clientId: "a1", retry: true, images: [photo.image] });
+    });
+
+    it("the same caption with a different photo is a new turn and never resends the old photo", async () => {
+      sendWithPhoto("p1", "the lamp");
+      wire.queue.onNack("turn-p1", unknown);
+      await settle();
+      expect(sendAgain("nova", "the lamp", [lamp2])).toBe("new");
+      expect(turnFrames()).toHaveLength(1);
+      // The original is still retryable as itself, with its own photo.
+      expect(sendAgain("nova", "the lamp", [photo])).toBe("resent");
+      expect(turnFrame(1)).toMatchObject({ clientId: "p1", images: [photo.image] });
+      expect(turnFrame(1)?.images?.[0]).not.toEqual(lamp2.image);
+    });
+
+    it("an unknown echo ends on the host's ack of its Try again or on dismissal, never on a row alone", async () => {
+      sendWithPhoto("d1", "ack me");
+      wire.queue.onNack("turn-d1", unknown);
+      await settle();
+      snapshotWith(1, [{ id: "other", at: Date.now() + 10 }]);
+      expect(echoes()).toMatchObject([{ id: "d1", state: "unknown" }]);
+      retryTurn("nova", "d1");
+      wire.queue.onAck("turn-d1");
+      await settle();
+      expect(echoes()).toMatchObject([{ id: "d1", state: "sent" }]);
+      sendWithPhoto("d2", "dismiss me");
+      wire.queue.onNack("turn-d2", unknown);
+      await settle();
+      dismissTurn("nova", "d2");
+      expect(echoes().map((echo) => echo.id)).toEqual(["d1"]);
     });
 
     it("a definite refusal still gives the words back", async () => {

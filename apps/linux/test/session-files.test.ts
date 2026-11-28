@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { laneTranscripts, managedLanesOf, MAX_SESSION_CHUNK, SessionFiles } from "../src/agents/session-files";
-import { LaneStore } from "../src/assistant/lane-store";
+import { herdrStore, LaneStore } from "../src/assistant/lane-store";
 
 const HASH = "a".repeat(64);
 const PNG = Buffer.from("89504e470d0a1a0a0000", "hex");
@@ -204,8 +204,10 @@ describe("SessionFiles managed lanes", () => {
     expect(f.read(undefined, "managed~other~0~" + L1, "x.jsonl", 0)).toBeNull();
     expect(f.read(undefined, "managed~nova~0~..", "elsewhere.jsonl", 0)).toBeNull();
     expect(f.read("work", dir, LIVE, 0)).toBeNull();
-    // No lane record at all: nothing managed is readable (the file is not named by anything).
-    store.retire("nova", new Date());
+    // A returned lane (its file renamed to a tombstone) keeps its history readable; remove the tombstone and no record names anything.
+    const tombstone = store.retire("nova", new Date());
+    expect(managed().read(undefined, dir, LIVE, 0)).not.toBeNull();
+    rmSync(tombstone ?? "", { force: true });
     expect(managed().read(undefined, dir, LIVE, 0)).toBeNull();
     expect(managed().list().filter((entry) => entry.dir.startsWith("managed~"))).toEqual([]);
   });
@@ -232,5 +234,86 @@ describe("SessionFiles managed lanes", () => {
     // An unknown lane, a held (unparseable) record and a hostile id read nothing.
     expect(laneTranscripts(store, "missing")).toEqual([]);
     expect(laneTranscripts(store, "../x")).toEqual([]);
+  });
+
+  // Sol B6 / Astra 8: after a backout the lane file is `<id>.lane.returned-<iso>.json` and the herdr record
+  // `<id>.json` holds the history; remote Desktop and artifact lookup keep reading the managed era, read-only.
+  describe("after a backout (returned lane)", () => {
+    const L0 = "00000000-0000-4000-8000-000000000000";
+    const herdrEra = "/h/.omp/agent/sessions/--x--/2026-10-01T00-00-00-000Z_pane.jsonl";
+    const SUB = "2026-11-01T00-00-00-000Z_mold";
+    /** Managed era in two launches (the older with a subagent file), then backout: tombstone plus the herdr record. */
+    function backedOut(opts: { herdrRecord: boolean } = { herdrRecord: true }): { first: string; second: string } {
+      const first = launch(L1, OLD, "old rows\n");
+      mkdirSync(join(sessions, "nova", L1, SUB), { recursive: true });
+      writeFileSync(join(sessions, "nova", L1, SUB, "0-Scout.jsonl"), "scout\n");
+      const second = launch(L2, LIVE, "live rows\n");
+      store.write("nova", { v: 1, history: [herdrEra, first], sessionFile: second });
+      store.retire("nova", new Date("2026-11-27T03:00:00Z"));
+      if (opts.herdrRecord) herdrStore(assistants, "nova").save({ history: [herdrEra, first, second], sessionFile: "/h/.omp/agent/sessions/--x--/2026-11-27T03-05-00-000Z_back.jsonl" });
+      return { first, second };
+    }
+
+    it("a clean remote mirror lists and reads both managed launches and the older launch's subagent after the lane file is gone", () => {
+      backedOut();
+      expect(store.exists("nova")).toBe(false);
+      const f = managed();
+      const listed = f.list().filter((entry) => entry.dir.startsWith("managed~"));
+      // Positions are those of the lane record (herdr-era entry counts), as before the backout.
+      expect(listed.map((entry) => [entry.dir, entry.name]).sort()).toEqual([
+        [`managed~nova~1~${L1}`, OLD],
+        [`managed~nova~2~${L2}`, LIVE],
+      ]);
+      expect(decode(f.read(undefined, `managed~nova~1~${L1}`, OLD, 0))).toBe("old rows\n");
+      expect(decode(f.read(undefined, `managed~nova~2~${L2}`, LIVE, 0))).toBe("live rows\n");
+      expect(decode(f.read(undefined, `managed~nova~1~${L1}`, "0-Scout.jsonl", 0, undefined, SUB))).toBe("scout\n");
+    });
+
+    it("lists the same positions before and after the backout, so a mirror keeps its entries", () => {
+      const first = launch(L1, OLD, "old rows\n");
+      const second = launch(L2, LIVE, "live rows\n");
+      store.write("nova", { v: 1, history: [herdrEra, first], sessionFile: second });
+      const before = managed().list().filter((entry) => entry.dir.startsWith("managed~")).map((entry) => entry.dir).sort();
+      store.retire("nova", new Date("2026-11-27T03:00:00Z"));
+      herdrStore(assistants, "nova").save({ history: [herdrEra, first, second], sessionFile: "/h/.omp/agent/sessions/--x--/2026-11-27T03-05-00-000Z_back.jsonl" });
+      const after = managed().list().filter((entry) => entry.dir.startsWith("managed~")).map((entry) => entry.dir).sort();
+      expect(after).toEqual(before);
+    });
+
+    it("reads from the tombstone alone, before any herdr record holds the history", () => {
+      backedOut({ herdrRecord: false });
+      const f = managed();
+      expect(f.list().filter((entry) => entry.dir.startsWith("managed~")).map((entry) => entry.name).sort()).toEqual([OLD, LIVE]);
+      expect(decode(f.read(undefined, `managed~nova~1~${L1}`, OLD, 0))).toBe("old rows\n");
+    });
+
+    it("a launch no record names, a hostile history entry and another id's file stay unreadable", () => {
+      backedOut();
+      launch(L0, "2026-10-30T00-00-00-000Z_unlisted.jsonl", "unlisted");
+      const f = managed();
+      expect(f.read(undefined, `managed~nova~1~${L0}`, "2026-10-30T00-00-00-000Z_unlisted.jsonl", 0)).toBeNull();
+      // The herdr-era file is outside the root: never listed, though the herdr record names it.
+      expect(f.list().some((entry) => entry.name.endsWith("_pane.jsonl"))).toBe(false);
+    });
+
+    it("is never a resume source, returned or not", () => {
+      backedOut();
+      const f = managed();
+      expect(f.list().some((entry) => entry.name === LIVE)).toBe(true);
+      expect(f.fileForSessionId("mlive")).toBeNull();
+      expect(f.fileForSessionId("mold")).toBeNull();
+    });
+
+    it("finds a never-indexed managed file for the first artifact lookup after a backout, from the tombstone or the herdr record", () => {
+      const { first, second } = backedOut({ herdrRecord: false });
+      // Tombstone only: the herdr-era entry (not a transcript under the root) is still named, in record order.
+      expect(laneTranscripts(store, "nova")).toEqual([herdrEra, first, second]);
+      herdrStore(assistants, "nova").save({ history: [herdrEra, first, second], sessionFile: "/h/.omp/agent/sessions/--x--/2026-11-27T03-05-00-000Z_back.jsonl" });
+      expect(laneTranscripts(store, "nova")).toEqual([herdrEra, first, second, "/h/.omp/agent/sessions/--x--/2026-11-27T03-05-00-000Z_back.jsonl"]);
+      // A second managed era (flip again) after the first backout joins in order and without repeats.
+      const third = launch("33333333-3333-4333-8333-333333333333", "2026-11-28T00-00-00-000Z_mthird.jsonl", "third");
+      store.write("nova", { v: 1, history: [herdrEra, first, second], sessionFile: third });
+      expect(laneTranscripts(store, "nova").filter((file) => file.startsWith(sessions))).toEqual([first, second, third]);
+    });
   });
 });

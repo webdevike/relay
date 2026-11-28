@@ -221,14 +221,46 @@ export class ThreadHistory {
     return out
   }
 
-  /** Real paths of every transcript a managed lane record names that lies under the omp-sessions root. */
+  /**
+   * Real paths of every transcript a thread record names that lies under the omp-sessions root: the lane
+   * record, the herdr-era record (after a backout its history holds the managed era) and each returned
+   * tombstone (`<id>.lane.returned-<iso>.json`). Read-only: never a pane's live file, never a resume source.
+   */
   private managedFiles(): string[] {
     const out: string[] = []
-    for (const r of this.records().values()) {
-      if (!r.managed) continue
+    const named = (r: { sessionFile?: string; history: string[] }): void => {
       for (const file of [...r.history, ...(r.sessionFile === undefined ? [] : [r.sessionFile])]) {
         const inside = this.insideManaged(file)
         if (inside !== null) out.push(inside)
+      }
+    }
+    for (const r of this.records().values()) named(r)
+    for (const r of this.returned()) named(r)
+    return out
+  }
+
+  /** The returned lane records (`<id>.lane.returned-<iso>.json`, a backout's tombstones) on this Mac, as thread records. */
+  private returned(): Array<{ sessionFile?: string; history: string[] }> {
+    if (this.relayDir === null) return []
+    const dir = path.join(this.relayDir, 'assistants')
+    let names: string[]
+    try {
+      names = fs.readdirSync(dir)
+    } catch {
+      return []
+    }
+    const out: Array<{ sessionFile?: string; history: string[] }> = []
+    for (const name of names) {
+      if (!/^[a-z0-9][a-z0-9-]*\.lane\.returned-.+\.json$/.test(name)) continue
+      try {
+        const r = ThreadRecord.safeParse(JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')))
+        if (r.success)
+          out.push({
+            history: r.data.history,
+            ...(r.data.sessionFile !== undefined && { sessionFile: r.data.sessionFile }),
+          })
+      } catch {
+        // unreadable tombstone: names nothing
       }
     }
     return out

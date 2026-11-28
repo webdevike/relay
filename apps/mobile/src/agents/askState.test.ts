@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentAsk } from "@relay/protocol";
-import { advancesOnPick, answersOf, firstUnanswered, initialDraft, isAnswered, reduceAsk, type AskAction, type AskDraft } from "./askState";
+import { advancesOnPick, answersOf, firstUnanswered, initialDraft, isAnswered, isComplete, reduceAsk, type AskAction, type AskDraft } from "./askState";
 
 const ask: AgentAsk = {
   id: "k1",
@@ -58,20 +58,47 @@ describe("ask card state", () => {
     expect(draft.selections["q1"]).toEqual(["main"]);
   });
 
-  it("a typed answer replaces the picks and a pick replaces the typed answer", () => {
-    let draft = run({ type: "pick", index: 1, label: "lint" }, { type: "custom", index: 1, text: " all of them " });
-    expect(draft.selections["q2"]).toEqual([]);
-    expect(isAnswered(draft, "q2")).toBe(true);
-    expect(answersOf(ask, draft)[1]).toEqual({ id: "q2", selectedOptions: [], customInput: "all of them" });
-    draft = reduceAsk(ask, draft, { type: "pick", index: 1, label: "types" });
-    expect(draft.customs["q2"]).toBe("");
-    expect(answersOf(ask, draft)[1]).toEqual({ id: "q2", selectedOptions: ["types"] });
+  it("on a single-select a typed answer replaces the pick and a pick replaces the typed answer (omp refuses both)", () => {
+    let draft = run({ type: "pick", index: 0, label: "main" }, { type: "custom", index: 0, text: " release/9 " });
+    expect(draft.selections["q1"]).toEqual([]);
+    expect(isAnswered(draft, "q1")).toBe(true);
+    expect(answersOf(ask, draft)[0]).toEqual({ id: "q1", selectedOptions: [], customInput: "release/9" });
+    draft = reduceAsk(ask, draft, { type: "pick", index: 0, label: "dev" });
+    expect(draft.customs["q1"]).toBe("");
+    expect(answersOf(ask, draft)[0]).toEqual({ id: "q1", selectedOptions: ["dev"] });
   });
 
-  it("finds the first page without an answer so Submit can jump to it", () => {
-    const draft = run({ type: "pick", index: 0, label: "main" }, { type: "pick", index: 2, label: "No" });
-    expect(firstUnanswered(ask, draft)).toBe(1);
-    expect(reduceAsk(ask, draft, { type: "goto", index: firstUnanswered(ask, draft) }).step).toBe(1);
+  it("a multi-select keeps its checked options when Other is typed, and sends both", () => {
+    let draft = run({ type: "pick", index: 1, label: "lint" }, { type: "pick", index: 1, label: "e2e" }, { type: "custom", index: 1, text: " visual " });
+    expect(draft.selections["q2"]).toEqual(["lint", "e2e"]);
+    expect(answersOf(ask, draft)[1]).toEqual({ id: "q2", selectedOptions: ["lint", "e2e"], customInput: "visual" });
+    // Checking another option does not erase the typed text either; clearing the text leaves the picks.
+    draft = reduceAsk(ask, draft, { type: "pick", index: 1, label: "types" });
+    expect(draft.customs["q2"]).toBe(" visual ");
+    expect(answersOf(ask, draft)[1]).toEqual({ id: "q2", selectedOptions: ["lint", "e2e", "types"], customInput: "visual" });
+    draft = reduceAsk(ask, draft, { type: "custom", index: 1, text: "" });
+    expect(answersOf(ask, draft)[1]).toEqual({ id: "q2", selectedOptions: ["lint", "e2e", "types"] });
+  });
+
+  it("a multi-select may be answered empty; a single-select may not", () => {
+    expect(isComplete(ask, initialDraft, "q2")).toBe(true);
+    expect(isComplete(ask, initialDraft, "q1")).toBe(false);
+    expect(isComplete(ask, initialDraft, "q3")).toBe(false);
+    // Checked then unchecked is the legal empty answer, and it submits as one.
+    const draft = run({ type: "pick", index: 0, label: "main" }, { type: "pick", index: 1, label: "lint" }, { type: "pick", index: 1, label: "lint" }, { type: "pick", index: 2, label: "Yes" });
+    expect(firstUnanswered(ask, draft)).toBe(-1);
+    expect(answersOf(ask, draft)).toEqual([
+      { id: "q1", selectedOptions: ["main"] },
+      { id: "q2", selectedOptions: [] },
+      { id: "q3", selectedOptions: ["Yes"] },
+    ]);
+  });
+
+  it("finds the first required page without an answer so Submit can jump to it", () => {
+    const draft = run({ type: "pick", index: 0, label: "main" });
+    expect(firstUnanswered(ask, draft)).toBe(2);
+    expect(reduceAsk(ask, draft, { type: "goto", index: firstUnanswered(ask, draft) }).step).toBe(2);
     expect(reduceAsk(ask, draft, { type: "goto", index: 9 }).step).toBe(2);
+    expect(firstUnanswered(ask, initialDraft)).toBe(0);
   });
 });

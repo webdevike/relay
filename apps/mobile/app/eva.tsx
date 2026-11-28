@@ -401,7 +401,7 @@ function Thread({ agent }: { agent: string }) {
    * `clientId`, which the host lands once.
    */
   const sendTurn = (words: string, sent: Photo[], fromComposer: boolean): void => {
-    const again = sendAgain(agent, words, sent.length);
+    const again = sendAgain(agent, words, sent);
     if (again === "waiting") return;
     if (fromComposer) {
       setDraft("");

@@ -1,6 +1,6 @@
 import type { AgentAsk } from "@relay/protocol";
 
-/** One answer per question: chosen option labels, or free text the user typed instead. */
+/** One answer per question: chosen option labels and/or typed text. A single-select never carries both (omp refuses that shape); a multi-select may carry picks and an "Other" text together, or neither. */
 export interface AskAnswer {
   id: string;
   selectedOptions: string[];
@@ -17,7 +17,7 @@ export interface AskDraft {
 export type AskAction =
   /** An option tapped on page `index`: single-select replaces the pick, multi-select toggles it. */
   | { type: "pick"; index: number; label: string }
-  /** The typed answer of page `index` changed; any text supersedes the picks. */
+  /** The typed answer of page `index` changed; on a single-select any text supersedes the pick, on a multi-select the picks stay. */
   | { type: "custom"; index: number; text: string }
   /** Moves on from page `from`; a no-op once the card is no longer on that page, so a late timer or a double tap never skips one. */
   | { type: "advance"; from: number }
@@ -26,14 +26,23 @@ export type AskAction =
 
 export const initialDraft: AskDraft = { step: 0, selections: {}, customs: {} };
 
-/** Whether a question has an answer: a picked option or typed text. */
+/** Whether a question holds something: a picked option or typed text. */
 export function isAnswered(draft: AskDraft, id: string): boolean {
   return (draft.selections[id]?.length ?? 0) > 0 || (draft.customs[id]?.trim().length ?? 0) > 0;
 }
 
-/** The index of the first question still without an answer, or -1 when every one has one. */
+/**
+ * Whether a question may be left as it is: a multi-select may be answered empty (omp allows an empty
+ * `selectedOptions` there), a single-select needs a pick or typed text. The protocol carries no
+ * required flag, so multi-select is the only field shape that is optional.
+ */
+export function isComplete(ask: AgentAsk, draft: AskDraft, id: string): boolean {
+  return ask.questions.find((q) => q.id === id)?.multi === true || isAnswered(draft, id);
+}
+
+/** The index of the first question that cannot be submitted as it is, or -1 when every one can. */
 export function firstUnanswered(ask: AgentAsk, draft: AskDraft): number {
-  return ask.questions.findIndex((q) => !isAnswered(draft, q.id));
+  return ask.questions.findIndex((q) => !isComplete(ask, draft, q.id));
 }
 
 /** Whether tapping an option on page `index` moves to the next page by itself: single-select, not the last page. */
@@ -54,7 +63,11 @@ export function reduceAsk(ask: AgentAsk, draft: AskDraft, action: AskAction): As
             ? current.filter((label) => label !== action.label)
             : [...current, action.label]
           : [action.label];
-      return { ...draft, selections: { ...draft.selections, [question.id]: next }, customs: { ...draft.customs, [question.id]: "" } };
+      return {
+        ...draft,
+        selections: { ...draft.selections, [question.id]: next },
+        customs: question.multi === true ? draft.customs : { ...draft.customs, [question.id]: "" },
+      };
     }
     case "custom": {
       const question = ask.questions[action.index];
@@ -62,7 +75,7 @@ export function reduceAsk(ask: AgentAsk, draft: AskDraft, action: AskAction): As
       return {
         ...draft,
         customs: { ...draft.customs, [question.id]: action.text },
-        selections: action.text.length > 0 ? { ...draft.selections, [question.id]: [] } : draft.selections,
+        selections: action.text.length > 0 && question.multi !== true ? { ...draft.selections, [question.id]: [] } : draft.selections,
       };
     }
     case "advance":
@@ -74,10 +87,12 @@ export function reduceAsk(ask: AgentAsk, draft: AskDraft, action: AskAction): As
   }
 }
 
-/** The answers to send: typed text wins over picks for a question, as on desktop. */
+/** The answers to send: on a single-select typed text wins over the pick (never both), on a multi-select picks and typed text go together. */
 export function answersOf(ask: AgentAsk, draft: AskDraft): AskAnswer[] {
   return ask.questions.map((q) => {
     const custom = draft.customs[q.id]?.trim() ?? "";
-    return custom.length > 0 ? { id: q.id, selectedOptions: [], customInput: custom } : { id: q.id, selectedOptions: draft.selections[q.id] ?? [] };
+    const picks = draft.selections[q.id] ?? [];
+    if (q.multi === true) return custom.length > 0 ? { id: q.id, selectedOptions: picks, customInput: custom } : { id: q.id, selectedOptions: picks };
+    return custom.length > 0 ? { id: q.id, selectedOptions: [], customInput: custom } : { id: q.id, selectedOptions: picks };
   });
 }

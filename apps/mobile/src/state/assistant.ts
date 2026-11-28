@@ -87,11 +87,17 @@ export interface AssistantStore {
  * then, so it looked unsent and Isaac sent it again. A turn that leaves no row of his (a slash
  * command, one omp drops) retires once acked and the thread has gone idle with something newer
  * than the send.
+ *
+ * An `unknown` echo (`turn_unknown`: the host handed it on and never saw it taken) is the exception:
+ * no row or idle thread retires it. Rows carry no id of the turn, so another device's turn, or a
+ * later one of this phone's, is indistinguishable from it by text, time or count; only the host's ack
+ * of its Try again (the same `clientId`, which makes it `sent`) or Isaac's dismissal ends it.
  */
 export function settlePending(snapshot: AssistantSnapshot, pending: readonly PendingTurn[]): readonly PendingTurn[] {
   if (pending.length === 0) return pending;
   const claimed = new Set<string>();
   const kept = pending.filter((echo) => {
+    if (echo.state === "unknown") return true;
     const row = snapshot.messages.find((message) => message.role === "user" && message.at > echo.since && !echo.before.has(message.id) && !claimed.has(message.id) && backgroundOf(message) === null);
     if (row !== undefined) {
       claimed.add(row.id);

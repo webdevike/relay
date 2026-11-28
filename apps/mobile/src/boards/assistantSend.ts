@@ -38,7 +38,7 @@ export function routeReply(text: string, agent: string | undefined, targets: Rep
  */
 export function sendToAssistant(agent: string, text: string): Promise<SendOutcome> | null {
   const same = threadOf(useAssistantStore.getState(), agent).pending.find(
-    (echo) => echo.text === text && echo.state !== "sent",
+    (echo) => echo.text === text && echo.images.length === 0 && echo.state !== "sent",
   );
   if (same !== undefined) {
     if (same.state !== "sending") retryTurn(agent, same.id);
