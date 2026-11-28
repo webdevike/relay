@@ -289,6 +289,9 @@ const USAGE = `relay-linux <command>
   assistant lane-procs-checked --agent <id>
                                    after checking its candidate orphans: record a held lane's
                                    unaccounted processes as ended (signals nothing)
+  assistant receipts-reload        after fixing a broken turn-receipts file (permissions, or a corrupt
+                                   line moved to a kept turn-receipts.jsonl.bad-<iso> copy): read
+                                   it again on the running host (JSON: reloaded, or broken + why)
   canvas start [<slug>] [--title "New board"] [--prompt "what this session is for"]
                                    from an omp session: start a live canvas on board <slug> (an
                                    EvaOS board; a new one when it does not exist or no slug is
@@ -1207,6 +1210,7 @@ function serve(
       images,
       agents: provider,
       lanes,
+      receipts,
       version: { version: bundleVersion() ?? pkg.version, build: RELAY_BUILD },
       devices: new FileDeviceStore(),
       push: pushTokens,
@@ -1818,15 +1822,22 @@ async function assistantSay(agent: string | undefined, positionals: string[]): P
 /**
  * `assistant lane --agent <id> --backend omp|herdr [--force]` (`POST /assistant/lane`), `assistant lanes`
  * (`GET /assistant/lanes`), `assistant lane-release --agent <id>` (`POST /assistant/lane/release`),
- * `assistant lane-procs-checked --agent <id>` (`POST /assistant/lane/procs-checked`).
+ * `assistant lane-procs-checked --agent <id>` (`POST /assistant/lane/procs-checked`), `assistant receipts-reload`
+ * (`POST /assistant/receipts/reload`).
  * Prints the host's JSON answer; exits 1 unless the host answered 2xx.
  */
 async function assistantLane(
-  verb: "lane" | "lanes" | "lane-release" | "lane-procs-checked",
+  verb: "lane" | "lanes" | "lane-release" | "lane-procs-checked" | "receipts-reload",
   options: { agent: string | undefined; backend: string | undefined; force: boolean },
 ): Promise<void> {
   let response: Response;
   if (verb === "lanes") response = await hostFetch(`${hostUrl()}/assistant/lanes`);
+  else if (verb === "receipts-reload")
+    response = await hostFetch(`${hostUrl()}/assistant/receipts/reload`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
   else {
     if (options.agent === undefined || options.agent === "") throw new Error(`assistant ${verb}: missing --agent <id>`);
     if (verb === "lane" && options.backend !== "omp" && options.backend !== "herdr")
@@ -3061,7 +3072,7 @@ async function main(argv: string[]): Promise<void> {
         await assistantSay(values.agent, positionals.slice(2));
         return;
       }
-      if (verb === "lane" || verb === "lanes" || verb === "lane-release" || verb === "lane-procs-checked") {
+      if (verb === "lane" || verb === "lanes" || verb === "lane-release" || verb === "lane-procs-checked" || verb === "receipts-reload") {
         await assistantLane(verb, { agent: values.agent, backend: values.backend, force: values.force });
         return;
       }

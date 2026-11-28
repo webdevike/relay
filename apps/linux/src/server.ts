@@ -101,6 +101,7 @@ import { ClientSession } from "./session";
 import { authorizeVnc, VncBridge, VncTickets } from "./vnc";
 import type { Lanes } from "./assistant/lane";
 import { handleLanes, isLanePath } from "./assistant/lane-http";
+import type { TurnReceipts } from "./assistant/turn-receipts";
 
 export interface ServerConfig {
   /** 0 picks an ephemeral port, like the Mac app. */
@@ -147,6 +148,8 @@ export interface ServerDeps {
   readonly assistantAdmin?: Omit<AssistantAdmin, "assistant">;
   /** Managed assistant lanes behind `/assistant/lane(s)`, `/assistant/rollover`, `/assistant/quiesce`; absent or null answers them 404. */
   readonly lanes?: Lanes | null;
+  /** The managed lanes' phone-turn receipts behind `POST /assistant/receipts/reload`; absent or null answers it 404. */
+  readonly receipts?: TurnReceipts | null;
   /** `GET /version`: this build's version and commit, and the pid, so a client can tie them to the listener. */
   readonly version?: { readonly version: string; readonly build: string };
   /** Voice calls with the assistant threads; null disables `call.*` frames. */
@@ -495,7 +498,7 @@ export class RelayServer {
         if (isLanePath(path)) {
           // A rollover closes a child and launches the next (up to 25 s), past Bun's 10 s idle timeout.
           srv.timeout(request, 60);
-          return handleLanes(this.deps.lanes ?? null, request, remote, path);
+          return handleLanes(this.deps.lanes ?? null, request, remote, path, this.deps.receipts ?? null);
         }
         if (path === "/assistant/say") {
           // A job line to a managed lane may cold-start it (seed, launch, prime: up to 40 s); herdr lanes keep today's timeout.

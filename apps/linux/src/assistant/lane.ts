@@ -49,7 +49,7 @@ import { type AvailableCommand, capabilities, classifySlash } from "./lane-slash
 import { herdrStore, type LastRollover, type LaneRead, type LaneRecord, LaneStore, laneFromHerdr, OWNED_LEDGER, type OwnedRead, readOwnedLedger, saveHerdrDurably, setOwned, withHistory } from "./lane-store";
 import type { SessionHolder } from "./session-lease";
 import { type LaneAlertKind, laneAlert } from "./lane-alert";
-import { LANE_PROC_ENV, LaneProcs, type LaneProcsDeps, type Orphan } from "./lane-procs";
+import { LANE_PROC_ENV, LaneProcs, type LaneProcsDeps } from "./lane-procs";
 import { type TransferLock, takeTransferLock } from "./transfer-lock";
 
 /** How long a launched child has to say hello. */
@@ -90,6 +90,13 @@ export const GATE_DRAIN_MS = LANE_DELIVER_MS + 2_000;
 export const FLIP_RECONNECT_MS = 10_000;
 /** How long `POST /assistant/lane` waits for a backout's answer before reporting it pending (inside the route's 60 s idle timeout); the backout itself goes on, lock held. */
 export const BACKOUT_ANSWER_MS = 55_000;
+/**
+ * r10 E1: the only assistants this host build may ever run as omp lanes (the canary). child-env.json `lanes` can
+ * only narrow it. An id outside it is never a lane whatever exists on disk for it (lane file, launch dir, process
+ * record, tombstone, ledger entry): a stray at most, never held, marked, given a thread row or signalled. The
+ * rollover job carries the same set (`eva-rollover/scripts/rollover.ts` `CANARY_LANES`). Widening it is a reviewed build (S8).
+ */
+export const CANARY_LANES: readonly string[] = ["polaris"];
 
 export interface LaneAgent {
   readonly id: string;
@@ -154,8 +161,10 @@ export interface LanesDeps {
   /** Test seams. */
   readonly spawnChild?: typeof OmpChild.spawn;
   readonly runSeed?: (argv: string[], env: Record<string, string>, timeoutMs: number, signal?: AbortSignal, hold?: SeedHold) => Promise<{ code: number | null; out: string }>;
-  /** Test seams of the lanes' process record (`lane-procs.ts`): the `ps`/`lsof` paths, how a signal is sent, the wait after SIGKILL. */
-  readonly procs?: Pick<LaneProcsDeps, "ps" | "lsof" | "signal" | "killMs">;
+  /** Test seams of the lanes' process record (`lane-procs.ts`): the `ps`/`lsof` paths, how a signal is sent, the wait after SIGKILL, the lane nice tag. */
+  readonly procs?: Pick<LaneProcsDeps, "ps" | "lsof" | "signal" | "killMs" | "nice">;
+  /** Test seam: the canary set (default `CANARY_LANES`). */
+  readonly canary?: readonly string[];
   /** Test seam: the longest wait for omp's admission of one input (default `LANE_DELIVER_MS`). */
   readonly admitMs?: number;
   /** Test seam: how long a backout's answer waits before it says pending (default `BACKOUT_ANSWER_MS`). */
@@ -163,12 +172,14 @@ export interface LanesDeps {
 }
 
 /**
- * A seed's record-then-spawn (D1): the record's tag `fd` for the seed's fd 3; `spawned` with its pid right
- * after the spawn; `stop` reaps its tree (its timeout, an abort; true once all of it is seen gone); `ended`
- * once its own handle saw it exit by itself or after `stop` succeeded (it sweeps the seed's token first).
+ * A seed's record-then-spawn (D1): the record's tag `fd` for the seed's fd 3; `nice` the `nice -n` increment
+ * that starts it at the lane tag (r10 E3); `spawned` with its pid right after the spawn; `stop` reaps its tree
+ * (its timeout, an abort; true once all of it is seen gone); `ended` once its own handle saw it exit by itself
+ * or after `stop` succeeded (it sweeps the seed's token first).
  */
 export interface SeedHold {
   readonly fd: number;
+  readonly nice: number;
   readonly spawned: (pid: number) => void;
   readonly stop: (pid: number) => Promise<boolean>;
   readonly ended: () => Promise<unknown>;
@@ -741,7 +752,9 @@ class Lane {
     const run = this.lanes.deps.runSeed ?? runSeed;
     const procs = this.lanes.procs;
     let tag: { readonly fd: number; readonly token: string };
+    let nice: number;
     try {
+      nice = procs.increment();
       tag = procs.intent(this.id, launchId, "seed");
     } catch (error) {
       throw refused(`its process could not be recorded before it ran: ${errorText(error)}`);
@@ -757,6 +770,7 @@ class Lane {
     try {
       ran = await run(argv, { ...env, [LANE_PROC_ENV]: tag.token }, timeoutMs, signal, {
         fd: tag.fd,
+        nice,
         spawned: (pid) => {
           letGo();
           seed.spawned = true;
@@ -881,7 +895,9 @@ class Lane {
     const registerMs = within(LANE_REGISTER_MS, "spawn");
     // Record-then-spawn (C2): the child is in the lane's process record, and holds its tag, before anything else can happen.
     let tag: { readonly fd: number; readonly token: string };
+    let nice: number;
     try {
+      nice = this.lanes.procs.increment();
       tag = this.lanes.procs.intent(this.id, launchId, "child");
     } catch (error) {
       throw new AckFailure({ code: "agent_launch_failed", message: `${this.title} could not record its process before starting (${errorText(error)}); nothing was started.` });
@@ -896,6 +912,7 @@ class Lane {
         stderrPath: join(deps.logDir, `omp-${this.id}-${launchId}.stderr`),
         log: deps.log,
         holdFd: tag.fd,
+        nice,
       });
     } catch (error) {
       this.lanes.procs.forget(this.id, launchId, "child");
@@ -1710,7 +1727,8 @@ class StillRunning extends Error {
 }
 
 /**
- * The seed process, holding the record's tag (`hold.fd`) as its fd 3; `hold.spawned` hears its pid right
+ * The seed process, holding the record's tag (`hold.fd`) as its fd 3 and started at the lane tag
+ * (`/usr/bin/nice -n hold.nice`, which execs it: the pid is the seed's); `hold.spawned` hears its pid right
  * after the spawn. Its timeout and an abort reap its tree (`hold.stop`; without a hold, SIGKILL to its pid).
  * Its record entry is `ended` once its exit is seen: by itself (a seed never backgrounds work) or after
  * its tree was reaped.
@@ -1720,7 +1738,10 @@ async function runSeed(argv: string[], env: Record<string, string>, timeoutMs: n
   if (cmd === undefined) return { code: null, out: "empty seed argv" };
   // An abort that came before the spawn runs nothing (a listener added now would never fire).
   if (signal?.aborted === true) return { code: null, out: "cancelled before it ran" };
-  const proc = spawnProcess(cmd, args, { env, detached: true, stdio: hold === undefined ? ["ignore", "pipe", "pipe"] : ["ignore", "pipe", "pipe", hold.fd] });
+  const proc =
+    hold === undefined
+      ? spawnProcess(cmd, args, { env, detached: true, stdio: ["ignore", "pipe", "pipe"] })
+      : spawnProcess("/usr/bin/nice", ["-n", String(hold.nice), ...argv], { env, detached: true, stdio: ["ignore", "pipe", "pipe", hold.fd] });
   const failed = Promise.withResolvers<Error>();
   proc.once("error", failed.resolve);
   const pid = proc.pid;
@@ -1892,6 +1913,15 @@ export class Lanes {
    * returned or released until a later proof succeeds or the operator clears it: `procsChecked`).
    */
   async proveGone(id: string): Promise<string | null> {
+    // r10 E2: a record to prove, but no positive ownership (a canary id the ledger lists or child-env.json names):
+    // nothing in it is looked at or signalled, the lane is held instead. With nothing recorded there is nothing to signal.
+    const denied = this.processAuthority(id);
+    if (denied !== null && this.procs.recorded(id)) {
+      const detail = `its process record is not looked at and nothing is signalled: no positive ownership (${denied})`;
+      this.alert(id, "held", `${detail}; nothing is launched, switched back or released until the ledger or child-env.json says who owns it. Fix that, then release or switch it back.`);
+      this.lanes.get(id)?.actor.send({ type: "persist.failed", reason: `held: ${detail}` });
+      return detail;
+    }
     const proof = await this.procs.prove(id);
     if (proof.ok) {
       if (proof.stopped.length > 0) this.deps.log(`assistant ${id}: stopped ${proof.stopped.join(", ")}, left running by an earlier launch or host`);
@@ -1913,6 +1943,25 @@ export class Lanes {
     return agent !== undefined && agent.external !== true;
   }
 
+  /** r10 E1: `id` is in this build's canary set (`CANARY_LANES`). */
+  private canary(id: string): boolean {
+    return (this.deps.canary ?? CANARY_LANES).includes(id);
+  }
+
+  /**
+   * r10 E2: why the host may not act on lane `id`'s recorded processes (look at, signal, reap or clear them),
+   * or null when it may: a canary id that a valid ledger owns or child-env.json positively names. A config or
+   * ledger that is missing, unreadable or invalid grants nothing (the lane is held instead).
+   */
+  private processAuthority(id: string): string | null {
+    if (!this.canary(id)) return `${id} is not a canary lane of this host build`;
+    const ledger = this.ownership();
+    if (ledger.kind === "ok" && ledger.owned.has(id)) return null;
+    const gate = this.eligibility(id);
+    if (gate.kind === "eligible") return null;
+    return `${ledger.kind === "invalid" ? `${OWNED_LEDGER} ${ledger.reason}` : `${OWNED_LEDGER} does not list ${id}`}, and ${gate.kind === "unknown" ? gate.reason : `child-env.json lanes does not name ${id}`}`;
+  }
+
   /**
    * The canary interlock for ownership (contract 2; Sol B1, Astra 1): `eligible` when child-env.json
    * parses and lists `id`; `excluded` when it parses and does not (a lane file or launch dir for `id`
@@ -1922,6 +1971,8 @@ export class Lanes {
    * the config does not name it (`withdraw`), until it is backed out.
    */
   private eligibility(id: string): { readonly kind: "eligible" | "excluded" } | { readonly kind: "unknown"; readonly reason: string } {
+    // r10 E1: outside the canary set nothing on disk makes an id a lane: excluded before the config is read.
+    if (!this.canary(id)) return { kind: "excluded" };
     const path = this.deps.childEnvPath;
     let key: string;
     try {
@@ -1955,7 +2006,10 @@ export class Lanes {
     );
   }
 
-  /** lanes-owned.json (C1), re-read only when its stat changed; one that cannot be inspected is `invalid` (fail closed). */
+  /**
+   * lanes-owned.json (C1), re-read only when its stat changed; one that cannot be inspected is `invalid` (fail
+   * closed). r10 E1: an entry for an id outside the canary set grants nothing (alerted once as a stray).
+   */
   private ownership(): OwnedRead {
     let key: string;
     try {
@@ -1965,7 +2019,16 @@ export class Lanes {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return { kind: "absent" };
       return { kind: "invalid", reason: `unreadable: ${errorText(error)}` };
     }
-    if (this.ownedCache?.key !== key) this.ownedCache = { key, read: readOwnedLedger(this.deps.assistantsDir) };
+    if (this.ownedCache?.key !== key) {
+      const read = readOwnedLedger(this.deps.assistantsDir);
+      const strays = read.kind === "ok" ? [...read.owned].filter((id) => !this.canary(id)) : [];
+      for (const id of strays)
+        this.alertOnce(id, "ledger", "stray_marker", `${OWNED_LEDGER} lists ${id}, which is not a canary lane of this host build; ignored: nothing of it is held, signalled or routed. Check it, then remove the entry.`);
+      this.ownedCache = {
+        key,
+        read: read.kind !== "ok" || strays.length === 0 ? read : { kind: "ok", owned: new Set([...read.owned].filter((id) => this.canary(id))), since: new Map([...read.since].filter(([id]) => this.canary(id))) },
+      };
+    }
     return this.ownedCache.read;
   }
 
@@ -1973,8 +2036,9 @@ export class Lanes {
    * C1 authority at load: managed ⇔ (eligible ∧ lane file) ∨ owned. A lane file of an excluded id the
    * host does not own (no valid ledger entry: an unreadable ledger grants none, r9 D3) is a stray; an
    * owned lane the config does not name loads held (`withdraw`); a ledger that cannot be read holds every
-   * other lane with a file; an eligible lane file the ledger does not list yet (r7-era state) is recorded
-   * as owned first, and holds when that cannot be written.
+   * other canary lane with a file, an excluded one too (r10 E1: it may be owned; only a canary id can
+   * be); an eligible lane file the ledger does not list yet (r7-era state) is recorded as owned first,
+   * and holds when that cannot be written. An id outside the canary set is `excluded` and never owned.
    */
   private load(id: string, heldInMemory?: string): Lane | undefined {
     if (!this.runnable(id)) {
@@ -1984,7 +2048,7 @@ export class Lanes {
     const gate = this.eligibility(id);
     const ledger = this.ownership();
     const owned = ledger.kind === "ok" && ledger.owned.has(id);
-    if (gate.kind === "excluded" && !owned) {
+    if (gate.kind === "excluded" && !owned && !(this.canary(id) && ledger.kind === "invalid")) {
       if (this.store.exists(id)) this.stray(id, `${id}.lane.json`);
       return undefined;
     }
@@ -2094,7 +2158,7 @@ export class Lanes {
     for (const id of new Set([...names, ...owned])) {
       if (!/^[a-z0-9][a-z0-9-]*$/.test(id) || !this.runnable(id) || this.store.exists(id)) continue;
       const dir = join(this.deps.sessionsRoot, id);
-      if (!owned.has(id) && this.eligibility(id).kind === "excluded") {
+      if (!owned.has(id) && this.eligibility(id).kind === "excluded" && !(this.canary(id) && ledger.kind === "invalid")) {
         this.strayDir(id, dir);
         continue;
       }
@@ -2185,9 +2249,11 @@ export class Lanes {
    * r9 D2 (read-only): `id` is or may once have been host-owned: a backout tombstone of any age
    * (`lastReturned`), or an entry in a valid ledger. An assistants dir or ledger that cannot be read
    * answers for a canary-eligible id that it may have been (fail closed) and for any other id that it
-   * was not (its herdr path is unchanged).
+   * was not (its herdr path is unchanged). r10 E1: an id outside the canary set never was, whatever
+   * tombstone exists for it.
    */
   everManaged(id: string): boolean {
+    if (!this.canary(id)) return false;
     try {
       if (lastReturned(this.deps.assistantsDir, id) !== null) return true;
     } catch {
@@ -3042,19 +3108,23 @@ export class Lanes {
   /**
    * D1 operator clearance (`POST /assistant/lane/procs-checked`): for a held lane with no own child alive,
    * accepted only when its proof (which itself reaps every live verified leader) refuses for entries with no
-   * live leader and no recorded end alone; those are marked `ended` (`attestedAt`). Never signals anything
-   * the proof would not. Answers and logs the candidate orphans; the lane stays held until a release or backout.
+   * live leader and no recorded end alone, and (r10 E3) its listing shows no lane work left (no stray at the
+   * lane tag, no carrier of their tokens): a seen stop, not an attestation. Those entries are marked `ended`
+   * (`attestedAt`). A refusal names what still runs, for the operator to stop. Never signals anything the proof
+   * would not. The lane stays held until a release or backout.
    */
-  async procsChecked(id: string): Promise<{ result: string; detail?: string; candidates?: readonly Orphan[] }> {
+  async procsChecked(id: string): Promise<{ result: string; detail?: string }> {
     const lane = this.lane(id);
     if (lane === undefined) throw new AckFailure({ code: "invalid_command", message: `${id} is not on omp` });
     if (lane.childAlive()) return { result: "refused", detail: `${lane.title}'s omp still runs; back it out instead` };
     if (lane.actor.getSnapshot().context.held === null) return { result: "refused", detail: `${lane.title} is not held; nothing to clear` };
+    // r10 E2: the clearance runs the proof (which reaps live verified leaders): only with positive ownership.
+    const denied = this.processAuthority(id);
+    if (denied !== null) return { result: "refused", detail: `no positive ownership (${denied}); nothing was looked at or signalled` };
     const out = await this.procs.attest(id);
     if (!out.ok) return { result: "refused", detail: out.reason };
-    const named = out.candidates.length === 0 ? "none" : out.candidates.map((orphan) => `${String(orphan.pid)} (${orphan.command}, started ${orphan.start})`).join(", ");
-    this.deps.log(`assistant ${id}: the operator checked ${out.attested.join(", ")} as ended (nothing signalled); candidate orphans: ${named}`);
-    return { result: "checked", detail: `${out.attested.length === 1 ? "entry" : "entries"} ${out.attested.join(", ")} recorded as ended; candidate orphans: ${named}. Release or switch ${lane.title} back next.`, candidates: out.candidates };
+    this.deps.log(`assistant ${id}: the operator's check cleared ${out.attested.join(", ")}: no lane work left in the listing (nothing signalled)`);
+    return { result: "checked", detail: `${out.attested.length === 1 ? "entry" : "entries"} ${out.attested.join(", ")} recorded as ended: no process of the lane is left (none at the lane tag outside a live tree). Release or switch ${lane.title} back next.` };
   }
 
   /**

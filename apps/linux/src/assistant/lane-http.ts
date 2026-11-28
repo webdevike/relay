@@ -9,6 +9,8 @@
 //   - `POST /assistant/lane/procs-checked` `{ agent }`: the operator's clearance of a held lane's process
 //     record entries that have no live leader and no recorded end (D1): marks them ended, never signals,
 //     answers the candidate orphans; refused otherwise.
+//   - `POST /assistant/receipts/reload`: the operator's reload of the phone-turn receipts after fixing a
+//     broken file (`turn-receipts.ts` header): `reloaded`, or `broken` with the reason (409).
 //   - `POST /assistant/rollover` `{ agent, since, deadlineMs? }`: the managed lane's nightly rollover
 //     (`since` = the window start, ISO, the window's identity; `deadlineMs` = the job's remaining budget,
 //     default 25 s): `rolled`, `pending`, `failed`, `fresh`, `busy`, `held` or `not_managed` (C2).
@@ -20,6 +22,7 @@ import { z } from "zod";
 import { isLoopback } from "../boards/http";
 import { AckFailure } from "../seams";
 import { LANE_OP_MS, type Lanes } from "./lane";
+import type { TurnReceipts } from "./turn-receipts";
 
 export function isLanePath(path: string): boolean {
   return (
@@ -28,6 +31,7 @@ export function isLanePath(path: string): boolean {
     path === "/assistant/lane/release" ||
     path === "/assistant/lane/procs-checked" ||
     path === "/assistant/rollover" ||
+    path === "/assistant/receipts/reload" ||
     path === "/assistant/quiesce"
   );
 }
@@ -55,8 +59,8 @@ function failure(error: unknown): Response {
   return Response.json({ result: "failed", detail: error instanceof Error ? error.message : String(error) }, { status: 500 });
 }
 
-/** Answers the lane routes; `lanes` null (no agent home) is a 404. */
-export async function handleLanes(lanes: Lanes | null, request: Request, remote: string, path: string): Promise<Response> {
+/** Answers the lane routes; `lanes` null (no agent home) is a 404, and so is the receipts reload without `receipts`. */
+export async function handleLanes(lanes: Lanes | null, request: Request, remote: string, path: string, receipts: TurnReceipts | null = null): Promise<Response> {
   if (!isLoopback(remote)) return new Response("loopback only", { status: 403 });
   if (lanes === null) return new Response("managed lanes disabled", { status: 404 });
   try {
@@ -72,6 +76,12 @@ export async function handleLanes(lanes: Lanes | null, request: Request, remote:
       if (request.method !== "POST") return new Response("method not allowed", { status: 405 });
       const out = await lanes.quiesce();
       return Response.json(out, { status: out.result === "sealed" ? 200 : 409 });
+    }
+    if (path === "/assistant/receipts/reload") {
+      if (request.method !== "POST") return new Response("method not allowed", { status: 405 });
+      if (receipts === null) return new Response("turn receipts disabled", { status: 404 });
+      const broken = receipts.reload();
+      return broken === null ? Response.json({ result: "reloaded" }) : Response.json({ result: "broken", detail: broken }, { status: 409 });
     }
     if (request.method !== "POST") return new Response("method not allowed", { status: 405 });
     if (path === "/assistant/lane") {

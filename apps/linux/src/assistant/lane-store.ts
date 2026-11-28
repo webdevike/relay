@@ -174,17 +174,23 @@ export function laneFromHerdr(record: AssistantRecord | null): LaneRecord {
 
 export const OWNED_LEDGER = "lanes-owned.json";
 
+/** r10 E1: a stamp is a generation only as the host writes it (`toISOString`); anything else makes the whole ledger invalid. */
+const IsoStamp = z.string().refine((stamp) => {
+  const at = new Date(stamp);
+  return Number.isFinite(at.getTime()) && at.toISOString() === stamp;
+}, "is not an ISO-8601 UTC timestamp as the host writes it");
+
 const OwnedLedger = z
   .object({
     v: z.literal(1),
-    owned: z.record(z.string().regex(/^[a-z0-9][a-z0-9-]*$/), z.object({ since: z.string().min(1) }).strict()),
+    owned: z.record(z.string().regex(/^[a-z0-9][a-z0-9-]*$/), z.object({ since: IsoStamp }).strict()),
   })
   .strict();
 type OwnedLedger = z.infer<typeof OwnedLedger>;
 
 /**
- * What reading the ledger found: the owned ids with when each was taken (`since`, ms; NaN when its stamp does not
- * parse, which no tombstone is ever newer than), no ledger yet, or one that cannot be read or parsed (fail closed).
+ * What reading the ledger found: the owned ids with when each was taken (`since`, ms), no ledger yet, or one
+ * that cannot be read or parsed (fail closed).
  */
 export type OwnedRead =
   | { readonly kind: "ok"; readonly owned: Set<string>; readonly since: ReadonlyMap<string, number> }

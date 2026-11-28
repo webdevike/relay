@@ -760,8 +760,10 @@ export class AssistantService implements AssistantThread {
    * receipts file, or a turn a host build without receipts handed over: never delivered on a guess); a
    * lane never managed has no receipt and takes the herdr path below unchanged. r9 D2: while the
    * receipt store is broken (unreadable, or an invalid line), a turn with an id to a lane managed now
-   * or ever is refused with nothing dispatched, on both wire versions: no receipt could prove it new or
-   * record it.
+   * or ever is never dispatched: no receipt could prove it new or record it. r10 (Astra 4): a `retry`
+   * is answered `turn_unknown` (its first send may have been taken, so the phone keeps the echo with
+   * its id and photos); a send without `retry` is refused (a first attempt: nothing of it went out).
+   * The operator's receipts reload (`TurnReceipts.reload`) recovers the store on this host.
    */
   async turn(text: string, images?: readonly AgentImage[], clientId?: string, retry?: boolean): Promise<void> {
     const receipts = this.deps.receipts;
@@ -771,6 +773,10 @@ export class AssistantService implements AssistantThread {
       return this.deliver(text, images);
     }
     if (receipts !== undefined && receipts.broken !== null && (managed || this.deps.lanes?.everManaged(this.id) === true)) {
+      if (retry === true) {
+        this.deps.log(`assistant ${this.id}: turn ${clientId} sent again, not delivered: turn receipts broken (${receipts.broken})`);
+        throw this.unknownTurn("its turn receipts cannot be read");
+      }
       this.deps.log(`assistant ${this.id}: turn ${clientId} refused, nothing sent: turn receipts broken (${receipts.broken})`);
       throw new AckFailure({ code: "agent_cannot_respond", message: `${this.title} cannot check whether it already has this message, so nothing was sent. The host's turn receipts need attention.` });
     }

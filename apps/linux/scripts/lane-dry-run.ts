@@ -38,7 +38,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { childArgv, composeEnv, OmpChild, parseChildEnv, preflightLane, primePath, sha256File, type PreflightDeps } from "../src/agents/omp-rpc";
-import { LANE_PROC_ENV } from "../src/assistant/lane-procs";
+import { LANE_NICE, LANE_PROC_ENV } from "../src/assistant/lane-procs";
 import { loadRegistry } from "../src/assistant/registry";
 import { defaultAssistantsDir } from "../src/assistant/store";
 
@@ -245,6 +245,7 @@ const report = {
   sessionsRoot,
   argv,
   cwd: agentHome,
+  nice: `${String(LANE_NICE)} (started through /usr/bin/nice: the lane tag, r10 E3)`,
   env: envNames,
   configured: {
     profile: agent.profile ?? "(omp default)",

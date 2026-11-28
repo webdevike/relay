@@ -107,4 +107,59 @@ describe("TurnReceipts", () => {
     expect(receipts.get("nova", "c1")).toBeUndefined();
     expect(logged.some((line) => line.includes("are refused until it is fixed"))).toBe(true);
   });
+
+  // r10 (Astra 4): the operator's reload on the serving host reads the fixed file by the startup rules.
+  it("reload clears broken once the file is fixed: an unreadable file after chmod 600, a corrupt middle line after it is moved to a kept copy", () => {
+    const unreadable = join(tempDir(), "turn-receipts.jsonl");
+    writeFileSync(unreadable, `${JSON.stringify({ agent: "polaris", clientId: "c1", at: 1, state: "delivered" })}\n`);
+    chmodSync(unreadable, 0o000);
+    const logged: string[] = [];
+    const first = new TurnReceipts(unreadable, Date.now, (line) => logged.push(line));
+    expect(first.broken).toMatch(/cannot read/);
+    chmodSync(unreadable, 0o600);
+    logged.length = 0;
+    expect(first.reload()).toBeNull();
+    expect(first.broken).toBeNull();
+    expect(logged).toEqual([expect.stringMatching(/reloaded/)]);
+    expect(first.get("polaris", "c1")?.state).toBe("delivered");
+    first.record("polaris", "c2", "pending");
+    expect(new TurnReceipts(unreadable).get("polaris", "c2")?.state).toBe("pending");
+
+    const corrupt = join(tempDir(), "turn-receipts.jsonl");
+    const good = [JSON.stringify({ agent: "polaris", clientId: "a", at: 1, state: "delivered" }), JSON.stringify({ agent: "polaris", clientId: "z", at: 3, state: "unknown" })];
+    writeFileSync(corrupt, `${good[0] ?? ""}\ngarbage\n${good[1] ?? ""}\n`);
+    const second = new TurnReceipts(corrupt);
+    expect(second.broken).toMatch(/line 2/);
+    writeFileSync(`${corrupt}.bad-2026-11-28T00:00:00.000Z`, "garbage\n");
+    writeFileSync(corrupt, `${good.join("\n")}\n`);
+    expect(second.reload()).toBeNull();
+    expect(second.get("polaris", "a")?.state).toBe("delivered");
+    expect(second.get("polaris", "z")?.state).toBe("unknown");
+    expect(second.get("polaris", "lost")).toBeUndefined();
+  });
+
+  it("reload of a file still broken stays broken, remembers nothing and records nothing; a reload that breaks a working store drops what it knew", () => {
+    const path = join(tempDir(), "turn-receipts.jsonl");
+    const text = `${JSON.stringify({ agent: "polaris", clientId: "c1", at: 1, state: "delivered" })}\ngarbage\n${JSON.stringify({ agent: "polaris", clientId: "c2", at: 2, state: "delivered" })}\n`;
+    writeFileSync(path, text);
+    const receipts = new TurnReceipts(path);
+    expect(receipts.reload()).toMatch(/line 2/);
+    expect(receipts.broken).toMatch(/line 2/);
+    expect(receipts.get("polaris", "c1")).toBeUndefined();
+    expect(() => {
+      receipts.record("polaris", "c3", "pending");
+    }).toThrow(/unreadable/);
+    expect(readFileSync(path, "utf8")).toBe(text);
+
+    const working = join(tempDir(), "turn-receipts.jsonl");
+    const store = new TurnReceipts(working);
+    store.record("polaris", "c1", "delivered");
+    chmodSync(working, 0o000);
+    expect(store.reload()).toMatch(/cannot read/);
+    expect(store.get("polaris", "c1")).toBeUndefined();
+    expect(() => {
+      store.record("polaris", "c2", "pending");
+    }).toThrow(/unreadable/);
+    chmodSync(working, 0o600);
+  });
 });

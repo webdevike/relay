@@ -128,7 +128,11 @@ const lanes: Lanes = new Lanes({
         }
       : {}),
     killMs: 500,
+    // Its own lane tag, so lane work other test files leave meanwhile is never one of its strays (and the reverse).
+    nice: 9,
   },
+  // Both of its lanes are canary lanes of this stand-in build (r10 E1; production: Polaris only).
+  canary: ["polaris", "iris"],
   // The real seed path (`runSeed`: its own group, recorded before it is spawned) is used: no seam.
   spawnChild: (spawnOptions) => {
     const child = OmpChild.spawn({
@@ -183,10 +187,19 @@ if (mode === "serve") {
   const polaris = await lanes.backout("polaris", true);
   say({ polaris: polaris.result, detail: polaris.detail, oldAlive: oldAlive() });
   if (process.env["LANE_HOST_CHECK"] === "1") {
+    // r10 E3: the clearance is refused while lane work it can see still runs; the operator stops it, then checks again.
+    const early = await lanes.procsChecked("iris");
+    say({ early: early.result, detail: early.detail, oldAlive: oldAlive() });
+    while (!existsSync(join(root, "operator-stopped"))) await Bun.sleep(20);
     const checked = await lanes.procsChecked("iris");
-    say({ checked: checked.result, detail: checked.detail, candidates: (checked.candidates ?? []).map((orphan) => orphan.pid), oldAlive: oldAlive() });
+    say({ checked: checked.result, detail: checked.detail, oldAlive: oldAlive() });
     const after = await lanes.backout("iris", true);
     say({ after: after.result, detail: after.detail, oldAlive: oldAlive() });
+    // A stray no lane can be told from holds every lane's proof: Polaris's reaped seed waits for the same clearance.
+    const polarisChecked = await lanes.procsChecked("polaris");
+    say({ polarisChecked: polarisChecked.result, detail: polarisChecked.detail, oldAlive: oldAlive() });
+    const polarisAfter = await lanes.backout("polaris", true);
+    say({ polarisAfter: polarisAfter.result, detail: polarisAfter.detail, oldAlive: oldAlive() });
   }
   process.exit(0);
 }

@@ -448,12 +448,14 @@ export class OmpChild {
     timings?: Partial<LadderTimings>;
     /** A descriptor the child inherits as its fd 3 (the lane's process record tag, `lane-procs.ts`). */
     holdFd?: number;
+    /** Started through `/usr/bin/nice -n <nice>` (the lane tag, `lane-procs.ts`); the pid is omp's, nice execs it. */
+    nice?: number;
   }): OmpChild {
     const [cmd, ...args] = o.argv;
     if (!cmd) throw new Error("argv is empty");
     // `detached`: its own process group and session, apart from the host's; its signals name its pid (D1: no group is signalled).
     const stdio: ("pipe" | number)[] = o.holdFd === undefined ? ["pipe", "pipe", "pipe"] : ["pipe", "pipe", "pipe", o.holdFd];
-    const proc = spawn(cmd, args, { cwd: o.cwd, env: o.env, detached: true, stdio });
+    const proc = o.nice === undefined ? spawn(cmd, args, { cwd: o.cwd, env: o.env, detached: true, stdio }) : spawn("/usr/bin/nice", ["-n", String(o.nice), ...o.argv], { cwd: o.cwd, env: o.env, detached: true, stdio });
     // Spawn failure (ENOENT, EACCES) surfaces as an async 'error' with no pid; never leave it unhandled.
     let spawnError: Error | null = null;
     proc.once("error", (e) => {

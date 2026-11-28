@@ -4,10 +4,10 @@
 // replacement launches, hands back or answers `returned`, whether the first host shut down (SIGTERM) or died
 // (SIGKILL); when that cannot be proven (the child was stopped after its host died, so its external left the
 // tree) the lane is held and refused, the leftover is named but never signalled, and the operator's clearance
-// lets the backout proceed. Nothing it does not own is ever signalled. No host restart is the inverse. The host
-// is `fixtures/lane-host.ts` (the real `Lanes`).
+// passes only once that leftover is seen gone (r10 E3), then the backout proceeds. Nothing it does not own is
+// ever signalled. No host restart is the inverse. The host is `fixtures/lane-host.ts` (the real `Lanes`).
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -18,6 +18,8 @@ const pids: number[] = [];
 
 afterEach(() => {
   for (const pid of pids.splice(0)) {
+    // Never 0 or below (a refused launch reports `null`, `Number(null)` is 0: kill(0) would end this test run's group).
+    if (!(pid > 0)) continue;
     try {
       process.kill(pid, "SIGKILL");
     } catch {
@@ -179,7 +181,7 @@ describe("host replacement (Sol SF failure-bound, r8 C2, r9 D1)", { timeout: 60_
     expect(alerts(root).filter((alert) => alert.kind === "orphan_unverified")).toEqual([]);
   });
 
-  it("Sol B1 / Astra 1: the child stopped after its host died (its external now orphaned): the replacement holds the lane orphan_unverified, launches and returns nothing for it, never signals the external but names it; the operator's procs-checked then lets the backout return", async () => {
+  it("Sol B1 / Astra 1, r10 Astra 3: the child stopped after its host died (its external now orphaned at the lane tag): the replacement holds the lane orphan_unverified, launches and returns nothing for it, never signals the external but names it; while it runs no lane's proof passes (Polaris's reaped seed waits too) and procs-checked is refused; only once the operator stopped it (seen gone) do the clearances pass and both backouts return", async () => {
     const { root, first, iris, external, seed } = await serving();
     first.proc.kill("SIGKILL");
     expect(await first.exited).toBe(null);
@@ -194,16 +196,25 @@ describe("host replacement (Sol SF failure-bound, r8 C2, r9 D1)", { timeout: 60_
     expect(String(launched["refused"])).toContain("could not be proven stopped");
     expect(launched["oldAlive"]).toEqual([false, expect.any(Boolean), true]);
     expect((await second.next("backout"))["backout"]).not.toBe("returned");
-    // Polaris's seed was alive and verified: reaped, and polaris returns.
-    expect(await second.next("polaris")).toMatchObject({ polaris: "returned", oldAlive: [false, false, true] });
-    const checked = await second.next("checked");
-    expect(checked).toMatchObject({ checked: "checked", oldAlive: [false, false, true] });
-    expect(checked["candidates"]).toContain(external);
-    expect(await second.next("after")).toMatchObject({ after: "returned", oldAlive: [false, false, true] });
+    // Polaris's seed was alive and verified: reaped; but the stray (which no listing can tell from Polaris's work) holds it too.
+    const polaris = await second.next("polaris");
+    expect(polaris).toMatchObject({ polaris: "failed", oldAlive: [false, false, true] });
+    expect(String(polaris["detail"])).toContain(`${String(external)} (`);
+    // The clearance sees the external (the lane's work, at the lane tag) and refuses, naming it; nothing signalled.
+    const early = await second.next("early");
+    expect(early).toMatchObject({ early: "refused", oldAlive: [false, false, true] });
+    expect(String(early["detail"])).toContain(`${String(external)} (`);
+    // The operator stops it; the test sees it gone before the operator checks again.
+    process.kill(external, "SIGKILL");
+    await until(() => !alive(external));
+    writeFileSync(join(root, "operator-stopped"), "");
+    expect(await second.next("checked")).toMatchObject({ checked: "checked", oldAlive: [false, false, false] });
+    expect(await second.next("after")).toMatchObject({ after: "returned", oldAlive: [false, false, false] });
+    expect(await second.next("polarisChecked")).toMatchObject({ polarisChecked: "checked" });
+    expect(await second.next("polarisAfter")).toMatchObject({ polarisAfter: "returned" });
     expect(await second.exited).toBe(0);
-    // The external was never signalled, only named; nothing unrelated was touched.
+    // The external was never signalled by the host, only named; nothing unrelated was touched.
     expect(signalled(second.lines)).not.toContain(external);
-    expect(alive(external)).toBe(true);
     expect(decoys.map(alive)).toEqual([true, true]);
     const held = alerts(root).filter((alert) => alert.kind === "orphan_unverified" && alert.agent === "iris");
     expect(held.length).toBeGreaterThan(0);

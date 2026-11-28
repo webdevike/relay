@@ -1,17 +1,22 @@
-// r8 C2 / r9 D1: the lanes' process record (`src/assistant/lane-procs.ts`). A replacement (a new `LaneProcs` on
+// r8 C2 / r9 D1 / r10 E3: the lanes' process record (`src/assistant/lane-procs.ts`). A replacement (a new `LaneProcs` on
 // the same dir) accounts for every recorded process: a live verified leader's whole tree (across groups and
 // sessions) is frozen, then killed; an entry its spawning host recorded as ended needs nothing; anything else
 // (a leader gone with no recorded end, an intent nobody holds) is refused with nothing signalled for it and its
-// candidate orphans named, until the operator attests it. No process group is ever signalled, and `ps` always
-// runs as `LC_ALL=C TZ=UTC0` with start times compared whitespace-collapsed. Real processes where the kernel
-// decides; a synthetic `ps` (a process table the test owns) and a signal recorder where a counterexample needs
-// a table the kernel will not hand out on demand (Sol B2's stale group, Astra 2's two-space date).
+// candidate orphans named, until the operator clears it, which needs a listing with no lane work left (r10). Lane
+// work that left the tree is a stray: launchd's child at the lane's nice tag; it keeps the proof refused and is
+// never signalled. No process group is ever signalled, and `ps` always runs as `LC_ALL=C TZ=UTC0` with start times
+// compared whitespace-collapsed. Real processes where the kernel decides; a synthetic `ps` (a process table the test
+// owns) and a signal recorder where a counterexample needs a table the kernel will not hand out on demand (Sol B2's
+// stale group, Astra 2's two-space date).
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { LANE_PROC_ENV, LaneProcs, type ProcEntry } from "../src/assistant/lane-procs";
+import { LANE_NICE, LANE_PROC_ENV, LaneProcs, type ProcEntry } from "../src/assistant/lane-procs";
+
+/** This file's lane tag for real processes: not the default, so lane work other test files leave meanwhile is never one of its strays. */
+const TAG = 7;
 
 const roots: string[] = [];
 const pids: number[] = [];
@@ -60,7 +65,7 @@ function rig(seams: { ps?: string; lsof?: string; signal?: (pid: number, signal:
     root,
     dir,
     // Each call is a new host on the same files: nothing in memory carries over.
-    procs: () => new LaneProcs({ dir, log: () => undefined, killMs: 400, ...seams }),
+    procs: () => new LaneProcs({ dir, log: () => undefined, killMs: 400, nice: TAG, ...seams }),
     record: (id) => {
       const file = join(dir, `${id}.json`);
       return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as { procs: ProcEntry[] }).procs : null;
@@ -69,12 +74,13 @@ function rig(seams: { ps?: string; lsof?: string; signal?: (pid: number, signal:
   };
 }
 
-/** A process table row of the synthetic `ps`: `lstart` exactly as `ps` would print it; `env` what `ps -E` appends (none: unreadable). */
+/** A process table row of the synthetic `ps`: `lstart` exactly as `ps` would print it; `env` what `ps -E` appends (none: unreadable); `nice` 0 unless given. */
 interface TableRow {
   pid: number;
   ppid: number;
   pgid: number;
   uid: number;
+  nice?: number;
   stat: string;
   lstart: string;
   comm: string;
@@ -104,7 +110,7 @@ const rows = JSON.parse(fs.readFileSync(${JSON.stringify(model)}, "utf8"));
 const at = args.indexOf("-p");
 const pick = at === -1 ? rows : rows.filter((r) => String(r.pid) === args[at + 1]);
 if (at !== -1 && pick.length === 0) process.exit(1);
-const value = (r, c) => (c === "command" ? r.comm + (args.includes("-E") && r.env ? " " + r.env : "") : String(r[c] ?? ""));
+const value = (r, c) => (c === "command" ? r.comm + (args.includes("-E") && r.env ? " " + r.env : "") : c === "nice" ? String(r.nice ?? 0) : String(r[c] ?? ""));
 for (const r of pick) console.log(spec.map((c) => value(r, c)).join("  "));
 `,
   );
@@ -144,11 +150,12 @@ function sleeper(o: { fd?: number } = {}): ChildProcess {
 
 /**
  * A group whose leader exited, leaving one member adopted by launchd (`sh -c 'cmd &'`): `[leader pid (= group
- * id), member pid]`. The member is node (its environment readable, carrying `env`), so it is no process the
- * listing cannot tell from a lane's work for any other test running meanwhile.
+ * id), member pid]`. The member is node (its environment readable, carrying `env`). `tagged`: started at this
+ * file's lane tag (lane work); otherwise at the test's own nice, as an unrelated program's would be.
  */
-async function leaderless(env: Record<string, string> = {}): Promise<[number, number]> {
-  const sh = spawn("/bin/sh", ["-c", `'${process.execPath}' -e 'setTimeout(() => {}, 60000)' >/dev/null 2>&1 & echo $$ $!`], {
+async function leaderless(env: Record<string, string> = {}, tagged = false): Promise<[number, number]> {
+  const script = `'${process.execPath}' -e 'setTimeout(() => {}, 60000)' >/dev/null 2>&1 & echo $$ $!`;
+  const sh = spawn(tagged ? "/usr/bin/nice" : "/bin/sh", tagged ? ["-n", String(TAG), "/bin/sh", "-c", script] : ["-c", script], {
     detached: true,
     stdio: ["ignore", "pipe", "ignore"],
     env: { ...process.env, ...env },
@@ -161,6 +168,27 @@ async function leaderless(env: Record<string, string> = {}): Promise<[number, nu
   const [leader, member] = out.trim().split(" ").map(Number) as [number, number];
   pids.push(member);
   return [leader, member];
+}
+
+/** `ps -o ppid=` of a live pid. */
+const ppidOf = (pid: number): number => Number(execFileSync("/bin/ps", ["-o", "ppid=", "-p", String(pid)], { encoding: "utf8" }).trim());
+
+/**
+ * A lane process at this file's tag (`/usr/bin/nice`, as the host starts one) that starts `/bin/sleep 60` the way a
+ * double-forking daemon does (fork, the parent exits, setsid, exec): the sleep is launchd's child, leads its own
+ * group and session, and its environment cannot be read (a platform binary): Sol r10 B3's shape. Then the leader
+ * itself sleeps (`stay`) or exits. `[leader, escaped]`, once the escaped one is launchd's.
+ */
+async function escaping(root: string, stay: boolean): Promise<[number, number]> {
+  const pidfile = join(root, `escaped-${String(Date.now())}.pid`);
+  const fork = `/usr/bin/perl -MPOSIX -e 'exit if fork; POSIX::setsid(); open(my $f, ">", $ARGV[0]); print $f $$; close $f; exec "/bin/sleep", "60"' '${pidfile}'`;
+  const leader = spawn("/usr/bin/nice", ["-n", String(TAG), "/bin/sh", "-c", `${fork}; ${stay ? "exec /bin/sleep 60" : "exit 0"}`], { detached: true, stdio: "ignore" });
+  pids.push(leader.pid as number);
+  await until(() => existsSync(pidfile) && readFileSync(pidfile, "utf8") !== "");
+  const escaped = Number(readFileSync(pidfile, "utf8"));
+  pids.push(escaped);
+  await until(() => ppidOf(escaped) === 1);
+  return [leader.pid as number, escaped];
 }
 
 /** Polls a real process or file state (no event exists for another process's exit or a file write). */
@@ -236,7 +264,8 @@ describe("lane process record (r8 C2, r9 D1)", { timeout: 20_000 }, () => {
   it("Sol B2: a truly leaderless owned group (the recorded leader gone, a member alive, no recorded end) is refused with zero signals", async () => {
     const sent: string[] = [];
     const r = rig({ signal: (pid, signal) => sent.push(`${signal} ${String(pid)}`) });
-    const [leader, member] = await leaderless();
+    // Lane work: the member runs at the lane tag (its group leader was the recorded leader).
+    const [leader, member] = await leaderless({}, true);
     expect(alive(member)).toBe(true);
     r.write("polaris", [{ launchId: "L1", role: "child", at: new Date(Date.now() - 60_000).toISOString(), pid: leader, start: "Thu Jan  1 00:00:00 2015" }]);
     const refused = await r.procs().prove("polaris");
@@ -244,7 +273,7 @@ describe("lane process record (r8 C2, r9 D1)", { timeout: 20_000 }, () => {
     expect(sent).toEqual([]);
     expect(alive(member)).toBe(true);
     expect(r.record("polaris")).toHaveLength(1);
-    // `bash -c 'cmd &'`'s signature: adopted by launchd in a group with no live leader; named, not signalled.
+    // A stray: launchd's child at the lane tag; named, not signalled.
     expect(refused.ok ? [] : refused.candidates.map((orphan) => orphan.pid)).toContain(member);
   });
 
@@ -334,17 +363,17 @@ describe("lane process record (r8 C2, r9 D1)", { timeout: 20_000 }, () => {
     expect(r.record("polaris")).toBeNull();
   });
 
-  it("r9 beyond the tree: the orderly close's `ended` reaps what carries the token; a launchd-adopted process in a leaderless group whose environment cannot be read, started since the entry, keeps it open (named, never signalled), and the next proof refuses until the operator attests", async () => {
+  it("r9 beyond the tree / r10 E3: the orderly close's `ended` reaps what carries the token; a stray (launchd's child at the lane tag, environment unreadable) keeps it open (named, never signalled), the next proof refuses, and the clearance is refused while the stray runs and passes once it is gone", async () => {
     const r = rig();
     const token = "0123456789abcdef0123456789abcdef";
     const t = table(r.root, [
       ...machine(),
       // Left by the child's `sh -c 'node … &'`: carries the token.
-      { pid: 950, ppid: 1, pgid: 949, uid: UID, stat: "S", lstart: "Sat Nov 28 12:00:05 2026", comm: "node", env: `HOME=/x ${LANE_PROC_ENV}=${token}` },
-      // Readable, another token: not the lane's.
+      { pid: 950, ppid: 1, pgid: 949, uid: UID, nice: LANE_NICE, stat: "S", lstart: "Sat Nov 28 12:00:05 2026", comm: "node", env: `HOME=/x ${LANE_PROC_ENV}=${token}` },
+      // Readable, another token, not at the lane tag: not the lane's.
       { pid: 960, ppid: 1, pgid: 959, uid: UID, stat: "S", lstart: "Sat Nov 28 12:00:06 2026", comm: "node", env: `HOME=/x ${LANE_PROC_ENV}=fedcba9876543210fedcba9876543210` },
-      // An unreadable one from before the entry: not in doubt.
-      { pid: 970, ppid: 1, pgid: 969, uid: UID, stat: "S", lstart: "Sat Nov 28 11:00:00 2026", comm: "/bin/sleep" },
+      // Unreadable, adopted by launchd, but not at the lane tag: another program's, never in doubt.
+      { pid: 970, ppid: 1, pgid: 969, uid: UID, stat: "S", lstart: "Sat Nov 28 12:00:07 2026", comm: "/bin/sleep" },
     ]);
     const procs = new LaneProcs({ dir: r.dir, log: () => undefined, killMs: 200, ps: t.ps, signal: t.signal });
     r.write("polaris", [{ launchId: "L1", role: "child", at: "2026-11-28T12:00:00.000Z", pid: 900, start: "Sat Nov 28 12:00:00 2026", token }]);
@@ -352,8 +381,8 @@ describe("lane process record (r8 C2, r9 D1)", { timeout: 20_000 }, () => {
     expect(t.sent).toEqual(["SIGSTOP 950", "SIGKILL 950"]);
     expect(r.record("polaris")?.[0]?.ended).toEqual(expect.any(String));
 
-    // A second launch whose child's `sh -c '/bin/sleep 600 &'` left a platform binary nobody can read.
-    t.rows.push({ pid: 980, ppid: 1, pgid: 979, uid: UID, stat: "S", lstart: "Sat Nov 28 13:00:05 2026", comm: "/bin/sleep" });
+    // A second launch whose child's `sh -c '/bin/sleep 600 &'` left a platform binary nobody can read, at the lane tag.
+    t.rows.push({ pid: 980, ppid: 1, pgid: 979, uid: UID, nice: LANE_NICE, stat: "S", lstart: "Sat Nov 28 13:00:05 2026", comm: "/bin/sleep" });
     writeFileSync(join(r.root, "table.json"), JSON.stringify(t.rows));
     r.write("polaris", [{ launchId: "L2", role: "child", at: "2026-11-28T13:00:00.000Z", pid: 901, start: "Sat Nov 28 13:00:00 2026", token: "00000000000000000000000000000002" }]);
     t.sent.length = 0;
@@ -361,31 +390,105 @@ describe("lane process record (r8 C2, r9 D1)", { timeout: 20_000 }, () => {
     expect(r.record("polaris")?.[0]?.ended).toBeUndefined();
     const refused = await procs.prove("polaris");
     expect(refused).toMatchObject({ ok: false, unaccounted: ["L2.child"] });
-    expect(refused.ok ? [] : refused.candidates.map((orphan) => orphan.pid)).toContain(980);
-    expect(t.sent).toEqual([]);
+    expect(refused.ok ? [] : refused.candidates.map((orphan) => orphan.pid)).toEqual([980]);
+    expect(await procs.attest("polaris")).toMatchObject({ ok: false, reason: expect.stringContaining("980 (/bin/sleep") });
+    expect(r.record("polaris")?.[0]?.ended).toBeUndefined();
+    // The operator stops it; the clearance sees it gone.
+    t.rows.splice(
+      t.rows.findIndex((row) => row.pid === 980),
+      1,
+    );
+    writeFileSync(join(r.root, "table.json"), JSON.stringify(t.rows));
     expect(await procs.attest("polaris")).toMatchObject({ ok: true, attested: ["L2.child"] });
     expect(await procs.prove("polaris")).toEqual({ ok: true, stopped: [] });
     expect(t.sent).toEqual([]);
-    expect(t.rows.map((row) => row.pid)).toContain(980);
   });
 
-  it("r9 beyond the tree: a live leader reaped at boot is no proof while an unreadable launchd-adopted process in a leaderless group started since its entry remains: refused, that process named and never signalled", async () => {
+  it("r9 beyond the tree / r10 E3: a live leader reaped at boot is no proof while a stray (launchd's child at the lane tag, environment unreadable) remains: refused, that process named and never signalled", async () => {
     const r = rig();
     const t = table(r.root, [
       ...machine(),
-      { pid: 900, ppid: 1, pgid: 900, uid: UID, stat: "S", lstart: "Sat Nov 28 12:00:00 2026", comm: "omp", env: `HOME=/x ${LANE_PROC_ENV}=0123456789abcdef0123456789abcdef` },
-      { pid: 980, ppid: 1, pgid: 979, uid: UID, stat: "S", lstart: "Sat Nov 28 12:30:00 2026", comm: "/bin/sleep" },
+      { pid: 900, ppid: 1, pgid: 900, uid: UID, nice: LANE_NICE, stat: "S", lstart: "Sat Nov 28 12:00:00 2026", comm: "omp", env: `HOME=/x ${LANE_PROC_ENV}=0123456789abcdef0123456789abcdef` },
+      { pid: 980, ppid: 1, pgid: 979, uid: UID, nice: LANE_NICE, stat: "S", lstart: "Sat Nov 28 12:30:00 2026", comm: "/bin/sleep" },
     ]);
     const procs = new LaneProcs({ dir: r.dir, log: () => undefined, killMs: 200, ps: t.ps, signal: t.signal });
     r.write("polaris", [{ launchId: "L1", role: "child", at: "2026-11-28T12:00:00.000Z", pid: 900, start: "Sat Nov 28 12:00:00 2026", token: "0123456789abcdef0123456789abcdef" }]);
     const proof = await procs.prove("polaris");
-    expect(proof).toMatchObject({ ok: false, reason: expect.stringContaining("cannot tell"), unaccounted: ["L1.child"] });
-    expect(proof.ok ? [] : proof.candidates.map((orphan) => orphan.pid)).toContain(980);
+    expect(proof).toMatchObject({ ok: false, reason: expect.stringContaining("lane work left the tree"), unaccounted: ["L1.child"] });
+    expect(proof.ok ? [] : proof.candidates.map((orphan) => orphan.pid)).toEqual([980]);
     expect(t.sent).toEqual(["SIGSTOP 900", "SIGKILL 900"]);
     expect(r.record("polaris")).toHaveLength(1);
   });
 
-  it("attest: refused while nothing is unaccounted or the proof cannot tell; for unaccounted entries alone it marks them ended (attestedAt), signals nothing and names the candidates; the next proof is ok", async () => {
+  it("r10 E3 (spurious holds, Astra r10 residual): another program's process adopted by launchd in a group with no live leader, environment unreadable, started after the entry, but not at the lane tag, is no doubt: the reaped leader's entry is proven", async () => {
+    const r = rig();
+    const t = table(r.root, [
+      ...machine(),
+      { pid: 900, ppid: 1, pgid: 900, uid: UID, nice: LANE_NICE, stat: "S", lstart: "Sat Nov 28 12:00:00 2026", comm: "omp" },
+      // nas-smb-relay's `nc` every 5 s, an mdworker: launchd's, unreadable, nice 0 (or 17).
+      { pid: 970, ppid: 1, pgid: 969, uid: UID, stat: "S", lstart: "Sat Nov 28 12:30:00 2026", comm: "/usr/bin/nc" },
+      { pid: 971, ppid: 1, pgid: 971, uid: UID, nice: 17, stat: "SN", lstart: "Sat Nov 28 12:31:00 2026", comm: "/System/Library/Frameworks/CoreServices.framework/mdworker_shared" },
+    ]);
+    const procs = new LaneProcs({ dir: r.dir, log: () => undefined, killMs: 200, ps: t.ps, signal: t.signal });
+    r.write("polaris", [{ launchId: "L1", role: "child", at: "2026-11-28T12:00:00.000Z", pid: 900, start: "Sat Nov 28 12:00:00 2026" }]);
+    expect(await procs.prove("polaris")).toEqual({ ok: true, stopped: [900] });
+    expect(t.sent).toEqual(["SIGSTOP 900", "SIGKILL 900"]);
+    expect(r.record("polaris")).toBeNull();
+  });
+
+  it("Sol r10 B3: lane work double-forked out of the tree (launchd's child, its own group and session, a platform binary nobody can read) while the leader still runs: the proof reaps the leader but refuses, names the escaped sleep and never signals it; the clearance is refused while it runs and passes once it is seen gone", async () => {
+    const sent: string[] = [];
+    const r = rig({
+      signal: (pid, signal) => {
+        sent.push(`${signal} ${String(pid)}`);
+        process.kill(pid, signal);
+      },
+    });
+    const [leader, escaped] = await escaping(r.root, true);
+    expect(execFileSync("/bin/ps", ["-o", "ppid=,pgid=", "-p", String(escaped)], { encoding: "utf8" }).trim().split(/\s+/).map(Number)).toEqual([1, escaped]);
+    r.write("polaris", [{ launchId: "L1", role: "child", at: new Date(Date.now() - 60_000).toISOString(), pid: leader, start: lstart(leader), token: "0123456789abcdef0123456789abcdef" }]);
+    const proof = await r.procs().prove("polaris");
+    expect(proof).toMatchObject({ ok: false, unaccounted: ["L1.child"] });
+    expect(proof.ok ? [] : proof.candidates.map((orphan) => orphan.pid)).toEqual([escaped]);
+    expect([alive(leader), alive(escaped)]).toEqual([false, true]);
+    expect(sent.filter((line) => line.endsWith(` ${String(escaped)}`))).toEqual([]);
+    expect(r.record("polaris")).toHaveLength(1);
+    const early = await r.procs().attest("polaris");
+    expect(early).toMatchObject({ ok: false, reason: expect.stringContaining(`${String(escaped)} (`) });
+    expect(r.record("polaris")?.[0]?.ended).toBeUndefined();
+    // The operator stops it; the test sees it gone before the clearance.
+    process.kill(escaped, "SIGKILL");
+    await until(() => !alive(escaped));
+    expect(await r.procs().attest("polaris")).toMatchObject({ ok: true, attested: ["L1.child"] });
+    expect(await r.procs().prove("polaris")).toEqual({ ok: true, stopped: [] });
+    expect(sent.filter((line) => line.endsWith(` ${String(escaped)}`))).toEqual([]);
+  });
+
+  it("Sol/Astra r10 B3 (late close): lane work a process leaves outside its tree just before it exits keeps its entry open: `ended` refuses, the next proof names it, nothing signals it", async () => {
+    const sent: string[] = [];
+    const r = rig({ signal: (pid, signal) => sent.push(`${signal} ${String(pid)}`) });
+    const procs = r.procs();
+    closeSync(procs.intent("polaris", "L1", "child").fd);
+    const [leader, escaped] = await escaping(r.root, false);
+    procs.spawned("polaris", "L1", "child", leader);
+    await until(() => !alive(leader));
+    // Its spawning host saw it exit after an orderly close: the record of its end is refused.
+    expect(await procs.ended("polaris", "L1", "child")).toBe(false);
+    expect(r.record("polaris")?.[0]?.ended).toBeUndefined();
+    const refused = await r.procs().prove("polaris");
+    expect(refused.ok).toBe(false);
+    expect(refused.ok ? [] : refused.candidates.map((orphan) => orphan.pid)).toEqual([escaped]);
+    expect(alive(escaped)).toBe(true);
+    expect(sent).toEqual([]);
+  });
+
+  it("r10 E3: a host at or above the lane tag starts nothing (its own processes could not be told from lane work); below it, the increment reaches the tag", () => {
+    const r = rig();
+    expect(() => new LaneProcs({ dir: r.dir, log: () => undefined, nice: 0 }).increment()).toThrow(/not below the lane tag/);
+    expect(new LaneProcs({ dir: r.dir, log: () => undefined, nice: TAG }).increment()).toBe(TAG);
+  });
+
+  it("attest: refused while nothing is unaccounted or ps fails; for unaccounted entries alone, with no lane work left in the listing, it marks them ended (attestedAt) and signals nothing; another program's orphan is no lane work; the next proof is ok", async () => {
     const sent: string[] = [];
     const r = rig({ signal: (pid, signal) => sent.push(`${signal} ${String(pid)}`) });
     expect(await r.procs().attest("polaris")).toMatchObject({ ok: false });
@@ -394,9 +497,7 @@ describe("lane process record (r8 C2, r9 D1)", { timeout: 20_000 }, () => {
     const noPs = new LaneProcs({ dir: r.dir, log: () => undefined, ps: "/usr/bin/false" });
     expect(await noPs.attest("polaris")).toMatchObject({ ok: false, reason: expect.stringContaining("ps failed") });
     expect(r.record("polaris")?.[0]?.ended).toBeUndefined();
-    const attested = await r.procs().attest("polaris");
-    expect(attested).toMatchObject({ ok: true, attested: ["L1.child"] });
-    expect(attested.ok ? attested.candidates.map((orphan) => orphan.pid) : []).toContain(member);
+    expect(await r.procs().attest("polaris")).toEqual({ ok: true, attested: ["L1.child"] });
     expect(r.record("polaris")?.[0]).toMatchObject({ ended: expect.any(String), attestedAt: expect.any(String) });
     expect(await r.procs().prove("polaris")).toEqual({ ok: true, stopped: [] });
     expect(sent).toEqual([]);

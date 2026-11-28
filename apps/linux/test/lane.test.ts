@@ -221,8 +221,10 @@ function rig(o: {
   backoutAnswerMs?: number;
   /** Awaited inside every preflight hash (a slow launch preflight). */
   preflightGate?: () => Promise<void>;
-  /** The lanes' process-record seams (`LanesDeps.procs`), e.g. a signal recorder. */
+  /** The lanes' process-record seams (`LanesDeps.procs`), e.g. a signal recorder; the lane tag defaults to this file's own (5). */
   procs?: ConstructorParameters<typeof Lanes>[0]["procs"];
+  /** The canary set of this rig's build (`LanesDeps.canary`); default polaris and iris (production: polaris). */
+  canary?: readonly string[];
 }): Rig {
   const root = o.root ?? realpathSync(mkdtempSync(join(tmpdir(), "lane-")));
   roots.push(root);
@@ -335,7 +337,9 @@ function rig(o: {
     ...(o.clock === undefined ? {} : { clock: o.clock }),
     ...(o.admitMs === undefined ? {} : { admitMs: o.admitMs }),
     ...(o.backoutAnswerMs === undefined ? {} : { backoutAnswerMs: o.backoutAnswerMs }),
-    ...(o.procs === undefined ? {} : { procs: o.procs }),
+    // Its own lane tag, so lane work other test files leave meanwhile is never one of its strays (and the reverse).
+    procs: { nice: 5, ...o.procs },
+    canary: o.canary ?? ["polaris", "iris"],
     runSeed: async (argv) => {
       seeds.push(argv);
       return o.seed === undefined ? fakeSeed(argv) : o.seed(argv);
@@ -2582,6 +2586,118 @@ describe("lane authority: marker, restart, registry", { timeout: 20_000 }, () =>
     expect((await restarted.lanes.release("polaris")).result).toBe("released");
     await restarted.lanes.submit("polaris", "back", "user");
     expect(restarted.spawns).toHaveLength(1);
+  });
+
+  // r10 E1/E2 (Sol r10 blocker 2 / Astra r10 blocker 2): config loss never gives a bystander's stray marker or process
+  // record authority. Real `Lanes`, a live decoy in its own group named by a usable-looking `.procs/nova.json` with its
+  // exact start; a signal recorder that sends nothing (Sol's harness), so a request is visible and harmless.
+  it("Sol r10 B2: child-env.json missing or malformed, with a valid Polaris-only ledger or a corrupt one: never-managed Nova's stray marker and its usable-looking process record give it no lane, row, hold or signal request; the decoy lives; Nova keeps one stray_marker", async () => {
+    const decoy = spawn("sleep", ["30"], { detached: true, stdio: "ignore" });
+    procs.push(decoy);
+    const pid = decoy.pid as number;
+    const start = execFileSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], { env: { LC_ALL: "C", TZ: "UTC0" } }).toString().trim().split(/\s+/).join(" ");
+    const valid = JSON.stringify({ v: 1, owned: { polaris: { since: "2026-11-20T10:00:00.000Z" } } });
+    for (const config of ["missing", "malformed"] as const)
+      for (const ledger of [valid, "{half"]) {
+        const requested: string[] = [];
+        const r = rig({
+          childEnv: false,
+          lanes: { polaris: { v: 1, history: [] }, nova: { v: 1, history: [] } },
+          procs: { signal: (target: number, signal: NodeJS.Signals) => void requested.push(`${String(target)} ${signal}`) },
+          setup: ({ assistantsDir, sessionsRoot }) => {
+            if (config === "malformed") {
+              mkdirSync(join(assistantsDir, "..", "..", "..", "eva", ".omp", "assistant"), { recursive: true });
+              writeFileSync(join(assistantsDir, "..", "..", "..", "eva", ".omp", "assistant", "child-env.json"), "{not json");
+            }
+            writeFileSync(join(assistantsDir, "lanes-owned.json"), ledger);
+            mkdirSync(join(sessionsRoot, ".procs"), { recursive: true });
+            writeFileSync(join(sessionsRoot, ".procs", "nova.json"), JSON.stringify({ v: 1, procs: [{ launchId: "l1", role: "child", at: new Date(Date.now() - 60_000).toISOString(), pid, start }] }));
+          },
+        });
+        const label = `${config} config, ledger ${ledger === valid ? "valid" : "corrupt"}`;
+        // Let any boot proof run its course before looking.
+        await r.lanes.backout("polaris", true).catch(() => undefined);
+        expect(r.lanes.managed("nova"), label).toBe(false);
+        expect(r.lanes.helloGate({ sessionId: "n1", pid: 4100, kind: "assistant", assistant: "nova" }), label).toBeNull();
+        expect(r.rows.filter((row) => row.id === "nova"), label).toEqual([]);
+        expect(requested.filter((line) => line.startsWith(`${String(pid)} `)), label).toEqual([]);
+        expect(alive(pid), label).toBe(true);
+        expect(r.alerts().filter((a) => a.agent === "nova").map((a) => a.kind), label).toEqual(["stray_marker", "stray_marker"]);
+        expect(laneFile(r, "nova"), label).toEqual({ v: 1, history: [] });
+        expect(r.lanes.everManaged("nova"), label).toBe(false);
+      }
+  });
+
+  it("Sol r10 B2 (E2 without E1): even for an id in the canary set, config loss with no ledger entry for it grants no process authority: its record's live decoy gets no signal request; the lane holds instead", async () => {
+    const decoy = spawn("sleep", ["30"], { detached: true, stdio: "ignore" });
+    procs.push(decoy);
+    const pid = decoy.pid as number;
+    const start = execFileSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], { env: { LC_ALL: "C", TZ: "UTC0" } }).toString().trim().split(/\s+/).join(" ");
+    for (const ledger of [JSON.stringify({ v: 1, owned: { polaris: { since: "2026-11-20T10:00:00.000Z" } } }), "{half"]) {
+      const requested: string[] = [];
+      const r = rig({
+        childEnv: false,
+        canary: ["polaris", "iris", "nova"],
+        lanes: { nova: { v: 1, history: [] } },
+        procs: { signal: (target: number, signal: NodeJS.Signals) => void requested.push(`${String(target)} ${signal}`) },
+        setup: ({ assistantsDir, sessionsRoot }) => {
+          writeFileSync(join(assistantsDir, "lanes-owned.json"), ledger);
+          mkdirSync(join(sessionsRoot, ".procs"), { recursive: true });
+          writeFileSync(join(sessionsRoot, ".procs", "nova.json"), JSON.stringify({ v: 1, procs: [{ launchId: "l1", role: "child", at: new Date(Date.now() - 60_000).toISOString(), pid, start }] }));
+        },
+      });
+      expect(r.lanes.listing().find((lane) => lane.agent === "nova")).toMatchObject({ agent: "nova", state: "held" });
+      expect((await r.lanes.backout("nova", true)).result).toBe("failed");
+      expect(await r.lanes.procsChecked("nova")).toMatchObject({ result: "refused", detail: expect.stringContaining("no positive ownership") });
+      expect(requested).toEqual([]);
+      expect(alive(pid)).toBe(true);
+      expect(r.alerts().some((a) => a.agent === "nova" && a.kind === "held" && a.detail.includes("no positive ownership"))).toBe(true);
+    }
+  });
+
+  it("Sol r10 B2: hold Polaris instead: child-env.json missing and a corrupt ledger, Polaris's record naming a live process: held, nothing signalled, the backout refused; once the ledger says who owns it, the backout proves (reaps) and returns", async () => {
+    const decoy = spawn("sleep", ["30"], { detached: true, stdio: "ignore" });
+    procs.push(decoy);
+    const pid = decoy.pid as number;
+    const start = execFileSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], { env: { LC_ALL: "C", TZ: "UTC0" } }).toString().trim().split(/\s+/).join(" ");
+    const requested: string[] = [];
+    const r = rig({
+      childEnv: false,
+      lanes: { polaris: { v: 1, history: [] } },
+      procs: {
+        signal: (target: number, signal: NodeJS.Signals) => {
+          requested.push(`${String(target)} ${signal}`);
+          process.kill(target, signal);
+        },
+      },
+      setup: ({ assistantsDir, sessionsRoot }) => {
+        writeFileSync(join(assistantsDir, "lanes-owned.json"), "{half");
+        mkdirSync(join(sessionsRoot, ".procs"), { recursive: true });
+        writeFileSync(join(sessionsRoot, ".procs", "polaris.json"), JSON.stringify({ v: 1, procs: [{ launchId: "l1", role: "child", at: new Date(Date.now() - 60_000).toISOString(), pid, start }] }));
+      },
+    });
+    expect(r.lanes.listing()[0]).toMatchObject({ agent: "polaris", state: "held" });
+    expect(await r.lanes.backout("polaris", true)).toMatchObject({ result: "failed", detail: expect.stringContaining("no positive ownership") });
+    expect(requested).toEqual([]);
+    expect(alive(pid)).toBe(true);
+    writeFileSync(join(r.assistantsDir, "lanes-owned.json"), JSON.stringify({ v: 1, owned: { polaris: { since: "2026-11-20T10:00:00.000Z" } } }));
+    expect((await r.lanes.backout("polaris", true)).result).toBe("returned");
+    expect(requested).toEqual([`${String(pid)} SIGSTOP`, `${String(pid)} SIGKILL`]);
+  });
+
+  it("Sol r10 B2: a ledger `since` that is not the host's timestamp (`not-a-date`) makes the ledger invalid: no lane file is written for the bystander, no row, not managed; Polaris (with its marker) holds", async () => {
+    const r = rig({
+      allowed: ["polaris"],
+      lanes: { polaris: { v: 1, history: [] } },
+      setup: ({ assistantsDir }) =>
+        writeFileSync(join(assistantsDir, "lanes-owned.json"), JSON.stringify({ v: 1, owned: { polaris: { since: "2026-11-20T10:00:00.000Z" }, nova: { since: "not-a-date" } } })),
+    });
+    expect(readOwnedLedger(r.assistantsDir)).toMatchObject({ kind: "invalid", reason: expect.stringContaining("since") });
+    expect(r.lanes.managed("nova")).toBe(false);
+    expect(existsSync(join(r.assistantsDir, "nova.lane.json"))).toBe(false);
+    expect(r.rows.filter((row) => row.id === "nova")).toEqual([]);
+    expect(r.alerts().filter((a) => a.agent === "nova")).toEqual([]);
+    expect(r.lanes.listing()).toEqual([expect.objectContaining({ agent: "polaris", state: "held", held: expect.stringContaining("lanes-owned.json") })]);
   });
 });
 

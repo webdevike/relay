@@ -3443,7 +3443,8 @@ describe("C4: receipts answer a turn after its lane was switched back to herdr",
     expect(polaris.effects).toEqual([["omp", "once"]]);
   });
 
-  // r9 D2: a store that cannot answer refuses every id-carrying turn of a lane managed now or ever (AckFailure, both wires); a lane never managed is untouched.
+  // r9 D2: a store that cannot answer dispatches no id-carrying turn of a lane managed now or ever; a lane never managed is untouched.
+  // r10 (Astra 4): a `retry` is `turn_unknown` (IndeterminateAck: the phone keeps the echo with its id and photos), a send without `retry` is refused.
   const brokenStores: [string, (path: string) => void][] = [
     [
       "a garbage middle line",
@@ -3460,23 +3461,29 @@ describe("C4: receipts answer a turn after its lane was switched back to herdr",
     ],
   ];
   for (const [what, breakStore] of brokenStores)
-    it(`with ${what}, Polaris (ever managed, now on herdr; or managed) refuses id-carrying turns on both wires with nothing dispatched; Nova delivers as before`, async () => {
+    it(`with ${what}, Polaris (ever managed, now on herdr; or managed) answers a retry turn_unknown and refuses a first send, with nothing dispatched; Nova delivers as before`, async () => {
       const path = receiptsPath();
       mkdirSync(dirname(path), { recursive: true });
       breakStore(path);
       const polaris = polarisOn(false, true);
-      const h = host(thread(polaris, new TurnReceipts(path)));
+      const service = thread(polaris, new TurnReceipts(path));
+      const h = host(service);
       let count = h.sink.sent.length;
       for (const [clientId, retry] of [["id-A", true], ["id-A", undefined], ["new", true], ["new", undefined]] as const) {
         h.session.receive(frame(clientId, "again", retry, `turn-${clientId}-${String(retry)}`));
         await h.sink.sentCount((count += 1));
-        expect(h.sink.last()).toMatchObject({ t: "nack", id: `turn-${clientId}-${String(retry)}`, error: { code: "agent_cannot_respond" } });
+        expect(h.sink.last()).toMatchObject(
+          retry === true
+            ? { t: "nack", id: `turn-${clientId}-${String(retry)}`, error: { code: "turn_unknown", clientId } }
+            : { t: "nack", id: `turn-${clientId}-${String(retry)}`, error: { code: "agent_cannot_respond" } },
+        );
       }
+      await expect(service.turn("again", undefined, "id-A", true)).rejects.toBeInstanceOf(IndeterminateAck);
       polaris.managed = true;
       for (const retry of [true, undefined] as const) {
         h.session.receive(frame("managed", "again", retry, `turn-managed-${String(retry)}`));
         await h.sink.sentCount((count += 1));
-        expect(h.sink.last()).toMatchObject({ t: "nack", error: { code: "agent_cannot_respond" } });
+        expect(h.sink.last()).toMatchObject({ t: "nack", error: { code: retry === true ? "turn_unknown" : "agent_cannot_respond" } });
       }
       expect(polaris.effects).toEqual([]);
       const nova = polarisOn(false);
@@ -3485,6 +3492,82 @@ describe("C4: receipts answer a turn after its lane was switched back to herdr",
       await expect(novaThread.turn("hi", undefined, "c2")).resolves.toBeUndefined();
       expect(nova.effects).toEqual([["herdr", "hi"], ["herdr", "hi"]]);
     });
+
+  // r10 (Astra 4): the operator's reload recovers a broken store on the serving host: same receipt store, thread and session, no restart.
+  it("recovery of an unreadable store on the same host: a new id is refused until chmod 600 + reload, then delivered once; id-A is answered from its receipt, never replayed", async () => {
+    const path = receiptsPath();
+    const polaris = polarisOn(true);
+    await thread(polaris, new TurnReceipts(path)).turn("once", undefined, "id-A");
+    backOut(polaris);
+    chmodSync(path, 0o000);
+    const receipts = new TurnReceipts(path);
+    expect(receipts.broken).toMatch(/cannot read/);
+    const h = host(thread(polaris, receipts));
+    let count = h.sink.sent.length;
+    // The phone's retry of id-A while broken: outcome unknown, not a refusal.
+    h.session.receive(frame("id-A", "once", true, "turn-id-A-broken"));
+    await h.sink.sentCount((count += 1));
+    expect(h.sink.last()).toMatchObject({ t: "nack", error: { code: "turn_unknown", clientId: "id-A" } });
+    h.session.receive(frame("id-B", "new", undefined, "turn-id-B-broken"));
+    await h.sink.sentCount((count += 1));
+    expect(h.sink.last()).toMatchObject({ t: "nack", error: { code: "agent_cannot_respond" } });
+    chmodSync(path, 0o600);
+    const after = receipts.reload();
+    h.session.receive(frame("id-B", "new", undefined, "turn-id-B-1"));
+    await h.sink.sentCount((count += 1));
+    expect(h.sink.last()).toEqual({ t: "ack", id: "turn-id-B-1" });
+    expect(after).toBeNull();
+    for (const retry of [true, undefined] as const) {
+      h.session.receive(frame("id-B", "new", retry, `turn-id-B-again-${String(retry)}`));
+      await h.sink.sentCount((count += 1));
+      expect(h.sink.last()).toEqual({ t: "ack", id: `turn-id-B-again-${String(retry)}` });
+      h.session.receive(frame("id-A", "once", retry, `turn-id-A-${String(retry)}`));
+      await h.sink.sentCount((count += 1));
+      expect(h.sink.last()).toEqual({ t: "ack", id: `turn-id-A-${String(retry)}` });
+    }
+    expect(polaris.effects).toEqual([
+      ["omp", "once"],
+      ["herdr", "new"],
+    ]);
+  });
+
+  it("recovery of a corrupt middle line moved to a kept copy + reload: a new id is delivered once; a retry of the id whose only line was lost is turn_unknown", async () => {
+    const path = receiptsPath();
+    mkdirSync(dirname(path), { recursive: true });
+    const good = [
+      JSON.stringify({ agent: "polaris", clientId: "id-A", at: 1, state: "delivered" }),
+      JSON.stringify({ agent: "polaris", clientId: "id-Z", at: 3, state: "delivered" }),
+    ];
+    const corrupt = '{"agent":"polaris","clientId":"id-L","at":2,"state":"deliv';
+    writeFileSync(path, `${good[0] ?? ""}\n${corrupt}\n${good[1] ?? ""}\n`);
+    const polaris = polarisOn(false, true);
+    const receipts = new TurnReceipts(path);
+    expect(receipts.broken).toMatch(/line 2/);
+    const h = host(thread(polaris, receipts));
+    let count = h.sink.sent.length;
+    h.session.receive(frame("id-C", "new", undefined, "turn-id-C-broken"));
+    await h.sink.sentCount((count += 1));
+    expect(h.sink.last()).toMatchObject({ t: "nack", error: { code: "agent_cannot_respond" } });
+    // The operator keeps the corrupt line in a copy and rewrites the file without it (the file itself is never deleted).
+    const kept = `${path}.bad-2026-11-28T00:00:00.000Z`;
+    writeFileSync(kept, `${corrupt}\n`);
+    writeFileSync(path, `${good.join("\n")}\n`);
+    const after = receipts.reload();
+    h.session.receive(frame("id-C", "new", undefined, "turn-id-C-1"));
+    await h.sink.sentCount((count += 1));
+    expect(h.sink.last()).toEqual({ t: "ack", id: "turn-id-C-1" });
+    expect(after).toBeNull();
+    h.session.receive(frame("id-L", "lost", true, "turn-id-L"));
+    await h.sink.sentCount((count += 1));
+    expect(h.sink.last()).toMatchObject({ t: "nack", id: "turn-id-L", error: { code: "turn_unknown", clientId: "id-L" } });
+    for (const clientId of ["id-A", "id-Z"]) {
+      h.session.receive(frame(clientId, "old", true));
+      await h.sink.sentCount((count += 1));
+      expect(h.sink.last()).toEqual({ t: "ack", id: `turn-${clientId}` });
+    }
+    expect(polaris.effects).toEqual([["herdr", "new"]]);
+    expect(existsSync(kept)).toBe(true);
+  });
 
   it("a torn final line is skipped, not broken: id-A is still answered from its receipt and a new turn goes to herdr (guard)", async () => {
     const path = receiptsPath();
