@@ -50,10 +50,11 @@ function writeRun(id: string, state: string, extra: Record<string, unknown> = {}
   writeFileSync(join(runs, `${id}.json`), JSON.stringify({ id, owner: "nova", title: `Run ${id}`, state, ...extra }));
 }
 
-/** How the thread takes a background line, and whether its card can go in (`cardPosted`). */
+/** How the thread takes a background line, and whether its card can go in (`cardPosted`) or its write fails (`cardError`). */
 let say: (text: string) => Promise<void>;
 let said: string[];
 let cardPosted: boolean;
+let cardError: Error | null;
 let logs: string[];
 
 function service(path: string | null = null): CallMeService {
@@ -73,7 +74,7 @@ function service(path: string | null = null): CallMeService {
     sessions: () => sessions,
     card: (_sessionId, _content, entry) => {
       cards.push(entry);
-      return Promise.resolve(cardPosted);
+      return cardError === null ? Promise.resolve(cardPosted) : Promise.reject(cardError);
     },
     push: (message) => pushes.push(message),
     runs,
@@ -103,6 +104,7 @@ beforeEach(() => {
   say = () => Promise.resolve();
   said = [];
   cardPosted = true;
+  cardError = null;
   logs = [];
 });
 
@@ -223,5 +225,27 @@ describe("call me when it's done", () => {
     expect(said).toHaveLength(1);
     expect(pushes.filter((push) => push.body?.includes("could not be told") === true)).toEqual([]);
     expect(logs.some((line) => line.includes("unconfirmed"))).toBe(true);
+  });
+
+  // Astra 4: a guest card written to the bridge whose ACK never came may be in the thread; a triggering line as well would be a second effect.
+  it("sends no thread line after a missed call's card whose bridge ACK was lost or whose session dropped mid-write", async () => {
+    for (const error of [
+      new AckFailure({ code: "internal", message: "omp session did not answer guest within 10000 ms" }),
+      new AckFailure({ code: "agent_not_found", message: "omp session disconnected" }),
+    ]) {
+      cards = [];
+      said = [];
+      const calls = service();
+      const request = await calls.add({ agent: "nova", about: "the CI build", on: "manual" });
+      cardError = error;
+      calls.settle(request.id, { status: "failed", result: "2 tests failed" });
+      clock.advance(60_000);
+      await settled();
+      expect(cards.filter((card) => card.work?.state === "done")).toHaveLength(1);
+      expect(said).toEqual([]);
+      expect(pushes.filter((push) => push.body?.includes("could not be told") === true)).toEqual([]);
+      expect(logs.some((line) => line.includes("card not confirmed") && line.includes("no thread line"))).toBe(true);
+      cardError = null;
+    }
   });
 });

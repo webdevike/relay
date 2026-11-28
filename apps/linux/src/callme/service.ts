@@ -73,7 +73,7 @@ export interface CallMeDeps {
   readonly thread: (agent: string) => CallMeThread | undefined;
   /** Every omp session the host lists now. */
   readonly sessions: () => readonly AgentSession[];
-  /** Posts a `relay-guest` row into session `sessionId`'s chat; false when its bridge cannot. */
+  /** Posts a `relay-guest` row into session `sessionId`'s chat; false when its bridge answered it cannot. A rejection is an unknown outcome. */
   readonly card: (sessionId: string, content: string, entry: GuestEntry) => Promise<boolean>;
   /** Pushes `message` to every paired phone (Isaac asked for this call: an assistant's mute does not apply). */
   readonly push: (message: Omit<PushMessage, "to">) => void;
@@ -448,10 +448,12 @@ export class CallMeService {
 
   /**
    * The request's work card in its assistant's thread, in `state` with `title` (and `text` once it
-   * ended); `content` is what the assistant reads. With no live session to post into, an `urgent` line
-   * (a miss, a give-up) goes to the assistant as a background line instead. A line the assistant
-   * refused (a busy managed lane takes no background line) is pushed to the human, so it is never
-   * dropped unseen; one whose outcome is unknown (`IndeterminateAck`) may have landed and goes nowhere else.
+   * ended); `content` is what the assistant reads. With no live session to post into, or a bridge that
+   * answered it cannot post guest rows, an `urgent` line (a miss, a give-up) goes to the assistant as a
+   * background line instead. A card write that failed any other way (its ACK lost, the session gone
+   * mid-write) may have landed: no line follows it (Astra 4: unknown is not definitely unwritten).
+   * A line the assistant refused (a busy managed lane takes no background line) is pushed to the
+   * human, so it is never dropped unseen; one whose outcome is unknown (`IndeterminateAck`) may have landed and goes nowhere else.
    */
   private card(id: string, state: "working" | "done" | "failed", title: string, text: string | undefined, content: string, urgent = false): void {
     const record = this.records.get(id);
@@ -499,8 +501,7 @@ export class CallMeService {
         if (!posted) fallback();
       },
       (error: unknown) => {
-        this.deps.log(`call-me ${id}: card not posted: ${error instanceof Error ? error.message : String(error)}`);
-        fallback();
+        this.deps.log(`call-me ${id}: card not confirmed (${error instanceof Error ? error.message : String(error)}); it may have landed, no thread line`);
       },
     );
   }

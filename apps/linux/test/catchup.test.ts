@@ -206,6 +206,44 @@ describe("CatchUpService", () => {
     expect(service().snapshot().items[0]).toMatchObject({ id: "a", read: true, handedTo: "nova" });
   });
 
+  // Astra 4: the handed card is the claim; a second submit (another device, a repeat tap, after an unknown) never delivers again.
+  it("hands a card once when two devices submit it, while it is on its way and after its outcome is unknown, also after a restart", async () => {
+    writeFeed([item("a", 2, "2026-10-24T10:00:00Z")]);
+    // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- Promise<void> resolver
+    const { promise, reject } = Promise.withResolvers<void>();
+    deliverResult = promise;
+    const deck = service();
+    expect(deck.handoff("a", "nova")).toBe(true);
+    // The iPad submits the same card while the phone's handoff is on its way.
+    expect(deck.handoff("a", "nova")).toBe(false);
+    expect(deck.handoff("a", "astra")).toBe(false);
+    reject(new IndeterminateAck({ code: "agent_cannot_respond", message: "did not confirm in time; check the thread" }));
+    await promise.catch(() => undefined);
+    await Promise.resolve();
+    expect(deck.handoff("a", "nova")).toBe(false);
+    expect(service().handoff("a", "nova")).toBe(false);
+    expect(delivered).toHaveLength(1);
+    expect(deck.snapshot().items[0]).toMatchObject({ id: "a", handedTo: "nova" });
+  });
+
+  it("frees the claim only for the handoff that definitely failed, then hands it once more; a bounce frees it too", async () => {
+    writeFeed([item("a", 2, "2026-10-24T10:00:00Z")]);
+    // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- Promise<void> resolver
+    const failing = Promise.withResolvers<void>();
+    deliverResult = failing.promise;
+    const deck = service();
+    expect(deck.handoff("a", "nova")).toBe(true);
+    failing.reject(new Error("agent_launch_failed"));
+    await failing.promise.catch(() => undefined);
+    await Promise.resolve();
+    deliverResult = Promise.resolve();
+    expect(deck.handoff("a", "astra")).toBe(true);
+    expect(deck.handoff("a", "astra")).toBe(false);
+    expect(deck.bounce("a", "astra", "not mine")).toBe(true);
+    expect(deck.handoff("a", "nova")).toBe(true);
+    expect(delivered.map((entry) => entry.agent)).toEqual(["nova", "astra", "nova"]);
+  });
+
   it("takes a bounce: unread, no longer handed, first in the deck with its reason, until Isaac reads it", () => {
     writeFeed([item("a", 3, "2026-10-24T10:00:00Z"), item("b", 1, "2026-10-20T10:00:00Z")]);
     const deck = service();
