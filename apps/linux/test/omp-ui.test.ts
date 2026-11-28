@@ -188,6 +188,38 @@ describe("built-in ask: checkbox multi-select (Sol B4 / Astra parity: real check
     expect(h.errors).toEqual(["Eva did not confirm it took your answer to its question; check the thread before answering again."]);
     expect(h.dialogs.pendingAsk()).toBeNull();
   });
+
+  it("Astra 7 fence: an answer's promise settles only after its walk's last step and omp's read of it: observed, cancelled, unknown", async () => {
+    const h = setup();
+    const seen: string[] = [];
+    h.dialogs.onRequest(checkbox("s1", [0]));
+    void h.dialogs.answerAsk("s1", [{ id: "s1", selectedOptions: ["sprinkles"] }]).then((outcome) => seen.push(`walk ${outcome}`));
+    await h.confirm();
+    // Mid-walk: later steps are still to be written, so the operation is not over.
+    expect(seen).toEqual([]);
+    h.dialogs.onRequest(checkbox("s2", []));
+    h.dialogs.onRequest(checkbox("s3", [1]));
+    expect(seen).toEqual([]);
+    await h.confirm();
+    expect(seen).toEqual(["walk observed"]);
+
+    h.dialogs.onRequest(approvalFrame("p1", "ls"));
+    void h.dialogs.decideApproval("p1", false).then((outcome) => seen.push(`approval ${outcome}`));
+    h.dialogs.onCancel("p1");
+    await h.confirm();
+    expect(seen.at(-1)).toBe("approval cancelled");
+
+    h.dialogs.onRequest(radio("r1"));
+    void h.dialogs.answerAsk("r1", [{ id: "r1", selectedOptions: ["red"] }]).then((outcome) => seen.push(`radio ${outcome}`));
+    await h.lose();
+    expect(seen.at(-1)).toBe("radio unknown");
+
+    h.dialogs.onRequest(checkbox("c1", []));
+    void h.dialogs.answerAsk("c1", [{ id: "c1", selectedOptions: ["nuts", "sprinkles"] }]).then((outcome) => seen.push(`exit ${outcome}`));
+    h.dialogs.dismissAll("Eva stopped");
+    await h.confirm();
+    expect(seen.at(-1)).toBe("exit unknown");
+  });
 });
 
 describe("built-in ask: single select (Sol B4: never an option and typed text together)", () => {

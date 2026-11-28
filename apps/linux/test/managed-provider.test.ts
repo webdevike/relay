@@ -31,7 +31,7 @@ function setup(o: { sealed?: string; observeThrows?: boolean } = {}) {
   };
   // Only what ManagedProvider calls on its lanes; `own` is the one session an own child runs.
   const admitted: string[] = [];
-  const lanes = {
+  const lanes: Record<string, unknown> = {
     // The mutation gate: a session whose assistant is sealed (flipping) is refused before anything is sent.
     admit: (sessionId: string, what: string) => {
       if (sessionId === o.sealed) throw new AckFailure({ code: "agent_cannot_respond", message: "switching over; nothing was sent" });
@@ -52,7 +52,7 @@ function setup(o: { sealed?: string; observeThrows?: boolean } = {}) {
     skillsOf: (sessionId: string) => (sessionId === "own" ? [{ name: "compact", description: "Compact", command: "/compact", takesText: true, hint: "[instructions]" }] : null),
   };
   const provider = new ManagedProvider(bridge as unknown as BridgeProvider, lanes as unknown as Lanes);
-  return { provider, bridge, bridgeCalls, laneCalls, observed, admitted };
+  return { provider, bridge, bridgeCalls, laneCalls, observed, admitted, lanes };
 }
 
 describe("ManagedProvider", () => {
@@ -137,6 +137,30 @@ describe("ManagedProvider", () => {
       "own a note",
       "released own",
     ]);
+  });
+
+  it("Astra 7 fence: an own child's answer is acked once sent, but its admission is held until omp's handling settled (walk steps and barrier); a refused answer releases at once", async () => {
+    const h = setup();
+    const lanes = h.lanes;
+    const walk = Promise.withResolvers<"observed" | "cancelled" | "unknown">();
+    lanes["answerAsk"] = () => walk.promise;
+    lanes["decideApproval"] = () => {
+      throw new AckFailure({ code: "biometric_required", message: "approving needs Face ID or the desktop" });
+    };
+    lanes["cancelAsk"] = () => Promise.resolve("cancelled");
+    await h.provider.answerAsk("own", "a1", []);
+    // Sent: the caller has its answer, the write is still counted against the lane.
+    expect(h.admitted).toEqual(["own an answer"]);
+    walk.resolve("observed");
+    await walk.promise;
+    await Promise.resolve();
+    expect(h.admitted).toEqual(["own an answer", "released own"]);
+    await expect(h.provider.decideApproval("own", "p1", true)).rejects.toBeInstanceOf(AckFailure);
+    expect(h.admitted.slice(2)).toEqual(["own an approval", "released own"]);
+    await h.provider.cancelAsk("own", "a2");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(h.admitted.slice(4)).toEqual(["own a cancel", "released own"]);
   });
 
   it("Sol B1 containment: a lane failing on a bridge change never keeps the change from the transport", () => {
