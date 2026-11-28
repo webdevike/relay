@@ -308,16 +308,15 @@ export class LaneProcs {
     const entry = read.entries.find((other) => other.launchId === launchId && other.role === role);
     if (entry === undefined) return fail("its entry is not in the record");
     try {
-      let rows = await this.rows();
+      const rows = await this.rows();
       const tokens = entry.token === undefined ? [] : [entry.token];
       const left = carriers(rows, await this.envs(), tokens);
       if (left.length > 0) {
         const reaped = await this.reap(left.map((row) => row.pid), rows, null, tokens);
         if (!reaped.ok) return fail(reaped.reason);
         this.deps.log(`assistant ${id}: stopped ${reaped.killed.join(", ")}: work ${role} ${launchId} left outside its tree`);
-        rows = reaped.rows;
       }
-      const doubt = this.strays(id, rows);
+      const doubt = (await this.strays(id)).strays;
       if (doubt.length > 0) return fail(`lane work left the tree and still runs: ${named(doubt.map(orphan))}`);
     } catch (error) {
       return fail((error as Error).message);
@@ -427,11 +426,12 @@ export class LaneProcs {
       for (const entry of leading) if (entry.token !== undefined) tokens.push(entry.token);
       const reaped = roots.length === 0 ? { ok: true as const, killed: [], rows } : await this.reap(roots, rows, null, tokens);
       if (!reaped.ok) return { ok: false, reason: reaped.reason, candidates: [] };
-      rows = reaped.rows;
-      const envs = await this.envs();
       // A reaped leader's entry is proven only when no lane work is left outside the trees (r10 E3: no stray);
       // otherwise it stays (its leader now gone with no recorded end) for the operator to clear once it is gone.
-      const doubt = this.strays(id, rows);
+      const seen = await this.strays(id);
+      rows = seen.rows;
+      const doubt = seen.strays;
+      const envs = await this.envs();
       if (doubt.length === 0) for (const entry of leading) accounted.add(key(entry));
       this.drop(id, accounted);
       if (unaccounted.length === 0 && doubt.length === 0) return { ok: true, stopped: reaped.killed };
@@ -576,17 +576,23 @@ export class LaneProcs {
    * Strays (r10 E3): lane work outside every tree with a live parent: this uid's processes adopted by
    * launchd (ppid 1) at exactly the lane tag. The host and anything below a live process are never one, nor
    * is a live verified leader recorded by another lane (a host that died leaves every lane's child adopted by
-   * launchd; that lane's own proof reaps it).
+   * launchd; that lane's own proof reaps it), nor a pid a concurrent reap holds. Those exemptions are read
+   * **before** the listing it judges (taken here, returned with the strays): a reap or proof of another lane
+   * that ends meanwhile has already seen its pids gone, so a stale listing cannot show them as strays.
    */
-  private strays(id: string, rows: Rows): Row[] {
+  private async strays(id: string): Promise<{ readonly rows: Rows; readonly strays: Row[] }> {
     const uid = process.getuid?.() ?? -1;
-    const recorded = new Set<number>();
+    const busy = new Set(this.reaping);
+    const recorded = new Map<number, string>();
     for (const other of this.ids()) {
       const read = other === id ? null : this.read(other);
-      for (const entry of read?.ok === true ? read.entries : [])
-        if (entry.ended === undefined && entry.pid !== undefined && entry.start !== undefined && same(rows.get(entry.pid), normalStart(entry.start))) recorded.add(entry.pid);
+      for (const entry of read?.ok === true ? read.entries : []) if (entry.ended === undefined && entry.pid !== undefined && entry.start !== undefined) recorded.set(entry.pid, normalStart(entry.start));
     }
-    return [...rows.values()].filter((row) => live(row) && row.ppid === 1 && row.uid === uid && row.nice === this.nice && row.pid !== process.pid && !recorded.has(row.pid) && !this.reaping.has(row.pid));
+    const rows = await this.rows();
+    const strays = [...rows.values()].filter(
+      (row) => live(row) && row.ppid === 1 && row.uid === uid && row.nice === this.nice && row.pid !== process.pid && !busy.has(row.pid) && !this.reaping.has(row.pid) && recorded.get(row.pid) !== row.start,
+    );
+    return { rows, strays };
   }
 
   /**
