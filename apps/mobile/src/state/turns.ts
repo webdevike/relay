@@ -67,7 +67,8 @@ export function startTurn(start: TurnStart): void {
   const machine = turnMachine.provide({
     actors: {
       deliver: fromPromise<null, { attempt: number }>(async ({ input }) => {
-        await (input.attempt === 0 || command === null ? start.delivery : sendCommand(command));
+        // A resend is the same operation (same `clientId`, the attachments as first sent) marked as a retry: the host never dispatches it twice.
+        await (input.attempt === 0 || command === null ? start.delivery : sendCommand({ ...command, retry: true }));
         return null;
       }),
     },
@@ -106,14 +107,20 @@ export function dismissTurn(agent: string, clientId: string): void {
 }
 
 /**
- * The same words (and as many photos) sent again while their echo shows. `waiting`: the turn is
- * still on its way or sent, so nothing goes. `resent`: it was Not confirmed or may have been
- * delivered, so it went again as itself, with its `clientId` (the host lands that once; Astra 6c).
- * `new`: no echo matches; the caller sends a new turn. Reads the store, not the rendered screen, so
- * taps queued in one frame see the echo the first one added.
+ * The same words and the same photos (by content, in order) sent again while their echo shows.
+ * `waiting`: the turn is still on its way or sent, so nothing goes. `resent`: it was Not confirmed or
+ * may have been delivered, so it went again as itself, by its operation id (`clientId`) with the
+ * attachments it was first sent with (the host lands that once; Astra 6c). `new`: no echo matches,
+ * a different photo with the same caption included; the caller sends a new turn. Reads the store,
+ * not the rendered screen, so taps queued in one frame see the echo the first one added.
  */
-export function sendAgain(agent: string, text: string, photos: number): "waiting" | "resent" | "new" {
-  const same = threadOf(useAssistantStore.getState(), agent).pending.find((echo) => echo.text === text && echo.images.length === photos);
+export function sendAgain(agent: string, text: string, photos: readonly Photo[]): "waiting" | "resent" | "new" {
+  const same = threadOf(useAssistantStore.getState(), agent).pending.find(
+    (echo) =>
+      echo.text === text &&
+      echo.images.length === photos.length &&
+      echo.images.every((photo, i) => photo.image.mimeType === photos[i]?.image.mimeType && photo.image.data === photos[i]?.image.data),
+  );
   if (same === undefined) return "new";
   if (same.state !== "unconfirmed" && same.state !== "unknown") return "waiting";
   retryTurn(agent, same.id);

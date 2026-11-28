@@ -233,4 +233,57 @@ describe('ThreadHistory managed lanes', () => {
     const thread = new ThreadHistory(null, undefined, () => new Map([[live, [first]]]))
     expect(texts(thread, live)).toEqual(['m1', 'now'])
   })
+
+  // Sol B6 / Astra 8: after a backout the lane file is `<id>.lane.returned-<iso>.json` and the history lives in
+  // the herdr record. The same read-only allowlist keeps covering the managed era, never as a pane or resume.
+  describe('after a backout (returned lane)', () => {
+    function returned(id: string, history: string[], sessionFile?: string): void {
+      fs.writeFileSync(
+        path.join(relay, 'assistants', `${id}.lane.returned-2026-11-27T03-00-00-000Z.json`),
+        j({ v: 1, history, ...(sessionFile === undefined ? {} : { sessionFile }) }),
+      )
+    }
+
+    it("opens the managed era directly (older launch, subagent) and shows it above the herdr thread once the herdr record holds it", () => {
+      const herdrOld = session('herdr-era', ['old pane'])
+      const first = launch('nova', 'l1', 'first', ['m1'])
+      const second = launch('nova', 'l2', 'second', ['m2'])
+      fs.mkdirSync(path.join(omp, 'nova', 'l1', 'first'))
+      const sub = path.join(omp, 'nova', 'l1', 'first', '0-Scout.jsonl')
+      fs.writeFileSync(sub, '')
+      const herdrLive = session('herdr-live', ['back on herdr'])
+      returned('nova', [herdrOld, first], second)
+      record('nova', [herdrOld, first, second], herdrLive)
+      const thread = new ThreadHistory(relay)
+      const real = (f: string): string => fs.realpathSync(f)
+      // Local direct open: both managed launches and a subagent below the older one.
+      expect(thread.managedTranscript(first)).toBe(real(first))
+      expect(thread.managedTranscript(second)).toBe(real(second))
+      expect(thread.managedSubagent(sub)).toBe(real(sub))
+      // The thread the herdr pane shows has the managed era above it, oldest first.
+      expect(texts(thread, herdrLive)).toEqual(['old pane', 'm1', 'm2', 'back on herdr'])
+      // Read-only: a returned launch is no pane's live file, and the herdr-era store file is still outside the root.
+      expect(thread.managedLive()).toEqual([])
+      expect(thread.managedTranscript(herdrOld)).toBeNull()
+    })
+
+    it("allows the managed era from the tombstone alone, before any herdr record holds it, and nothing a record does not name", () => {
+      const first = launch('nova', 'l1', 'first', ['m1'])
+      const second = launch('nova', 'l2', 'second', ['m2'])
+      const unlisted = launch('nova', 'l9', 'unlisted', ['x'])
+      returned('nova', [first], second)
+      const thread = new ThreadHistory(relay)
+      expect(thread.managedTranscript(first)).toBe(fs.realpathSync(first))
+      expect(thread.managedTranscript(second)).toBe(fs.realpathSync(second))
+      expect(thread.managedTranscript(unlisted)).toBeNull()
+      expect(thread.managedLive()).toEqual([])
+    })
+
+    it('ignores an unreadable tombstone and one for a name that is not a lane record', () => {
+      const first = launch('nova', 'l1', 'first', ['m1'])
+      fs.writeFileSync(path.join(relay, 'assistants', 'nova.lane.returned-bad.json'), '{ nope')
+      fs.writeFileSync(path.join(relay, 'assistants', 'nova.returned-2026.json'), j({ v: 1, history: [first] }))
+      expect(new ThreadHistory(relay).managedTranscript(first)).toBeNull()
+    })
+  })
 })

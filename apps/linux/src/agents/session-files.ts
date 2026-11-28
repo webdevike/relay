@@ -11,7 +11,8 @@ import { closeSync, lstatSync, openSync, readdirSync, readFileSync, readSync, ty
 import { homedir } from "node:os";
 import { join, relative, sep } from "node:path";
 import type { SessionFile } from "@relay/protocol";
-import { type LaneStore, withHistory } from "../assistant/lane-store";
+import { z } from "zod";
+import { type LaneStore, herdrStore, withHistory } from "../assistant/lane-store";
 import { OMP_CHANGE_LOG } from "@relay/protocol/omp-files";
 /** Largest raw slice one `session.chunk` carries (base64 on the wire). */
 export const MAX_SESSION_CHUNK = 256 * 1024;
@@ -47,31 +48,70 @@ function segment(value: string): boolean {
 }
 /**
  * A managed assistant lane's transcripts (`<relay config>/omp-sessions/<id>/<launchId>/<name>.jsonl`): the
- * host's own `omp --mode rpc-ui` children write there, outside every omp store. ONE allowlist: the files
- * a lane record (`<id>.lane.json`) names, `history` then `sessionFile`, and only when they sit exactly
- * at that depth under `sessionsRoot`. Listed and read like a store's transcripts, under a synthetic
- * `dir` of `managed~<id>~<position in the lane's record>~<launchId>` (position keeps the thread's
- * order for a device that has only this list). Never a resume source: `fileForSessionId` skips them.
+ * host's own `omp --mode rpc-ui` children write there, outside every omp store. ONE read-only allowlist for
+ * managed AND returned history: the files the thread's records name (the herdr record `<id>.json`, whose
+ * history holds the managed era after a backout, each returned tombstone `<id>.lane.returned-<iso>.json`,
+ * then the live lane record `<id>.lane.json`), and only when they sit exactly at that depth under
+ * `sessionsRoot`. Listed and read like a store's transcripts, under a synthetic
+ * `dir` of `managed~<id>~<position in the thread's merged record order>~<launchId>` (position keeps the
+ * thread's order for a device that has only this list, and is the same before and after a backout). Never a
+ * resume source: `fileForSessionId` skips them.
  */
 export interface ManagedLanes {
   readonly sessionsRoot: string;
-  /** Each managed lane's recorded transcripts, oldest first. */
+  /** Each managed or returned thread's recorded transcripts, oldest first. */
   readonly threads: () => readonly { readonly id: string; readonly files: readonly string[] }[];
 }
-/**
- * The transcripts a managed lane's record names, oldest first (`history`, then the live `sessionFile`);
- * empty when the lane has no readable record. Before omp wrote its file `sessionFile` is the launch
- * directory, not a transcript: skipped. The one reader of the lane record's files, for Artifacts and the allowlist.
- */
-export function laneTranscripts(store: Pick<LaneStore, "read">, id: string): string[] {
-  if (!MANAGED_PART.test(id)) return [];
-  const read = store.read(id);
-  if (read.kind !== "ok") return [];
-  return withHistory(read.record.history, read.record.sessionFile).filter((file) => file.endsWith(".jsonl"));
+const RETURNED_RECORD = /^([a-z0-9][a-z0-9-]*)\.lane\.returned-.+\.json$/;
+/** The pointer fields every record flavour (lane file, tombstone, herdr record) shares; anything else is ignored. */
+const Pointers = z.object({ history: z.array(z.string().min(1)).default([]), sessionFile: z.string().min(1).optional() });
+function pointersOf(path: string): { history: string[]; sessionFile?: string } | null {
+  try {
+    const parsed = Pointers.safeParse(JSON.parse(readFileSync(path, "utf8")));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
 }
-/** `ManagedLanes` over a host's lane records (`<assistants dir>/<id>.lane.json`). */
-export function managedLanesOf(store: Pick<LaneStore, "read" | "ids">, sessionsRoot: string): ManagedLanes {
-  return { sessionsRoot, threads: () => store.ids().map((id) => ({ id, files: laneTranscripts(store, id) })) };
+function namesIn(dir: string): string[] {
+  try {
+    return readdirSync(dir);
+  } catch {
+    return [];
+  }
+}
+/**
+ * The transcripts a thread's records name, oldest first, each once: the herdr record's `history` and live
+ * file (after a backout it holds the managed era), then every returned tombstone's (by name, so by time),
+ * then the live lane record's `history` and `sessionFile`. Before omp wrote its file `sessionFile` is the
+ * launch directory, not a transcript: skipped. The one reader of these records, for Artifacts and the allowlist.
+ */
+export function laneTranscripts(store: Pick<LaneStore, "read" | "dir">, id: string): string[] {
+  if (!MANAGED_PART.test(id)) return [];
+  const herdr = herdrStore(store.dir, id).load();
+  const files: string[] = herdr === null ? [] : withHistory(herdr.history, herdr.sessionFile);
+  for (const name of namesIn(store.dir).filter((n) => RETURNED_RECORD.exec(n)?.[1] === id).sort()) {
+    const tomb = pointersOf(join(store.dir, name));
+    if (tomb !== null) files.push(...withHistory(tomb.history, tomb.sessionFile));
+  }
+  const read = store.read(id);
+  if (read.kind === "ok") files.push(...withHistory(read.record.history, read.record.sessionFile));
+  return [...new Set(files)].filter((file) => file.endsWith(".jsonl"));
+}
+/** `ManagedLanes` over a host's records: every id with a lane file, a returned tombstone or a launch directory under `sessionsRoot`. */
+export function managedLanesOf(store: Pick<LaneStore, "read" | "ids" | "dir">, sessionsRoot: string): ManagedLanes {
+  return {
+    sessionsRoot,
+    threads: () => {
+      const ids = new Set(store.ids());
+      for (const name of namesIn(store.dir)) {
+        const id = RETURNED_RECORD.exec(name)?.[1];
+        if (id !== undefined) ids.add(id);
+      }
+      for (const entry of entries(sessionsRoot)) if (entry.isDirectory() && /^[a-z0-9][a-z0-9-]*$/.test(entry.name)) ids.add(entry.name);
+      return [...ids].map((id) => ({ id, files: laneTranscripts(store, id) }));
+    },
+  };
 }
 interface ManagedFile {
   readonly dir: string;
