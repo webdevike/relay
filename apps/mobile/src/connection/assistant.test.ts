@@ -119,6 +119,9 @@ describe("assistant.snapshot", () => {
     route({ t: "assistant.snapshot", agent: "astra", snapshot: snapshot(6, ["standup?", "at ten", "ok"]) });
     expect(thread("nova").pending.map((echo) => echo.text)).toEqual(["and milk"]);
     route({ t: "assistant.snapshot", agent: "nova", snapshot: snapshot(2, ["groceries", "noted", "and milk"]) });
+    // r9 D4: its row alone does not retire a first send still waiting for its answer; its ack then does.
+    expect(thread("nova").pending.map((echo) => echo.text)).toEqual(["and milk"]);
+    useAssistantStore.getState().setPendingState("nova", "t1", "sent");
     expect(thread("nova").pending).toEqual([]);
 
     // Message ids repeat across threads; a sign-in acked in one is not submitted in the other.
@@ -136,6 +139,7 @@ describe("assistant.snapshot", () => {
     expect(thread("nova").snapshot?.messages.map((m) => m.text)).toEqual(["book the table", "done", "thanks", "np"]);
     // Older history: the desktop's tag from before it was Relay Desktop.
     useAssistantStore.getState().addPending("nova", { id: "t1", text: "and wine", images: [] });
+    useAssistantStore.getState().setPendingState("nova", "t1", "sent");
     route({
       t: "assistant.snapshot",
       agent: "nova",
@@ -155,6 +159,7 @@ describe("assistant.snapshot", () => {
   it("retires the optimistic echo only once a row of Isaac's newer than the send shows, never on a rev bump alone", () => {
     route({ t: "assistant.snapshot", agent: "astra", snapshot: snapshot(1, ["earlier", "ok"]) });
     useAssistantStore.getState().addPending("astra", { id: "t1", text: "ship it", images: [] });
+    useAssistantStore.getState().setPendingState("astra", "t1", "sent");
     const texts = () => thread("astra").pending.map((echo) => echo.text);
     // The assistant streams on (rev moves every tick) while the turn waits as a steer: the echo stays.
     route({ t: "assistant.snapshot", agent: "astra", snapshot: snapshot(2, ["earlier", "ok"], true) });
@@ -178,6 +183,8 @@ describe("assistant.snapshot", () => {
     route({ t: "assistant.snapshot", agent: "astra", snapshot: snapshot(1, ["earlier", "ok"], true) });
     useAssistantStore.getState().addPending("astra", { id: "a", text: "first", images: [] });
     useAssistantStore.getState().addPending("astra", { id: "b", text: "second", images: [] });
+    useAssistantStore.getState().setPendingState("astra", "a", "sent");
+    useAssistantStore.getState().setPendingState("astra", "b", "sent");
     route({ t: "assistant.snapshot", agent: "astra", snapshot: snapshot(2, ["earlier", "ok", "first"], true) });
     expect(thread("astra").pending.map((echo) => echo.id)).toEqual(["b"]);
     // The next streaming tick lists nothing new: the first turn's row stays the first turn's.
@@ -196,14 +203,20 @@ describe("assistant.snapshot", () => {
       return next;
     };
     // Not acked yet: a newer reply alone does not retire it.
-    route({ t: "assistant.snapshot", agent: "astra", snapshot: withReply(2, false) });
+    route({ t: "assistant.snapshot", agent: "astra", snapshot: withReply(2, true) });
     expect(thread("astra").pending.map((echo) => echo.id)).toEqual(["a"]);
+    // Acked while the thread still works (r9 D4: the ack settles against the current snapshot): it stays.
     useAssistantStore.getState().setPendingState("astra", "a", "sent");
     expect(thread("astra").pending[0]?.state).toBe("sent");
-    // Acked, but the thread still works: it stays.
     route({ t: "assistant.snapshot", agent: "astra", snapshot: withReply(3, true) });
     expect(thread("astra").pending.map((echo) => echo.id)).toEqual(["a"]);
     route({ t: "assistant.snapshot", agent: "astra", snapshot: withReply(4, false) });
+    expect(thread("astra").pending).toEqual([]);
+    // Acked when the thread is already idle with the reply: the ack itself retires it.
+    useAssistantStore.getState().addPending("astra", { id: "b", text: "/compact", images: [] });
+    route({ t: "assistant.snapshot", agent: "astra", snapshot: { ...withReply(5, false), messages: [...withReply(5, false).messages, { id: "r2", role: "assistant", text: "Compacted again.", at: 3000 }] } });
+    expect(thread("astra").pending.map((echo) => echo.id)).toEqual(["b"]);
+    useAssistantStore.getState().setPendingState("astra", "b", "sent");
     expect(thread("astra").pending).toEqual([]);
   });
 
@@ -218,8 +231,9 @@ describe("assistant.snapshot", () => {
     const photo = { image: { mimeType: "image/jpeg" as const, data: "abc" }, uri: "file:///a.jpg", width: 4, height: 3 };
     route({ t: "assistant.snapshot", agent: "astra", snapshot: snapshot(1, ["earlier", "ok", ""]) });
     useAssistantStore.getState().addPending("astra", { id: "a", text: "", images: [photo] });
-    // An older empty-text user message in the snapshot must not retire an image-only echo, nor a reply alone.
-    route({ t: "assistant.snapshot", agent: "astra", snapshot: snapshot(2, ["earlier", "ok", "", "seen"]) });
+    useAssistantStore.getState().setPendingState("astra", "a", "sent");
+    // An older empty-text user message in the snapshot must not retire an image-only echo, nor a reply while the thread works.
+    route({ t: "assistant.snapshot", agent: "astra", snapshot: snapshot(2, ["earlier", "ok", "", "seen"], true) });
     expect(thread("astra").pending[0]?.images).toEqual([photo]);
     route({ t: "assistant.snapshot", agent: "astra", snapshot: snapshot(3, ["earlier", "ok", "", "seen", ""]) });
     expect(thread("astra").pending).toEqual([]);

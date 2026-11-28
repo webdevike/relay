@@ -2393,7 +2393,13 @@ describe("lane authority: marker, restart, registry", { timeout: 20_000 }, () =>
   it("r9 D3 (Sol B3 / Astra 5): with a Polaris-only config, malformed and usable-looking .procs records of excluded and external ids (Nova, Iris, Penny, Astra, Dot) get no thread row, marker, hold or signal, at boot and after a restart; one stray_marker each per boot; records untouched; Polaris still serves", async () => {
     const ids = ["nova", "iris", "penny", "astra", "dot"];
     const signals: string[] = [];
-    const seams = { signal: (target: number, signal: string): void => void signals.push(`${String(target)} ${signal}`) };
+    // Signals go through (D1 freezes Polaris's own child while it closes at shutdown); none may name a bystander.
+    const seams = {
+      signal: (target: number, signal: NodeJS.Signals): void => {
+        signals.push(`${String(target)} ${signal}`);
+        process.kill(target, signal);
+      },
+    };
     // A live decoy in its own group, as a crashed host's Nova child would be: a record naming it looks usable to a proof.
     const decoy = spawn("sleep", ["30"], { detached: true, stdio: "ignore" });
     procs.push(decoy);
@@ -2419,7 +2425,7 @@ describe("lane authority: marker, restart, registry", { timeout: 20_000 }, () =>
       const check = async (h: Rig): Promise<void> => {
         // Polaris is served (its launch awaits more than a proof's first listing would).
         await h.lanes.submit("polaris", "still served", "user");
-        expect(signals).toEqual([]);
+        expect(signals.filter((line) => line.split(" ")[0] === String(pid))).toEqual([]);
         expect(alive(pid)).toBe(true);
         expect(h.rows.filter((row) => row.id !== "polaris")).toEqual([]);
         for (const id of ids) {
