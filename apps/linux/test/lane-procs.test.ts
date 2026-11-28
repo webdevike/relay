@@ -260,6 +260,17 @@ describe("lane process record (r8 C2, r9 D1)", { timeout: 20_000 }, () => {
     expect(alive(pid)).toBe(false);
   });
 
+  it("the launcher hands the lane's argv exactly the environment the host composed: its shell adds nothing (S3 R27 parity on r12: `/bin/sh` is bash, which exports PWD and SHLVL)", () => {
+    const r = rig();
+    const procs = r.procs();
+    const { fd } = procs.intent("polaris", "L1", "child");
+    const line = [...prefix(procs), "/usr/bin/env"];
+    const out = spawnSync(line[0] as string, line.slice(1), { env: { A: "1", PATH: "/usr/bin:/bin" }, stdio: ["ignore", "pipe", "pipe", fd], encoding: "utf8" });
+    closeSync(fd);
+    expect(out.status).toBe(0);
+    expect(out.stdout.trim().split("\n").sort()).toEqual(["A=1", "PATH=/usr/bin:/bin"]);
+  });
+
   it("a host that died between the spawn and the record: the replacement finds the process by the birth record it wrote, reaps it, and clears the record", async () => {
     const r = rig();
     const procs = r.procs();

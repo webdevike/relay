@@ -44,7 +44,7 @@
 // Every process it starts inherits that nice through fork, exec, setsid and being adopted by launchd, and no
 // process of this uid can lower it again (`setpriority` needs root); it can only raise it. The process tags itself
 // and checks itself before it runs anything of the lane (`launcher()`): `/usr/bin/nice` sets the tag and execs
-// `/bin/sh`, still the same pid, which reads its own nice; below the tag (a sandbox that refused `setpriority`:
+// `/bin/dash`, still the same pid, which reads its own nice; below the tag (a sandbox that refused `setpriority`:
 // `nice` warns and execs anyway) it exits `LAUNCH_REFUSED` having run nothing, with no birth record. So a birth
 // record is the process's own word that everything it starts carries the tag; nothing of the lane ever ran
 // untagged, and the host never signals a pid to find out.
@@ -180,10 +180,12 @@ export function startedMs(start: string): number {
 }
 
 /**
- * The launcher's script (`LaneProcs.launcher`, r12), run by `/bin/sh` as the process `/usr/bin/nice` just tagged
+ * The launcher's script (`LaneProcs.launcher`, r12), run by `/bin/dash` as the process `/usr/bin/nice` just tagged
  * (same pid, `$$`): its own nice and start time from `ps` (fd 3 closed for it); below `tag`, or when `ps` or the
  * write fails, exit `LAUNCH_REFUSED` with nothing of the lane run; otherwise its birth record `<pid> <nice>
- * <lstart>` to fd 3, fd 3 closed, and exec of the lane's argv (`"$@"`).
+ * <lstart>` to fd 3, fd 3 closed, and exec of the lane's argv (`"$@"`) with exactly the environment the host
+ * composed: dash exports only the PWD it sets itself (the host composes none; `/bin/sh` is bash, which also
+ * exports SHLVL), so that is unset first.
  */
 function selfCheck(tag: number): string {
   const refused = String(LAUNCH_REFUSED);
@@ -193,6 +195,7 @@ function selfCheck(tag: number): string {
     `[ "$n" -ge ${String(tag)} ] 2>/dev/null || { printf 'relay lane: runs at nice %s, below the lane tag ${String(tag)} (setpriority refused?): nothing of the lane was started\\n' "$n" >&2; exit ${refused}; }`,
     `printf '%s %s\\n' $$ "$t" >&3 || exit ${refused}`,
     "exec 3>&-",
+    "unset PWD",
     'exec "$@"',
   ].join("\n");
 }
@@ -220,13 +223,13 @@ export class LaneProcs {
 
   /**
    * The argv prefix every recorded process is started through (r12): the process tags itself
-   * (`/usr/bin/nice -n <increment>` execs `/bin/sh`, same pid), checks its own nice, and runs the lane's argv
+   * (`/usr/bin/nice -n <increment>` execs `/bin/dash`, same pid), checks its own nice, and runs the lane's argv
    * (appended, after `relay-lane` as `$0`) only at the tag or above, after writing its birth record to fd 3
    * (the tag file, then closed: the lane's code never holds it). Otherwise it exits `LAUNCH_REFUSED` having run
    * nothing. Throws as `increment` does.
    */
   launcher(): string[] {
-    return ["/usr/bin/nice", "-n", String(this.increment()), "/bin/sh", "-c", selfCheck(this.nice), "relay-lane"];
+    return ["/usr/bin/nice", "-n", String(this.increment()), "/bin/dash", "-c", selfCheck(this.nice), "relay-lane"];
   }
 
   private file(id: string): string {
