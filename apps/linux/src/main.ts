@@ -188,6 +188,7 @@ const USAGE = `relay-linux <command>
 
   Defaults for serve come from ~/.config/relay/host.json ({agentHome, name, port, human?,
   features?}) when it exists; the flags below win over it.
+  --version                        print "<bundle version> <commit>" and exit
   serve [--port N] [--name NAME] [--agent-home DIR] [--no-clipboard] [--boards DIR] [--vnc-port N]
         [--canvases DIR] [--listen ADDR]
                                    run the host (default command); --agent-home is where a
@@ -2903,12 +2904,18 @@ async function main(argv: string[]): Promise<void> {
       result: { type: "string" },
       failed: { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
+      version: { type: "boolean", default: false },
       device: { type: "string" },
     },
   });
   const command = positionals[0] ?? "serve";
   if (values.help) {
     console.log(USAGE);
+    return;
+  }
+  // `<version> <commit>`: what an install checks the bundled daemon is ("dev" when not built by build.sh).
+  if (values.version) {
+    console.log(`${bundleVersion() ?? pkg.version} ${RELAY_BUILD}`);
     return;
   }
   switch (command) {

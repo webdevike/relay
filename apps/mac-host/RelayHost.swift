@@ -1,9 +1,8 @@
-// Relay Host: menu-bar wrapper that runs the bundled `relay-host` daemon and updates itself
-// from the latest GitHub release of webdevike/relay (asset RelayHost.zip).
+// Relay Host: menu-bar wrapper that runs the bundled `relay-host` daemon. It never updates or
+// replaces itself: a new version is installed only by an explicit install of a signed build.
 import AppKit
 import ServiceManagement
 
-let repo = "webdevike/relay"
 let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
 let logURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/RelayHost.log")
 
@@ -31,7 +30,6 @@ final class App: NSObject, NSApplicationDelegate {
     menu.addItem(NSMenuItem(title: "Version \(appVersion)", action: nil, keyEquivalent: ""))
     menu.addItem(.separator())
     menu.addItem(NSMenuItem(title: "Show Log", action: #selector(showLog), keyEquivalent: "l"))
-    menu.addItem(NSMenuItem(title: "Check for Updates", action: #selector(checkUpdates), keyEquivalent: "u"))
     login.state = SMAppService.mainApp.status == .enabled ? .on : .off
     menu.addItem(login)
     menu.addItem(.separator())
@@ -40,8 +38,6 @@ final class App: NSObject, NSApplicationDelegate {
     item.menu = menu
     if SMAppService.mainApp.status != .enabled { try? SMAppService.mainApp.register(); login.state = .on }
     start()
-    checkUpdates()
-    Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in self?.checkUpdates() }
   }
 
   func start() {
@@ -86,38 +82,6 @@ final class App: NSObject, NSApplicationDelegate {
   }
 
   @objc func quit() { quitting = true; process?.terminate(); NSApp.terminate(nil) }
-
-  /// Latest release tag `vX.Y.Z` newer than ours → download RelayHost.zip, swap the bundle, relaunch.
-  @objc func checkUpdates() {
-    let url = URL(string: "https://api.github.com/repos/\(repo)/releases/latest")!
-    URLSession.shared.dataTask(with: url) { data, _, _ in
-      guard let data, let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-            let tag = (json["tag_name"] as? String)?.replacingOccurrences(of: "host-v", with: ""),
-            tag.compare(appVersion, options: .numeric) == .orderedDescending,
-            let assets = json["assets"] as? [[String: Any]],
-            let asset = assets.first(where: { ($0["name"] as? String) == "RelayHost.zip" }),
-            let link = (asset["browser_download_url"] as? String).flatMap(URL.init) else { return }
-      URLSession.shared.downloadTask(with: link) { file, _, _ in
-        guard let file else { return }
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("relayhost-\(tag)")
-        try? FileManager.default.removeItem(at: dir)
-        let unzip = Process()
-        unzip.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-        unzip.arguments = ["-xk", file.path, dir.path]
-        try? unzip.run(); unzip.waitUntilExit()
-        let new = dir.appendingPathComponent("Relay Host.app")
-        guard unzip.terminationStatus == 0, FileManager.default.fileExists(atPath: new.path) else { return }
-        let target = Bundle.main.bundlePath
-        // Swap after we exit so the running binary is never overwritten in place.
-        let script = "sleep 1; rm -rf \"\(target)\"; mv \"\(new.path)\" \"\(target)\"; open \"\(target)\""
-        let swap = Process()
-        swap.executableURL = URL(fileURLWithPath: "/bin/sh")
-        swap.arguments = ["-c", script]
-        try? swap.run()
-        DispatchQueue.main.async { self.quit() }
-      }.resume()
-    }.resume()
-  }
 }
 
 let app = NSApplication.shared

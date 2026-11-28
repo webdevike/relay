@@ -1,6 +1,6 @@
 # Relay Host (Mac wrapper)
 
-`RelayHost.swift` is a menu-bar app that runs the bundled `relay-host` daemon (`apps/linux`), registers as a login item and updates itself from GitHub releases. `RelayInput.c` is the Accessibility input dylib.
+`RelayHost.swift` is a menu-bar app that runs the bundled `relay-host` daemon (`apps/linux`) and registers as a login item. It never updates or replaces itself (no release check, download or swap helper): a new version reaches a Mac only by an explicit install of a built app. `RelayInput.c` is the Accessibility input dylib.
 
 ## Settings
 
@@ -20,12 +20,13 @@ The wrapper starts `relay-host` with `PATH` extended by `~/.local/bin`, `~/.bun/
 
 ```sh
 cd apps/mac-host
-./build.sh 0.2.0            # build/Relay Host.app and build/RelayHost.zip
-./build.sh 0.2.0 --release  # also publishes GitHub release host-v0.2.0 (Isaac's update channel)
+./build.sh 0.2.0            # build/Relay Host.app, build/RelayHost.zip, build/BUILD.txt
 ./build.sh 0.2.0 --dist     # self-contained app for other machines: dist/Relay Host.app
 ```
 
-`--dist` bundles the `relay-host` binary (compiled with Bun), the input dylib, `Contents/Resources/omp-extension/` (`relay-bridge.ts`, plus herdr's `herdr-omp-agent-state.ts` when the build machine has it) and `Contents/Resources/asr/relay_asr.py` (the meetings transcription worker; every build has it, its venv comes from `apps/linux/asr/setup.sh`), signs everything with the first local `Apple Development` identity (ad hoc when none), and copies the app to `dist/Relay Host.app`. No GitHub release. Bundle ids are unchanged (`com.ike.relay.host`, `.daemon`, `.input`). Requires `bun`, `swiftc` and `clang`.
+`build.sh` refuses a checkout with uncommitted changes, stamps the daemon with the commit (`relay-host --version` prints `<version> <commit>`, checked after the build), refuses a wrapper binary that references an update or shell path, and writes `build/BUILD.txt` (version, commit, signer, team, a sha256 over the bundle's files) for the install to verify. There is no publication path.
+
+`--dist` bundles the `relay-host` binary (compiled with Bun), the input dylib, `Contents/Resources/omp-extension/` (`relay-bridge.ts`, plus herdr's `herdr-omp-agent-state.ts` when the build machine has it) and `Contents/Resources/asr/relay_asr.py` (the meetings transcription worker; every build has it, its venv comes from `apps/linux/asr/setup.sh`), signs everything with the first local `Apple Development` identity (ad hoc when none), and copies the app to `dist/Relay Host.app`. Bundle ids are unchanged (`com.ike.relay.host`, `.daemon`, `.input`). Requires `bun`, `swiftc` and `clang`.
 
 On first start `relay-host` copies the bundled omp extensions into `~/.omp/agent/extensions/` when they are missing (never overwriting) and starts herdr's server through the user LaunchAgent `dev.relay.herdr` when none is running.
 
