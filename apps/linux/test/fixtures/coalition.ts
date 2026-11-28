@@ -21,3 +21,17 @@ export function kernelCoalition(pid: number): bigint | null {
 export function ownCoalition(own: (pid: number) => boolean, read: (pid: number) => bigint | null = kernelCoalition): (pid: number) => bigint | null {
   return (pid) => (pid === process.pid || own(pid) ? read(pid) : ELSEWHERE);
 }
+
+/** `sysctl(KERN_PROC_PID)`'s `p_starttime` of the pid in argv, as `sec.µs`, or `null`: the kernel's word, read apart from the code under test. */
+const BIRTH = `const { dlopen, FFIType: T, ptr } = require("bun:ffi");
+const { sysctl } = dlopen("/usr/lib/libSystem.B.dylib", { sysctl: { args: [T.ptr, T.u32, T.ptr, T.ptr, T.ptr, T.u64], returns: T.i32 } }).symbols;
+const pid = Number(process.argv.at(-1)), buf = new Uint8Array(648), len = new BigUint64Array([648n]);
+const ok = sysctl(ptr(new Int32Array([1, 14, 1, pid])), 4, ptr(buf), ptr(len), null, 0) === 0 && len[0] === 648n;
+const v = new DataView(buf.buffer);
+console.log(ok && v.getInt32(40, true) === pid ? v.getBigInt64(0, true) + "." + String(v.getInt32(8, true)).padStart(6, "0") : "null");`;
+
+/** The kernel's birth of `pid` (r15: `sec.µs`, what `kernelBirthOf` reads), null when it does not say. */
+export function kernelBirth(pid: number): string | null {
+  const out = execFileSync("bun", ["-e", BIRTH, String(pid)], { encoding: "utf8" }).trim();
+  return out === "null" ? null : out;
+}

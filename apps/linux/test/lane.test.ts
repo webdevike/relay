@@ -28,8 +28,11 @@ import { readOwnedLedger } from "../src/assistant/lane-store";
 import type { SessionHolder } from "../src/assistant/session-lease";
 import { AckFailure, type AgentProviderChange, IndeterminateAck } from "../src/seams";
 import { holdTransferLock, tryTransferLock } from "./fixtures/transfer-lock-holder";
-import { kernelCoalition, ownCoalition } from "./fixtures/coalition";
+import { kernelBirth, kernelCoalition, ownCoalition } from "./fixtures/coalition";
 import { recordSignals, type Signals } from "./fixtures/signals";
+
+/** A real process's instance as the check prints it (r15): `<pid>@<kernel birth>`. */
+const instance = (pid: number): string => `${String(pid)}@${kernelBirth(pid) ?? "unreadable"}`;
 
 const FAKE = join(__dirname, "fixtures/fake-omp-rpc.ts");
 const SHA_OMP = "a".repeat(64);
@@ -369,7 +372,8 @@ function rig(o: {
     ...(o.backoutAnswerMs === undefined ? {} : { backoutAnswerMs: o.backoutAnswerMs }),
     // Its own lane tag, so lane work other test files leave meanwhile is never one of its strays (and the reverse);
     // r11: only its own children are in the host's coalition (`fixtures/coalition.ts`).
-    procs: { nice: 5, settleMs: 300, coalition: ownCoalition((pid) => spawns.some((spawned) => spawned.child.identity.pid === pid)), ...o.procs },
+    // r15: kernel births are the kernel's (the spawn's recorded one, a candidate's instance).
+    procs: { nice: 5, settleMs: 300, coalition: ownCoalition((pid) => spawns.some((spawned) => spawned.child.identity.pid === pid)), kernelBirth, ...o.procs },
     canary: o.canary ?? ["polaris", "iris"],
     runSeed: async (argv) => {
       seeds.push(argv);
@@ -1013,10 +1017,42 @@ describe("child exit", { timeout: 20_000 }, () => {
     expect(alive(bystander)).toBe(true);
     expect(foreign(signals, r)).toEqual([]);
     expect(await r.lanes.procsChecked("polaris")).toMatchObject({ result: "refused", detail: expect.stringContaining(`${String(bystander)} (`) });
-    expect(await r.lanes.procsChecked("polaris", { pids: [bystander], reason: "an unrelated loop the operator started" })).toMatchObject({ result: "checked", detail: expect.stringContaining(`kept running, recorded as not its work: ${String(bystander)} (`) });
+    expect(await r.lanes.procsChecked("polaris", { keep: [instance(bystander)], stale: [], reason: "an unrelated loop the operator started" })).toMatchObject({ result: "checked", detail: expect.stringContaining(`kept running, recorded as not its work: ${String(bystander)} (`) });
     expect((await r.lanes.backout("polaris", true)).result).toBe("returned");
     expect(alive(bystander)).toBe(true);
     expect(foreign(signals, r)).toEqual([]);
+  });
+
+  it("Astra r15 (a reused leader slot, real processes, through the real backout): Polaris's record names a gone leader by a pid and start second that an unrelated program now holds (nice 0, its own session, a helper in its group), with no kernel birth recorded (its host died before writing it): the backout fails naming both as unresolved, never to be stopped on this match; procs-checked refuses without a recovery and with another instance; the operator's stale recovery (that instance, the evidence) passes and the backout returns while both run on, never signalled", async () => {
+    const app = spawn("/bin/sh", ["-c", "/bin/sleep 60 & exec /bin/sleep 60"], { detached: true, stdio: "ignore" });
+    procs.push(app);
+    const pid = app.pid as number;
+    await until(() => execFileSync("/usr/bin/pgrep", ["-g", String(pid)], { encoding: "utf8" }).trim().split("\n").length === 2);
+    const helper = Number(execFileSync("/usr/bin/pgrep", ["-g", String(pid)], { encoding: "utf8" }).trim().split("\n").find((one) => Number(one) !== pid));
+    loose.push(helper);
+    const start = execFileSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], { env: { LC_ALL: "C", TZ: "UTC0" } }).toString().trim().split(/\s+/).join(" ");
+    const signals = recorder();
+    const r = rig({
+      lanes: { polaris: { v: 1, history: [] } },
+      setup: ({ sessionsRoot }) => {
+        mkdirSync(join(sessionsRoot, ".procs"), { recursive: true });
+        writeFileSync(join(sessionsRoot, ".procs", "polaris.json"), JSON.stringify({ v: 1, procs: [{ launchId: "l1", role: "child", at: new Date(Date.now() - 60_000).toISOString(), pid, born: start, coalition: String(kernelCoalition(process.pid)) }] }));
+      },
+    });
+    const failed = await r.lanes.backout("polaris", true);
+    expect(failed).toMatchObject({ result: "failed", detail: expect.stringContaining("identity unresolved; do not signal on this match") });
+    expect(failed.detail).toContain(`${String(helper)} (`);
+    const plain = await r.lanes.procsChecked("polaris");
+    expect(plain).toMatchObject({ result: "refused", detail: expect.stringContaining("--stale <pid>@<kernel birth>") });
+    expect(plain.detail).not.toContain("stop it, then check again");
+    expect(await r.lanes.procsChecked("polaris", { keep: [], stale: [`${String(pid)}@1.000000`], reason: "another program" })).toMatchObject({ result: "refused", detail: expect.stringContaining("not the process you inspected") });
+    expect(await r.lanes.procsChecked("polaris", { keep: [], stale: [instance(pid)], reason: "/bin/sleep the test started: no RELAY_LANE_PROC in its environment" })).toMatchObject({
+      result: "checked",
+      detail: expect.stringContaining(`taken as not its recorded process (--stale), left running: ${String(pid)} (`),
+    });
+    expect((await r.lanes.backout("polaris", true)).result).toBe("returned");
+    expect([alive(pid), alive(helper)]).toEqual([true, true]);
+    expect(signals.sent).toEqual([]);
   });
 
   it("r14 Astra 1 + 2 (a daemon in omp's group serving another client, through the real backout): Polaris's omp started a server in its own group (as it starts an MCP server); an independent client gets it to run a worker there. A forced backout sends SIGTERM to omp alone: the server and the worker are never signalled, the backout fails naming both, the worker finishes and the other client gets its answer; procs-checked refuses while the server runs unkept; the operator keeps it with a reason and the backout returns while it runs on", async () => {
@@ -1050,7 +1086,7 @@ describe("child exit", { timeout: 20_000 }, () => {
     expect(await closed.promise).toBe(0);
     expect(answer.trim()).toBe("done");
     expect(await r.lanes.procsChecked("polaris")).toMatchObject({ result: "refused", detail: expect.stringContaining(`${String(server)} (`) });
-    expect(await r.lanes.procsChecked("polaris", { pids: [server], reason: "a shared daemon serving another client" })).toMatchObject({ result: "checked" });
+    expect(await r.lanes.procsChecked("polaris", { keep: [instance(server)], stale: [], reason: "a shared daemon serving another client" })).toMatchObject({ result: "checked" });
     expect((await r.lanes.backout("polaris", true)).result).toBe("returned");
     expect(alive(server)).toBe(true);
     expect(foreign(signals, r)).toEqual([]);
@@ -2811,7 +2847,7 @@ describe("lane authority: marker, restart, registry", { timeout: 20_000 }, () =>
       setup: ({ assistantsDir, sessionsRoot }) => {
         writeFileSync(join(assistantsDir, "lanes-owned.json"), "{half");
         mkdirSync(join(sessionsRoot, ".procs"), { recursive: true });
-        writeFileSync(join(sessionsRoot, ".procs", "polaris.json"), JSON.stringify({ v: 1, procs: [{ launchId: "l1", role: "child", at: new Date(Date.now() - 60_000).toISOString(), pid, born: start, coalition: String(kernelCoalition(process.pid)) }] }));
+        writeFileSync(join(sessionsRoot, ".procs", "polaris.json"), JSON.stringify({ v: 1, procs: [{ launchId: "l1", role: "child", at: new Date(Date.now() - 60_000).toISOString(), pid, born: start, kernelBirth: kernelBirth(pid), coalition: String(kernelCoalition(process.pid)) }] }));
       },
     });
     expect(r.lanes.listing()[0]).toMatchObject({ agent: "polaris", state: "held" });

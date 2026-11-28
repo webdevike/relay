@@ -49,6 +49,7 @@ import type { ConsultResult } from "./seams";
 import { AssistantRegistry, type FieldChange } from "./assistant/admin";
 import { defaultSocketPath, OmpBridgeProvider } from "./agents/bridge";
 import { Lanes } from "./assistant/lane";
+import { INSTANCE } from "./assistant/lane-procs";
 import { sessionHolders } from "./assistant/session-lease";
 import { ManagedProvider } from "./assistant/managed-provider";
 import { openBridgeLink, SubagentFileMirrors } from "./agents/subagent-mirrors";
@@ -286,11 +287,14 @@ const USAGE = `relay-linux <command>
   assistant lanes                  the running host's managed lanes (JSON)
   assistant lane-release --agent <id>
                                    clear a managed lane's hold once no child of it runs
-  assistant lane-procs-checked --agent <id> [--keep <pid> ... --reason "why"]
+  assistant lane-procs-checked --agent <id> [--keep <pid>@<birth> ... --stale <pid>@<birth> ... --reason "why"]
                                    after checking its candidate orphans: record a held lane's
                                    unaccounted processes as ended (signals nothing); --keep leaves
                                    named processes that are positively not its work running and
-                                   records them with the reason (they no longer hold the lane)
+                                   records them with the reason (they no longer hold the lane);
+                                   --stale takes a recorded leader as gone when the process at its
+                                   pid and start second is positively not it (left running). Name
+                                   each process exactly as the check printed it (<pid>@<birth>)
   assistant receipts-reload        after fixing a broken turn-receipts file (permissions, or a corrupt
                                    line moved to a kept turn-receipts.jsonl.bad-<iso> copy): read
                                    it again on the running host (JSON: reloaded, or broken + why)
@@ -1824,13 +1828,13 @@ async function assistantSay(agent: string | undefined, positionals: string[]): P
 /**
  * `assistant lane --agent <id> --backend omp|herdr [--force]` (`POST /assistant/lane`), `assistant lanes`
  * (`GET /assistant/lanes`), `assistant lane-release --agent <id>` (`POST /assistant/lane/release`),
- * `assistant lane-procs-checked --agent <id> [--keep <pid> ... --reason <why>]` (`POST /assistant/lane/procs-checked`), `assistant receipts-reload`
+ * `assistant lane-procs-checked --agent <id> [--keep <pid>@<birth> ... --stale <pid>@<birth> ... --reason <why>]` (`POST /assistant/lane/procs-checked`), `assistant receipts-reload`
  * (`POST /assistant/receipts/reload`).
  * Prints the host's JSON answer; exits 1 unless the host answered 2xx.
  */
 async function assistantLane(
   verb: "lane" | "lanes" | "lane-release" | "lane-procs-checked" | "receipts-reload",
-  options: { agent: string | undefined; backend: string | undefined; force: boolean; keep: readonly string[]; reason: string | undefined },
+  options: { agent: string | undefined; backend: string | undefined; force: boolean; keep: readonly string[]; stale: readonly string[]; reason: string | undefined },
 ): Promise<void> {
   let response: Response;
   if (verb === "lanes") response = await hostFetch(`${hostUrl()}/assistant/lanes`);
@@ -1844,17 +1848,17 @@ async function assistantLane(
     if (options.agent === undefined || options.agent === "") throw new Error(`assistant ${verb}: missing --agent <id>`);
     if (verb === "lane" && options.backend !== "omp" && options.backend !== "herdr")
       throw new Error("assistant lane: --backend omp|herdr");
-    const keep = options.keep.map((pid) => {
-      if (!/^[1-9][0-9]*$/.test(pid)) throw new Error(`assistant ${verb}: --keep takes a pid, not ${JSON.stringify(pid)}`);
-      return Number(pid);
-    });
-    if (verb !== "lane-procs-checked" && (keep.length > 0 || options.reason !== undefined)) throw new Error(`assistant ${verb}: --keep and --reason belong to lane-procs-checked`);
-    if ((keep.length > 0) !== (options.reason !== undefined && options.reason.trim() !== ""))
-      throw new Error(`assistant ${verb}: --keep <pid> and --reason "why it is not the lane's work" go together`);
+    // r15: a process instance as the check printed it, never a pid alone (that pid may be another process by now).
+    for (const one of [...options.keep, ...options.stale])
+      if (!INSTANCE.test(one)) throw new Error(`assistant ${verb}: --keep and --stale take a process as the check printed it, <pid>@<kernel birth>, not ${JSON.stringify(one)}`);
+    const named = options.keep.length + options.stale.length > 0;
+    if (verb !== "lane-procs-checked" && (named || options.reason !== undefined)) throw new Error(`assistant ${verb}: --keep, --stale and --reason belong to lane-procs-checked`);
+    if (named !== (options.reason !== undefined && options.reason.trim() !== ""))
+      throw new Error(`assistant ${verb}: --keep/--stale <pid>@<birth> and --reason "what you found the process is" go together`);
     const body =
       verb === "lane"
         ? { agent: options.agent, backend: options.backend, ...(options.force ? { force: true } : {}) }
-        : { agent: options.agent, ...(keep.length > 0 ? { keep, reason: options.reason } : {}) };
+        : { agent: options.agent, ...(named ? { keep: options.keep, stale: options.stale, reason: options.reason } : {}) };
     response = await hostFetch(`${hostUrl()}/assistant/${verb === "lane" ? "lane" : verb === "lane-release" ? "lane/release" : "lane/procs-checked"}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -2957,6 +2961,7 @@ async function main(argv: string[]): Promise<void> {
       version: { type: "boolean", default: false },
       device: { type: "string" },
       keep: { type: "string", multiple: true, default: [] },
+      stale: { type: "string", multiple: true, default: [] },
       reason: { type: "string" },
     },
   });
@@ -3084,7 +3089,7 @@ async function main(argv: string[]): Promise<void> {
         return;
       }
       if (verb === "lane" || verb === "lanes" || verb === "lane-release" || verb === "lane-procs-checked" || verb === "receipts-reload") {
-        await assistantLane(verb, { agent: values.agent, backend: values.backend, force: values.force, keep: values.keep, reason: values.reason });
+        await assistantLane(verb, { agent: values.agent, backend: values.backend, force: values.force, keep: values.keep, stale: values.stale, reason: values.reason });
         return;
       }
       if (verb === "consult") {

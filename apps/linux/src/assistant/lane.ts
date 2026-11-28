@@ -50,7 +50,7 @@ import { type AvailableCommand, capabilities, classifySlash } from "./lane-slash
 import { herdrStore, type LastRollover, type LaneRead, type LaneRecord, LaneStore, laneFromHerdr, OWNED_LEDGER, type OwnedRead, readOwnedLedger, saveHerdrDurably, setOwned, withHistory } from "./lane-store";
 import type { SessionHolder } from "./session-lease";
 import { type LaneAlertKind, laneAlert } from "./lane-alert";
-import { type Keep, LANE_PROC_ENV, LaneProcs, type LaneProcsDeps } from "./lane-procs";
+import { type Clearance, LANE_PROC_ENV, LaneProcs, type LaneProcsDeps, type Orphan } from "./lane-procs";
 import { type TransferLock, takeTransferLock } from "./transfer-lock";
 
 /** How long a launched child has to say hello. */
@@ -160,8 +160,8 @@ export interface LanesDeps {
   /** Test seams. */
   readonly spawnChild?: typeof OmpChild.spawn;
   readonly runSeed?: (argv: string[], env: Record<string, string>, timeoutMs: number, signal?: AbortSignal, hold?: SeedHold) => Promise<{ code: number | null; out: string }>;
-  /** Test seams of the lanes' process record (`lane-procs.ts`): the `ps` path, how long `ended` waits for lane work to leave the listing, the lane nice tag, a pid's coalition. */
-  readonly procs?: Pick<LaneProcsDeps, "ps" | "settleMs" | "nice" | "coalition">;
+  /** Test seams of the lanes' process record (`lane-procs.ts`): its `ps`, settle wait, lane tag, coalition and kernel-birth readers. */
+  readonly procs?: Pick<LaneProcsDeps, "ps" | "settleMs" | "nice" | "coalition" | "kernelBirth">;
   /** Test seam: the canary set (default `CANARY_LANES`). */
   readonly canary?: readonly string[];
   /** Test seam: the longest wait for omp's admission of one input (default `LANE_DELIVER_MS`). */
@@ -1888,7 +1888,7 @@ export class Lanes {
     const remedy =
       proof.unaccounted === undefined
         ? "Check the pids, stop them, then release or switch it back."
-        : `Check the candidate orphans (nothing was signalled for them), stop what is positively its work, then run relay-host assistant lane-procs-checked --agent ${id} (adding --keep <pid> --reason <why> for each one that is positively not its work, which keeps running), then release or switch it back.`;
+        : `Check the candidate orphans (nothing was signalled for them), stop what is positively its work, then run relay-host assistant lane-procs-checked --agent ${id} (adding --keep <pid>@<kernel birth> --reason <why>, naming each process as listed, for each one that is positively not its work, which keeps running${proof.matches?.some((match) => !match.own) === true ? "; a recorded leader whose identity is unresolved is never stopped on that match: check it by hand, and --stale <pid>@<kernel birth> --reason <what you found> once it is positively not its process" : ""}), then release or switch it back.`;
     this.alert(id, "orphan_unverified", `${detail}; nothing is launched, switched back or released until it is. ${remedy}`);
     this.lanes.get(id)?.actor.send({ type: "persist.failed", reason: `orphan_unverified: ${proof.reason}` });
     return detail;
@@ -3066,12 +3066,14 @@ export class Lanes {
    * D1 operator clearance (`POST /assistant/lane/procs-checked`): for a held lane with no own child alive,
    * accepted only when its proof refuses for entries that each have a birth record, and (r10 E3) its listing
    * names nothing unkept: no recorded leader alive, nothing left in a leader's group, no stray at the lane tag (a
-   * seen stop, not an attestation). r14: `keep` (pids that listing names, and the operator's reason) leaves
-   * processes the operator found positively not the lane's work running and recorded, so a Polaris-only backout
-   * completes beside them. Those entries are marked `ended` (`attestedAt`). A refusal names what still runs, for
-   * the operator to stop or keep. Never signals. The lane stays held until a release or backout.
+   * seen stop, not an attestation). r14: `keep` leaves processes the operator found positively not the lane's work
+   * running and recorded, so a Polaris-only backout completes beside them; r15: each named as the instance the
+   * operator inspected (`<pid>@<kernel birth>`, Sol r15), and `stale` recovers an entry whose recorded leader's pid
+   * and start second another process holds, unresolved by any kernel birth (Astra r15), leaving it running. Those
+   * entries are marked `ended` (`attestedAt`). A refusal names what still runs, for the operator to stop or keep.
+   * Never signals. The lane stays held until a release or backout.
    */
-  async procsChecked(id: string, keep?: Keep): Promise<{ result: string; detail?: string }> {
+  async procsChecked(id: string, call?: Clearance): Promise<{ result: string; detail?: string }> {
     const lane = this.lane(id);
     if (lane === undefined) throw new AckFailure({ code: "invalid_command", message: `${id} is not on omp` });
     if (lane.childAlive()) return { result: "refused", detail: `${lane.title}'s omp still runs; back it out instead` };
@@ -3079,15 +3081,16 @@ export class Lanes {
     // r10 E2: the clearance looks at the lane's processes: only with positive ownership.
     const denied = this.processAuthority(id);
     if (denied !== null) return { result: "refused", detail: `no positive ownership (${denied}); nothing was looked at or signalled` };
-    const out = await this.procs.attest(id, keep);
+    const out = await this.procs.attest(id, call);
     if (!out.ok) return { result: "refused", detail: out.reason };
-    const kept = out.kept.map((one) => `${String(one.pid)} (${one.command}, started ${one.start})`).join(", ");
-    this.deps.log(
-      `assistant ${id}: the operator's check cleared ${out.attested.join(", ")}: no lane work left in the listing (nothing signalled)${kept === "" ? "" : `; kept running as not its work: ${kept} (${keep?.reason ?? ""})`}`,
-    );
+    const listed = (list: readonly Orphan[]): string => list.map((one) => `${String(one.pid)} (${one.command}, started ${one.start}, ${one.instance ?? "?"})`).join(", ");
+    const kept = listed(out.kept);
+    const stale = listed(out.stale);
+    const extra = `${stale === "" ? "" : `; taken as not its recorded process (--stale), left running: ${stale}`}${kept === "" ? "" : `; kept running, recorded as not its work: ${kept}`}`;
+    this.deps.log(`assistant ${id}: the operator's check cleared ${out.attested.join(", ")}: no lane work left in the listing (nothing signalled)${extra}${extra === "" ? "" : ` (${call?.reason ?? ""})`}`);
     return {
       result: "checked",
-      detail: `${out.attested.length === 1 ? "entry" : "entries"} ${out.attested.join(", ")} recorded as ended: no process of the lane is left (none in its groups, none at the lane tag outside a live tree)${kept === "" ? "" : `; kept running, recorded as not its work: ${kept}`}. Release or switch ${lane.title} back next.`,
+      detail: `${out.attested.length === 1 ? "entry" : "entries"} ${out.attested.join(", ")} recorded as ended: no process of the lane is left (none in its groups, none at the lane tag outside a live tree)${extra}. Release or switch ${lane.title} back next.`,
     };
   }
 

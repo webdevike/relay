@@ -6,9 +6,10 @@
 //     `force` stops only the lane's own child when it is not quiet). A backout still running at its
 //     answer deadline answers `pending` and goes on, holding the transfer lock until its last write.
 //   - `POST /assistant/lane/release` `{ agent }`: clears `held` once no child lives.
-//   - `POST /assistant/lane/procs-checked` `{ agent }`: the operator's clearance of a held lane's process
-//     record entries that have no live leader and no recorded end (D1): marks them ended, never signals,
-//     answers the candidate orphans; refused otherwise.
+//   - `POST /assistant/lane/procs-checked` `{ agent, keep?, stale?, reason? }`: the operator's clearance of a held
+//     lane's process record entries that have no live leader and no recorded end (D1): marks them ended, never
+//     signals, answers the candidate orphans; refused otherwise. `keep`/`stale`: process instances
+//     (`<pid>@<kernel birth>`) as the check printed them (r15), with the `reason`.
 //   - `POST /assistant/receipts/reload`: the operator's reload of the phone-turn receipts after fixing a
 //     broken file (`turn-receipts.ts` header): `reloaded`, or `broken` with the reason (409).
 //   - `POST /assistant/rollover` `{ agent, since, deadlineMs? }`: the managed lane's nightly rollover
@@ -22,6 +23,7 @@ import { z } from "zod";
 import { isLoopback } from "../boards/http";
 import { AckFailure } from "../seams";
 import { LANE_OP_MS, type Lanes } from "./lane";
+import { INSTANCE } from "./lane-procs";
 import type { TurnReceipts } from "./turn-receipts";
 
 export function isLanePath(path: string): boolean {
@@ -38,8 +40,9 @@ export function isLanePath(path: string): boolean {
 
 const LaneBody = z.object({ agent: z.string().min(1), backend: z.enum(["omp", "herdr"]), force: z.boolean().optional() });
 const AgentBody = z.object({ agent: z.string().min(1) });
-/** r14: `keep` the pids the operator found positively not the lane's work (left running), with the `reason`. */
-const ProcsCheckedBody = z.object({ agent: z.string().min(1), keep: z.array(z.number().int().positive()).optional(), reason: z.string().trim().min(1).optional() });
+/** r14/r15: `keep` the processes the operator found positively not the lane's work (left running); `stale` the processes found not to be the recorded leader whose pid and start second they hold; each an instance as listed (`<pid>@<kernel birth>`), with the `reason`. */
+const Instances = z.array(z.string().regex(INSTANCE)).optional();
+const ProcsCheckedBody = z.object({ agent: z.string().min(1), keep: Instances, stale: Instances, reason: z.string().trim().min(1).optional() });
 const RolloverBody = z.object({ agent: z.string().min(1), since: z.string().min(1), deadlineMs: z.number().int().min(0).optional() });
 
 async function body<T>(request: Request, schema: z.ZodType<T>, shape: string): Promise<T | Response> {
@@ -99,11 +102,13 @@ export async function handleLanes(lanes: Lanes | null, request: Request, remote:
       return Response.json(out, { status: out.result === "released" ? 200 : 409 });
     }
     if (path === "/assistant/lane/procs-checked") {
-      const read = await body(request, ProcsCheckedBody, "{ agent, keep?: pid[], reason? (required with keep) }");
+      const read = await body(request, ProcsCheckedBody, "{ agent, keep?: instance[], stale?: instance[], reason? (required with keep or stale); an instance is <pid>@<kernel birth> as the check printed it }");
       if (read instanceof Response) return read;
       const keep = read.keep ?? [];
-      if ((keep.length > 0) !== (read.reason !== undefined)) return new Response("keep and reason go together: the pids kept running and why they are not the lane's work", { status: 400 });
-      const out = await lanes.procsChecked(read.agent, keep.length === 0 ? undefined : { pids: keep, reason: read.reason as string });
+      const stale = read.stale ?? [];
+      if ((keep.length + stale.length > 0) !== (read.reason !== undefined))
+        return new Response("keep/stale and reason go together: the processes left running and what the operator found they are", { status: 400 });
+      const out = await lanes.procsChecked(read.agent, keep.length + stale.length === 0 ? undefined : { keep, stale, reason: read.reason as string });
       return Response.json(out, { status: out.result === "checked" ? 200 : 409 });
     }
     // /assistant/rollover

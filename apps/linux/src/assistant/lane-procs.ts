@@ -28,11 +28,23 @@
 //
 // The operator's keep (r14, Astra r14 2): a named process the operator found to be positively not the lane's work
 // (another client's job, a shared daemon serving others, an unrelated program at the tag) need not be stopped or
-// waited for. `attest` with `keep` (its pids and one reason) accepts it only for processes that listing names at
+// waited for. `attest` with `keep` (the processes and one reason) accepts it only for processes that listing names at
 // that moment, never for a recorded leader, and only when nothing else is named. Each keep is appended to
-// `<id>.kept.jsonl` (pid, start, command, pgid, reason, time: the audit, never rewritten) and from then on that
-// process (that pid with that start time) is no candidate of the lane while it runs, so the backout's own seed and
-// proof pass beside it. A keep never signals, and is never inferred: only the operator writes one.
+// `<id>.kept.jsonl` (the audit, never rewritten) and from then on that process instance is no candidate of the lane
+// while it runs, so the backout's own seed and proof pass beside it. A keep never signals, and is never inferred:
+// only the operator writes one.
+// r15 (Sol r15): a keep names the process instance the operator inspected, never a pid alone: `<pid>@<kernel
+// birth>` (`sec.µs`, the kernel's own start time of that process: `kernelBirthOf`), as the check printed it. The
+// clearance compares it with the instance its own fresh listing holds at that pid before it writes the keep or any
+// end; another process at that pid by then (a recycled slot, however the operator saw it) refuses, nothing kept,
+// nothing ended. The kept line and the exemption are that instance too (pid, start second and kernel birth).
+// r15 (Astra r15): the spawning host also records its own child's kernel birth (`spawned`, read while the child is
+// unreaped), so a recorded leader listed with the same pid and start second is told from another process born in
+// that second. Without that birth (a host that died between the spawn and that write) such a match is unresolved:
+// named and held, the refusal says so and never tells the operator to stop it; once the operator verified by hand
+// that it is not the lane's process, `attest` with `stale` (that instance and the evidence) takes the leader as
+// gone (a recycled pid: its group went with it), records that in `<id>.kept.jsonl`, and clears as usual: every
+// other candidate still holds unless gone or kept.
 //
 // The record lives outside every lane dir (`.procs` is no assistant id), so writing it never makes a lane
 // dir look newer than a hand-back (the rollover job and `holdOrphans` read lane-dir mtimes).
@@ -102,6 +114,8 @@ export interface ProcEntry {
   readonly token?: string;
   /** The host's resource coalition at the intent, which every process the entry started stays in (absent: before r11). */
   readonly coalition?: string;
+  /** r15: the kernel birth (`sec.µs`, `kernelBirthOf`) of `pid` as the spawning host read it from its own unreaped child right after the spawn (absent: that host died first, or a host before r15). */
+  readonly kernelBirth?: string;
   /** When the spawning host saw it exit after an orderly close (or the operator cleared it, `attestedAt`), ISO. */
   readonly ended?: string;
   /** The operator's clearance (`attest`): its leader was gone and a listing showed no lane work left (no stray, no live recorded leader). */
@@ -121,11 +135,12 @@ export interface LaneProcsDeps {
   /** `<sessionsRoot>/.procs`. */
   readonly dir: string;
   readonly log: (line: string) => void;
-  /** Test seams: the `ps` executable, how long `ended` waits for lane work to leave the listing (default `SETTLE_MS`), the lane tag (default `LANE_NICE`), a pid's coalition (default `coalitionOf`). */
+  /** Test seams: the `ps` executable, how long `ended` waits for lane work to leave the listing (default `SETTLE_MS`), the lane tag (default `LANE_NICE`), a pid's coalition (default `coalitionOf`), a pid's kernel birth (default `kernelBirthOf`). */
   readonly ps?: string;
   readonly settleMs?: number;
   readonly nice?: number;
   readonly coalition?: (pid: number) => bigint | null;
+  readonly kernelBirth?: (pid: number) => string | null;
 }
 
 /** A process the refusal names for the operator to look at (never signalled). */
@@ -134,21 +149,46 @@ export interface Orphan {
   readonly pgid: number;
   readonly start: string;
   readonly command: string;
+  /** r15: `<pid>@<kernel birth>` as the listing saw it (what a keep or a stale recovery names); null when the kernel does not say. */
+  readonly instance: string | null;
 }
 
-/** The operator's keep (r14): named processes positively not the lane's work, left running; `reason` is required. */
-export interface Keep {
-  readonly pids: readonly number[];
+/** A process instance as the check prints it and the operator names it back (r15): `<pid>@<kernel birth, sec.µs>`. */
+export const INSTANCE = /^([1-9][0-9]*)@([0-9]+\.[0-9]{6})$/;
+
+/**
+ * The operator's call at a clearance: `keep` (r14) named processes positively not the lane's work, left running;
+ * `stale` (r15) the processes found by hand not to be the recorded leader whose pid and start second they hold. Each
+ * an instance (`INSTANCE`) as the check printed it; `reason` is required with either.
+ */
+export interface Clearance {
+  readonly keep: readonly string[];
+  readonly stale: readonly string[];
   readonly reason: string;
+}
+
+/** A recorded leader listed alive at its birth pid and start second: `own` when its kernel birth is the spawn's, else unresolved (r15). */
+export interface LeaderMatch {
+  readonly key: string;
+  readonly pid: number;
+  readonly own: boolean;
 }
 
 /**
  * `ok`: every entry of the lane is accounted for (ended, with its birth record). Otherwise why; `unaccounted`
- * (entry keys): the entries not accounted for, which the operator's `attest` may clear once nothing is named.
+ * (entry keys): the entries not accounted for, which the operator's `attest` may clear once nothing is named;
+ * `matches`: recorded leaders listed alive; `recovered`: the processes a stale recovery took as not the leader.
  */
 export type Proof =
   | { readonly ok: true }
-  | { readonly ok: false; readonly reason: string; readonly unaccounted?: readonly string[]; readonly candidates: readonly Orphan[] };
+  | {
+      readonly ok: false;
+      readonly reason: string;
+      readonly unaccounted?: readonly string[];
+      readonly candidates: readonly Orphan[];
+      readonly matches?: readonly LeaderMatch[];
+      readonly recovered?: readonly Orphan[];
+    };
 
 /** How long `ended` waits for what the process leaves (its group's members, exiting after it) to leave the listing. */
 export const SETTLE_MS = 3_000;
@@ -173,10 +213,26 @@ interface Row {
 
 type Rows = Map<number, Row>;
 
+/** Who an entry's process is (`LaneProcs.birth`): its birth pid and start, with the spawn's kernel birth when recorded (r15); or why that is unknown. */
+type Birth = { readonly pid: number; readonly born: string; readonly kernel?: string } | { readonly why: string };
+
 const key = (entry: { readonly launchId: string; readonly role: ProcRole }): string => `${entry.launchId}.${entry.role}`;
 
 /** A start time as compared: whitespace collapsed (`ps` pads one-digit days). */
 export const normalStart = (start: string): string => start.trim().split(/\s+/).join(" ");
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** The epoch second of a start time as `ps` prints it under `PS_ENV` (`Sat Nov 28 12:01:00 2026`, UTC); NaN when it is not one. */
+function startSecond(start: string): number {
+  const [, month, day, time, year] = normalStart(start).split(" ");
+  const [h, m, s] = (time ?? "").split(":").map(Number);
+  const at = MONTHS.indexOf(month ?? "");
+  return at < 0 ? Number.NaN : Date.UTC(Number(year), at, Number(day), h ?? Number.NaN, m ?? Number.NaN, s ?? Number.NaN) / 1000;
+}
+
+/** A kernel birth (`sec.µs`) that falls in the second `start` names. */
+const sameSecond = (birth: string, start: string): boolean => Number(birth.split(".")[0]) === startSecond(start);
 
 /**
  * The launcher's script (`LaneProcs.launcher`, r12), run by `/bin/dash` as the process `/usr/bin/nice` just tagged
@@ -242,7 +298,7 @@ export class LaneProcs {
     return join(this.deps.dir, `${id}.kept.jsonl`);
   }
 
-  /** `<pid> <start>` of each process the operator kept for `id`. A line that does not parse keeps nothing (that process holds). */
+  /** The instance (`<pid>@<kernel birth>`, r15) of each process the operator kept for `id`. A line that is no r15 keep keeps nothing (that process holds). */
   private kept(id: string): ReadonlySet<string> {
     let text: string;
     try {
@@ -254,13 +310,27 @@ export class LaneProcs {
     const out = new Set<string>();
     for (const line of text.split("\n")) {
       try {
-        const one = JSON.parse(line) as { pid?: unknown; start?: unknown };
-        if (Number.isInteger(one.pid) && typeof one.start === "string") out.add(`${String(one.pid)} ${one.start}`);
+        const one = JSON.parse(line) as { kind?: unknown; instance?: unknown };
+        if (one.kind === "keep" && typeof one.instance === "string" && INSTANCE.test(one.instance)) out.add(one.instance);
       } catch {
         // not a keep
       }
     }
     return out;
+  }
+
+  /**
+   * `row`'s instance (r15): `<pid>@<kernel birth>`, only when the kernel's birth of that pid falls in the second
+   * the listing shows for it (so it is the listed process, not one that took the pid after the listing); else null.
+   */
+  private instanceOf(row: Row): string | null {
+    const birth = (this.deps.kernelBirth ?? kernelBirthOf)(row.pid);
+    return birth !== null && sameSecond(birth, row.start) ? `${String(row.pid)}@${birth}` : null;
+  }
+
+  /** A row as the operator sees it, with its instance. */
+  private orphan(row: Row): Orphan {
+    return { pid: row.pid, pgid: row.pgid, start: row.start, command: row.command, instance: this.instanceOf(row) };
   }
 
   /** Ids with a record on disk (each may have entries to prove). */
@@ -292,7 +362,7 @@ export class LaneProcs {
     try {
       const parsed = JSON.parse(text) as { v?: unknown; procs?: unknown };
       if (parsed.v !== 1 || !Array.isArray(parsed.procs)) throw new Error("not a v1 record");
-      const raw = parsed.procs as { launchId?: unknown; role?: unknown; at?: unknown; pid?: unknown; born?: unknown; start?: unknown; token?: unknown; coalition?: unknown; ended?: unknown }[];
+      const raw = parsed.procs as { launchId?: unknown; role?: unknown; at?: unknown; pid?: unknown; born?: unknown; start?: unknown; token?: unknown; coalition?: unknown; kernelBirth?: unknown; ended?: unknown }[];
       for (const entry of raw)
         if (
           typeof entry.launchId !== "string" ||
@@ -303,6 +373,7 @@ export class LaneProcs {
           (entry.start !== undefined && typeof entry.start !== "string") ||
           (entry.token !== undefined && (typeof entry.token !== "string" || !TOKEN.test(entry.token))) ||
           (entry.coalition !== undefined && (typeof entry.coalition !== "string" || !/^[1-9][0-9]*$/.test(entry.coalition))) ||
+          (entry.kernelBirth !== undefined && (typeof entry.kernelBirth !== "string" || !/^[0-9]+\.[0-9]{6}$/.test(entry.kernelBirth))) ||
           (entry.ended !== undefined && typeof entry.ended !== "string")
         )
           throw new Error("an entry is malformed");
@@ -365,13 +436,16 @@ export class LaneProcs {
   }
 
   /**
-   * Right after the spawn: its pid (durable). Nothing is listed or signalled here (r12): a pid read after the
-   * spawn may already be another process's; who the process is comes only from its own birth record. A failed
-   * write is logged: the birth record still names it.
+   * Right after the spawn: its pid and (r15) its kernel birth, durable. Called in the spawn's own tick, before the
+   * handle's event loop can reap the child: the pid is still this host's own child (alive or a zombie), so its
+   * kernel birth is that child's, which exec keeps. Nothing is listed or signalled here (r12): who the process is
+   * comes from its own birth record; the kernel birth only tells it from another process later listed at its pid in
+   * the same second. A failed write is logged: the birth record still names it.
    */
   spawned(id: string, launchId: string, role: ProcRole, pid: number): void {
+    const birth = (this.deps.kernelBirth ?? kernelBirthOf)(pid);
     try {
-      this.update(id, (entries) => entries.map((entry) => (entry.launchId === launchId && entry.role === role ? { ...entry, pid } : entry)));
+      this.update(id, (entries) => entries.map((entry) => (entry.launchId === launchId && entry.role === role ? { ...entry, pid, ...(birth === null ? {} : { kernelBirth: birth }) } : entry)));
     } catch (error) {
       this.deps.log(`assistant ${id}: could not record ${role} pid ${String(pid)} (${(error as Error).message}); its birth record still names it`);
     }
@@ -379,13 +453,20 @@ export class LaneProcs {
 
   /**
    * Who `entry`'s process is (r12): the pid and start time it reported itself, at the lane tag or above, before
-   * its exec (`born`; read from its tag file and copied into the entry the first time), or why that is unknown:
-   * no birth record (its launch refused itself below the tag, was stopped before it wrote one, or never started),
-   * a record of a host before r12 (a start time the host read, no identity), or one that names another pid than
-   * the spawn's. Unknown is never grounds for a signal, nor for `ended` or a clearance.
+   * its exec (`born`; read from its tag file and copied into the entry the first time), with (r15) the kernel
+   * birth its spawning host read, or why that is unknown: no birth record (its launch refused itself below the tag,
+   * was stopped before it wrote one, or never started), a record of a host before r12 (a start time the host read,
+   * no identity), one that names another pid than the spawn's, or a kernel birth in another second. Unknown is never
+   * grounds for a signal, nor for `ended` or a clearance.
    */
-  private birth(id: string, entry: ProcEntry): { readonly pid: number; readonly born: string } | { readonly why: string } {
-    if (entry.born !== undefined && entry.pid !== undefined) return { pid: entry.pid, born: normalStart(entry.born) };
+  private birth(id: string, entry: ProcEntry): Birth {
+    const own = (pid: number, born: string): Birth =>
+      entry.kernelBirth === undefined
+        ? { pid, born }
+        : sameSecond(entry.kernelBirth, born)
+          ? { pid, born, kernel: entry.kernelBirth }
+          : { why: `its birth record (started ${born}) and the kernel birth its host read at the spawn (${entry.kernelBirth}) disagree: who it is cannot be told` };
+    if (entry.born !== undefined && entry.pid !== undefined) return own(entry.pid, normalStart(entry.born));
     let text = "";
     try {
       text = readFileSync(this.tag(id, entry), "utf8");
@@ -408,7 +489,7 @@ export class LaneProcs {
     } catch (error) {
       this.deps.log(`assistant ${id}: the birth of ${key(entry)} (pid ${String(pid)}) could not be copied into the record (${(error as Error).message}); its tag file still has it`);
     }
-    return { pid, born };
+    return own(pid, born);
   }
 
   /**
@@ -436,7 +517,7 @@ export class LaneProcs {
       for (;;) {
         const doubt = await this.leftovers(id, [birth.pid], [entry]);
         if (doubt.length === 0) break;
-        if (performance.now() >= until) return fail(`a process that may be its work outlived it (in its group, or adopted by launchd at the lane tag) and still runs: ${named(doubt.map(orphan))}; nothing was signalled`);
+        if (performance.now() >= until) return fail(`a process that may be its work outlived it (in its group, or adopted by launchd at the lane tag) and still runs: ${named(doubt.map((row) => this.orphan(row)))}; nothing was signalled`);
         await sleep(POLL_MS);
       }
     } catch (error) {
@@ -481,54 +562,93 @@ export class LaneProcs {
    * record (r12: what it may have run below the tag no listing can show) **and** its listing names nothing
    * unkept: no recorded leader alive, nothing left in a leader's group, no stray (r10 E3: the stop is seen, not
    * attested). r14: `keep` names processes of that listing the operator found positively not the lane's work; they
-   * are left running and recorded (`<id>.kept.jsonl`, with the reason), so they name the lane no longer. A recorded
-   * leader is never kept, a pid the listing does not name is refused, and nothing is kept unless the clearance
-   * passes. A refusal names what still runs; being named is no ownership. Those entries are then marked `ended`
-   * with `attestedAt`. Never signals.
+   * are left running and recorded (`<id>.kept.jsonl`, with the reason), so they name the lane no longer. r15: each
+   * named as the instance the operator inspected, which must be the instance this listing holds at that pid (Sol
+   * r15); `stale` names a process holding a recorded leader's pid and start second that no kernel birth tells from
+   * it (Astra r15), which the operator found by hand not to be it: that leader is taken as gone. A recorded leader
+   * (own or unresolved) is never kept, an instance the listing does not hold is refused, and nothing is kept,
+   * recovered or ended unless the clearance passes. A refusal names what still runs; being named is no ownership.
+   * Those entries are then marked `ended` with `attestedAt`. Never signals.
    */
-  attest(id: string, keep?: Keep): Promise<{ readonly ok: true; readonly attested: readonly string[]; readonly kept: readonly Orphan[] } | { readonly ok: false; readonly reason: string }> {
+  attest(id: string, call?: Clearance): Promise<{ readonly ok: true; readonly attested: readonly string[]; readonly kept: readonly Orphan[]; readonly stale: readonly Orphan[] } | { readonly ok: false; readonly reason: string }> {
     return this.chained(id, async () => {
-      const pids = new Set(keep?.pids ?? []);
-      if (pids.size > 0 && keep?.reason.trim() === "") return { ok: false, reason: "a keep needs the reason the operator found it is not this lane's work; nothing was kept or signalled" };
-      const proof = await this.proveNow(id);
-      if (proof.ok) return { ok: false, reason: `nothing is unaccounted for: the lane's processes are proven${pids.size > 0 ? "; nothing was kept" : ""}` };
+      const keeps = [...new Set(call?.keep ?? [])];
+      const stales = [...new Set(call?.stale ?? [])];
+      const nothing = "nothing was kept, recovered or signalled";
+      if (keeps.length + stales.length > 0 && (call?.reason ?? "").trim() === "") return { ok: false, reason: `a keep or a stale recovery needs the reason (what the operator found the process is); ${nothing}` };
+      const bare = [...keeps, ...stales].filter((one) => !INSTANCE.test(one));
+      if (bare.length > 0)
+        return { ok: false, reason: `${bare.join(", ")}: name each process as the check printed it, <pid>@<kernel birth> (a pid alone may be another process by now); ${nothing}` };
+      const proof = await this.proveNow(id, new Set(stales));
+      if (proof.ok) return { ok: false, reason: `nothing is unaccounted for: the lane's processes are proven${keeps.length + stales.length > 0 ? `; ${nothing}` : ""}` };
       if (proof.unaccounted === undefined) return { ok: false, reason: proof.reason };
       const keys = new Set(proof.unaccounted);
       const read = this.read(id);
       if (!read.ok) return { ok: false, reason: read.reason };
-      const births = read.entries.filter((entry) => keys.has(key(entry))).map((entry) => ({ entry, birth: this.birth(id, entry) }));
-      const unknown = births.filter(({ birth }) => !("pid" in birth)).map(({ entry }) => key(entry));
+      const unknown = read.entries.filter((entry) => keys.has(key(entry)) && !("pid" in this.birth(id, entry))).map(key);
       if (unknown.length > 0)
         return {
           ok: false,
           reason: `${unknown.join(", ")} never reported passing ${unknown.length === 1 ? "its" : "their"} own lane-tag check (no birth record), so no listing can show what ${unknown.length === 1 ? "it" : "they"} may have left: the host cannot clear ${unknown.length === 1 ? "it" : "them"} and signalled nothing. Find by hand whether anything of this lane runs (a launch refused below the tag ran nothing: its log says "below the lane tag"), stop only what is positively its work, then remove ${unknown.length === 1 ? "that entry" : "those entries"} from ${this.file(id)}`,
         };
-      const own = proof.candidates.filter((one) => pids.has(one.pid) && births.some(({ birth }) => "pid" in birth && birth.pid === one.pid && birth.born === one.start));
-      if (own.length > 0)
-        return { ok: false, reason: `${named(own)} ${own.length === 1 ? "is" : "are"} this lane's own recorded process (its birth pid and start time): never kept; stop it, then check again. Nothing was kept or signalled` };
-      const absent = [...pids].filter((pid) => !proof.candidates.some((one) => one.pid === pid));
-      if (absent.length > 0)
-        return { ok: false, reason: `--keep ${absent.join(", ")}: no process this check names now (it names ${proof.candidates.length === 0 ? "none" : named(proof.candidates)}); nothing was kept or signalled` };
-      const kept = proof.candidates.filter((one) => pids.has(one.pid));
-      const left = proof.candidates.filter((one) => !pids.has(one.pid));
-      if (left.length > 0)
+      const matches = proof.matches ?? [];
+      const recovered = proof.recovered ?? [];
+      const pidOf = (instance: string): number => Number(instance.split("@")[0]);
+      const at = (pid: number): Orphan | undefined => proof.candidates.find((one) => one.pid === pid);
+      const now = (pid: number): string => {
+        const one = at(pid);
+        return one === undefined ? "no process this check names" : named([one]);
+      };
+      for (const stale of stales.filter((one) => !recovered.some((done) => done.instance === one))) {
+        const match = matches.find((one) => one.pid === pidOf(stale));
         return {
           ok: false,
-          reason: `a process that may be this lane's work still runs: ${named(left)}; nothing was signalled${kept.length > 0 ? " or kept" : ""}. Being listed is no ownership: stop only what is positively this lane's work (its recorded process, a descendant of it, or carrying its ${LANE_PROC_ENV} token), never another assistant's; keep running only what is positively not (another client's job, a shared daemon, an unrelated program): relay-host assistant lane-procs-checked --agent ${id} --keep <pid> --reason <why>. While any listed process runs unkept, the lane stays held; then check again`,
+          reason:
+            match?.own === true
+              ? `--stale ${stale}: pid ${String(match.pid)} is this lane's own recorded process (its pid, start second and kernel birth are the spawn's): never stale; stop it, then check again. ${nothing}`
+              : match !== undefined
+                ? `--stale ${stale}: pid ${String(match.pid)} now holds ${now(match.pid)}, not the process you inspected; check again. ${nothing}`
+                : `--stale ${stale}: no unresolved recorded leader at pid ${String(pidOf(stale))} in this check (--stale is only for a process holding a recorded leader's pid and start second that no kernel birth tells from it); it names ${proof.candidates.length === 0 ? "none" : named(proof.candidates)}. ${nothing}`,
         };
-      const at = new Date().toISOString();
-      if (kept.length > 0) this.keep(id, kept, (keep as Keep).reason.trim(), [...keys], at);
-      this.update(id, (entries) => entries.map((entry) => (keys.has(key(entry)) ? { ...entry, ended: entry.ended ?? at, attestedAt: at } : entry)));
-      return { ok: true, attested: [...keys], kept };
+      }
+      const leaders = matches.filter((one) => keeps.some((keep) => pidOf(keep) === one.pid));
+      if (leaders.some((one) => one.own))
+        return { ok: false, reason: `${named(leaders.filter((one) => one.own).flatMap((one) => at(one.pid) ?? []))}: this lane's own recorded process (its pid, start second and kernel birth are the spawn's): never kept; stop it, then check again. ${nothing}` };
+      if (leaders.length > 0)
+        return { ok: false, reason: `${named(leaders.flatMap((one) => at(one.pid) ?? []))} ${MATCH} Never kept: ${recovery(id)} ${nothing}` };
+      const absent = keeps.filter((keep) => at(pidOf(keep)) === undefined);
+      if (absent.length > 0)
+        return { ok: false, reason: `--keep ${absent.join(", ")}: no process this check names now (it names ${proof.candidates.length === 0 ? "none" : named(proof.candidates)}); ${nothing}` };
+      const moved = keeps.filter((keep) => at(pidOf(keep))?.instance !== keep);
+      if (moved.length > 0)
+        return {
+          ok: false,
+          reason: `--keep ${moved.join(", ")}: not the process this check names at ${moved.length === 1 ? "that pid" : "those pids"} now (${moved.map((keep) => now(pidOf(keep))).join("; ")}): the process you inspected is gone or its pid is another's; check again. ${nothing}`,
+        };
+      const kept = proof.candidates.filter((one) => one.instance !== null && keeps.includes(one.instance));
+      const left = proof.candidates.filter((one) => !kept.includes(one));
+      if (left.length > 0) {
+        const unresolved = left.filter((one) => matches.some((match) => !match.own && match.pid === one.pid));
+        return {
+          ok: false,
+          reason: `a process that may be this lane's work still runs: ${named(left)}; ${nothing}.${unresolved.length === 0 ? "" : ` ${named(unresolved)} ${MATCH} ${recovery(id)}`} Being listed is no ownership: stop only what is positively this lane's work (its recorded process, a descendant of it, or carrying its ${LANE_PROC_ENV} token), never another assistant's; keep running only what is positively not (another client's job, a shared daemon, an unrelated program): relay-host assistant lane-procs-checked --agent ${id} --keep <pid>@<kernel birth> --reason <why>, naming each process as this check printed it. While any listed process runs unkept, the lane stays held; then check again`,
+        };
+      }
+      const when = new Date().toISOString();
+      const reason = (call?.reason ?? "").trim();
+      this.audit(id, [...recovered.map((one) => ({ kind: "stale" as const, one })), ...kept.map((one) => ({ kind: "keep" as const, one }))], reason, [...keys], when);
+      this.update(id, (entries) => entries.map((entry) => (keys.has(key(entry)) ? { ...entry, ended: entry.ended ?? when, attestedAt: when } : entry)));
+      return { ok: true, attested: [...keys], kept, stale: recovered };
     });
   }
 
-  /** Appends the operator's keeps of `id` (durable) before the clearance that relies on them is written. */
-  private keep(id: string, kept: readonly Orphan[], reason: string, entries: readonly string[], at: string): void {
+  /** Appends the operator's keeps and stale recoveries of `id` (durable) before the clearance that relies on them is written. */
+  private audit(id: string, lines: readonly { readonly kind: "keep" | "stale"; readonly one: Orphan }[], reason: string, entries: readonly string[], at: string): void {
+    if (lines.length === 0) return;
     mkdirSync(this.deps.dir, { recursive: true, mode: 0o700 });
     const fd = openSync(this.keptFile(id), "a", 0o600);
     try {
-      writeFileSync(fd, kept.map((one) => `${JSON.stringify({ at, pid: one.pid, start: one.start, pgid: one.pgid, command: one.command, reason, entries })}\n`).join(""));
+      writeFileSync(fd, lines.map(({ kind, one }) => `${JSON.stringify({ kind, at, pid: one.pid, instance: one.instance, start: one.start, pgid: one.pgid, command: one.command, reason, entries })}\n`).join(""));
       fsyncSync(fd);
     } finally {
       closeSync(fd);
@@ -539,9 +659,11 @@ export class LaneProcs {
    * Each entry accounted for (`ended` with its birth record: dropped from the record), or the lane holds with
    * every other entry named and why, and what may be its work (`leftovers`). Signals nothing: a recorded leader
    * listed alive is no spawn handle of this host (a host that died left it, or its pid is another process's now),
-   * so it is named for the operator.
+   * so it is named for the operator. r15: listed at its birth pid and start second, it is the leader only when its
+   * kernel birth is the one its spawning host recorded; another kernel birth is a recycled pid; with none recorded
+   * it is unresolved (named, held, never "stop it"), unless `stale` (the clearance's recovery) names that instance.
    */
-  private async proveNow(id: string): Promise<Proof> {
+  private async proveNow(id: string, stale: ReadonlySet<string> = new Set()): Promise<Proof> {
     try {
       const read = this.read(id);
       if (!read.ok) return { ok: false, reason: read.reason, candidates: [] };
@@ -549,6 +671,8 @@ export class LaneProcs {
       const running: Row[] = [];
       // Birth pids whose group may still have members: a leader alive, or gone (not one whose pid another process has now: then its group is gone too).
       const leaders: number[] = [];
+      const matches: LeaderMatch[] = [];
+      const recovered: Orphan[] = [];
       const unaccounted: { readonly entry: ProcEntry; readonly why: string }[] = [];
       let rows: Rows | null = null;
       for (const entry of read.entries) {
@@ -565,25 +689,49 @@ export class LaneProcs {
         }
         rows ??= await this.rows();
         const row = rows.get(birth.pid);
+        const pid = String(birth.pid);
         if (live(row) && row.start === birth.born) {
-          running.push(row);
-          leaders.push(birth.pid);
-          unaccounted.push({ entry, why: `${label}: pid ${String(birth.pid)} still runs with no recorded end (not signalled: no spawn handle of this host holds it)` });
-        } else if (live(row)) unaccounted.push({ entry, why: `${label}: pid ${String(birth.pid)} is now another process (a recycled pid; not signalled)` });
+          const now = this.orphan(row);
+          const spawn = birth.kernel === undefined ? undefined : `${pid}@${birth.kernel}`;
+          if (spawn !== undefined && now.instance !== null && now.instance !== spawn)
+            unaccounted.push({ entry, why: `${label}: pid ${pid} is now another process (started in the recorded second, but ${now.instance} is not the spawn's ${spawn}: a recycled pid; not signalled)` });
+          else if (spawn !== undefined && now.instance === spawn) {
+            running.push(row);
+            leaders.push(birth.pid);
+            matches.push({ key: key(entry), pid: birth.pid, own: true });
+            unaccounted.push({ entry, why: `${label}: pid ${pid} still runs with no recorded end (${spawn}, the spawn's kernel birth; not signalled: no spawn handle of this host holds it)` });
+          } else if (spawn === undefined && now.instance !== null && stale.has(now.instance)) {
+            recovered.push(now);
+            unaccounted.push({ entry, why: `${label}: the operator found ${now.instance}, at its pid and start second, not its process (--stale): its leader is taken as gone` });
+          } else {
+            running.push(row);
+            leaders.push(birth.pid);
+            matches.push({ key: key(entry), pid: birth.pid, own: false });
+            unaccounted.push({
+              entry,
+              why: `${label}: pid ${pid} runs with the recorded start second, ${spawn === undefined ? "but its host recorded no kernel birth at the spawn (it died before writing it, or predates r15)" : `but its kernel birth cannot be read now (the spawn's: ${spawn})`}: ${UNRESOLVED} (not signalled)`,
+            });
+          }
+        } else if (live(row)) unaccounted.push({ entry, why: `${label}: pid ${pid} is now another process (a recycled pid; not signalled)` });
         else {
           leaders.push(birth.pid);
-          unaccounted.push({ entry, why: `${label}: pid ${String(birth.pid)} is gone with no recorded end` });
+          unaccounted.push({ entry, why: `${label}: pid ${pid} is gone with no recorded end` });
         }
       }
       this.drop(id, accounted);
       if (unaccounted.length === 0) return { ok: true };
       const left = unaccounted.map(({ entry }) => entry);
-      const candidates = merged(running.map(orphan), (await this.leftovers(id, leaders, left)).map(orphan));
+      const candidates = merged(
+        running.map((row) => this.orphan(row)),
+        (await this.leftovers(id, leaders, left)).map((row) => this.orphan(row)),
+      );
       return {
         ok: false,
         reason: `${unaccounted.map(({ why }) => why).join("; ")}; candidate orphans: ${candidates.length === 0 ? "none" : named(candidates)}`,
         unaccounted: left.map(key),
         candidates,
+        matches,
+        recovered,
       };
     } catch (error) {
       return { ok: false, reason: (error as Error).message, candidates: [] };
@@ -609,7 +757,7 @@ export class LaneProcs {
    * What may be lane work `judged` left (r14): every live member of a group whose id is one of `leaders` (their
    * birth pids), and every stray (r10 E3, r11, r13): lane work outside every tree with a live parent, this uid's
    * processes adopted by launchd (ppid 1), at the lane tag or above, in a coalition one of `judged` (or the host
-   * now) is in. The host is never one, nor a process the operator kept for `id` (that pid with that start time).
+   * now) is in. The host is never one, nor a process the operator kept for `id` (that instance, r15: pid and kernel birth).
    * No `.procs` record exempts anything (r11): a record is the host's word, not the kernel's. A coalition that
    * cannot be read (a pid's, or an entry recorded before r11) narrows nothing. No start time exempts anything
    * (r13): a wall clock can step back, and in the host's coalition only lane work runs at the tag.
@@ -619,9 +767,14 @@ export class LaneProcs {
     const own = this.coalitionOf(process.pid);
     const coalitions = own === null || judged.some((entry) => entry.coalition === undefined) ? null : new Set([own, ...judged.map((entry) => BigInt(entry.coalition as string))]);
     const kept = this.kept(id);
+    const keptPids = new Set([...kept].map((instance) => Number(instance.split("@")[0])));
     const rows = await this.rows();
     return [...rows.values()].filter((row) => {
-      if (!live(row) || row.pid === process.pid || kept.has(`${String(row.pid)} ${row.start}`)) return false;
+      if (!live(row) || row.pid === process.pid) return false;
+      if (keptPids.has(row.pid)) {
+        const instance = this.instanceOf(row);
+        if (instance !== null && kept.has(instance)) return false;
+      }
       if (leaders.includes(row.pgid)) return true;
       if (row.ppid !== 1 || row.uid !== uid || row.nice < this.nice) return false;
       if (coalitions === null) return true;
@@ -649,11 +802,6 @@ function live(row: Row | undefined): row is Row {
   return row !== undefined && !row.stat.startsWith("Z");
 }
 
-/** A row as the operator sees it. */
-function orphan(row: Row): Orphan {
-  return { pid: row.pid, pgid: row.pgid, start: row.start, command: row.command };
-}
-
 /** Candidate lists joined, each pid once. */
 function merged(...lists: (readonly Orphan[])[]): Orphan[] {
   const out = new Map<number, Orphan>();
@@ -662,7 +810,16 @@ function merged(...lists: (readonly Orphan[])[]): Orphan[] {
 }
 
 function named(list: readonly Orphan[]): string {
-  return list.map((one) => `${String(one.pid)} (${one.command}, started ${one.start})`).join(", ");
+  return list.map((one) => `${String(one.pid)} (${one.command}, started ${one.start}, ${one.instance ?? "kernel birth unreadable: cannot be kept"})`).join(", ");
+}
+
+/** Astra r15: what is said of a process holding a recorded leader's pid and start second that no kernel birth tells from it. */
+const UNRESOLVED = "identity unresolved; do not signal on this match";
+const MATCH = `holds the recorded leader's pid and start second, but no kernel birth tells it from another process born in that second: ${UNRESOLVED}.`;
+
+/** The Polaris-only way out of an unresolved match (Astra r15): verify by hand, then recover the entry without touching the process. */
+function recovery(id: string): string {
+  return `Do not stop it on this match. Check it by hand (its command, its parent, and whether its environment carries this lane's ${LANE_PROC_ENV} token: /bin/ps -wwE -o command= -p <pid>): only a process carrying the token is this lane's work. If it is positively not this lane's process, recover the entry and leave it running: relay-host assistant lane-procs-checked --agent ${id} --stale <pid>@<kernel birth> --reason <what you found> (every other process this check names must still be gone or kept).`;
 }
 
 /** `proc_pidinfo(pid, PROC_PIDCOALITIONINFO, …)`, loaded once; null where there is none (not Bun on macOS). */
@@ -693,4 +850,37 @@ export function coalitionOf(pid: number): bigint | null {
   if (pidinfo(pid, PROC_PIDCOALITIONINFO, 0n, info, COALITION_INFO_BYTES) !== COALITION_INFO_BYTES) return null;
   const resource = info[0] ?? 0n;
   return resource === 0n ? null : resource;
+}
+
+/** `sysctl({CTL_KERN, KERN_PROC, KERN_PROC_PID, pid})`, loaded once; null where there is none (not Bun on macOS). */
+let procSysctl: ((mib: Int32Array, buffer: Uint8Array, size: BigUint64Array) => number) | null | undefined;
+/** `struct kinfo_proc` (arm64/x86_64): `kp_proc.p_starttime` (`timeval`: `tv_sec` i64, `tv_usec` i32) at 0, `kp_proc.p_pid` at 40. */
+const KINFO_PROC_BYTES = 648;
+
+/**
+ * The kernel's birth of `pid` (r15): its start time to the microsecond (`sec.µs`, the `p_starttime` `ps` prints to
+ * the second as `lstart`), which exec keeps and no other process of this boot shares with that pid; null when the
+ * kernel does not say (the pid is gone, or this is not Bun on macOS). Any process, any uid: what `ps` reads too.
+ */
+export function kernelBirthOf(pid: number): string | null {
+  if (procSysctl === undefined) {
+    procSysctl = null;
+    if (process.platform === "darwin" && process.versions["bun"] !== undefined) {
+      // Required here, not imported: the unit tests load this module under Node, which has no `bun:ffi`.
+      const ffi = require("bun:ffi") as BunFfi;
+      const { sysctl } = ffi.dlopen("/usr/lib/libSystem.B.dylib", {
+        sysctl: { args: [ffi.FFIType.ptr, ffi.FFIType.u32, ffi.FFIType.ptr, ffi.FFIType.ptr, ffi.FFIType.ptr, ffi.FFIType.u64], returns: ffi.FFIType.i32 },
+      }).symbols;
+      procSysctl = (mib, buffer, size) => sysctl(ffi.ptr(mib), mib.length, ffi.ptr(buffer), ffi.ptr(size), null, 0);
+    }
+  }
+  if (procSysctl === null || !Number.isInteger(pid) || pid <= 0) return null;
+  const buffer = new Uint8Array(KINFO_PROC_BYTES);
+  const size = new BigUint64Array([BigInt(KINFO_PROC_BYTES)]);
+  if (procSysctl(new Int32Array([1, 14, 1, pid]), buffer, size) !== 0 || size[0] !== BigInt(KINFO_PROC_BYTES)) return null;
+  const view = new DataView(buffer.buffer);
+  if (view.getInt32(40, true) !== pid) return null;
+  const sec = view.getBigInt64(0, true);
+  const usec = view.getInt32(8, true);
+  return sec > 0n && usec >= 0 && usec < 1_000_000 ? `${String(sec)}.${String(usec).padStart(6, "0")}` : null;
 }
