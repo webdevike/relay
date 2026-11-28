@@ -144,10 +144,12 @@ import { PinFilePairingUI, TerminalPairingUI } from "./pairing";
 import { PAIRING_TIMEOUT_MS, systemClock } from "./session";
 import {
   appAgentHome,
+  catchUpHandoffOptions,
   defaultServeDirs,
   featureOn,
   human,
   loadHostConfig,
+  plainChatAgentName,
   relayCli,
   relayConfigDir,
   resolveHuman,
@@ -193,7 +195,8 @@ import { roomsControlRequest, roomsOutput } from "./control/rooms-cli";
 const USAGE = `relay-linux <command>
 
   Defaults for serve come from ~/.config/relay/host.json ({agentHome, name, port, human?,
-  features?}) when it exists; the flags below win over it.
+  features?, owner?}) when it exists; the flags below win over it. "owner": true keeps the
+  owner's Catch Up handoff wording and plain-chat agent, as without a host.json.
   --version                        print "<bundle version> <commit>" and exit
   serve [--port N] [--name NAME] [--agent-home DIR] [--no-clipboard] [--boards DIR] [--vnc-port N]
         [--canvases DIR] [--listen ADDR]
@@ -640,6 +643,7 @@ function serve(
     )
       ? feedPath
       : null;
+  const handoffOptions = catchUpHandoffOptions(config, registry, relayCli());
   const catchup =
     catchupFeed === null
       ? null
@@ -659,16 +663,7 @@ function serve(
           knows: (agent) => assistant?.threads.some((thread) => thread.id === agent) ?? false,
           managed: (agent) => lanes?.managed(agent) === true,
           // Without the owner's Eva tools, scopes come from the registry and a bounce is this binary's `catchup bounce`.
-          ...(config === null
-            ? {}
-            : {
-                handoffOptions: {
-                  scopes: registry
-                    .map((agent) => `${agent.title}: ${agent.scope ?? "any work"}`)
-                    .join("; "),
-                  bounce: (id: string) => `${relayCli()} catchup bounce ${id} "<reason>"`,
-                },
-              }),
+          ...(handoffOptions === undefined ? {} : { handoffOptions }),
           log,
         });
   // `isViewing` only runs once sessions change, long after `server` below is initialised.
@@ -1161,8 +1156,7 @@ function serve(
     sessions: () => agents.sessions,
     registry: () => registry,
     // Plain chats' agent, named as on a canvas (liveCanvas below).
-    defaultAgentName: () =>
-      config === null || registry.length === 0 ? undefined : registry[0]?.title,
+    defaultAgentName: () => plainChatAgentName(config, registry),
     clock: systemClock,
     log,
   });
@@ -1466,6 +1460,7 @@ function liveCanvas(
   log(
     `live canvas on boards in ${canvasDir}: canvas self ${MODELS[agentConfig.model].id} (${agentConfig.effort}) via ${omp}, working in ${home}; per room ${String(agentConfig.maxRequests)} requests, ${String(Math.round(agentConfig.maxTokens / 1000))}k tokens`,
   );
+  const defaultAgentName = plainChatAgentName(config, registry());
   return new CanvasService({
     canvasDir,
     chats: agents,
@@ -1473,9 +1468,7 @@ function liveCanvas(
     get registry() {
       return registry();
     },
-    ...(config === null || registry().length === 0
-      ? {}
-      : { defaultAgentName: registry()[0]?.title ?? "" }),
+    ...(defaultAgentName === undefined ? {} : { defaultAgentName }),
     minds: ompMinds({
       omp,
       profile,

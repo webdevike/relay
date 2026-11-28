@@ -6,6 +6,9 @@
 //     "human": "Jane",                       // optional; else the owner in `name`, else the macOS full name
 //     "voice": { "provider": "gpt-live" },   // the engine calls run on; $RELAY_VOICE_PROVIDER overrides
 //     "features": { "reviews": false, "voiceLocal": false, "catchup": false, "studio": false } }
+//
+// The owner's own host (Isaac's) may have one too, for an opt-in like `features.tickets`; it adds
+// `"owner": true` so the defaults a host without host.json has stay as they are (`ownerDefaults`).
 
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -24,6 +27,8 @@ const HostConfigFile = z.object({
   human: z.string().min(1).optional(),
   features: z.record(z.string(), z.unknown()).optional(),
   voice: z.object({ provider: ProviderId }).optional(),
+  /** This is the owner's host: keep the owner's defaults (`ownerDefaults`). */
+  owner: z.boolean().optional(),
   /** Timing of "call me when it's done" requests (`callme/service.ts` DEFAULT_CALL_ME_TIMING fills what is absent). */
   callMe: z
     .object({
@@ -42,6 +47,8 @@ export interface HostConfig {
   /** Only the explicit booleans of `features`. */
   readonly features: Readonly<Record<string, boolean>>;
   readonly voice?: { readonly provider: ProviderId };
+  /** host.json `"owner": true`. */
+  readonly owner?: boolean;
   readonly callMe?: { readonly ringMs?: number | undefined; readonly maxWaitMs?: number | undefined; readonly pollMs?: number | undefined };
 }
 
@@ -113,7 +120,47 @@ export function loadHostConfig(path: string = hostConfigPath()): HostConfig | nu
     features,
     ...(parsed.voice === undefined ? {} : { voice: parsed.voice }),
     ...(parsed.callMe === undefined ? {} : { callMe: parsed.callMe }),
+    ...(parsed.owner === undefined ? {} : { owner: parsed.owner }),
   };
+}
+
+/**
+ * Whether the owner's wording and faces apply: without a host.json, or with `"owner": true` in it.
+ * Covers the Catch Up handoff's scopes and bounce command (`catchUpHandoffOptions`) and the agent a
+ * plain chat is shown as in Files and on a live canvas (`plainChatAgentName`). The owner's other
+ * defaults come from the file's own keys (`human`, `features.*`) or the disk (`defaultServeDirs`:
+ * the EvaOS canvases dir when it exists).
+ */
+export function ownerDefaults(config: HostConfig | null): boolean {
+  return config === null || config.owner === true;
+}
+
+/**
+ * How a Catch Up handoff words its scope and bounce lines: absent on the owner's host (its Eva
+ * tools: the fixed scopes and `~/Eva/.omp/tools/catchup.ts bounce`); elsewhere the registry's scopes
+ * and this binary's `catchup bounce`.
+ */
+export function catchUpHandoffOptions(
+  config: HostConfig | null,
+  registry: readonly { readonly title: string; readonly scope?: string | undefined }[],
+  cli: string,
+): { scopes: string; bounce: (id: string) => string } | undefined {
+  if (ownerDefaults(config)) return undefined;
+  return {
+    scopes: registry.map((agent) => `${agent.title}: ${agent.scope ?? "any work"}`).join("; "),
+    bounce: (id: string) => `${cli} catchup bounce ${id} "<reason>"`,
+  };
+}
+
+/**
+ * The agent a plain chat is shown as (Files cursors, live canvas): undefined = Eva's look on the
+ * owner's host or with no assistants; elsewhere the registry's first assistant.
+ */
+export function plainChatAgentName(
+  config: HostConfig | null,
+  registry: readonly { readonly title: string }[],
+): string | undefined {
+  return ownerDefaults(config) || registry.length === 0 ? undefined : registry[0]?.title;
 }
 
 /**
