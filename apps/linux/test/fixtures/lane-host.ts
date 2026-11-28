@@ -1,15 +1,20 @@
-// A Relay Host stand-in for the host-replacement proof (Sol SF failure-bound / Sol B6 runtime; r8 C2): the
-// real `Lanes` with real children (the fake omp, refusing EOF) and a real seed process, in a temp root. Run with bun:
-//   bun lane-host.ts <root> serve    iris runs an EOF-refusing child, polaris's launch sits in its seed;
-//                                    SIGTERM runs `Lanes.shutdown` first, as `src/main.ts` does, then exits
-//                                    (a SIGKILL, as a crash, runs nothing)
+// A Relay Host stand-in for the host-replacement proof (Sol SF failure-bound / Sol B6 runtime; r8 C2; r9 D1):
+// the real `Lanes` with real children (the fake omp, refusing EOF) and a real seed process, in a temp root.
+// Run with bun:
+//   bun lane-host.ts <root> serve    iris runs an EOF-refusing child that is in the middle of an ordinary
+//                                    tool call (`fake-omp-shell.ts`: a `/bin/sleep` external in its own
+//                                    session and group, as omp's embedded shell runs one); polaris's launch
+//                                    sits in its seed. SIGTERM runs `Lanes.shutdown` first, as `src/main.ts`
+//                                    does, then exits (a SIGKILL, as a crash, runs nothing)
 //   bun lane-host.ts <root> replace <pid,...>
 //                                    the replacement host on the same root (no restart in between): iris takes a
 //                                    turn on a fresh child, then iris and polaris are backed out to herdr. Each
 //                                    answer carries `oldAlive`: whether each of <pid,...> (the first host's
 //                                    processes) ran at the moment of that answer.
 // Env (replace): LANE_HOST_PS=<path> the `ps` the process record uses (a failing one: nothing can be verified);
-// LANE_HOST_SIGNAL=noop  signals are dropped (a recorded process that will not die).
+// LANE_HOST_SIGNAL=noop  signals are dropped (a recorded process that will not die); =record  each signal the
+// process record sends is printed (`{signal:[pid,name]}`) and sent; LANE_HOST_CHECK=1  after the backouts,
+// the operator's clearance of iris (`procsChecked`, printed as `checked`) and a second iris backout (`after`).
 // Prints one JSON object per line on stdout.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -18,6 +23,7 @@ import { type HelloFacts, Lanes } from "../../src/assistant/lane";
 
 const [root, mode, old] = process.argv.slice(2) as [string, string, string | undefined];
 const FAKE = join(import.meta.dir, "fake-omp-rpc.ts");
+const FAKE_SHELL = join(import.meta.dir, "fake-omp-shell.ts");
 const SEED = join(import.meta.dir, "fake-seed.ts");
 const BUN = process.execPath;
 const SHA = "d".repeat(64);
@@ -26,6 +32,7 @@ const sessionsRoot = join(root, "xdg", "relay", "omp-sessions");
 const agentHome = join(root, "eva");
 const childEnvPath = join(agentHome, ".omp", "assistant", "child-env.json");
 const pidFile = join(root, "seed.pid");
+const externalFile = join(root, "external.pid");
 const say = (line: Record<string, unknown>): void => {
   process.stdout.write(`${JSON.stringify(line)}\n`);
 };
@@ -112,14 +119,21 @@ const lanes: Lanes = new Lanes({
   procs: {
     ...(process.env["LANE_HOST_PS"] === undefined ? {} : { ps: process.env["LANE_HOST_PS"] }),
     ...(process.env["LANE_HOST_SIGNAL"] === "noop" ? { signal: () => undefined } : {}),
-    termMs: 500,
+    ...(process.env["LANE_HOST_SIGNAL"] === "record"
+      ? {
+          signal: (pid: number, signal: NodeJS.Signals) => {
+            say({ signal: [pid, signal] });
+            process.kill(pid, signal);
+          },
+        }
+      : {}),
     killMs: 500,
   },
   // The real seed path (`runSeed`: its own group, recorded before it is spawned) is used: no seam.
   spawnChild: (spawnOptions) => {
     const child = OmpChild.spawn({
       ...spawnOptions,
-      argv: [BUN, FAKE, "--ignore-eof", "--prompt-result", '--state={"isSettled":true,"queuedMessageCount":0,"isStreaming":false}'],
+      argv: [BUN, ...(mode === "serve" ? [FAKE_SHELL, `--external-pid=${externalFile}`] : [FAKE]), "--ignore-eof", "--prompt-result", '--state={"isSettled":true,"queuedMessageCount":0,"isStreaming":false}'],
       env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin" },
       timings: { eofMs: 5_000, termMs: 600, killMs: 600 },
     });
@@ -143,6 +157,8 @@ const irisPid = (): number | undefined => lanes.listing().find((lane) => lane.ag
 if (mode === "serve") {
   await lanes.submit("iris", "hi", "user");
   say({ iris: irisPid() });
+  while (!existsSync(externalFile)) await Bun.sleep(20);
+  say({ external: Number(readFileSync(externalFile, "utf8")) });
   void lanes.submit("polaris", "hi", "user").catch((error: unknown) => say({ polaris: String(error) }));
   while (!existsSync(pidFile)) await Bun.sleep(20);
   say({ seed: Number(readFileSync(pidFile, "utf8")) });
@@ -165,5 +181,11 @@ if (mode === "serve") {
   say({ backout: iris.result, detail: iris.detail, oldAlive: oldAlive() });
   const polaris = await lanes.backout("polaris", true);
   say({ polaris: polaris.result, detail: polaris.detail, oldAlive: oldAlive() });
+  if (process.env["LANE_HOST_CHECK"] === "1") {
+    const checked = await lanes.procsChecked("iris");
+    say({ checked: checked.result, detail: checked.detail, candidates: (checked.candidates ?? []).map((orphan) => orphan.pid), oldAlive: oldAlive() });
+    const after = await lanes.backout("iris", true);
+    say({ after: after.result, detail: after.detail, oldAlive: oldAlive() });
+  }
   process.exit(0);
 }

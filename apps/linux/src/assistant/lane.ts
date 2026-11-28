@@ -24,6 +24,8 @@ import { type Actor, createActor, fromPromise, type SnapshotFrom, type StateValu
 import {
   type ChildEnvConfig,
   childArgv,
+  type CloseMode,
+  type CloseResult,
   composeEnv,
   OmpChild,
   Unanswered,
@@ -47,13 +49,17 @@ import { type AvailableCommand, capabilities, classifySlash } from "./lane-slash
 import { herdrStore, type LastRollover, type LaneRead, type LaneRecord, LaneStore, laneFromHerdr, OWNED_LEDGER, type OwnedRead, readOwnedLedger, saveHerdrDurably, setOwned, withHistory } from "./lane-store";
 import type { SessionHolder } from "./session-lease";
 import { type LaneAlertKind, laneAlert } from "./lane-alert";
-import { LaneProcs, type LaneProcsDeps } from "./lane-procs";
+import { LaneProcs, type LaneProcsDeps, type Orphan } from "./lane-procs";
 import { type TransferLock, takeTransferLock } from "./transfer-lock";
 
 /** How long a launched child has to say hello. */
 export const LANE_REGISTER_MS = 30_000;
 /** How long the seed (recap) may run before the launch is refused. */
 export const LANE_SEED_MS = 10_000;
+/** After a seed exits, how long its output pipes may stay open (held by something it left) before they are let go. */
+const SEED_DRAIN_MS = 1_000;
+/** While an own child's close ladder runs, how often its descendants are looked for (and reaped) (D1). */
+const CLOSE_WATCH_MS = 200;
 /** The longest omp has to admit one input (RPC `prompt` response); omp://rpc.md allows up to 20 s for images. */
 export const LANE_DELIVER_MS = 20_000;
 /** The least time a text input needs left before its line is written; with images, `LANE_DELIVER_MS`. */
@@ -148,18 +154,24 @@ export interface LanesDeps {
   /** Test seams. */
   readonly spawnChild?: typeof OmpChild.spawn;
   readonly runSeed?: (argv: string[], env: Record<string, string>, timeoutMs: number, signal?: AbortSignal, hold?: SeedHold) => Promise<{ code: number | null; out: string }>;
-  /** Test seams of the lanes' process record (`lane-procs.ts`): the `ps`/`lsof` paths, how a signal is sent, the reap's waits. */
-  readonly procs?: Pick<LaneProcsDeps, "ps" | "lsof" | "signal" | "termMs" | "killMs">;
+  /** Test seams of the lanes' process record (`lane-procs.ts`): the `ps`/`lsof` paths, how a signal is sent, the wait after SIGKILL. */
+  readonly procs?: Pick<LaneProcsDeps, "ps" | "lsof" | "signal" | "killMs">;
   /** Test seam: the longest wait for omp's admission of one input (default `LANE_DELIVER_MS`). */
   readonly admitMs?: number;
   /** Test seam: how long a backout's answer waits before it says pending (default `BACKOUT_ANSWER_MS`). */
   readonly backoutAnswerMs?: number;
 }
 
-/** A seed's record-then-spawn (C2): the record's tag `fd` for the seed's fd 3; `spawned` with its pid right after the spawn. */
+/**
+ * A seed's record-then-spawn (D1): the record's tag `fd` for the seed's fd 3; `spawned` with its pid right
+ * after the spawn; `stop` reaps its tree (its timeout, an abort; true once all of it is seen gone); `ended`
+ * once its own handle saw it exit by itself or after `stop` succeeded.
+ */
 export interface SeedHold {
   readonly fd: number;
   readonly spawned: (pid: number) => void;
+  readonly stop: (pid: number) => Promise<boolean>;
+  readonly ended: () => void;
 }
 
 /** What a bridge hello says about itself, as the gate needs it. */
@@ -750,6 +762,8 @@ class Lane {
           seed.spawned = true;
           procs.spawned(this.id, launchId, "seed", pid);
         },
+        stop: (pid) => procs.reapTree(pid),
+        ended: () => procs.ended(this.id, launchId, "seed"),
       });
     } finally {
       letGo();
@@ -909,7 +923,7 @@ class Lane {
     child.onProtocolError = (reason) => {
       deps.log(`assistant ${this.id}: omp ${String(child.identity.pid)} protocol failure: ${reason}`);
       deps.row(this.id, hostRow(this.id, deps.now(), "error", `${this.title} sent something Relay can't read; it was stopped.`, `${this.title} stopped`));
-      void child.close("operator");
+      void this.stopChild(child, "operator");
     };
     void child.exited.then(({ code, signal: sig }) => {
       deps.log(`assistant ${this.id}: omp ${String(child.identity.pid)} exited ${String(code)}${sig === null ? "" : ` ${sig}`}`);
@@ -922,7 +936,7 @@ class Lane {
       this.actor.send({ type: "child.exited" });
     });
     deps.log(`assistant ${this.id}: launched omp ${String(ref.pid)} (launch ${launchId}) in ${launchDir}`);
-    const abort = (): void => void child.close("force");
+    const abort = (): void => void this.stopChild(child, "force");
     signal.addEventListener("abort", abort, { once: true });
     try {
       const registered = Promise.withResolvers<HelloFacts>();
@@ -971,7 +985,7 @@ class Lane {
       return ref;
     } catch (error) {
       // The launch failed: its child is stopped and seen to exit before the lane can launch again.
-      const closed = await child.close("force");
+      const closed = await this.stopChild(child, "force");
       if (child.alive()) {
         deps.log(`assistant ${this.id}: omp ${String(ref.pid)} outlived its failed launch (${closed.outcome}); lane held`);
         throw new ChildStuck({ code: "agent_launch_failed", message: `${this.title} could not start, and its omp ${String(ref.pid)} did not stop` }, ref);
@@ -1351,7 +1365,7 @@ class Lane {
     // dies past here leaves `pending`, never a second rollover that night. Unrecorded, nothing is done.
     if (purpose === "rollover" && !this.ticketRollover())
       return { outcome: "busy", late: false, detail: "the rollover window could not be recorded before the close; nothing was done" };
-    const result = await child.close(mode);
+    const result = await this.stopChild(child, mode);
     const late = await grewPast(transcript ?? (isFile(this.record()?.sessionFile) ? (this.record()?.sessionFile ?? null) : null), cursor);
     this.lanes.deps.log(`assistant ${this.id}: closed omp ${String(child.identity.pid)}: ${result.outcome}${late ? " late" : ""} in ${String(result.ms)} ms`);
     // A forced close the operator asked for (`--force`) is the expected outcome, not an incident.
@@ -1367,6 +1381,60 @@ class Lane {
   /** The own child still runs (its close ended `stuck`, or a failed launch's cleanup did): nothing may treat the lane as free. */
   childAlive(): boolean {
     return this.child !== null && this.child.alive();
+  }
+
+  /** Orderly closes running, by child: a second call joins the first (a `force` one skips what is left of its EOF wait). */
+  private readonly stops = new Map<OmpChild, { force: boolean; laddering: boolean; done?: Promise<CloseResult> }>();
+
+  /**
+   * Every stop of an own child (D1): the leader is frozen while its descendants are reaped, then thawed;
+   * then the close ladder (EOF, which stays the normal close: omp drains and disposes its session; SIGTERM;
+   * SIGKILL), reaping any descendant that appears while the leader lives. Its exit, seen by its own spawn
+   * handle after that, marks its record entry `ended`; a reap that could not be verified does not (the
+   * lane's next proof then refuses). A child that exits on its own never passes here: it is never `ended`.
+   */
+  stopChild(child: OmpChild, mode: CloseMode): Promise<CloseResult> {
+    const running = this.stops.get(child);
+    if (running?.done !== undefined) {
+      if (mode === "force") {
+        running.force = true;
+        if (running.laddering) void child.close("force");
+      }
+      return running.done;
+    }
+    const state: { force: boolean; laddering: boolean; done?: Promise<CloseResult> } = { force: mode === "force", laddering: false };
+    this.stops.set(child, state);
+    const done = (async (): Promise<CloseResult> => {
+      const procs = this.lanes.procs;
+      const log = this.lanes.deps.log;
+      const { pid, launchId } = child.identity;
+      let verified = child.alive();
+      if (verified) {
+        const below = await procs.reapBelow(pid);
+        if (!below.ok) {
+          verified = false;
+          log(`assistant ${this.id}: the work of omp ${String(pid)} could not be reaped before its close (${below.reason}); it is not recorded as ended`);
+        } else if (below.killed.length > 0) log(`assistant ${this.id}: stopped ${below.killed.join(", ")} under omp ${String(pid)} before its close`);
+      }
+      state.laddering = true;
+      const closing = child.close(state.force ? "force" : mode);
+      const settled = closing.then(() => true);
+      while (child.alive() && !(await Promise.race([settled, sleep(CLOSE_WATCH_MS).then(() => false)]))) {
+        if (!child.alive()) break;
+        const below = await procs.reapBelow(pid, true);
+        if (below.ok) {
+          if (below.killed.length > 0) log(`assistant ${this.id}: stopped ${below.killed.join(", ")} under omp ${String(pid)} while it closed`);
+        } else if (!below.gone && child.alive()) {
+          verified = false;
+          log(`assistant ${this.id}: the work of omp ${String(pid)} could not be reaped while it closed (${below.reason}); it is not recorded as ended`);
+        }
+      }
+      const result = await closing;
+      if (verified && !child.alive()) procs.ended(this.id, launchId, "child");
+      return result;
+    })().finally(() => this.stops.delete(child));
+    state.done = done;
+    return done;
   }
 
   /**
@@ -1394,7 +1462,7 @@ class Lane {
         throw new StillRunning(
           `${this.title}'s omp ${String(child.identity.pid)} still runs (its last stop did not end it); nothing was stopped or changed. Back it out with --force to run the stop ladder again (SIGTERM, then SIGKILL).`,
         );
-      const closed = await child.close("force");
+      const closed = await this.stopChild(child, "force");
       notes.push(`child ${closed.outcome}`);
       if (child.alive())
         throw new Error(`omp ${String(child.identity.pid)} is still running after its close (${closed.outcome}); ${this.title} stays on omp, run the backout again`);
@@ -1641,8 +1709,10 @@ class StillRunning extends Error {
 }
 
 /**
- * The seed process: the leader of its own process group (C2), holding the record's tag (`hold.fd`) as its
- * fd 3; `hold.spawned` hears its pid right after the spawn. Its timeout and an abort SIGKILL the group.
+ * The seed process, holding the record's tag (`hold.fd`) as its fd 3; `hold.spawned` hears its pid right
+ * after the spawn. Its timeout and an abort reap its tree (`hold.stop`; without a hold, SIGKILL to its pid).
+ * Its record entry is `ended` once its exit is seen: by itself (a seed never backgrounds work) or after
+ * its tree was reaped.
  */
 async function runSeed(argv: string[], env: Record<string, string>, timeoutMs: number, signal?: AbortSignal, hold?: SeedHold): Promise<{ code: number | null; out: string }> {
   const [cmd, ...args] = argv;
@@ -1655,11 +1725,18 @@ async function runSeed(argv: string[], env: Record<string, string>, timeoutMs: n
   const pid = proc.pid;
   if (pid === undefined) return { code: null, out: `seed did not start: ${(await failed.promise).message}` };
   hold?.spawned(pid);
+  const exited = Promise.withResolvers<number | null>();
+  proc.once("exit", exited.resolve);
+  const closed = Promise.withResolvers<undefined>();
+  proc.once("close", () => closed.resolve(undefined));
+  // Only while its exit is unseen is the pid surely the seed's.
+  let stopping: Promise<boolean> | null = null;
   const kill = (): void => {
-    try {
-      process.kill(-pid, "SIGKILL");
-    } catch {
-      // gone already
+    if (stopping !== null || proc.exitCode !== null || proc.signalCode !== null) return;
+    if (hold !== undefined) stopping = hold.stop(pid);
+    else {
+      proc.kill("SIGKILL");
+      stopping = Promise.resolve(false);
     }
   };
   const timer = setTimeout(kill, timeoutMs);
@@ -1667,12 +1744,15 @@ async function runSeed(argv: string[], env: Record<string, string>, timeoutMs: n
   const chunks: Buffer[] = [];
   proc.stdout?.on("data", (chunk: Buffer) => chunks.push(chunk));
   proc.stderr?.on("data", (chunk: Buffer) => chunks.push(chunk));
-  // Joined either way (its pipes closed with it): a killed seed is waited for, so it cannot write its recap after its caller moved on.
-  const closed = Promise.withResolvers<number | null>();
-  proc.once("close", closed.resolve);
-  const code = await closed.promise;
+  // Joined either way: a killed seed is waited for, so it cannot write its recap after its caller moved on.
+  const code = await exited.promise;
   clearTimeout(timer);
   signal?.removeEventListener("abort", kill);
+  // Its pipes close with it; one held open by something it left is not waited on for long.
+  await Promise.race([closed.promise, sleep(SEED_DRAIN_MS)]);
+  proc.stdout?.destroy();
+  proc.stderr?.destroy();
+  if (stopping === null || (await stopping)) hold?.ended();
   return { code, out: Buffer.concat(chunks).toString("utf8") };
 }
 
@@ -1795,9 +1875,10 @@ export class Lanes {
   }
 
   /**
-   * C2: every process the host recorded for lane `id` is gone (reaped now if need be): null. Otherwise the
-   * reason, after the operator alert (`orphan_unverified`) and a hold on the lane (nothing is launched,
-   * returned or released until a later proof succeeds).
+   * D1: every process the host recorded for lane `id` is accounted for (a live tree reaped now, or its end
+   * recorded by the host that spawned it): null. Otherwise the reason, after the operator alert
+   * (`orphan_unverified`, naming the candidate orphans) and a hold on the lane (nothing is launched,
+   * returned or released until a later proof succeeds or the operator clears it: `procsChecked`).
    */
   async proveGone(id: string): Promise<string | null> {
     const proof = await this.procs.prove(id);
@@ -1806,7 +1887,11 @@ export class Lanes {
       return null;
     }
     const detail = `a process the host started for it could not be proven stopped (${proof.reason})`;
-    this.alert(id, "orphan_unverified", `${detail}; nothing is launched, switched back or released until it is. Check the pids, stop them, then release or switch it back.`);
+    const remedy =
+      proof.unaccounted === undefined
+        ? "Check the pids, stop them, then release or switch it back."
+        : `Check the candidate orphans (nothing was signalled for them), stop what is its work, then run relay-host assistant lane-procs-checked --agent ${id}, then release or switch it back.`;
+    this.alert(id, "orphan_unverified", `${detail}; nothing is launched, switched back or released until it is. ${remedy}`);
     this.lanes.get(id)?.actor.send({ type: "persist.failed", reason: `orphan_unverified: ${proof.reason}` });
     return detail;
   }
@@ -2921,6 +3006,24 @@ export class Lanes {
   }
 
   /**
+   * D1 operator clearance (`POST /assistant/lane/procs-checked`): for a held lane with no own child alive,
+   * accepted only when its proof (which itself reaps every live verified leader) refuses for entries with no
+   * live leader and no recorded end alone; those are marked `ended` (`attestedAt`). Never signals anything
+   * the proof would not. Answers and logs the candidate orphans; the lane stays held until a release or backout.
+   */
+  async procsChecked(id: string): Promise<{ result: string; detail?: string; candidates?: readonly Orphan[] }> {
+    const lane = this.lane(id);
+    if (lane === undefined) throw new AckFailure({ code: "invalid_command", message: `${id} is not on omp` });
+    if (lane.childAlive()) return { result: "refused", detail: `${lane.title}'s omp still runs; back it out instead` };
+    if (lane.actor.getSnapshot().context.held === null) return { result: "refused", detail: `${lane.title} is not held; nothing to clear` };
+    const out = await this.procs.attest(id);
+    if (!out.ok) return { result: "refused", detail: out.reason };
+    const named = out.candidates.length === 0 ? "none" : out.candidates.map((orphan) => `${String(orphan.pid)} (${orphan.command}, started ${orphan.start})`).join(", ");
+    this.deps.log(`assistant ${id}: the operator checked ${out.attested.join(", ")} as ended (nothing signalled); candidate orphans: ${named}`);
+    return { result: "checked", detail: `${out.attested.length === 1 ? "entry" : "entries"} ${out.attested.join(", ")} recorded as ended; candidate orphans: ${named}. Release or switch ${lane.title} back next.`, candidates: out.candidates };
+  }
+
+  /**
    * Install: seal (no new input, write or flip) before looking at any lane, then a quiet clean close
    * of each, fenced like any lane-ending operation; any refusal unseals all. A flip, backout or close
    * already running could commit after the lanes were looked at, so it refuses the install instead.
@@ -2975,12 +3078,12 @@ export class Lanes {
     this.sealedAll = true;
     const lanes = [...this.lanes.values()];
     const launches = lanes.flatMap((lane) => lane.stopLaunch("the host is shutting down") ?? []);
-    const children = lanes.flatMap((lane) => (lane.child === null ? [] : [lane.child]));
-    await Promise.race([Promise.allSettled(children.map((child) => child.close("operator"))), sleep(SHUTDOWN_MS)]);
-    const refusing = children.filter((child) => child.alive());
+    const children = lanes.flatMap((lane) => (lane.child === null ? [] : [{ lane, child: lane.child }]));
+    await Promise.race([Promise.allSettled(children.map(({ lane, child }) => lane.stopChild(child, "operator"))), sleep(SHUTDOWN_MS)]);
+    const refusing = children.filter(({ child }) => child.alive());
     if (refusing.length > 0) {
       this.deps.log(`managed lanes: ${String(refusing.length)} omp child(ren) still running after EOF; stopping them (SIGTERM, then SIGKILL)`);
-      await Promise.allSettled(refusing.map((child) => child.close("force")));
+      await Promise.allSettled(refusing.map(({ lane, child }) => lane.stopChild(child, "force")));
     }
     await Promise.allSettled(launches);
   }

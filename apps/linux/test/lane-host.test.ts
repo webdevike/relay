@@ -1,10 +1,13 @@
-// Sol SF failure-bound / Sol B6 runtime / r8 C2 (Sol B3, Astra (b)4): across a host replacement, an EOF-refusing
-// child and an in-flight seed are positively gone (real processes) before the replacement launches, hands back or
-// answers `returned`, whether the first host shut down (SIGTERM) or died (SIGKILL); when that cannot be proven the
-// lane is held and refused, and nothing it does not own is ever signalled. No host restart is the inverse. The
-// host is `fixtures/lane-host.ts` (the real `Lanes`).
-import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+// Sol SF failure-bound / Sol B6 runtime / r8 C2 (Sol B3, Astra (b)4) / r9 D1 (Sol B1, Astra 1): across a host
+// replacement, an EOF-refusing child in the middle of an ordinary tool call (its external in its own session and
+// group, as omp's embedded shell runs one) and an in-flight seed are positively gone (real processes) before the
+// replacement launches, hands back or answers `returned`, whether the first host shut down (SIGTERM) or died
+// (SIGKILL); when that cannot be proven (the child was stopped after its host died, so its external left the
+// tree) the lane is held and refused, the leftover is named but never signalled, and the operator's clearance
+// lets the backout proceed. Nothing it does not own is ever signalled. No host restart is the inverse. The host
+// is `fixtures/lane-host.ts` (the real `Lanes`).
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -70,19 +73,41 @@ function host(root: string, mode: "serve" | "replace", old: readonly number[] = 
   return { proc, lines, next, exited };
 }
 
-/** A first host serving iris (an EOF-refusing child) and polaris (a launch in its never-ending seed): its root and both pids. */
-async function serving(): Promise<{ root: string; first: Host; iris: number; seed: number }> {
+/** A first host serving iris (an EOF-refusing child running an external) and polaris (a launch in its never-ending seed): its root and the pids. */
+async function serving(): Promise<{ root: string; first: Host; iris: number; external: number; seed: number }> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "lane-host-")));
   roots.push(root);
   const first = host(root, "serve");
   const iris = Number((await first.next("iris"))["iris"]);
+  const external = Number((await first.next("external"))["external"]);
   const seed = Number((await first.next("seed"))["seed"]);
   await first.next("ready");
-  pids.push(iris, seed);
-  expect(alive(iris)).toBe(true);
-  expect(alive(seed)).toBe(true);
-  return { root, first, iris, seed };
+  pids.push(iris, external, seed);
+  expect([alive(iris), alive(external), alive(seed)]).toEqual([true, true, true]);
+  return { root, first, iris, external, seed };
 }
+
+/** `pid`'s parent and process group, as `ps` lists them. */
+const facts = (pid: number): { ppid: number; pgid: number } => {
+  const [ppid, pgid] = execFileSync("/bin/ps", ["-o", "ppid=,pgid=", "-p", String(pid)], { encoding: "utf8" }).trim().split(/\s+/).map(Number);
+  return { ppid: ppid ?? Number.NaN, pgid: pgid ?? Number.NaN };
+};
+
+/** Polls a real process's state (no event exists for another process's exit). */
+const until = async (cond: () => boolean, ms = 5000): Promise<void> => {
+  const t0 = Date.now();
+  while (!cond()) {
+    if (Date.now() - t0 > ms) throw new Error("timed out waiting");
+    await new Promise((r) => setTimeout(r, 20));
+  }
+};
+
+/** Pids the replacement's process record signalled (`LANE_HOST_SIGNAL=record`). */
+const signalled = (lines: readonly Record<string, unknown>[]): number[] =>
+  lines.flatMap((line) => {
+    const signal = line["signal"];
+    return Array.isArray(signal) && typeof signal[0] === "number" ? [signal[0]] : [];
+  });
 
 const procsDir = (root: string): string => join(root, "xdg", "relay", "omp-sessions", ".procs");
 const alerts = (root: string): { agent: string; kind: string; detail: string }[] => {
@@ -102,17 +127,20 @@ function decoy(): number {
   return proc.pid as number;
 }
 
-describe("host replacement (Sol SF failure-bound, r8 C2)", { timeout: 60_000 }, () => {
-  it("an EOF-refusing child and an in-flight seed die with the host's SIGTERM shutdown; the replacement host launches fresh and backs the lanes out with no restart", async () => {
-    const { root, first, iris, seed } = await serving();
+describe("host replacement (Sol SF failure-bound, r8 C2, r9 D1)", { timeout: 60_000 }, () => {
+  it("r9 D1: the host's SIGTERM shutdown reaps the child's external, closes the EOF-refusing child and the seed, and records them ended; the replacement proves them with zero signals, launches fresh and backs the lanes out", async () => {
+    const { root, first, iris, external, seed } = await serving();
     first.proc.kill("SIGTERM");
     expect(await first.exited).toBe(0);
     expect(first.lines).toContainEqual({ shutdown: "done" });
     // Positive death, seen after the host is gone: nothing of it can still write.
-    expect(alive(iris)).toBe(false);
-    expect(alive(seed)).toBe(false);
+    expect([alive(iris), alive(external), alive(seed)]).toEqual([false, false, false]);
+    // The orderly close and the seed's tree reap are the spawning host's own record of their end.
+    const recorded = (id: string): unknown => (JSON.parse(readFileSync(join(procsDir(root), `${id}.json`), "utf8")) as { procs: unknown }).procs;
+    expect(recorded("iris")).toEqual([expect.objectContaining({ role: "child", pid: iris, ended: expect.any(String) })]);
+    expect(recorded("polaris")).toEqual([expect.objectContaining({ role: "seed", pid: seed, ended: expect.any(String) })]);
 
-    const second = host(root, "replace", [iris, seed]);
+    const second = host(root, "replace", [iris, seed, external], { LANE_HOST_SIGNAL: "record" });
     const fresh = Number((await second.next("iris"))["iris"]);
     pids.push(fresh);
     expect(fresh).not.toBe(iris);
@@ -120,56 +148,72 @@ describe("host replacement (Sol SF failure-bound, r8 C2)", { timeout: 60_000 }, 
     expect(await second.next("polaris")).toMatchObject({ polaris: "returned" });
     expect(await second.exited).toBe(0);
     expect(alive(fresh)).toBe(false);
+    // Ended entries needed no signal: all the replacement signalled was its own fresh child's close.
+    expect(signalled(second.lines).filter((pid) => [iris, seed, external].includes(pid))).toEqual([]);
   });
 
-  it("Astra (b)4 / Sol B3: after a host SIGKILL the replacement reaps the EOF-refusing child and the running seed before it launches or answers returned, and never signals a process that is not the one recorded", async () => {
-    const { root, first, iris, seed } = await serving();
+  it("Sol B1 / Astra 1: after a host SIGKILL with its child still alive, the replacement reaps the child's tree (its external in its own session and group included) and the running seed before it launches or answers returned, and leaves unrelated processes alone", async () => {
+    const { root, first, iris, external, seed } = await serving();
+    // The external is a direct child of the omp in its own group (and session), as the embedded shell runs one.
+    expect(facts(external)).toEqual({ ppid: iris, pgid: external });
     first.proc.kill("SIGKILL");
     expect(await first.exited).toBe(null);
-    // A crash runs no shutdown: both of the first host's processes outlive it.
-    expect(alive(iris)).toBe(true);
-    expect(alive(seed)).toBe(true);
-    // An unrelated live process under a recorded-looking identity: a recycled pid (its start time is not the recorded one).
-    const recycled = decoy();
-    const bystander = decoy();
-    mkdirSync(procsDir(root), { recursive: true });
-    const read = (id: string): Record<string, unknown>[] => {
-      const file = join(procsDir(root), `${id}.json`);
-      return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as { procs: Record<string, unknown>[] }).procs : [];
-    };
-    // What the dead host had recorded (record-then-spawn): checked after the replacement ran.
-    const recorded = { iris: read("iris"), polaris: read("polaris") };
-    writeFileSync(
-      join(procsDir(root), "iris.json"),
-      JSON.stringify({ v: 1, procs: [...recorded.iris, { launchId: "recycled", role: "child", at: new Date().toISOString(), pid: recycled, pgid: recycled, start: "Thu Jan  1 00:00:00 2015" }] }),
-    );
-
-    const second = host(root, "replace", [iris, seed]);
-    // The fresh launch came only after both were proven gone.
+    // A crash runs no shutdown: all of the first host's processes outlive it.
+    expect([alive(iris), alive(external), alive(seed)]).toEqual([true, true, true]);
+    const decoys = [decoy(), decoy()];
+    const second = host(root, "replace", [iris, seed, external]);
+    // The fresh launch came only after all three were proven gone.
     const launched = await second.next("iris");
-    expect(launched["oldAlive"]).toEqual([false, false]);
+    expect(launched["oldAlive"]).toEqual([false, false, false]);
     const fresh = Number(launched["iris"]);
     pids.push(fresh);
     expect(fresh).not.toBe(iris);
-    expect(await second.next("backout")).toMatchObject({ backout: "returned", oldAlive: [false, false] });
-    expect(await second.next("polaris")).toMatchObject({ polaris: "returned", oldAlive: [false, false] });
+    expect(await second.next("backout")).toMatchObject({ backout: "returned", oldAlive: [false, false, false] });
+    expect(await second.next("polaris")).toMatchObject({ polaris: "returned", oldAlive: [false, false, false] });
     expect(await second.exited).toBe(0);
     expect(alive(fresh)).toBe(false);
-    // Never touched: the recycled-looking pid and a process no record names.
-    expect(alive(recycled)).toBe(true);
-    expect(alive(bystander)).toBe(true);
-    // Every entry left the record only once proven gone; nothing is left to prove.
+    expect(decoys.map(alive)).toEqual([true, true]);
+    // Every entry left the record only once accounted for; nothing is left to prove.
     expect(existsSync(join(procsDir(root), "iris.json"))).toBe(false);
     expect(existsSync(join(procsDir(root), "polaris.json"))).toBe(false);
     expect(alerts(root).filter((alert) => alert.kind === "orphan_unverified")).toEqual([]);
-    // The dead host had both in its record, each the leader of its own group.
-    expect(recorded.iris).toContainEqual(expect.objectContaining({ role: "child", pid: iris, pgid: iris }));
-    expect(recorded.polaris).toContainEqual(expect.objectContaining({ role: "seed", pid: seed, pgid: seed }));
+  });
+
+  it("Sol B1 / Astra 1: the child stopped after its host died (its external now orphaned): the replacement holds the lane orphan_unverified, launches and returns nothing for it, never signals the external but names it; the operator's procs-checked then lets the backout return", async () => {
+    const { root, first, iris, external, seed } = await serving();
+    first.proc.kill("SIGKILL");
+    expect(await first.exited).toBe(null);
+    // "Stopped the owned omp": the external it was running is adopted by launchd, outside any tree the record reaches.
+    process.kill(iris, "SIGKILL");
+    await until(() => !alive(iris));
+    expect(facts(external).ppid).toBe(1);
+    const decoys = [decoy(), decoy()];
+    const second = host(root, "replace", [iris, seed, external], { LANE_HOST_CHECK: "1", LANE_HOST_SIGNAL: "record" });
+    const launched = await second.next("iris");
+    expect(launched["iris"]).toBeNull();
+    expect(String(launched["refused"])).toContain("could not be proven stopped");
+    expect(launched["oldAlive"]).toEqual([false, expect.any(Boolean), true]);
+    expect((await second.next("backout"))["backout"]).not.toBe("returned");
+    // Polaris's seed was alive and verified: reaped, and polaris returns.
+    expect(await second.next("polaris")).toMatchObject({ polaris: "returned", oldAlive: [false, false, true] });
+    const checked = await second.next("checked");
+    expect(checked).toMatchObject({ checked: "checked", oldAlive: [false, false, true] });
+    expect(checked["candidates"]).toContain(external);
+    expect(await second.next("after")).toMatchObject({ after: "returned", oldAlive: [false, false, true] });
+    expect(await second.exited).toBe(0);
+    // The external was never signalled, only named; nothing unrelated was touched.
+    expect(signalled(second.lines)).not.toContain(external);
+    expect(alive(external)).toBe(true);
+    expect(decoys.map(alive)).toEqual([true, true]);
+    const held = alerts(root).filter((alert) => alert.kind === "orphan_unverified" && alert.agent === "iris");
+    expect(held.length).toBeGreaterThan(0);
+    expect(held.some((alert) => alert.detail.includes(`${String(external)} (`))).toBe(true);
+    expect(existsSync(join(procsDir(root), "iris.json"))).toBe(false);
   });
 
   for (const [why, env] of [
     ["the process listing fails", { LANE_HOST_PS: "/usr/bin/false" }],
-    ["a recorded process with its recorded identity does not die within the bound", { LANE_HOST_SIGNAL: "noop" }],
+    ["a recorded process with its recorded identity does not stop", { LANE_HOST_SIGNAL: "noop" }],
   ] as const)
     it(`r8 C2: after a host SIGKILL, when ${why}, the replacement holds both lanes (orphan_unverified): no launch, no returned, nothing it cannot verify is signalled`, async () => {
       const { root, first, iris, seed } = await serving();

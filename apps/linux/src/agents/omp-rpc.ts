@@ -451,7 +451,7 @@ export class OmpChild {
   }): OmpChild {
     const [cmd, ...args] = o.argv;
     if (!cmd) throw new Error("argv is empty");
-    // `detached`: the leader of its own process group (and session), so the group is the lane's to signal (C2).
+    // `detached`: its own process group and session, apart from the host's; its signals name its pid (D1: no group is signalled).
     const stdio: ("pipe" | number)[] = o.holdFd === undefined ? ["pipe", "pipe", "pipe"] : ["pipe", "pipe", "pipe", o.holdFd];
     const proc = spawn(cmd, args, { cwd: o.cwd, env: o.env, detached: true, stdio });
     // Spawn failure (ENOENT, EACCES) surfaces as an async 'error' with no pid; never leave it unhandled.
@@ -746,15 +746,15 @@ export class OmpChild {
   }
 
   /**
-   * Signals the child's process group while the spawn handle has not reported the exit. Until then
-   * the child is unreaped, so its pid (= its group id) cannot belong to anyone else: the handle is
-   * the identity, no `ps` lookup is needed or trusted.
+   * Signals the child (its pid, never its group) while the spawn handle has not reported the exit. Until
+   * then the child is unreaped, so its pid cannot belong to anyone else: the handle is the identity, no
+   * `ps` lookup is needed or trusted. Its descendants are the lane's to reap (`lane.ts` `stopChild`).
    */
-  private signalGroup(signal: "SIGTERM" | "SIGKILL"): boolean {
+  private signalLeader(signal: "SIGTERM" | "SIGKILL"): boolean {
     if (!this.alive()) return false;
     try {
-      process.kill(-this.identity.pgid, signal);
-      this.log(`omp child pid=${this.identity.pid}: ${signal} sent to group`);
+      process.kill(this.identity.pid, signal);
+      this.log(`omp child pid=${this.identity.pid}: ${signal} sent`);
       return true;
     } catch (e) {
       this.log(`omp child pid=${this.identity.pid}: ${signal} failed: ${(e as NodeJS.ErrnoException).code ?? "unknown"}`);
@@ -782,11 +782,11 @@ export class OmpChild {
       if (info) return this.classifyExit(info, started, false);
     }
 
-    if (!this.signalGroup("SIGTERM")) return this.afterRefusal(started);
+    if (!this.signalLeader("SIGTERM")) return this.afterRefusal(started);
     let info = await this.waitExit(this.timings.termMs);
     if (info) return this.classifyExit(info, started, true);
 
-    if (!this.signalGroup("SIGKILL")) return this.afterRefusal(started);
+    if (!this.signalLeader("SIGKILL")) return this.afterRefusal(started);
     info = await this.waitExit(this.timings.killMs);
     if (info) return this.classifyExit(info, started, true);
     return { outcome: "stuck", code: null, signal: null, ms: Date.now() - started };
