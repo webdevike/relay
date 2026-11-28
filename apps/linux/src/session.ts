@@ -1346,7 +1346,8 @@ export class ClientSession {
             }),
           );
         }
-        return this.assistantThread(cmd.agent).turn(cmd.text, cmd.images, cmd.clientId);
+        // `retry` (r7 contract 4): a managed lane answers it from its turn receipt; other lanes ignore it.
+        return this.assistantThread(cmd.agent).turn(cmd.text, cmd.images, cmd.clientId, cmd.retry);
       case "assistant.signin":
         return this.assistantThread(cmd.agent).signin(
           cmd.messageId,

@@ -1,6 +1,9 @@
 // Loopback-only routes for the host's jobs and the assistants' own sessions (`relay-linux assistant ...`):
 //   - `POST /assistant/say?agent=<id>` (text/plain, like `POST /drops`) hands an assistant thread a
 //     message to relay to Isaac. A missing or unknown `agent` is a 400: job lines never fall back to a default.
+//     200 `ok`: the agent took it. 503: refused, nothing was sent (send it again later if it matters).
+//     202 with a body starting `unknown: `: handed to the agent but taking it was never seen
+//     (`IndeterminateAck`); it may have landed, so the caller must not send it again (Astra 4).
 //   - `GET /assistant/registry` lists the registry's entries; `POST` adds one (JSON draft, plus
 //     `start` to start its thread); `PATCH /assistant/registry/<id>` changes one and answers what
 //     changed; `DELETE /assistant/registry/<id>` retires one.
@@ -19,7 +22,7 @@
 import { MAX_ASK_ANSWER, type OpenAsk } from "@relay/protocol";
 import { z } from "zod";
 import { isLoopback } from "../boards/http";
-import { AckFailure, type AskStatus, type AssistantRelaying, type AssistantThread } from "../seams";
+import { AckFailure, type AskStatus, type AssistantRelaying, type AssistantThread, IndeterminateAck } from "../seams";
 import type { AssistantRegistry } from "./admin";
 import { RegistryError } from "./registry";
 
@@ -127,7 +130,10 @@ export async function handleAssistantSay(assistant: AssistantRelaying | null, re
     await thread.say(text);
     return new Response("ok");
   } catch (error) {
-    return new Response(error instanceof Error ? error.message : String(error), { status: 503 });
+    const message = error instanceof Error ? error.message : String(error);
+    // Unknown is not a refusal: a 2xx, so no caller that resends on failure sends it twice.
+    if (error instanceof IndeterminateAck) return new Response(`unknown: ${message}`, { status: 202 });
+    return new Response(message, { status: 503 });
   }
 }
 

@@ -83,6 +83,18 @@ const ReactionState = z.object({
 });
 type ReactionState = z.infer<typeof ReactionState>;
 
+/** A reply-worthy reaction on its way to a turn (`ReactionService.replies`). */
+interface PendingReply {
+  readonly thread: string;
+  readonly key: string;
+  readonly emoji: string;
+  readonly excerpt: string;
+  /** Cancels its debounce; null once it ran. */
+  cancel: (() => void) | null;
+  /** Its turn is written and its outcome not in: nothing fires it again or notes it meanwhile. */
+  firing: boolean;
+}
+
 /** One line of an agent's `reactions.jsonl`: a 👎 or ❓ Isaac put on one of its replies. */
 export interface ReactionFeedback {
   at: string;
@@ -154,6 +166,8 @@ export interface ReactionServiceDeps {
     readonly busy: (thread: string) => boolean;
     /** Delivers `text` as Isaac's next turn in `thread`, starting its agent when it is not running. */
     readonly turn: (thread: string, text: string) => Promise<void>;
+    /** Whether `thread` is a managed lane's: only its pending turn is guarded against re-entry (Astra 4, Decision 7). Absent: none is. */
+    readonly managed?: (thread: string) => boolean;
   };
 }
 
@@ -176,8 +190,11 @@ export class ReactionService implements ReactionRelaying {
   private readonly sending = new Set<string>();
   /** The session that last turned a thread's note down; it is not asked again. */
   private readonly refused = new Map<string, string>();
-  /** Reply-worthy reactions not yet turned into a turn, by thread and bubble: debouncing, or waiting for an idle session. */
-  private readonly replies = new Map<string, { thread: string; key: string; emoji: string; excerpt: string; cancel: (() => void) | null }>();
+  /**
+   * Reply-worthy reactions not yet turned into a turn, by thread and bubble: debouncing, waiting for an idle session,
+   * or `firing` (its turn written, outcome not in yet: Astra 4, nothing fires it again or notes it meanwhile).
+   */
+  private readonly replies = new Map<string, PendingReply>();
   /** When each thread and bubble last started a turn, and for which emoji. */
   private readonly replied = new Map<string, { emoji: string; at: number }>();
 
@@ -221,7 +238,7 @@ export class ReactionService implements ReactionRelaying {
 
   observe(change: AgentProviderChange): void {
     if (change.kind !== "sessions") return;
-    for (const entry of [...this.replies.values()]) if (entry.cancel === null) this.fireReply(entry);
+    for (const entry of [...this.replies.values()]) if (entry.cancel === null && !entry.firing) this.fireReply(entry);
     for (const thread of this.unheard()) {
       if (this.timers.has(thread)) continue;
       const session = this.deps.session(thread);
@@ -278,7 +295,7 @@ export class ReactionService implements ReactionRelaying {
     const before = this.replied.get(replyId(thread, key));
     if (before?.emoji === emoji && this.deps.clock.now() - before.at < REPLY_COOLDOWN_MS) return;
     const id = replyId(thread, key);
-    const entry = { thread, key, emoji, excerpt, cancel: null as (() => void) | null };
+    const entry: PendingReply = { thread, key, emoji, excerpt, cancel: null, firing: false };
     entry.cancel = this.deps.clock.after(REPLY_DEBOUNCE_MS, () => {
       entry.cancel = null;
       this.fireReply(entry);
@@ -286,17 +303,20 @@ export class ReactionService implements ReactionRelaying {
     this.replies.set(id, entry);
   }
 
-  private fireReply(entry: { thread: string; key: string; emoji: string; excerpt: string }): void {
+  private fireReply(entry: PendingReply): void {
     const reply = this.deps.reply;
     const id = replyId(entry.thread, entry.key);
     const instruction = reply?.emojis[entry.emoji];
-    if (reply === undefined || instruction === undefined || this.replies.get(id) !== entry) return;
+    if (reply === undefined || instruction === undefined || this.replies.get(id) !== entry || entry.firing) return;
     // Mid-turn: stay queued; `observe` fires it once the session is idle.
     if (reply.busy(entry.thread)) return;
+    // Astra 4, managed lanes only (Decision 7): a pending turn is not fired again and its failure falls back only while it owns the bubble.
+    const guarded = reply.managed?.(entry.thread) === true;
+    entry.firing = guarded;
     this.replied.set(id, { emoji: entry.emoji, at: this.deps.clock.now() });
     // The agent heard this reaction (or may have): no quiet note ever repeats it.
     const told = (): void => {
-      this.replies.delete(id);
+      if (!guarded || this.replies.get(id) === entry) this.replies.delete(id);
       this.state.told = { ...this.state.told, [entry.thread]: { ...this.state.told[entry.thread], [entry.key]: { emoji: entry.emoji, excerpt: entry.excerpt } } };
       this.save();
     };
@@ -314,6 +334,11 @@ export class ReactionService implements ReactionRelaying {
           if (error instanceof IndeterminateAck) {
             told();
             this.deps.log(`reactions: turn for ${entry.emoji} on ${entry.thread} ${entry.key} is unconfirmed (${reason}); no quiet note`);
+            return;
+          }
+          // Only the attempt that still holds the bubble falls back; one cancelled or replaced meanwhile says nothing more.
+          if (guarded && this.replies.get(id) !== entry) {
+            this.deps.log(`reactions: turn for ${entry.emoji} on ${entry.thread} failed: ${reason}; the reaction changed meanwhile, no note`);
             return;
           }
           this.replies.delete(id);

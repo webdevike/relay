@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { ServerMessage } from "@relay/protocol";
 import { REACTION_NOTE_DELAY_MS, REPLY_COOLDOWN_MS, REPLY_DEBOUNCE_MS, ReactionService, reactionNote, replyReactionsFromEnv, type ReactionFeedback } from "../src/reactions/service";
 import type { SessionClock } from "../src/session";
-import { IndeterminateAck } from "../src/seams";
+import { AckFailure, IndeterminateAck } from "../src/seams";
 
 class FakeClock implements SessionClock {
   private timers: { at: number; fn: () => void; cancelled: boolean }[] = [];
@@ -38,14 +38,16 @@ async function flush(): Promise<void> {
   for (let tick = 0; tick < 5; tick += 1) await Promise.resolve();
 }
 
-function setup(options: { sessions?: Record<string, string>; takes?: (sessionId: string) => boolean; replies?: Record<string, string> } = {}) {
+function setup(options: { sessions?: Record<string, string>; takes?: (sessionId: string) => boolean; replies?: Record<string, string>; managed?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "relay-reactions-"));
   dirs.push(dir);
   const clock = new FakeClock();
   const sent: ServerMessage[] = [];
   const notes: [string, string][] = [];
   const turns: [string, string][] = [];
-  const state = { busy: false, failTurn: false, unknownTurn: false };
+  const state = { busy: false, failTurn: false, unknownTurn: false, holdTurn: false };
+  /** Turns written while `holdTurn`: settled by the test. */
+  const held: { resolve: () => void; reject: (error: unknown) => void }[] = [];
   const sessions: Record<string, string> = { ...options.sessions };
   const logged: string[] = [];
   const make = (): ReactionService =>
@@ -66,8 +68,16 @@ function setup(options: { sessions?: Record<string, string>; takes?: (sessionId:
             reply: {
               emojis: options.replies,
               busy: () => state.busy,
+              managed: () => options.managed === true,
               turn: (thread: string, text: string) => {
                 if (state.failTurn) return Promise.reject(new Error("launch failed"));
+                if (state.holdTurn) {
+                  turns.push([thread, text]);
+                  // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- Promise<void> resolver
+                  const { promise, resolve, reject } = Promise.withResolvers<void>();
+                  held.push({ resolve, reject });
+                  return promise;
+                }
                 if (state.unknownTurn) {
                   turns.push([thread, text]);
                   return Promise.reject(new IndeterminateAck({ code: "agent_cannot_respond", message: "did not confirm in time; check the thread" }));
@@ -78,7 +88,7 @@ function setup(options: { sessions?: Record<string, string>; takes?: (sessionId:
             },
           }),
     });
-  return { dir, clock, sent, notes, turns, state, sessions, logged, make, service: make() };
+  return { dir, clock, sent, notes, turns, state, held, sessions, logged, make, service: make() };
 }
 
 describe("reactionNote", () => {
@@ -240,6 +250,65 @@ describe("reply-worthy reactions", () => {
     clock.advance(REPLY_DEBOUNCE_MS);
     await flush();
     expect(turns).toHaveLength(1);
+  });
+
+  // Astra 4, managed lanes only (Decision 7): while the first turn's write is unresolved, sessions changes fire nothing again and note nothing.
+  it("fires one turn to a managed lane while its write is pending through sessions changes; after it, an unknown ending notes nothing and the owning refusal one note", async () => {
+    for (const ending of ["unknown", "refused"] as const) {
+      const { service, clock, turns, notes, state, held } = setup({ sessions: { [THREAD]: "nova-1" }, replies, managed: true });
+      state.holdTurn = true;
+      service.set(THREAD, "assistant@5", "❓", "a");
+      clock.advance(REPLY_DEBOUNCE_MS);
+      await flush();
+      expect(turns).toHaveLength(1);
+      // The session list moves (the turn starting, another device) while the write is still out.
+      service.observe({ kind: "sessions" });
+      service.observe({ kind: "sessions" });
+      clock.advance(REACTION_NOTE_DELAY_MS);
+      await flush();
+      expect(turns).toHaveLength(1);
+      expect(notes).toEqual([]);
+      // A busy refusal of a second attempt would have been the quiet note; there is no second attempt.
+      held[0]?.reject(
+        ending === "unknown"
+          ? new IndeterminateAck({ code: "agent_cannot_respond", message: "did not confirm in time; check the thread" })
+          : new AckFailure({ code: "agent_cannot_respond", message: "Nova is still working on your last message; send this once it replies" }),
+      );
+      await flush();
+      service.observe({ kind: "sessions" });
+      clock.advance(REACTION_NOTE_DELAY_MS);
+      await flush();
+      expect(turns).toHaveLength(1);
+      // The owning attempt's definite refusal falls back to exactly one note; an unknown one to none.
+      expect(notes).toHaveLength(ending === "unknown" ? 0 : 1);
+    }
+  });
+
+  it("says nothing more when a managed lane's pending turn's reaction was taken back before it failed", async () => {
+    const { service, clock, turns, notes, state, held, logged } = setup({ sessions: { [THREAD]: "nova-1" }, replies, managed: true });
+    state.holdTurn = true;
+    service.set(THREAD, "assistant@5", "❓", "a");
+    clock.advance(REPLY_DEBOUNCE_MS);
+    await flush();
+    service.clear(THREAD, "assistant@5");
+    held[0]?.reject(new AckFailure({ code: "agent_cannot_respond", message: "busy" }));
+    await flush();
+    clock.advance(REACTION_NOTE_DELAY_MS);
+    await flush();
+    expect(turns).toHaveLength(1);
+    expect(notes).toEqual([]);
+    expect(logged.some((line) => line.includes("the reaction changed meanwhile, no note"))).toBe(true);
+  });
+
+  it("fires a herdr assistant's pending reaction turn again on a sessions change, as before the canary (Decision 7)", async () => {
+    const { service, clock, turns, state } = setup({ sessions: { [THREAD]: "nova-1" }, replies });
+    state.holdTurn = true;
+    service.set(THREAD, "assistant@5", "❓", "a");
+    clock.advance(REPLY_DEBOUNCE_MS);
+    await flush();
+    service.observe({ kind: "sessions" });
+    await flush();
+    expect(turns).toHaveLength(2);
   });
 });
 

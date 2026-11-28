@@ -701,6 +701,21 @@ describe("POST /assistant/say", () => {
     ).toBe(404);
     expect(a.agents.replies).toEqual([]);
   });
+
+  // Astra 4: a job line handed over whose taking was never seen may have landed; its caller must not take it as a refusal and send it again.
+  it("answers a line of unknown outcome 202 `unknown: …` and a refusal 503, so only the refusal reads as not sent", async () => {
+    const outcome: { error: Error } = { error: new Error("unset") };
+    const thread = { id: "nova", say: () => Promise.reject(outcome.error) };
+    const threads = { threads: [thread], thread: (id: string | undefined) => (id === "nova" ? thread : undefined) } as unknown as AssistantThreads;
+    outcome.error = new IndeterminateAck({ code: "agent_cannot_respond", message: "Nova did not confirm it in time; check the thread" });
+    const unknown = await say(threads, "?agent=nova");
+    expect(unknown.status).toBe(202);
+    expect(await unknown.text()).toBe("unknown: Nova did not confirm it in time; check the thread");
+    outcome.error = new AckFailure({ code: "agent_cannot_respond", message: "Nova is busy; nothing was sent" });
+    const refused = await say(threads, "?agent=nova");
+    expect(refused.status).toBe(503);
+    expect(await refused.text()).toBe("Nova is busy; nothing was sent");
+  });
 });
 
 describe("registry and store paths", () => {
