@@ -139,6 +139,9 @@ export class AsrWorker implements Asr {
       env: {
         ...process.env,
         PYTHONUNBUFFERED: "1",
+        // relay_asr.py imports relay_speakers.py from the signed bundle: a bytecode cache written next
+        // to it adds a file to Relay Host.app, breaking its seal and its recorded tree (the inverse install verifies both).
+        PYTHONDONTWRITEBYTECODE: "1",
         RELAY_ASR_MODELS: this.deps.models ?? asrModels(),
         RELAY_VOICES: this.deps.voices ?? "",
         RELAY_MT_SPEAKERS: this.deps.mtSpeakers ?? "",
