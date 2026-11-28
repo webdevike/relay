@@ -21,6 +21,8 @@ import {
   SCAN_BYTES,
   WALK_DEPTH,
 } from "../src/assistant/lane";
+import { readOwnedLedger } from "../src/assistant/lane-store";
+import type { SessionHolder } from "../src/assistant/session-lease";
 import { AckFailure, type AgentProviderChange, IndeterminateAck } from "../src/seams";
 import { holdTransferLock, tryTransferLock } from "./fixtures/transfer-lock-holder";
 
@@ -204,8 +206,10 @@ function rig(o: {
   clock?: () => number;
   /** The child's close ladder (default 600 ms each step; production is 5 s EOF, 3 s SIGTERM, 2 s SIGKILL). */
   timings?: { eofMs: number; termMs: number; killMs: number };
-  /** The recorded transcript's omp session-lease holders (`sessionHolders`), by session id; default none. */
-  sessionHolders?: (sessionId: string) => Promise<readonly number[]>;
+  /** Who holds the recorded transcript's omp session lease or writes it (`sessionHolders`), by session id and transcript; default none. */
+  sessionHolders?: (sessionId: string, transcript: string) => Promise<readonly SessionHolder[]>;
+  /** More registry assistants besides `AGENTS` (present when `Lanes` is built). */
+  agents?: LaneAgent[];
   /** Reuse this root (a host restart on the same files); default a fresh temp dir. */
   root?: string;
   /** How long a backout's answer waits before it says pending. */
@@ -234,7 +238,7 @@ function rig(o: {
   const panes = new Map<string, PaneFacts>();
   const logs: string[] = [];
   const sessions: AgentSession[] = o.sessions ?? [];
-  const registry: LaneAgent[] = [...AGENTS];
+  const registry: LaneAgent[] = [...AGENTS, ...(o.agents ?? [])];
   const sessionsRoot = join(root, "xdg", "relay", "omp-sessions");
   const providerChanges: AgentProviderChange[] = [];
   o.setup?.({ assistantsDir, sessionsRoot });
@@ -469,13 +473,13 @@ describe("managed launch", { timeout: 20_000 }, () => {
     expect(r.spawns).toHaveLength(0);
   });
 
-  it("contract 2: a loaded lane whose child-env.json stops enabling it keeps its authority: no launch, never herdr; backout still returns it", async () => {
+  it("contract 2 / C1: a loaded lane whose child-env.json stops enabling it keeps its authority, held (config_withdrawn): no launch, never herdr; backout still returns it", async () => {
     const r = rig({ lanes: { polaris: { v: 1, history: [] } } });
     expect(r.lanes.managed("polaris")).toBe(true);
     writeChildEnv(join(r.agentHome, ".omp", "assistant", "child-env.json"), []);
     expect(r.lanes.managed("polaris")).toBe(true);
     const refused = await refusal(r.lanes.submit("polaris", "hi", "user"));
-    expect(refused.message).toContain("not enabled for omp lanes");
+    expect(refused.message).toContain("config_withdrawn");
     expect(r.spawns).toHaveLength(0);
     expect(r.seeds).toHaveLength(0);
     expect((await r.lanes.backout("polaris", false)).result).toBe("returned");
@@ -1539,7 +1543,10 @@ describe("flip", { timeout: 20_000 }, () => {
   const pane = (status: string, id = "pane-1"): AgentSession => fixtureSession({ id, kind: "assistant", assistant: "polaris", status, herdrPane: "p1" });
   const HERDR = { polaris: { sessionFile: "/s/live.jsonl", history: ["/s/a.jsonl"] } };
 
-  /** The pre-flip omp: a real process in pane p1 on the recorded transcript, which herdr's close ends. */
+  /**
+   * The pre-flip omp: a real process in pane p1 on the recorded transcript, which herdr's close ends. By
+   * default the transcript is real and that omp holds its session lease (and writes it) while it lives.
+   */
   function preFlip(
     o: {
       closes?: boolean;
@@ -1549,9 +1556,9 @@ describe("flip", { timeout: 20_000 }, () => {
       processes?: (r: Rig) => readonly number[] | Promise<readonly number[]>;
       legacyBusy?: () => boolean;
       herdrPanes?: () => Promise<readonly { paneId: string; agent: string }[]>;
-      /** The recorded transcript (default `/s/live.jsonl`, which does not exist: no lease to check). */
+      /** The recorded transcript (default: a real one whose header names `herdr-sess-0`). */
       file?: string;
-      sessionHolders?: (sessionId: string) => Promise<readonly number[]>;
+      sessionHolders?: (sessionId: string, transcript: string) => Promise<readonly SessionHolder[]>;
     } = {},
   ) {
     const omp = spawn("sleep", ["30"]);
@@ -1559,11 +1566,11 @@ describe("flip", { timeout: 20_000 }, () => {
     const pid = omp.pid as number;
     const sessions = [pane("idle")];
     const sealed: boolean[] = [];
-    const file = o.file ?? "/s/live.jsonl";
+    const file = o.file ?? herdrTranscript("herdr-sess-0");
     const r: Rig = rig({
       sessions,
       herdr: { polaris: { ...HERDR.polaris, sessionFile: file } },
-      ...(o.sessionHolders === undefined ? {} : { sessionHolders: o.sessionHolders }),
+      sessionHolders: o.sessionHolders ?? (() => Promise.resolve(alive(pid) ? [{ pid, lease: true, writer: true }] : [])),
       ...(o.now === undefined ? {} : { now: o.now }),
       ...(o.legacyBusy === undefined ? {} : { legacyBusy: o.legacyBusy }),
       ...(o.herdrPanes === undefined ? {} : { herdrPanes: o.herdrPanes }),
@@ -1588,7 +1595,7 @@ describe("flip", { timeout: 20_000 }, () => {
       },
     });
     r.panes.set("pane-1", { pid, herdrPane: "p1", sessionFile: file });
-    return { r, pid, omp, sessions, sealed };
+    return { r, pid, omp, sessions, sealed, file };
   }
   const noLaneFile = (r: Rig): boolean => !existsSync(join(r.assistantsDir, "polaris.lane.json"));
 
@@ -1628,12 +1635,14 @@ describe("flip", { timeout: 20_000 }, () => {
   });
 
   it("closes exactly that pane through herdr with the herdr path sealed, and writes the lane file only once its omp is disconnected and gone", async () => {
-    const { r, pid, sealed } = preFlip();
+    const { r, pid, sealed, file } = preFlip();
     expect(await r.lanes.flip("polaris")).toMatchObject({ result: "flipped", detail: expect.stringContaining(`omp ${String(pid)}`) });
     expect(r.closed).toEqual(["p1"]);
     expect(sealed).toEqual([true, true]);
     expect(alive(pid)).toBe(false);
-    expect(laneFile(r, "polaris")).toEqual({ v: 1, history: ["/s/a.jsonl", "/s/live.jsonl"] });
+    expect(laneFile(r, "polaris")).toEqual({ v: 1, history: ["/s/a.jsonl", file] });
+    // C1: the flip made it host-owned.
+    expect(readOwnedLedger(r.assistantsDir)).toEqual({ kind: "ok", owned: new Set(["polaris"]) });
     expect(r.lanes.managed("polaris")).toBe(true);
     expect(r.lanes.flipping("polaris")).toBe(false);
   });
@@ -1666,9 +1675,14 @@ describe("flip", { timeout: 20_000 }, () => {
     expect(r.closed).toEqual([]);
     expect(alive(pid)).toBe(true);
     expect(noLaneFile(r)).toBe(true);
-    // Once that omp is really gone (and herdr lists no unconnected omp pane), absence is positive.
+    // Once that omp is really gone (and herdr lists no unconnected omp pane), no listed pane is seen holding the recorded
+    // transcript's lease: no positive holder, still refused (r8 §8 lease row); nothing closed, no lane file.
     omp.kill("SIGKILL");
     await until(() => !alive(pid));
+    expect(await r.lanes.flip("polaris")).toMatchObject({ result: "refused", detail: expect.stringContaining("no live pane of Polaris") });
+    expect(noLaneFile(r)).toBe(true);
+    // A herdr record naming no transcript has nothing a writer could hold: absence of claimants is enough.
+    writeFileSync(join(r.assistantsDir, "polaris.json"), JSON.stringify({ history: [] }));
     expect(await r.lanes.flip("polaris")).toMatchObject({ result: "flipped", detail: expect.stringContaining("none disconnected") });
     expect(r.closed).toEqual([]);
   });
@@ -1843,20 +1857,23 @@ describe("flip", { timeout: 20_000 }, () => {
     const file = herdrTranscript("herdr-sess-1");
     const generic = anotherPid();
     const bystander = anotherPid();
-    const asked: string[] = [];
+    const asked: string[][] = [];
     const h = preFlip({
       file,
-      sessionHolders: (id) => {
-        asked.push(id);
-        return Promise.resolve([h.pid, generic]);
+      sessionHolders: (id, transcript) => {
+        asked.push([id, transcript]);
+        return Promise.resolve([
+          { pid: h.pid, lease: true, writer: true },
+          { pid: generic, lease: true, writer: false },
+        ]);
       },
     });
     h.sessions.push(fixtureSession({ id: "nova-1", kind: "assistant", assistant: "nova", status: "idle", herdrPane: "p7" }));
     h.r.panes.set("nova-1", { pid: bystander, herdrPane: "p7", sessionFile: "/s/nova.jsonl" });
     expect(await h.r.lanes.flip("polaris")).toMatchObject({ result: "refused", detail: expect.stringContaining(`omp ${String(generic)} holds the session lease`) });
-    expect(asked).toEqual(["herdr-sess-1"]);
+    expect(asked).toEqual([["herdr-sess-1", file]]);
     // With no claimant listed at all, the same lease refuses too; a lease that cannot be checked refuses.
-    const none = rig({ herdr: { polaris: { sessionFile: file, history: [] } }, sessionHolders: () => Promise.resolve([generic]) });
+    const none = rig({ herdr: { polaris: { sessionFile: file, history: [] } }, sessionHolders: () => Promise.resolve([{ pid: generic, lease: true, writer: false }]) });
     expect(await none.lanes.flip("polaris")).toMatchObject({ result: "refused", detail: expect.stringContaining("session lease") });
     const unknown = rig({ herdr: { polaris: { sessionFile: file, history: [] } }, sessionHolders: () => Promise.reject(new Error("lsof timed out")) });
     expect(await unknown.lanes.flip("polaris")).toMatchObject({ result: "refused", detail: expect.stringContaining("could not be checked") });
@@ -1871,15 +1888,77 @@ describe("flip", { timeout: 20_000 }, () => {
   it("Sol B3 / Astra 2: a lease still held once the closed pane's omp is gone is no absence: not published, alerted", async () => {
     const file = herdrTranscript("herdr-sess-2");
     const generic = anotherPid();
-    const h = preFlip({ file, sessionHolders: () => Promise.resolve(h.r.closed.length === 0 ? [h.pid] : [generic]) });
+    const h = preFlip({ file, sessionHolders: () => Promise.resolve([{ pid: h.r.closed.length === 0 ? h.pid : generic, lease: true, writer: false }]) });
     expect(await h.r.lanes.flip("polaris")).toMatchObject({ result: "failed", detail: expect.stringContaining(`omp ${String(generic)}`) });
     expect(h.r.closed).toEqual(["p1"]);
     expect(noLaneFile(h.r)).toBe(true);
     expect(h.r.lanes.managed("polaris")).toBe(false);
     expect(h.r.alerts().map((a) => a.kind)).toEqual(["held"]);
     // Only the pane's own omp held it: flipped.
-    const ok = preFlip({ file, sessionHolders: () => Promise.resolve(ok.r.closed.length === 0 ? [ok.pid] : []) });
+    const ok = preFlip({ file, sessionHolders: () => Promise.resolve(ok.r.closed.length === 0 ? [{ pid: ok.pid, lease: true, writer: true }] : []) });
     expect((await ok.r.lanes.flip("polaris")).result).toBe("flipped");
+  });
+
+  it("r8 §8 lease row (Sol, Astra): no positive holder is no proof: the pane's omp must be seen holding the lease, no other process may hold it or write the transcript; nothing closed otherwise", async () => {
+    // The pane's omp is not seen holding the lease (an older omp, or one leasing under another HOME): refused before anything closes.
+    const unseen = preFlip({ sessionHolders: () => Promise.resolve([]) });
+    expect(await unseen.r.lanes.flip("polaris")).toMatchObject({ result: "refused", detail: expect.stringContaining("is not seen holding the session lease") });
+    // It writes the transcript but holds no lease in this host's state root: no common lease domain, refused.
+    const noLease = preFlip({ sessionHolders: () => Promise.resolve([{ pid: noLease.pid, lease: false, writer: true }]) });
+    expect(await noLease.r.lanes.flip("polaris")).toMatchObject({ result: "refused", detail: expect.stringContaining("is not seen holding the session lease") });
+    // Another process has the transcript open for writing (no lease at all): refused, named.
+    const writer = anotherPid();
+    const extra = preFlip({
+      sessionHolders: () =>
+        Promise.resolve([
+          { pid: extra.pid, lease: true, writer: true },
+          { pid: writer, lease: false, writer: true },
+        ]),
+    });
+    expect(await extra.r.lanes.flip("polaris")).toMatchObject({ result: "refused", detail: expect.stringContaining(`omp ${String(writer)} has open for writing`) });
+    // A recorded transcript that does not exist cannot be shown held.
+    const goneDir = realpathSync(mkdtempSync(join(tmpdir(), "lane-gone-")));
+    roots.push(goneDir);
+    const missing = preFlip({ file: join(goneDir, "gone.jsonl") });
+    expect(await missing.r.lanes.flip("polaris")).toMatchObject({ result: "refused", detail: expect.stringContaining("does not exist") });
+    for (const h of [unseen, noLease, extra, missing]) {
+      expect(h.r.closed).toEqual([]);
+      expect(alive(h.pid)).toBe(true);
+      expect(noLaneFile(h.r)).toBe(true);
+    }
+  });
+
+  it("r8 §8 lease row (Astra): a recorded transcript that cannot be inspected (behind a directory the host cannot enter) refuses before anything closes; the lease is never asked", async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "lane-locked-")));
+    roots.push(dir);
+    const file = join(dir, "live.jsonl");
+    writeFileSync(file, `${JSON.stringify({ type: "session", id: "herdr-sess-3" })}\n`);
+    const asked: string[] = [];
+    const h = preFlip({
+      file,
+      sessionHolders: (id) => {
+        asked.push(id);
+        return Promise.resolve([{ pid: h.pid, lease: true, writer: true }]);
+      },
+    });
+    chmodSync(dir, 0o000);
+    try {
+      expect(await h.r.lanes.flip("polaris")).toMatchObject({ result: "refused", detail: expect.stringContaining("could not be checked") });
+    } finally {
+      chmodSync(dir, 0o700);
+    }
+    expect(asked).toEqual([]);
+    expect(h.r.closed).toEqual([]);
+    expect(alive(h.pid)).toBe(true);
+    expect(noLaneFile(h.r)).toBe(true);
+  });
+
+  it("r8 §8 lease row: the check runs again after the close: an inspection that fails then is no absence (failed, not published, alerted)", async () => {
+    const h = preFlip({ sessionHolders: () => (h.r.closed.length === 0 ? Promise.resolve([{ pid: h.pid, lease: true, writer: true }]) : Promise.reject(new Error("lsof: status error"))) });
+    expect(await h.r.lanes.flip("polaris")).toMatchObject({ result: "failed", detail: expect.stringContaining("could not be checked") });
+    expect(h.r.closed).toEqual(["p1"]);
+    expect(noLaneFile(h.r)).toBe(true);
+    expect(h.r.alerts().map((a) => a.kind)).toEqual(["held"]);
   });
 
   it("Sol B3 / Astra 2: a claimant labelled as another assistant on the recorded transcript is refused, never closed", async () => {
@@ -1891,10 +1970,12 @@ describe("flip", { timeout: 20_000 }, () => {
     expect(noLaneFile(h.r)).toBe(true);
   });
 
-  it("Sol SF publication_failed: a lane file that cannot be written after the pane is gone is alerted; the lane stays herdr", async () => {
+  it("Sol SF publication_failed: a lane file that cannot be written after the pane is gone is alerted; the lane stays herdr (C1: listed in the ledger before the write, taken back after it failed)", async () => {
     const h = preFlip();
     const write = h.r.lanes.store.write.bind(h.r.lanes.store);
+    const atWrite: unknown[] = [];
     h.r.lanes.store.write = (id, record) => {
+      atWrite.push(readOwnedLedger(h.r.assistantsDir));
       if (id === "polaris") throw enospc();
       write(id, record);
     };
@@ -1904,6 +1985,8 @@ describe("flip", { timeout: 20_000 }, () => {
     expect(h.r.lanes.managed("polaris")).toBe(false);
     expect(h.r.lanes.flipping("polaris")).toBe(false);
     expect(h.r.alerts()).toEqual([expect.objectContaining({ agent: "polaris", kind: "publication_failed" })]);
+    expect(atWrite).toEqual([{ kind: "ok", owned: new Set(["polaris"]) }]);
+    expect(readOwnedLedger(h.r.assistantsDir)).toEqual({ kind: "ok", owned: new Set() });
   });
 });
 
@@ -2118,6 +2201,139 @@ describe("lane authority: marker, restart, registry", { timeout: 20_000 }, () =>
     expect(readFileSync(join(r.assistantsDir, "polaris.lane.json"), "utf8")).toBe("{corrupt");
     expect(r.alerts().map((a) => a.kind)).toContain("persist_failed");
   });
+
+  /** The ids lanes-owned.json lists (C1), sorted; none when it does not exist or does not parse. */
+  const owned = (r: Rig): string[] => {
+    const read = readOwnedLedger(r.assistantsDir);
+    return read.kind === "ok" ? [...read.owned].sort() : [];
+  };
+  const EXCLUDED = ["nova", "iris", "astra", "penny"];
+  const MORE: LaneAgent[] = [
+    { id: "astra", title: "Astra", profile: "personal" },
+    { id: "penny", title: "Penny", profile: "personal" },
+  ];
+
+  it("r8 Astra (b)1 / Sol B2: an excluded assistant's launch dir that cannot be read (mode 000) or loops gets no marker, no hold and no thread row, before or after a restart; one stray_marker at most; all four excluded (Nova, Iris, Astra, Penny)", async () => {
+    const locked: string[] = [];
+    const r = rig({
+      allowed: ["polaris"],
+      agents: MORE,
+      lanes: { polaris: { v: 1, history: [] } },
+      setup: ({ sessionsRoot }) => {
+        for (const id of ["nova", "iris", "penny"]) {
+          const dir = join(sessionsRoot, id);
+          mkdirSync(join(dir, "launch-1"), { recursive: true });
+          chmodSync(dir, 0o000);
+          locked.push(dir);
+        }
+        // Sol's variant: a looping entry (ELOOP on stat).
+        symlinkSync(join(sessionsRoot, "astra"), join(sessionsRoot, "astra"));
+      },
+    });
+    try {
+      const check = async (h: Rig): Promise<void> => {
+        for (const id of EXCLUDED) {
+          expect(existsSync(join(h.assistantsDir, `${id}.lane.json`))).toBe(false);
+          expect(h.lanes.managed(id)).toBe(false);
+          expect(h.lanes.helloGate({ sessionId: `${id}-1`, pid: 4100, kind: "assistant", assistant: id })).toBeNull();
+          expect((await refusal(h.lanes.submit(id, "hi", "user"))).code).toBe("agent_not_found");
+        }
+        expect(h.lanes.listing().map((lane) => lane.agent)).toEqual(["polaris"]);
+        expect(h.rows.filter((row) => row.id !== "polaris")).toEqual([]);
+        expect(owned(h)).toEqual(["polaris"]);
+      };
+      const alertsFor = (h: Rig): string[] =>
+        h
+          .alerts()
+          .filter((a) => EXCLUDED.includes(a.agent))
+          .map((a) => `${a.agent} ${a.kind}`)
+          .sort();
+      await check(r);
+      expect(alertsFor(r)).toEqual(["astra stray_marker", "iris stray_marker", "nova stray_marker", "penny stray_marker"]);
+      // Polaris is served as before.
+      await r.lanes.submit("polaris", "still served", "user");
+      await r.lanes.shutdown();
+      const restarted = rig({ root: r.root, allowed: ["polaris"], agents: MORE });
+      await check(restarted);
+      // The new host says so once more per stray, nothing else.
+      expect(alertsFor(restarted)).toEqual(["astra stray_marker", "astra stray_marker", "iris stray_marker", "iris stray_marker", "nova stray_marker", "nova stray_marker", "penny stray_marker", "penny stray_marker"]);
+    } finally {
+      for (const dir of locked) chmodSync(dir, 0o700);
+    }
+  });
+
+  it("C1 / r8 §8 (Sol, Astra) shrinking lanes to [] under a running Polaris: it stays managed and held (config_withdrawn); turns, controls, rollover and release are refused with nothing sent; backout returns it and only then leaves the ledger", async () => {
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: [SETTLED] });
+    // An r7-era lane file of an eligible id is recorded as host-owned at load.
+    expect(owned(r)).toEqual(["polaris"]);
+    await r.lanes.submit("polaris", "hi", "user");
+    await finish(r, 0, "hi");
+    const own = r.lanes.sessionOf("polaris") as string;
+    writeChildEnv(join(r.agentHome, ".omp", "assistant", "child-env.json"), []);
+    expect(r.lanes.managed("polaris")).toBe(true);
+    expect(r.alerts().filter((a) => a.kind === "config_withdrawn").map((a) => a.agent)).toEqual(["polaris"]);
+    expect((await refusal(r.lanes.submit("polaris", "after the shrink", "user"))).message).toContain("config_withdrawn");
+    expect(() => r.lanes.admit(own, "a note")).toThrow(/config_withdrawn/);
+    expect(await r.lanes.rollover("polaris", Date.now())).toMatchObject({ result: "held", detail: expect.stringContaining("config_withdrawn") });
+    expect((await r.lanes.release("polaris")).result).toBe("refused");
+    expect(r.commands(0).filter((command) => JSON.stringify(command).includes("after the shrink"))).toEqual([]);
+    expect(r.spawns).toHaveLength(1);
+    expect(owned(r)).toEqual(["polaris"]);
+    expect(await r.lanes.backout("polaris", false)).toMatchObject({ result: "returned" });
+    expect(existsSync(join(r.assistantsDir, "polaris.lane.json"))).toBe(false);
+    expect(owned(r)).toEqual([]);
+    expect(r.lanes.managed("polaris")).toBe(false);
+  });
+
+  it("C1 restart after the shrink: the owned Polaris loads held (config_withdrawn), never herdr, its herdr record untouched; backout from the replacement returns it and clears the ledger; a stray Nova marker with no ledger entry stays a stray", async () => {
+    const r = rig({ lanes: { polaris: { v: 1, history: ["/s/managed.jsonl"] } }, herdr: { polaris: { sessionFile: "/s/herdr-old.jsonl", history: [] } } });
+    expect(owned(r)).toEqual(["polaris"]);
+    await r.lanes.shutdown();
+    writeFileSync(join(r.assistantsDir, "nova.lane.json"), JSON.stringify({ v: 1, history: [] }));
+    const herdrRecord = readFileSync(join(r.assistantsDir, "polaris.json"), "utf8");
+    const restarted = rig({ root: r.root, allowed: [] });
+    expect(restarted.lanes.managed("polaris")).toBe(true);
+    expect(restarted.lanes.listing()).toEqual([expect.objectContaining({ agent: "polaris", state: "held", held: expect.stringContaining("config_withdrawn") })]);
+    expect((await refusal(restarted.lanes.submit("polaris", "hi", "user"))).message).toContain("config_withdrawn");
+    expect(await restarted.lanes.rollover("polaris", Date.now())).toMatchObject({ result: "held" });
+    // Release is no way out while lanes does not name it: only a backout is.
+    expect(await restarted.lanes.release("polaris")).toMatchObject({ result: "refused", detail: expect.stringContaining("does not name polaris") });
+    expect(restarted.spawns).toHaveLength(0);
+    expect(restarted.seeds).toHaveLength(0);
+    expect(readFileSync(join(r.assistantsDir, "polaris.json"), "utf8")).toBe(herdrRecord);
+    expect(restarted.alerts().filter((a) => a.agent === "polaris").map((a) => a.kind)).toEqual(["config_withdrawn"]);
+    // Nova: a marker with no ledger entry, which lanes excludes, is a stray: no authority, only the r7 alert.
+    expect(restarted.lanes.managed("nova")).toBe(false);
+    expect(restarted.lanes.helloGate({ sessionId: "n1", pid: 4100, kind: "assistant", assistant: "nova" })).toBeNull();
+    expect(restarted.alerts().filter((a) => a.agent === "nova").map((a) => a.kind)).toEqual(["stray_marker"]);
+    expect(owned(restarted)).toEqual(["polaris"]);
+    expect((await restarted.lanes.backout("polaris", false)).result).toBe("returned");
+    expect(owned(restarted)).toEqual([]);
+    expect(restarted.lanes.managed("polaris")).toBe(false);
+  });
+
+  it("C1: an owned id with no lane file is held (marker rewritten), and one whose tombstone is newer finished its return and leaves the ledger; an unreadable ledger holds every lane with a file and touches no other", async () => {
+    const ledger = (ids: string[]): string => JSON.stringify({ v: 1, owned: Object.fromEntries(ids.map((id) => [id, { since: "2026-11-01T00:00:00.000Z" }])) });
+    const orphan = rig({ allowed: [], setup: ({ assistantsDir }) => writeFileSync(join(assistantsDir, "lanes-owned.json"), ledger(["polaris"])) });
+    expect(orphan.lanes.managed("polaris")).toBe(true);
+    expect(orphan.lanes.listing()[0]).toMatchObject({ agent: "polaris", state: "held", held: expect.stringContaining("host-owned") });
+    expect(laneFile(orphan, "polaris")).toMatchObject({ held: { reason: expect.stringContaining("host-owned") } });
+    const finished = rig({
+      setup: ({ assistantsDir }) => {
+        writeFileSync(join(assistantsDir, "lanes-owned.json"), ledger(["polaris"]));
+        writeFileSync(join(assistantsDir, "polaris.lane.returned-2026-11-02T00-00-00-000Z.json"), JSON.stringify({ v: 1, history: [] }));
+      },
+    });
+    expect(finished.lanes.managed("polaris")).toBe(false);
+    expect(owned(finished)).toEqual([]);
+    expect(existsSync(join(finished.assistantsDir, "polaris.lane.json"))).toBe(false);
+    const unreadable = rig({ lanes: { polaris: { v: 1, history: [] } }, setup: ({ assistantsDir }) => writeFileSync(join(assistantsDir, "lanes-owned.json"), "{half") });
+    expect(unreadable.lanes.listing()[0]).toMatchObject({ agent: "polaris", state: "held", held: expect.stringContaining("lanes-owned.json not JSON") });
+    expect(unreadable.lanes.managed("iris")).toBe(false);
+    expect(existsSync(join(unreadable.assistantsDir, "iris.lane.json"))).toBe(false);
+    expect(await unreadable.lanes.release("polaris")).toMatchObject({ result: "refused", detail: expect.stringContaining("lanes-owned.json") });
+    expect(readFileSync(join(unreadable.assistantsDir, "lanes-owned.json"), "utf8")).toBe("{half");
+  });
 });
 
 describe("shutdown", { timeout: 20_000 }, () => {
@@ -2187,6 +2403,35 @@ describe("bounded transcript scans (Sol B5)", { timeout: 20_000 }, () => {
     }
     writeFileSync(join(deep, "x.jsonl"), "{}\n");
     expect(await lastActivityMs(file, Number.POSITIVE_INFINITY, () => 0)).toBeNull();
+  });
+
+  it("Astra r8 SF clock: a subagent directory the busy walk cannot read is busy (null), not the old transcript mtime; one that is simply absent counts as none", async () => {
+    const dir = scratch();
+    const file = join(dir, "t.jsonl");
+    writeFileSync(file, "{}\n");
+    const old = new Date(Date.now() - 3_600_000);
+    utimesSync(file, old, old);
+    // No sibling dir at all: nothing to count but the transcript.
+    expect(await lastActivityMs(file, Number.POSITIVE_INFINITY, () => 0)).toBe(old.getTime());
+    const agents = join(dir, "t", "agents");
+    mkdirSync(agents, { recursive: true });
+    // Fresh work the walk cannot see.
+    writeFileSync(join(agents, "fresh.jsonl"), "{}\n");
+    chmodSync(agents, 0o000);
+    try {
+      expect(await lastActivityMs(file, Number.POSITIVE_INFINITY, () => 0)).toBeNull();
+    } finally {
+      chmodSync(agents, 0o700);
+    }
+    // The top sibling dir itself unreadable: busy too.
+    chmodSync(join(dir, "t"), 0o000);
+    try {
+      expect(await lastActivityMs(file, Number.POSITIVE_INFINITY, () => 0)).toBeNull();
+    } finally {
+      chmodSync(join(dir, "t"), 0o700);
+    }
+    // Readable again: the fresh work counts.
+    expect(await lastActivityMs(file, Number.POSITIVE_INFINITY, () => 0)).toBeGreaterThan(old.getTime());
   });
 
   it("grewPast reads at most LATE_TAIL_BYTES past the cursor: omp's exit marker alone is not late, any other row or a large growth is", async () => {

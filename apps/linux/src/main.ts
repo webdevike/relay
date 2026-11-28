@@ -49,7 +49,7 @@ import type { ConsultResult } from "./seams";
 import { AssistantRegistry, type FieldChange } from "./assistant/admin";
 import { defaultSocketPath, OmpBridgeProvider } from "./agents/bridge";
 import { Lanes } from "./assistant/lane";
-import { sessionLeaseHolders } from "./assistant/session-lease";
+import { sessionHolders } from "./assistant/session-lease";
 import { ManagedProvider } from "./assistant/managed-provider";
 import { openBridgeLink, SubagentFileMirrors } from "./agents/subagent-mirrors";
 import { ownedSessions } from "./agents/owned-sessions";
@@ -503,8 +503,8 @@ function serve(
           paneProcesses: (paneId) => herdrPaneProcesses(paneId),
           closePane: (paneId) => closeHerdrPane(paneId),
           herdrPanes: async () => (await listHerdrAgents()).agents.map((pane) => ({ paneId: pane.pane_id, agent: pane.agent })),
-          // Who holds the recorded transcript's omp session lease (bounded `lsof`): the flip's positive owner check.
-          sessionHolders: (sessionId) => sessionLeaseHolders(sessionId),
+          // Who holds the recorded transcript's omp session lease or has it open for writing (bounded `lsof`): the flip's positive owner check.
+          sessionHolders: (sessionId, transcript) => sessionHolders(sessionId, transcript),
           reconnected: () => agents.reconnected(),
           legacyBusy: (id) => assistant?.thread(id)?.legacyBusy() ?? false,
           blocked: (sessionId) => agents.pendingAsk(sessionId) !== null || agents.pendingApproval(sessionId) !== null,
