@@ -6,6 +6,7 @@
 import type { ArtifactAction } from '@evaos/chat-core/artifacts'
 import type { Profile } from '@evaos/chat-core/launch'
 import type { StudioOp } from '@evaos/contract'
+import { randomUUID } from 'node:crypto'
 
 /** Relay's image limits for one reply (protocol `AgentImage`, `MAX_REPLY_IMAGES`). */
 export const RELAY_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const
@@ -59,8 +60,19 @@ export type RelayCommand =
   | { kind: 'agent.deny'; sessionId: string; approvalId: string }
   /** Starts omp on the host, or with `resume` reopens that past session; see `agent.started`. */
   | { kind: 'agent.start'; resume?: string; profile?: Profile; thinkingLevel?: string }
-  /** Isaac's words to registry agent `agent`'s thread; the host starts the thread if needed. */
-  | { kind: 'assistant.turn'; agent: string; text: string }
+  /**
+   * Words to registry agent `agent`'s thread; the host starts the thread if needed. `clientId`: one of
+   * Isaac's own turns (`turnCommand`), which a host running the agent as a managed lane receipts and,
+   * while it works, queues durably like a phone's; without one (a background line, the start
+   * greeting) it is refused while the lane works, as before.
+   */
+  | {
+      kind: 'assistant.turn'
+      agent: string
+      text: string
+      images?: RelayImage[]
+      clientId?: string
+    }
   /** Closes open ask `id` of agent `agent`'s thread: answered (with the answer's words) or dismissed. */
   | {
       kind: 'assistant.ask.resolve'
@@ -115,6 +127,28 @@ export function replyCommand(
     sessionId,
     text,
     submit: true,
+    ...(images.length > 0 ? { images: [...images] } : {}),
+  }
+}
+
+/** An assistant turn's wait: the host may have to start the thread, or a managed lane launch, first. */
+export const ASSISTANT_TURN_TIMEOUT_MS = 45_000
+
+/**
+ * Isaac's own turn to assistant `agent` (`text` already surface-tagged where it was typed), with a
+ * fresh `clientId`, as the phone sends one: a managed lane that is working queues it (receipt before
+ * the ack) and sends it after the current turn instead of refusing it.
+ */
+export function turnCommand(
+  agent: string,
+  text: string,
+  images: readonly RelayImage[] = [],
+): RelayCommand {
+  return {
+    kind: 'assistant.turn',
+    agent,
+    text,
+    clientId: randomUUID(),
     ...(images.length > 0 ? { images: [...images] } : {}),
   }
 }

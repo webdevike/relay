@@ -31,7 +31,14 @@ import {
 } from '@evaos/chat-core/launch'
 import type { LaunchPatch, LaunchState } from '@evaos/contract'
 import type { RelayLink, RelaySessionEvent } from '../relay/client'
-import { configureCommand, relayImages, replyCommand, type RelayImage } from '../relay/commands'
+import {
+  ASSISTANT_TURN_TIMEOUT_MS,
+  configureCommand,
+  relayImages,
+  replyCommand,
+  turnCommand,
+  type RelayImage,
+} from '../relay/commands'
 import type { DialogOutcome, RelaySession } from '../relay/feed'
 import {
   answerFor,
@@ -560,23 +567,28 @@ export class SessionManager {
     return null
   }
 
-  /** Sends text and images into a session omp runs elsewhere (native reply_away). */
+  /**
+   * Sends text and images into a session omp runs elsewhere (native reply_away). A registry
+   * assistant's session gets Isaac's words as his turn to that assistant (`assistant.turn` with a
+   * `clientId`, as the phone sends it), so a managed lane that is working queues it durably instead
+   * of refusing it; any other session gets them as `agent.reply`.
+   */
   private async replyAway(
     pane: Pane,
     text: string,
     images: ReadonlyArray<{ mimeType: string; data: string }> | undefined,
   ): Promise<void> {
-    const session = pane.remote!.away!.id
+    const away = pane.remote!.away!
     const sending = relayImagesOrThrow(images)
     const sent = this.addPrompt(pane, text, images)
+    const words = tagged(text, this.deps.machineLabel, this.deps.surfaceDetail?.())
     try {
-      await this.deps.relay!.command(
-        replyCommand(
-          session,
-          tagged(text, this.deps.machineLabel, this.deps.surfaceDetail?.()),
-          sending,
-        ),
-      )
+      if (away.kind === 'assistant' && away.assistant !== null)
+        await this.deps.relay!.command(
+          turnCommand(away.assistant, words, sending),
+          ASSISTANT_TURN_TIMEOUT_MS,
+        )
+      else await this.deps.relay!.command(replyCommand(away.id, words, sending))
     } catch (e) {
       this.dropPrompt(pane, sent)
       throw relayFailure(e)
