@@ -8,18 +8,32 @@
  * turns discovery off (configured, installed and profile extensions included) and `--extension <bridge>`
  * names the pinned bridge (omp: "Disable extension discovery (explicit -e paths still work)").
  *
- * Framing (Sol SF): the host speaks RPC protocol v1 and never sends `negotiate_protocol`, so the lossless
- * v2 chunked framing is not used. Under v1 omp caps every frame it writes at 1 MiB including the newline
- * (`MAX_RPC_FRAME_BYTES`, advertised as `maxFrameBytes`); a bigger response becomes an `rpc_frame_error`
- * and a bigger event is compacted or shrunk (long tool output, large images) before it reaches the host.
- * The host's own 8 MiB line guard (`DEFAULT_MAX_FRAME_BYTES`) only bounds host memory: it is not omp's
- * limit, and nothing between 1 MiB and 8 MiB ever arrives intact. Host-to-omp lines are not capped by omp.
+ * Framing (Sol SF / Sol B5): the host speaks RPC protocol v1 and never sends `negotiate_protocol`; v2 is
+ * not needed. v2 only chunks omp's *outbound* frames, and every outbound frame the host relies on is
+ * small: the event filter is empty (`set_event_filter []`), so omp writes only responses, `prompt_result`,
+ * dialogs, `command_output` and the command list. Under v1 omp caps each of those at 1 MiB including the
+ * newline (`MAX_RPC_FRAME_BYTES`, advertised as `maxFrameBytes`); a bigger response arrives as
+ * `success:false` ("exceeded the transport limit"), which every caller reads as a refusal or busy, never as
+ * success, and a bigger dialog event is shrunk, which fails validation and is cancelled. The host's own
+ * 8 MiB line guard (`DEFAULT_MAX_FRAME_BYTES`) only bounds host memory. Inbound, omp reads one unchunked
+ * JSONL line of any length (pinned `modes/rpc/rpc-input.ts` `readLines`, no cap; rpc.md only says clients
+ * SHOULD stay near 1 MiB), so a phone turn's photos are not cut to 1 MiB: what the host writes is bounded
+ * by `MAX_INPUT_FRAME_BYTES` instead (the phone's own limits, 4 photos of ≤ 6 MiB base64 plus text), and
+ * anything larger is refused before it is written.
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, createReadStream, ftruncateSync, openSync, writeSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { z } from "zod";
+import { MAX_IMAGE_BASE64, MAX_REPLY_IMAGES } from "@relay/protocol";
+
+/**
+ * The longest line the host writes to omp (see Framing above): a turn with the phone's most photos at
+ * their largest (`MAX_REPLY_IMAGES` × `MAX_IMAGE_BASE64`) plus 1 MiB for its text and the frame. A longer
+ * line is refused before anything is written.
+ */
+export const MAX_INPUT_FRAME_BYTES = MAX_REPLY_IMAGES * MAX_IMAGE_BASE64 + 1024 * 1024;
 
 // ---------------------------------------------------------------------------------------------
 // child-env.json
@@ -201,8 +215,12 @@ export function childArgv(config: ChildEnvConfig, o: { sessionDir: string; profi
 // ---------------------------------------------------------------------------------------------
 
 export interface PreflightDeps {
-  /** Must not block the host loop (`sha256File`): omp and bun are tens of MiB. */
-  sha256(path: string): Promise<string>;
+  /**
+   * Must not block the host loop (`sha256File`): omp and bun are tens of MiB. `signal` aborts when the
+   * caller's deadline passes or its launch is cancelled; an implementation that ignores it is still cut
+   * off at once by `preflight` (only its read goes on to its own bound).
+   */
+  sha256(path: string, signal?: AbortSignal): Promise<string>;
   realpath(p: string): string;
   exists(p: string): boolean;
   isDir0700(p: string): boolean;
@@ -215,40 +233,69 @@ export const HASH_TIMEOUT_MS = 15_000;
 
 /**
  * sha256 of a file read as a stream: the loop only hashes one chunk at a time between reads, so other
- * work keeps running during a 100 MiB binary. Rejects after `timeoutMs`, closing the stream.
+ * work keeps running during a 100 MiB binary. Rejects after `timeoutMs`, or when `signal` aborts,
+ * closing the stream either way.
  */
-export function sha256File(path: string, timeoutMs = HASH_TIMEOUT_MS): Promise<string> {
+export function sha256File(path: string, timeoutMs = HASH_TIMEOUT_MS, signal?: AbortSignal): Promise<string> {
   const { promise, resolve, reject } = Promise.withResolvers<string>();
   const hash = createHash("sha256");
   const stream = createReadStream(path, { highWaterMark: 256 * 1024 });
-  const timer = setTimeout(() => {
-    stream.destroy();
-    reject(new Error(`hashing ${path} took longer than ${String(timeoutMs)} ms`));
-  }, timeoutMs);
-  stream.on("data", (chunk) => hash.update(chunk));
-  stream.on("error", (error) => {
+  const stop = (error: Error): void => {
     clearTimeout(timer);
+    signal?.removeEventListener("abort", aborted);
+    stream.destroy();
     reject(error);
-  });
+  };
+  const timer = setTimeout(() => stop(new Error(`hashing ${path} took longer than ${String(timeoutMs)} ms`)), timeoutMs);
+  const aborted = (): void => stop(abortError(signal));
+  if (signal?.aborted === true) aborted();
+  else signal?.addEventListener("abort", aborted, { once: true });
+  stream.on("data", (chunk) => hash.update(chunk));
+  stream.on("error", (error) => stop(error));
   stream.on("end", () => {
     clearTimeout(timer);
+    signal?.removeEventListener("abort", aborted);
     resolve(hash.digest("hex"));
   });
   return promise;
 }
 
+function abortError(signal: AbortSignal | undefined): Error {
+  const reason: unknown = signal?.reason;
+  return reason instanceof Error ? reason : new Error(reason === undefined ? "stopped" : String(reason));
+}
+
+/** `work`, or a rejection the moment `signal` aborts, whether or not the work itself listens to it. */
+function untilAborted<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (signal === undefined) return work;
+  if (signal.aborted) return Promise.reject(abortError(signal));
+  const { promise, resolve, reject } = Promise.withResolvers<T>();
+  const stop = (): void => reject(abortError(signal));
+  signal.addEventListener("abort", stop, { once: true });
+  work.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
+  return promise;
+}
+
 type Checked = { ok: true } | { ok: false; reason: string };
 
-/** Every spawn. Reasons name paths and secret names, never values. */
-export async function preflight(config: ChildEnvConfig, deps: PreflightDeps, readSecrets: (f: string) => string): Promise<Checked> {
+/**
+ * Every spawn. Reasons name paths and secret names, never values. `signal` (a turn's one deadline, a
+ * cancelled launch) stops it between and during hashes: the answer is then a refusal naming why, so
+ * nothing is spawned past the caller's deadline (Sol SF / Astra SF clock).
+ */
+export async function preflight(config: ChildEnvConfig, deps: PreflightDeps, readSecrets: (f: string) => string, signal?: AbortSignal): Promise<Checked> {
   const fail = (reason: string) => ({ ok: false as const, reason });
+  // A call, not a property read, so the check after the await is not narrowed away by the one before it.
+  const stopped = (): boolean => signal?.aborted === true;
   const pinned = async (label: string, path: string, want: string): Promise<string | null> => {
+    if (stopped()) return abortError(signal).message;
     if (!isAbsolute(path)) return `${label} ${path} is not an absolute path`;
     if (!deps.exists(path)) return `${label} ${path} missing`;
     let got: string;
     try {
-      got = await deps.sha256(deps.realpath(path));
+      got = await untilAborted(deps.sha256(deps.realpath(path), signal), signal);
     } catch (e) {
+      if (stopped()) return abortError(signal).message;
       return `${label} ${path} unreadable (${e instanceof Error ? e.message : String(e)})`;
     }
     return got === want ? null : `${label} sha256 does not match child-env`;
@@ -294,6 +341,7 @@ export async function preflightLane(
   prime: string,
   deps: PreflightDeps,
   readText: (f: string) => string,
+  signal?: AbortSignal,
 ): Promise<Checked> {
   if (!config.lanes.includes(id)) return { ok: false, reason: `${id} is not enabled for omp lanes on this host (child-env.json lanes)` };
   let text: string;
@@ -303,7 +351,7 @@ export async function preflightLane(
     return { ok: false, reason: `prime ${prime} missing or unreadable` };
   }
   if (text.trim().length === 0) return { ok: false, reason: `prime ${prime} is empty` };
-  return preflight(config, deps, readText);
+  return preflight(config, deps, readText, signal);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -359,6 +407,7 @@ interface Pending {
   resolve: (frame: Record<string, unknown>) => void;
   reject: (e: Error) => void;
   timer: ReturnType<typeof setTimeout>;
+  onAnswer: ((frame: Record<string, unknown>) => void) | undefined;
 }
 
 type ExitInfo = { code: number | null; signal: string | null };
@@ -567,6 +616,13 @@ export class OmpChild {
       if (p) {
         this.pending.delete(obj["id"]);
         clearTimeout(p.timer);
+        // The caller's bookkeeping runs now, before the next line of this chunk (a late error, a
+        // `prompt_result`) is dispatched: the resolve below only continues the caller after them (Astra 3c).
+        try {
+          p.onAnswer?.(obj);
+        } catch (e) {
+          this.log(`onAnswer threw: ${e instanceof Error ? e.message : String(e)}`);
+        }
         p.resolve(obj);
         return;
       }
@@ -592,8 +648,12 @@ export class OmpChild {
     const stdin = this.proc.stdin;
     if (this.stdinClosed || !this.alive() || !stdin || stdin.destroyed || stdin.writableEnded) throw new Error("omp child stdin is closed");
     if (stdin.writableLength > MAX_QUEUED_BYTES) throw new Error("omp child stdin backlog too large");
+    const line = `${JSON.stringify(frame)}\n`;
+    const bytes = Buffer.byteLength(line);
+    if (bytes > MAX_INPUT_FRAME_BYTES)
+      throw new Error(`the message is too large for omp (${(bytes / 1048576).toFixed(1)} MiB, at most ${String(MAX_INPUT_FRAME_BYTES / 1048576)} MiB)`);
     // Node queues what the pipe will not take yet and drains in order; writableLength above bounds that queue.
-    stdin.write(`${JSON.stringify(frame)}\n`);
+    stdin.write(line);
   }
 
   send(frame: Record<string, unknown>): void {
@@ -602,26 +662,28 @@ export class OmpChild {
 
   /**
    * Sends `command` and resolves with its `response`. A caller that must match later frames to it
-   * (a `prompt`'s `prompt_result`) passes its own `id`. Rejects with `Unanswered` once the line was
-   * written but no response came (timeout, exit, close), else with a plain `Error` (nothing written).
+   * (a `prompt`'s `prompt_result`) passes its own `id`, and `onAnswer`, which sees the response
+   * synchronously, before any later frame of the same read is dispatched. Rejects with `Unanswered`
+   * once the line was written but no response came (timeout, exit, close), else with a plain `Error`
+   * (nothing written).
    */
-  request(command: Record<string, unknown>, timeoutMs: number): Promise<Record<string, unknown>> {
-    return new Promise((resolve, reject) => {
-      const id = typeof command["id"] === "string" && command["id"] !== "" ? command["id"] : `relay-${this.nextId++}`;
-      const type = typeof command["type"] === "string" ? command["type"] : "?";
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Unanswered(`omp request ${type} timed out after ${timeoutMs} ms`, "timeout"));
-      }, timeoutMs);
-      this.pending.set(id, { resolve, reject, timer });
-      try {
-        this.write({ ...command, id });
-      } catch (e) {
-        this.pending.delete(id);
-        clearTimeout(timer);
-        reject(e instanceof Error ? e : new Error(String(e)));
-      }
-    });
+  request(command: Record<string, unknown>, timeoutMs: number, onAnswer?: (frame: Record<string, unknown>) => void): Promise<Record<string, unknown>> {
+    const { promise, resolve, reject } = Promise.withResolvers<Record<string, unknown>>();
+    const id = typeof command["id"] === "string" && command["id"] !== "" ? command["id"] : `relay-${this.nextId++}`;
+    const type = typeof command["type"] === "string" ? command["type"] : "?";
+    const timer = setTimeout(() => {
+      this.pending.delete(id);
+      reject(new Unanswered(`omp request ${type} timed out after ${timeoutMs} ms`, "timeout"));
+    }, timeoutMs);
+    this.pending.set(id, { resolve, reject, timer, onAnswer });
+    try {
+      this.write({ ...command, id });
+    } catch (e) {
+      this.pending.delete(id);
+      clearTimeout(timer);
+      reject(e instanceof Error ? e : new Error(String(e)));
+    }
+    return promise;
   }
 
   async getState(timeoutMs = 5000): Promise<Record<string, unknown> | null> {

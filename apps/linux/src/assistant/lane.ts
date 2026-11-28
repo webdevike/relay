@@ -15,8 +15,8 @@
 
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
-import { open, readdir, readFile, stat } from "node:fs/promises";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { type FileHandle, lstat, open, readdir, stat } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import type { AgentApproval, AgentAsk, AgentAskAnswer, AgentSession, AgentSkill, ApprovalConfirmation, AssistantMessage } from "@relay/protocol";
 import { type Actor, createActor, fromPromise, type SnapshotFrom, type StateValue, waitFor } from "xstate";
@@ -32,7 +32,7 @@ import {
   preflightLane,
   primePath,
 } from "../agents/omp-rpc";
-import { type OmpDialogChange, OmpDialogs } from "../agents/omp-ui";
+import { type AnswerOutcome, type OmpDialogChange, OmpDialogs } from "../agents/omp-ui";
 import { AckFailure, type AgentProviderChange, IndeterminateAck } from "../seams";
 import {
   type LaneChildRef,
@@ -57,6 +57,8 @@ export const LANE_DELIVER_MS = 20_000;
 export const LANE_ADMIT_MIN_MS = 5_000;
 /** How long `get_state` may take during a quiet check. */
 export const LANE_STATE_MS = 3_000;
+/** How long before a rollover's deadline its quiet check gives up, so the `busy` answer (nothing done) arrives by the deadline. */
+export const LANE_QUIET_MARGIN_MS = 250;
 /** The rollover job's busy rule: a transcript touched in this window is busy. */
 export const LANE_BUSY_MS = 10 * 60_000;
 /** How long the host waits for a lane operation's answer before reporting it pending. */
@@ -194,12 +196,47 @@ function sameFile(a: string, b: string): boolean {
   }
 }
 
-/** Whether a transcript has at least one message row (a launch that never materialized has none). Async I/O: transcripts can be large and the host loop serves every lane (r6 Astra 9). */
-async function hasMessages(file: string): Promise<boolean> {
+/** What one transcript scan may read before it stops (Sol B5): the host loop serves every lane, Dot and the phones. */
+export const SCAN_BYTES = 16 * 1024 * 1024;
+const SCAN_CHUNK = 64 * 1024;
+/** omp's exit marker is one short row: a transcript that grew past a close's cursor by more than this grew by something else. */
+export const LATE_TAIL_BYTES = 64 * 1024;
+/** The busy walk's budgets: entries visited, depth, and time; past any of them it cannot tell (read as busy). */
+export const WALK_ENTRIES = 20_000;
+export const WALK_DEPTH = 8;
+const WALK_MS = 2_000;
+
+/**
+ * Whether a transcript has at least one message row (a launch that never materialized has none). Streams
+ * the file in chunks and stops at the first one; past `SCAN_BYTES` without one, a transcript that large is
+ * taken to have turns (it is recapped rather than skipped). Never reads a whole transcript (Sol B5).
+ */
+export async function hasMessages(file: string): Promise<boolean> {
+  const needle = Buffer.from('"type":"message"');
+  let handle: FileHandle;
   try {
-    return (await readFile(file, "utf8")).split("\n").some((line) => line.startsWith("{") && line.includes('"type":"message"'));
+    handle = await open(file, "r");
   } catch {
     return false;
+  }
+  try {
+    const buf = Buffer.alloc(SCAN_CHUNK + needle.length);
+    let carry = 0;
+    for (let pos = 0; pos < SCAN_BYTES; ) {
+      const { bytesRead } = await handle.read(buf, carry, SCAN_CHUNK, pos);
+      if (bytesRead === 0) return false;
+      const end = carry + bytesRead;
+      if (buf.subarray(0, end).includes(needle)) return true;
+      // The needle may straddle two chunks: keep its length less one byte.
+      carry = Math.min(needle.length - 1, end);
+      buf.copy(buf, 0, end - carry, end);
+      pos += bytesRead;
+    }
+    return true;
+  } catch {
+    return false;
+  } finally {
+    await handle.close();
   }
 }
 
@@ -209,39 +246,53 @@ async function newestWithMessages(files: readonly (string | undefined)[]): Promi
   return undefined;
 }
 
-/** Latest mtime of a transcript and anything under its sibling directory (subagent transcripts), as the rollover job reads busyness. Async walk (r6 Astra 9). */
-async function lastActivityMs(file: string): Promise<number> {
+/**
+ * Latest mtime of a transcript and anything under its sibling directory (subagent transcripts), as the
+ * rollover job reads busyness. Bounded (Sol B5): links are never followed (`lstat`: no loops), at most
+ * `WALK_DEPTH` deep and `WALK_ENTRIES` entries, and only until `until` on `clock`. Null when it could not
+ * finish within those: the caller reads that as busy.
+ */
+export async function lastActivityMs(file: string, until: number, clock: () => number): Promise<number | null> {
   let latest = (await stat(file)).mtimeMs;
-  const walk = async (dir: string): Promise<void> => {
+  let entries = 0;
+  const walk = async (dir: string, depth: number): Promise<boolean> => {
     let names: string[];
     try {
       names = await readdir(dir);
     } catch {
-      return;
+      return true;
     }
+    if (depth > WALK_DEPTH) return names.length === 0;
     for (const name of names) {
+      entries += 1;
+      if (entries > WALK_ENTRIES || clock() > until) return false;
       const p = join(dir, name);
       try {
-        const st = await stat(p);
-        if (st.isDirectory()) await walk(p);
-        else if (st.mtimeMs > latest) latest = st.mtimeMs;
+        const st = await lstat(p);
+        if (st.isDirectory()) {
+          if (!(await walk(p, depth + 1))) return false;
+        } else if (st.mtimeMs > latest) latest = st.mtimeMs;
       } catch {
         // vanished while walking
       }
     }
+    return true;
   };
-  await walk(file.replace(/\.jsonl$/, ""));
-  return latest;
+  return (await walk(file.replace(/\.jsonl$/, ""), 0)) ? latest : null;
 }
 
-/** Rows a transcript gained past byte `cursor` that are not omp's own exit marker: something ran after the quiet check. Reads only the bytes past the cursor, asynchronously. */
-async function grewPast(file: string | null, cursor: number): Promise<boolean> {
+/**
+ * Rows a transcript gained past byte `cursor` that are not omp's own exit marker: something ran after the
+ * quiet check. Reads at most `LATE_TAIL_BYTES` past the cursor: more growth than that is late as it stands.
+ */
+export async function grewPast(file: string | null, cursor: number): Promise<boolean> {
   if (file === null || !isFile(file)) return false;
   const handle = await open(file, "r");
   let tail: string;
   try {
     const size = (await handle.stat()).size;
     if (size <= cursor) return false;
+    if (size - cursor > LATE_TAIL_BYTES) return true;
     const bytes = Buffer.alloc(size - cursor);
     const { bytesRead } = await handle.read(bytes, 0, bytes.length, cursor);
     tail = bytes.subarray(0, bytesRead).toString("utf8");
@@ -266,6 +317,23 @@ function describe(item: LaneInputItem): string {
   const images = item.images ?? [];
   const pictures = images.length === 0 ? "" : ` with ${String(images.length)} picture${images.length === 1 ? "" : "s"} (${images.map((image) => image.mimeType).join(", ")})`;
   return `“${item.text.slice(0, 200)}”${pictures}`;
+}
+
+/**
+ * Keeps an input that stopped unfinished, exactly, for Isaac to review (Sol B2 / Astra 3c): its text and
+ * every picture under `<dir>/<stamp>-<opId>/` (0700: `message.txt`, `photo-<n>.<type>`). Never replayed.
+ */
+function keepForReview(dir: string, at: number, item: LaneInputItem): { readonly kept: string } | { readonly failed: string } {
+  const into = join(dir, `${new Date(at).toISOString().replace(/[:.]/g, "-")}-${item.opId}`);
+  try {
+    mkdirSync(into, { recursive: true, mode: 0o700 });
+    writeFileSync(join(into, "message.txt"), item.text, { mode: 0o600 });
+    for (const [n, image] of (item.images ?? []).entries())
+      writeFileSync(join(into, `photo-${String(n + 1)}.${image.mimeType.split("/")[1] ?? "bin"}`), Buffer.from(image.data, "base64"), { mode: 0o600 });
+    return { kept: into };
+  } catch (error) {
+    return { failed: errorText(error) };
+  }
 }
 
 function errorText(error: unknown): string {
@@ -328,6 +396,23 @@ function hostRow(id: string, at: number, role: "status" | "card" | "error", text
   };
 }
 
+/**
+ * One input written to omp, by its request id, from just before the write until omp accounted for it
+ * (Sol B2 / Astra 3c). Its phase moves only on omp's own frames for that id, in the order they arrive
+ * (`OmpChild.request`'s `onAnswer` sees the first response before any later frame of the same read):
+ * `written` (no answer yet), `admitted` (omp took it; its `prompt_result` not seen), `done` (completed,
+ * or completed locally), `refused` (omp's first answer was a failure, so it was not taken).
+ */
+interface Ticket {
+  readonly requestId: string;
+  readonly item: LaneInputItem;
+  phase: "written" | "admitted" | "done" | "refused";
+  /** The first answer's data (a native command's result). */
+  data?: unknown;
+  /** Why omp refused it, or why it failed after admission (shown once). */
+  reason?: string;
+}
+
 class Lane {
   readonly actor: Actor<typeof laneMachine>;
   child: OmpChild | null = null;
@@ -341,13 +426,14 @@ class Lane {
   /** omp's command list for the own child (`get_available_commands`, `available_commands_update`): phone slash commands are classified against it. */
   private available: AvailableCommand[] = [];
   /**
-   * The input written to omp whose admission was not seen (`ready.unconfirmed`), by its request id:
-   * only omp's own later answer for that id settles it (omp://rpc.md: an accepted prompt answers its
-   * id once, then completes once). `completed`: its `prompt_result` came while the write was answered.
+   * Every input written to the own child and not yet accounted for (`Ticket`), by request id. A user
+   * input stays here from its write until its `prompt_result` (or local completion): while one does, the
+   * next user input is refused before anything is written (contract 5: one unfinished user input, no
+   * steering). An exit names each of them, exactly.
    */
-  private unconfirmed: { readonly requestId: string; readonly item: LaneInputItem; completed: boolean } | null = null;
-  /** Inputs omp admitted that have not completed yet (no `prompt_result`), by request id: an exit names the newest. */
-  private readonly running = new Map<string, LaneInputItem>();
+  private readonly tickets = new Map<string, Ticket>();
+  /** Cancels the launch in flight (seed, preflight, spawn, hello, prime) from outside the machine: shutdown. */
+  private launchAbort: AbortController | null = null;
   /** The running launch (seed, spawn, hello, prime) until it has settled; backout joins it before handing the lane back. */
   private launchRun: Promise<unknown> | null = null;
   /** What the last launch's seed did, for the rollover's answer: `recapped`, `nothing to recap`. */
@@ -361,6 +447,8 @@ class Lane {
     pendingAlerted: boolean;
     /** The line's fate as the exit row saw it before the op answered. */
     line: LastRollover["line"] | null;
+    /** The window was recorded as started (`lastRollover` pending/unknown) before its point of no return. */
+    ticketed: boolean;
   } | null = null;
 
   constructor(
@@ -510,29 +598,44 @@ class Lane {
   }
 
   /**
-   * The exit row. `quoted`: the input whose admission was not seen (or that was being written); else
-   * the newest admitted input that had not completed. Names its pictures and says to check what
-   * completed before sending it again, never to send it again blindly. `closing`: a close only
-   * reports when there is such an input.
+   * The exit row(s), one per input omp had not accounted for (Sol B2 / Astra 3c): written and not
+   * confirmed (`quoted`, the machine's unconfirmed or mid-write input, counts as one), or admitted and
+   * not completed. Each quotes the exact text; its pictures are kept on disk for review (never replayed),
+   * and the row says to check what completed before sending it again. `closing`: a close only reports
+   * when there is such an input.
    */
   private showExit(quoted: LaneInputItem | null, closing: boolean): void {
     const deps = this.lanes.deps;
-    const unfinished = [...this.running.values()].at(-1) ?? null;
-    this.running.clear();
-    this.unconfirmed = null;
-    if (quoted?.kind === "rollover") this.rolloverLine("unknown", `${this.title} stopped before omp confirmed the rollover line`);
-    if (closing && quoted === null && unfinished === null) return;
-    const whose = (item: LaneInputItem): string => (item.kind === "user" ? "your message" : "a background job's line");
-    const text =
-      quoted !== null
-        ? `${this.title} stopped before ${whose(quoted)} was confirmed: ${describe(quoted)}. Check what completed before sending it again.`
-        : unfinished !== null
-          ? `${this.title} stopped while working on ${whose(unfinished)} ${describe(unfinished)}. Check what completed before sending it again; the next message starts a fresh, recapped context.`
-          : `${this.title} stopped. Your next message starts a fresh, recapped context.`;
-    deps.row(this.id, hostRow(this.id, deps.now(), "error", text, `${this.title} stopped`));
+    const at = deps.now();
+    const open = [...this.tickets.values()]
+      .filter((ticket) => ticket.phase === "written" || ticket.phase === "admitted")
+      .map((ticket) => ({ item: ticket.item, admitted: ticket.phase === "admitted" }));
+    this.tickets.clear();
+    if (quoted !== null && !open.some((entry) => entry.item === quoted)) open.push({ item: quoted, admitted: false });
+    if (open.some((entry) => !entry.admitted && entry.item.kind === "rollover")) this.rolloverLine("unknown", `${this.title} stopped before omp confirmed the rollover line`);
+    if (open.length === 0) {
+      if (!closing) deps.row(this.id, hostRow(this.id, at, "error", `${this.title} stopped. Your next message starts a fresh, recapped context.`, `${this.title} stopped`));
+      return;
+    }
+    for (const { item, admitted } of open) {
+      const whose = item.kind === "user" ? "your message" : "a background job's line";
+      const images = item.images ?? [];
+      let pictures = "";
+      if (images.length > 0) {
+        const kept = keepForReview(join(deps.logDir, "recovery", this.id), at, item);
+        const named = `${String(images.length)} picture${images.length === 1 ? "" : "s"} (${images.map((image) => image.mimeType).join(", ")})`;
+        pictures = "kept" in kept ? ` with ${named}; the message and its pictures are kept for review in ${kept.kept}` : ` with ${named}, which could not be kept (${kept.failed})`;
+      }
+      const quote = `“${item.text}”${pictures}`;
+      const text = admitted
+        ? `${this.title} stopped while working on ${whose} ${quote}. Check what completed before sending it again; the next message starts a fresh, recapped context.`
+        : `${this.title} stopped before ${whose} was confirmed: ${quote}. Check what completed before sending it again.`;
+      deps.row(this.id, hostRow(this.id, at, "error", text, `${this.title} stopped`));
+    }
   }
 
-  private async childEnv(): Promise<ChildEnvConfig> {
+  /** `child-env.json` parsed and preflighted; `signal` stops the preflight (a turn's deadline, a cancelled launch) with nothing spawned. */
+  private async childEnv(signal?: AbortSignal): Promise<ChildEnvConfig> {
     let json: unknown;
     try {
       json = JSON.parse(readFileSync(this.lanes.deps.childEnvPath, "utf8"));
@@ -541,7 +644,7 @@ class Lane {
     }
     const parsed = parseChildEnv(json);
     if (!parsed.ok) throw new AckFailure({ code: "agent_launch_failed", message: `${this.title} can't start: child-env.json ${parsed.reason}` });
-    const checked = await preflight(parsed.config, this.lanes.deps.preflightDeps, this.lanes.deps.readSecrets);
+    const checked = await preflight(parsed.config, this.lanes.deps.preflightDeps, this.lanes.deps.readSecrets, signal);
     if (!checked.ok) throw new AckFailure({ code: "agent_launch_failed", message: `${this.title} can't start: ${checked.reason}` });
     return parsed.config;
   }
@@ -595,9 +698,14 @@ class Lane {
     }
   }
 
-  /** One launch; its run is kept until it settles (child stopped on failure), so a backout can join it. */
+  /**
+   * One launch; its run is kept until it settles (child stopped on failure), so a backout can join it.
+   * It stops when the machine leaves `starting` (its `signal`) or when `stopLaunch` cancels it.
+   */
   private launch(rollover: boolean, deadline: number | null, signal: AbortSignal): Promise<LaneChildRef> {
-    const run = this.runLaunch(rollover, deadline, signal);
+    const cancel = new AbortController();
+    this.launchAbort = cancel;
+    const run = this.runLaunch(rollover, deadline, AbortSignal.any([signal, cancel.signal]));
     const settled = run.then(
       () => undefined,
       () => undefined,
@@ -605,8 +713,15 @@ class Lane {
     this.launchRun = settled;
     void settled.then(() => {
       if (this.launchRun === settled) this.launchRun = null;
+      if (this.launchAbort === cancel) this.launchAbort = null;
     });
     return run;
+  }
+
+  /** Cancels a launch in flight (its seed is killed, its child force-closed) and answers its run to join; null when none runs. */
+  stopLaunch(why: string): Promise<unknown> | null {
+    this.launchAbort?.abort(new Error(why));
+    return this.launchRun;
   }
 
   /**
@@ -625,7 +740,23 @@ class Lane {
     const agent = deps.agent(this.id);
     if (agent === undefined || agent.external === true)
       throw new AckFailure({ code: "agent_launch_failed", message: `${this.id} is not a registry assistant the host can run` });
-    const config = await this.childEnv();
+    // Preflight hashing is charged to the turn's one deadline (Sol SF / Astra SF clock): past it, or once
+    // the launch is cancelled, the hashes stop and nothing is spawned.
+    const checking = new AbortController();
+    const cancelled = (): void => checking.abort(new Error("the launch was cancelled; nothing was sent"));
+    if (signal.aborted) cancelled();
+    else signal.addEventListener("abort", cancelled, { once: true });
+    const ranOut =
+      deadline === null
+        ? undefined
+        : setTimeout(() => checking.abort(new Error("it ran out of time checking its runtime; nothing was sent. Send it again.")), within(Number.POSITIVE_INFINITY, "preflight"));
+    let config: ChildEnvConfig;
+    try {
+      config = await this.childEnv(checking.signal);
+    } finally {
+      clearTimeout(ranOut);
+      signal.removeEventListener("abort", cancelled);
+    }
     if (!config.lanes.includes(this.id))
       throw new AckFailure({ code: "agent_launch_failed", message: `${this.title} is not enabled for omp lanes on this host (child-env.json lanes); back it out to herdr` });
     const prime = this.prime();
@@ -641,6 +772,10 @@ class Lane {
     if (signal.aborted) throw new Error("launch cancelled");
     const launchDir = join(deps.sessionsRoot, this.id, launchId);
     mkdirSync(launchDir, { recursive: true, mode: 0o700 });
+    // A rollover from an idle lane: its window is recorded as started before the spawn (its point of no
+    // return), so a host that dies after it never starts a second rollover that night (Sol B3).
+    if (rollover && !this.ticketRollover())
+      throw new PersistFailed({ code: "agent_launch_failed", message: `${this.title} could not record the rollover window before starting; nothing was started.` });
     const argv = childArgv(config, {
       sessionDir: launchDir,
       ...(agent.profile === undefined ? {} : { profile: agent.profile }),
@@ -662,8 +797,7 @@ class Lane {
     this.childRef = ref;
     this.sessionId = null;
     this.available = [];
-    this.running.clear();
-    this.unconfirmed = null;
+    this.tickets.clear();
     this.dialogs = new OmpDialogs({
       title: this.title,
       write: (frame) => child.send(frame),
@@ -797,37 +931,35 @@ class Lane {
         return;
       case "prompt_result": {
         // An input's completion (omp://rpc.md: always after its response). Correlated by request id only.
-        const id = frame["id"];
-        if (typeof id !== "string") return;
-        this.running.delete(id);
-        const waiting = this.unconfirmed;
-        if (waiting?.requestId !== id) return;
-        if (this.actor.getSnapshot().matches({ ready: "unconfirmed" })) this.settle(waiting, "admitted");
-        else waiting.completed = true;
+        const ticket = typeof frame["id"] === "string" ? this.tickets.get(frame["id"]) : undefined;
+        if (ticket === undefined) return;
+        const unanswered = ticket.phase === "written";
+        this.completed(ticket, frame);
+        if (unanswered && this.actor.getSnapshot().matches({ ready: "unconfirmed" })) this.settle(ticket.item, "admitted");
         return;
       }
       case "response": {
-        // Responses whose request still waits are taken by `OmpChild.request`; these came after it gave up.
-        const id = frame["id"];
-        if (typeof id !== "string") return;
-        const waiting = this.unconfirmed;
-        if (waiting?.requestId === id && this.actor.getSnapshot().matches({ ready: "unconfirmed" })) {
-          this.lateAnswer(waiting, frame);
+        // A response whose request still waits goes to `OmpChild.request` (and `answered`); these came after it gave up, or second.
+        const ticket = typeof frame["id"] === "string" ? this.tickets.get(frame["id"]) : undefined;
+        if (ticket === undefined) return;
+        if (ticket.phase === "written") {
+          this.lateAnswer(ticket, frame);
           return;
         }
-        // A failure after omp admitted the input (omp://rpc.md: "a failure after admission can still emit a later error response with the same id").
-        const admitted = this.running.get(id);
-        if (admitted !== undefined && frame["success"] !== true)
+        // A failure after admission (omp://rpc.md: "a failure after admission can still emit a later error response with the same id").
+        if (frame["success"] !== true && ticket.reason === undefined) {
+          ticket.reason = reasonOf(frame["error"]);
           deps.row(
             this.id,
             hostRow(
               this.id,
               deps.now(),
               "error",
-              `${this.title} took ${describe(admitted)} but then reported an error (${reasonOf(frame["error"])}). Check what completed before sending it again.`,
+              `${this.title} took ${describe(ticket.item)} but then reported an error (${ticket.reason}). Check what completed before sending it again.`,
               `${this.title} reported an error`,
             ),
           );
+        }
         return;
       }
       default:
@@ -836,52 +968,88 @@ class Lane {
   }
 
   /**
+   * omp's first answer for `ticket`, in time (`OmpChild.request`'s `onAnswer`, before any later frame of
+   * the same read) or late. A failure first: refused before admission, so not taken. Success: admitted,
+   * or done when it was a native command (its response is its result) or a builtin that completed locally
+   * (`agentInvoked:false`, no `prompt_result` follows).
+   */
+  private answered(ticket: Ticket, frame: Record<string, unknown>): void {
+    if (ticket.phase !== "written") return;
+    if (frame["success"] !== true) {
+      ticket.phase = "refused";
+      ticket.reason = reasonOf(frame["error"]);
+      this.tickets.delete(ticket.requestId);
+      return;
+    }
+    const data = frame["data"];
+    ticket.data = data;
+    const local = typeof data === "object" && data !== null && "agentInvoked" in data && data.agentInvoked === false;
+    if (ticket.item.decision?.kind === "rpc" || local) {
+      ticket.phase = "done";
+      this.tickets.delete(ticket.requestId);
+    } else ticket.phase = "admitted";
+  }
+
+  /**
+   * `prompt_result` for `ticket`: its work ended. `aborted` or `error` is said so in the thread (a
+   * correlated abort or failure is not a delivered turn; omp://rpc.md *prompt payload*), once.
+   */
+  private completed(ticket: Ticket, frame: Record<string, unknown>): void {
+    const deps = this.lanes.deps;
+    ticket.phase = "done";
+    this.tickets.delete(ticket.requestId);
+    const status = frame["status"];
+    if (status !== "aborted" && status !== "error") return;
+    deps.log(`assistant ${this.id}: ${ticket.requestId} ended ${String(status)}`);
+    if (status === "error" && ticket.reason !== undefined) return;
+    const text =
+      status === "aborted"
+        ? `${this.title} stopped working on ${describe(ticket.item)} before finishing it (aborted). Check what completed before sending it again.`
+        : `${this.title} could not finish ${describe(ticket.item)} (${reasonOf(frame["error"])}). Check what completed before sending it again.`;
+    deps.row(this.id, hostRow(this.id, deps.now(), "error", text, `${this.title} did not finish it`));
+  }
+
+  /**
    * omp's first answer for the unconfirmed input, after the host stopped waiting (Sol B2 / Astra 6).
    * Success: admitted (or, with `agentInvoked:false`, already completed locally): the one input is
    * accounted for. Failure: since no success came first, omp refused it before admission, so it was
    * definitely not taken.
    */
-  private lateAnswer(waiting: { readonly requestId: string; readonly item: LaneInputItem; completed: boolean }, frame: Record<string, unknown>): void {
+  private lateAnswer(ticket: Ticket, frame: Record<string, unknown>): void {
     const deps = this.lanes.deps;
-    const item = waiting.item;
-    if (frame["success"] === true) {
-      const data = frame["data"];
-      const local = typeof data === "object" && data !== null && "agentInvoked" in data && data.agentInvoked === false;
-      if (item.decision?.kind === "rpc") this.rpcOutcome(item.decision.command, data);
-      else if (!local && !waiting.completed) this.track(waiting.requestId, item);
-      deps.log(`assistant ${this.id}: omp took ${waiting.requestId} late${local ? " (completed locally)" : ""}`);
-      this.settle(waiting, "admitted");
+    this.answered(ticket, frame);
+    if (!this.actor.getSnapshot().matches({ ready: "unconfirmed" })) return;
+    const item = ticket.item;
+    if (ticket.phase === "refused") {
+      deps.log(`assistant ${this.id}: omp refused ${ticket.requestId} late, before admitting it: ${ticket.reason ?? "no reason"}`);
+      deps.row(
+        this.id,
+        hostRow(
+          this.id,
+          deps.now(),
+          "error",
+          `${this.title} refused ${describe(item)} before taking it (${ticket.reason ?? "no reason"}). It was not delivered.`,
+          `${this.title} did not take it`,
+        ),
+      );
+      this.settle(item, "refused");
       return;
     }
-    deps.log(`assistant ${this.id}: omp refused ${waiting.requestId} late, before admitting it: ${reasonOf(frame["error"])}`);
-    deps.row(
-      this.id,
-      hostRow(
-        this.id,
-        deps.now(),
-        "error",
-        `${this.title} refused ${describe(item)} before taking it (${reasonOf(frame["error"])}). It was not delivered.`,
-        `${this.title} did not take it`,
-      ),
-    );
-    this.settle(waiting, "refused");
+    if (item.decision?.kind === "rpc") this.rpcOutcome(item.decision.command, ticket.data);
+    deps.log(`assistant ${this.id}: omp took ${ticket.requestId} late${ticket.phase === "done" ? " (completed)" : ""}`);
+    this.settle(item, "admitted");
   }
 
   /** The unconfirmed input is accounted for: the lane takes input again; a rollover line records its fate. */
-  private settle(waiting: { readonly item: LaneInputItem }, outcome: "admitted" | "refused"): void {
-    this.unconfirmed = null;
-    if (waiting.item.kind === "rollover")
+  private settle(item: LaneInputItem, outcome: "admitted" | "refused"): void {
+    if (item.kind === "rollover")
       this.rolloverLine(outcome === "admitted" ? "admitted" : "failed", outcome === "admitted" ? "line admitted late" : "line refused by omp");
     this.actor.send({ type: "input.settled" });
   }
 
-  /** An admitted input not completed yet; the newest 16 are kept (only the newest is ever named). */
-  private track(requestId: string, item: LaneInputItem): void {
-    this.running.set(requestId, item);
-    for (const key of this.running.keys()) {
-      if (this.running.size <= 16) break;
-      this.running.delete(key);
-    }
+  /** The user input omp has not completed (written or admitted, no `prompt_result` yet), if any (contract 5). */
+  private unfinished(): Ticket | undefined {
+    return [...this.tickets.values()].find((ticket) => ticket.item.kind === "user" && (ticket.phase === "written" || ticket.phase === "admitted"));
   }
 
   /** A native command's result as a card in the thread (the phone shows it). */
@@ -905,14 +1073,19 @@ class Lane {
    * cleanup of a failed launch). Rejects `AckFailure` when nothing was sent, `IndeterminateAck`
    * when it was written and omp's admission was not seen.
    */
-  async submit(text: string, kind: "user" | "background", images?: LaneInputItem["images"]): Promise<void> {
-    const deadline = this.clock() + LANE_TURN_MS;
+  async submit(text: string, kind: "user" | "background", images?: LaneInputItem["images"], arrived = this.clock()): Promise<void> {
+    const deadline = arrived + LANE_TURN_MS;
     const title = this.title;
     let decision: LaneInputItem["decision"];
+    const stillWorking = (): AckFailure =>
+      new AckFailure({ code: "agent_cannot_respond", message: `${title} is still working on your last message; send this once it replies.` });
     if (kind === "user") {
       const classified = classifySlash(text, images ?? [], this.available);
       if (classified.kind === "refuse") throw new AckFailure({ code: "agent_cannot_respond", message: classified.message });
       if (classified.kind === "lane") return this.laneCommand(classified.op, deadline);
+      // Contract 5: one unfinished user input. Until omp completed the last one (its `prompt_result`, or
+      // the child's exit), the next is refused before anything is written, never steered in behind it.
+      if (this.unfinished() !== undefined) throw stillWorking();
       if (classified.kind === "rpc" || classified.message !== text) decision = classified;
     }
     const input: LaneInputItem = {
@@ -924,9 +1097,11 @@ class Lane {
       ...(decision === undefined ? {} : { decision }),
     };
     const event = { type: "input.submit", input } as const;
-    if (!this.actor.getSnapshot().can(event)) {
+    const snapshot = this.actor.getSnapshot();
+    if (!snapshot.can(event)) {
       if (kind === "background") throw new AckFailure({ code: "agent_cannot_respond", message: `${title} is busy; nothing was sent` });
-      throw new AckFailure({ code: "agent_cannot_respond", message: `${title} hasn't confirmed your last message yet; send this after it shows.` });
+      if ((snapshot.context.unobserved ?? snapshot.context.pending)?.kind === "user") throw stillWorking();
+      throw new AckFailure({ code: "agent_cannot_respond", message: `${title} is busy (${this.state()}); nothing was sent. Send it again in a moment.` });
     }
     const result = await this.op(event, input.opId, deadline - this.clock() + LANE_CLEANUP_MS);
     if (result.ok) return;
@@ -955,9 +1130,10 @@ class Lane {
   }
 
   /**
-   * Delivers one input to the own child (Sol B2 / Astra 6). Admission (omp's response to this request
-   * id) resolves; `agentInvoked:false` means it already completed locally. A written request with no
-   * response by the deadline stays the lane's one unconfirmed input (`IndeterminateAck`) until omp's
+   * Delivers one input to the own child (Sol B2 / Astra 3c). Its ticket is in place before the write
+   * and moves on omp's own frames for its request id only (`answered`, `completed`): admission (the
+   * response) resolves; `agentInvoked:false` means it already completed locally. A written request with
+   * no response by the deadline stays the lane's one unconfirmed input (`IndeterminateAck`) until omp's
    * own later answer for that id; nothing else (a bridge row, a transcript row with the same words)
    * counts as its receipt.
    */
@@ -981,22 +1157,18 @@ class Lane {
         throw new AckFailure({ code: "agent_cannot_respond", message: `${this.title} is busy; nothing was sent` });
       if (left() < need) throw late();
     }
-    // Isaac typing over an open question: omp's own steer interrupts the ask and the turn goes on (F31).
-    // No explicit cancel first: that ends the running turn as aborted.
     const requestId = `turn-${input.opId}`;
     const decision = input.decision;
-    const waiting = { requestId, item: input, completed: false };
-    this.unconfirmed = waiting;
-    let answer: Record<string, unknown>;
+    const ticket: Ticket = { requestId, item: input, phase: "written" };
+    this.tickets.set(requestId, ticket);
+    const onAnswer = (frame: Record<string, unknown>): void => this.answered(ticket, frame);
     try {
-      if (decision?.kind === "rpc") {
-        // A prelude (`goal drop` before `goal create`) may fail when there is nothing to drop; omp runs commands in order.
-        if (decision.prelude !== undefined) await child.request(decision.prelude, Math.min(admit, left())).catch(() => undefined);
-        if (left() < need) throw late();
+      if (decision?.kind === "rpc")
         // `compact` answers when the compaction ends: it gets the turn's whole remaining time.
-        answer = await child.request({ ...decision.command, id: requestId }, decision.command.type === "compact" ? left() : Math.min(admit, left()));
-      } else {
-        answer = await child.request(
+        await child.request({ ...decision.command, id: requestId }, decision.command.type === "compact" ? left() : Math.min(admit, left()), onAnswer);
+      else
+        // The first user input of a cold launch steers in behind the prime's turn (omp queues it).
+        await child.request(
           {
             type: "prompt",
             id: requestId,
@@ -1007,29 +1179,29 @@ class Lane {
               : { images: input.images.map((image) => ({ type: "image", data: image.data, mimeType: image.mimeType })) }),
           },
           Math.min(admit, left()),
+          onAnswer,
         );
-      }
     } catch (error) {
-      // Written, unanswered: omp may have taken it. It stays the lane's one unconfirmed input; the sender is told so.
+      // Written, unanswered: omp may have taken it. Its ticket stays (`written`): the lane's one unconfirmed input; the sender is told so.
       if (error instanceof Unanswered)
         throw new IndeterminateAck({
           code: "agent_cannot_respond",
           message: `${this.title} did not confirm your message in time; it may still answer. Check what completed before sending it again.`,
         });
-      this.unconfirmed = null;
+      this.tickets.delete(requestId);
       if (error instanceof AckFailure) throw error;
       throw new AckFailure({ code: "agent_cannot_respond", message: `${this.title} did not take it (${errorText(error)}); nothing was sent` });
     }
-    this.unconfirmed = null;
     // A failed first response: omp refused it before admission (omp://rpc.md), so it was not taken.
-    if (answer["success"] !== true)
-      throw new AckFailure({ code: "agent_cannot_respond", message: `${this.title} did not take it: ${reasonOf(answer["error"])}; nothing was delivered` });
-    if (decision?.kind === "rpc") this.rpcOutcome(decision.command, answer["data"]);
-    else {
-      const data = answer["data"];
-      const local = typeof data === "object" && data !== null && "agentInvoked" in data && data.agentInvoked === false;
-      if (!local && !waiting.completed) this.track(requestId, input);
+    if (ticket.phase === "refused") {
+      if (decision?.kind === "rpc" && decision.command.type === "goal" && decision.command.op === "create")
+        throw new AckFailure({
+          code: "agent_cannot_respond",
+          message: `${this.title} did not start that goal (${ticket.reason ?? "no reason"}); any goal it already had is unchanged. To replace it, send /goal drop first, then /goal <objective>.`,
+        });
+      throw new AckFailure({ code: "agent_cannot_respond", message: `${this.title} did not take it: ${ticket.reason ?? "no reason"}; nothing was delivered` });
     }
+    if (decision?.kind === "rpc") this.rpcOutcome(decision.command, ticket.data);
     return undefined;
   }
 
@@ -1050,13 +1222,20 @@ class Lane {
     if (mode === "quiet") {
       const busy = (detail: string): LaneCloseResult => ({ outcome: "busy", late: false, detail });
       if (this.actor.getSnapshot().context.unobserved !== null) return busy("an input is still unconfirmed");
+      if (this.tickets.size > 0) return busy("an input is still running");
       if ((this.dialogs?.openCount() ?? 0) > 0) return busy("a question is open");
       const session = this.session();
       if (session !== undefined && session.status !== "idle") return busy(`status ${session.status}`);
       if ((session?.backgroundJobs?.length ?? 0) > 0) return busy("background jobs running");
-      if (purpose === "rollover" && transcript !== null && this.lanes.deps.now() - (await lastActivityMs(transcript)) < LANE_BUSY_MS)
-        return busy("active in the last 10 minutes");
-      const stateMs = deadline === null ? LANE_STATE_MS : Math.min(LANE_STATE_MS, deadline - this.clock());
+      if (purpose === "rollover" && transcript !== null) {
+        // Bounded (Sol B5): a walk that cannot finish within its budget, or the op's deadline, reads as busy.
+        const until = Math.min(this.clock() + WALK_MS, deadline ?? Number.POSITIVE_INFINITY);
+        const activity = await lastActivityMs(transcript, until, () => this.clock());
+        if (activity === null) return busy("its recent activity could not be checked in time");
+        if (this.lanes.deps.now() - activity < LANE_BUSY_MS) return busy("active in the last 10 minutes");
+      }
+      // The check ends a margin before the op's deadline, so its `busy` (nothing done) is the caller's answer, not `pending`.
+      const stateMs = deadline === null ? LANE_STATE_MS : Math.min(LANE_STATE_MS, deadline - this.clock() - LANE_QUIET_MARGIN_MS);
       if (stateMs <= 0) return busy("no time left before the close");
       const state = await child.getState(stateMs);
       if (state === null) return busy("no get_state answer");
@@ -1070,6 +1249,10 @@ class Lane {
       // EOF is the point of no return: past the deadline nothing has been done yet, so nothing is.
       if (deadline !== null && this.clock() >= deadline) return busy("no time left before the close");
     }
+    // The rollover's window is recorded as started before EOF, its point of no return (Sol B3): a host that
+    // dies past here leaves `pending`, never a second rollover that night. Unrecorded, nothing is done.
+    if (purpose === "rollover" && !this.ticketRollover())
+      return { outcome: "busy", late: false, detail: "the rollover window could not be recorded before the close; nothing was done" };
     const result = await child.close(mode);
     const late = await grewPast(transcript ?? (isFile(this.record()?.sessionFile) ? (this.record()?.sessionFile ?? null) : null), cursor);
     this.lanes.deps.log(`assistant ${this.id}: closed omp ${String(child.identity.pid)}: ${result.outcome}${late ? " late" : ""} in ${String(result.ms)} ms`);
@@ -1161,26 +1344,37 @@ class Lane {
   }
 
   /**
-   * `POST /assistant/rollover` for this lane (C2). `window`: the job's window start (ISO), the
-   * identity of one night's rollover. Answers by `deadlineMs` from now (monotonic): `rolled` only once
-   * omp admitted the new child's prime and the rollover line; `pending` while the op runs past the
-   * deadline or the line's admission is unknown (the op goes on); `failed` for a seed, spawn, prime or
-   * line failure; `fresh` once this window's line was admitted; `busy`, `held`. The deadline bounds
-   * everything before EOF (the point of no return: a quiet check that does not fit answers busy with
-   * nothing done); after it each launch step keeps its own bound, so nothing is killed for the clock.
+   * `POST /assistant/rollover` for this lane (C2), read-only part (contract 6): a same-window call never
+   * takes a fence or starts a second op. `window`: the job's window start (ISO), the identity of one
+   * night's rollover. A rollover of `window` this host runs is attached to (answered by `deadline`);
+   * one the lane file records answers from it (`fresh` once its line was admitted, else `pending` or
+   * `failed` as recorded: a window recorded as started by a host that died stays `pending` that night);
+   * a held lane answers `held`. Null when a new rollover may start (`startRollover`).
    */
-  async rollover(window: string, deadlineMs: number): Promise<RolloverAnswer> {
-    const deadline = this.clock() + deadlineMs;
+  rolloverStatus(window: string, deadline: number): Promise<RolloverAnswer> | null {
     const running = this.rolloverOp;
     if (running !== null && running.window === window && !running.answered) return this.awaitRollover(running, deadline);
     const last = this.record()?.lastRollover;
     if (last?.window === window) {
-      if (last.line === "admitted") return { result: "fresh", detail: `rolled at ${last.at}` };
-      if (last.result === "pending" || last.result === "failed") return { result: last.result, ...(last.detail === undefined ? {} : { detail: last.detail }) };
+      if (last.line === "admitted") return Promise.resolve({ result: "fresh", detail: `rolled at ${last.at}` });
+      if (last.result === "pending" || last.result === "failed") return Promise.resolve({ result: last.result, ...(last.detail === undefined ? {} : { detail: last.detail }) });
     }
     const snapshot = this.actor.getSnapshot();
-    if (snapshot.matches("held")) return { result: "held", detail: snapshot.context.held ?? "held" };
-    if (deadlineMs <= 0) return { result: "busy", detail: "no time left in this run; nothing was done" };
+    if (snapshot.matches("held")) return Promise.resolve({ result: "held", detail: snapshot.context.held ?? "held" });
+    return null;
+  }
+
+  /**
+   * Starts this window's rollover; the caller holds the lane's fence until the op is over. Answers by
+   * `deadline` (monotonic): `rolled` only once omp admitted the new child's prime and the rollover line;
+   * `pending` while the op runs past the deadline or the line's admission is unknown (the op goes on);
+   * `failed` for a seed, spawn, prime or line failure; `held` when the lane holds or could not record
+   * it. The deadline bounds everything before EOF (the point of no return: a quiet check that does not
+   * fit answers busy with nothing done); after it each launch step keeps its own bound. A plain answer
+   * (not `{answer}`) means nothing started.
+   */
+  startRollover(window: string, deadline: number): { readonly answer: Promise<RolloverAnswer> } | RolloverAnswer {
+    if (deadline - this.clock() <= 0) return { result: "busy", detail: "no time left in this run; nothing was done" };
     const opId = this.opId("rollover");
     const line: LaneInputItem = {
       opId: this.opId("line"),
@@ -1190,12 +1384,25 @@ class Lane {
       deadline: Number.POSITIVE_INFINITY,
     };
     const event = { type: "lane.rollover", opId, line, deadline } as const;
-    if (!snapshot.can(event)) return { result: "busy", detail: `not possible while ${this.state()}; nothing was done` };
-    const op = { opId, window, answer: Promise.withResolvers<RolloverAnswer>(), answered: false, pendingAlerted: false, line: null };
+    if (!this.actor.getSnapshot().can(event)) return { result: "busy", detail: `not possible while ${this.state()}; nothing was done` };
+    const op = { opId, window, answer: Promise.withResolvers<RolloverAnswer>(), answered: false, pendingAlerted: false, line: null, ticketed: false };
     this.rolloverOp = op;
     this.lastRecap = null;
     this.actor.send(event);
-    return this.awaitRollover(op, deadline);
+    return { answer: this.awaitRollover(op, deadline) };
+  }
+
+  /**
+   * Records the running rollover's window as started (`pending`, line `unknown`) before its point of no
+   * return (EOF to the old child, or the spawn from an idle lane), once per op. False, with the lane
+   * held, when the lane file does not show it afterwards: the caller then does nothing.
+   */
+  private ticketRollover(): boolean {
+    const op = this.rolloverOp;
+    if (op === null || op.answered || op.ticketed) return true;
+    if (!this.writeRollover(op.window, { result: "pending", line: "unknown" }, "started; its outcome was not recorded yet")) return false;
+    op.ticketed = true;
+    return true;
   }
 
   private async awaitRollover(op: NonNullable<Lane["rolloverOp"]>, deadline: number): Promise<RolloverAnswer> {
@@ -1235,7 +1442,10 @@ class Lane {
       entry = { result: result.code === "held" ? "held" : "failed", line: op.line ?? "failed" };
     }
     if (entry !== null) {
-      this.writeRollover(op.window, entry, out.detail);
+      // A result the lane file could not record is never answered `rolled` (Astra SF): the window stays
+      // recorded as started (`pending`), the lane holds until the file is repaired.
+      if (!this.writeRollover(op.window, entry, out.detail) && entry.result === "rolled")
+        out = { result: "held", detail: `prime and line admitted, but ${this.id}.lane.json could not record this window; held until it is repaired (it is never rolled twice)` };
       if (entry.result === "pending" && !op.pendingAlerted) {
         op.pendingAlerted = true;
         this.lanes.alert(this.id, "rollover_pending", `rollover for ${op.window}: ${result.ok ? "" : result.message}`);
@@ -1259,10 +1469,15 @@ class Lane {
     if (result === "failed") this.lanes.alert(this.id, "rollover_failed", `rollover for ${op.window}: ${detail}`);
   }
 
-  private writeRollover(window: string, entry: Pick<LastRollover, "result" | "line">, detail: string | undefined): void {
+  /** `lastRollover` written and read back; false (alerted, the lane held) when the lane file does not show it. */
+  private writeRollover(window: string, entry: Pick<LastRollover, "result" | "line">, detail: string | undefined): boolean {
     const at = new Date(this.lanes.deps.now()).toISOString();
-    if (!this.persist("record the rollover", (record) => ({ ...record, lastRollover: { window, at, ...entry, ...(detail === undefined ? {} : { detail }) } })))
-      this.actor.send({ type: "persist.failed", reason: "lane file does not record the last rollover" });
+    const persisted = this.persist("record the rollover", (record) => ({ ...record, lastRollover: { window, at, ...entry, ...(detail === undefined ? {} : { detail }) } }));
+    const recorded = this.record()?.lastRollover;
+    if (persisted && recorded?.window === window && recorded.at === at && recorded.result === entry.result && recorded.line === entry.line) return true;
+    if (persisted) this.lanes.alert(this.id, "persist_failed", `could not record the rollover for ${window}: ${this.id}.lane.json is missing or unreadable`);
+    this.actor.send({ type: "persist.failed", reason: "lane file does not record the last rollover" });
+    return false;
   }
 }
 
@@ -1544,6 +1759,8 @@ export class Lanes {
       if (!this.runnable(id)) throw refuse("is no longer in the registry");
       // Bound identity: the bridge connection this session id reaches is the lane's own child.
       if (this.deps.paneOf(sessionId)?.pid !== own.childRef?.pid) throw refuse("is not connected as its own omp");
+      // Contract 6: only a primed child in `ready.*` takes a control; a starting (bound, unprimed), closing, returning or held lane takes none.
+      if (!own.actor.getSnapshot().matches("ready")) throw refuse(`is ${own.state()}, not ready for it`);
     }
     this.writes.set(id, (this.writes.get(id) ?? 0) + 1);
     let released = false;
@@ -1604,6 +1821,27 @@ export class Lanes {
       return null;
     }
     return lift;
+  }
+
+  /**
+   * Lifts a fence once `lane`'s operation is over (contract 6), never when only an HTTP waiter gave up:
+   * no close, launch, line admission, return or release runs, and no rollover line awaits omp's answer.
+   * At once when none runs now.
+   */
+  private liftAfterOps(lane: Lane, lift: () => void): void {
+    const running = (snapshot: SnapshotFrom<typeof laneMachine>): boolean =>
+      snapshot.status === "active" &&
+      (snapshot.matches("closing") ||
+        snapshot.matches("starting") ||
+        snapshot.matches("admitting") ||
+        snapshot.matches("returning") ||
+        snapshot.matches("releasing") ||
+        (snapshot.matches({ ready: "unconfirmed" }) && snapshot.context.unobserved?.kind === "rollover"));
+    if (!running(lane.actor.getSnapshot())) {
+      lift();
+      return;
+    }
+    void waitFor(lane.actor, (snapshot) => !running(snapshot)).then(lift, lift);
   }
 
   /** The own child's live session for `id`, if any. */
@@ -1802,14 +2040,15 @@ export class Lanes {
       throw new AckFailure({ code: "agent_launch_failed", message: `${title} is paused (${snapshot.context.held ?? "held"}); nothing was sent.` });
     // The deadline, the slash classification and the wait are the lane's own (one monotonic deadline from here).
     // A phone `/exit` or `/new` closes the child: fenced like any lane-ending operation, so no control,
-    // note or answer is written to the child while it closes.
-    if (kind !== "user" || classifySlash(text, images ?? [], lane.commands()).kind !== "lane") return lane.submit(text, kind, images);
-    const lift = await this.exclusive(id, "closing");
+    // note or answer is written to the child while it closes. Its gate drain is charged to the same deadline.
+    const arrived = this.deps.clock?.() ?? performance.now();
+    if (kind !== "user" || classifySlash(text, images ?? [], lane.commands()).kind !== "lane") return lane.submit(text, kind, images, arrived);
+    const lift = await this.exclusive(id, "closing", Math.min(GATE_DRAIN_MS, LANE_TURN_MS - LANE_ADMIT_MIN_MS));
     if (lift === null) throw new AckFailure({ code: "agent_cannot_respond", message: `${title} is switching over or still taking a control; nothing was done. Try again in a minute.` });
     try {
-      await lane.submit(text, kind, images);
+      await lane.submit(text, kind, images, arrived);
     } finally {
-      lift();
+      this.liftAfterOps(lane, lift);
     }
   }
 
@@ -1851,25 +2090,29 @@ export class Lanes {
     return this.dialogsOf(sessionId)?.pendingApproval() ?? null;
   }
 
-  answerAsk(sessionId: string, askId: string, results: readonly AgentAskAnswer[]): void {
+  /** An own child's ask answer: written now; the promise is how it settled (`omp-ui.ts`), which the caller's gate admission waits for. */
+  answerAsk(sessionId: string, askId: string, results: readonly AgentAskAnswer[]): Promise<AnswerOutcome> {
     const dialogs = this.dialogsOf(sessionId);
     if (dialogs === null) throw new AckFailure({ code: "agent_cannot_respond", message: "that question is no longer open" });
-    dialogs.answerAsk(askId, results);
+    return dialogs.answerAsk(askId, results);
   }
 
-  cancelAsk(sessionId: string, askId: string): void {
+  cancelAsk(sessionId: string, askId: string): Promise<AnswerOutcome> {
     const dialogs = this.dialogsOf(sessionId);
     if (dialogs === null) throw new AckFailure({ code: "agent_cannot_respond", message: "that question is no longer open" });
-    dialogs.cancelAsk(askId);
+    return dialogs.cancelAsk(askId);
   }
 
-  decideApproval(sessionId: string, approvalId: string, allow: boolean, confirmed?: ApprovalConfirmation): void {
+  decideApproval(sessionId: string, approvalId: string, allow: boolean, confirmed?: ApprovalConfirmation): Promise<AnswerOutcome> {
     const dialogs = this.dialogsOf(sessionId);
     if (dialogs === null) throw new AckFailure({ code: "agent_cannot_respond", message: "that approval is no longer open" });
-    dialogs.decideApproval(approvalId, allow, confirmed);
+    return dialogs.decideApproval(approvalId, allow, confirmed);
   }
 
-  /** Operator close (`agent.end`, registry removal): fenced, so no control, note or answer is written to the child while it closes. */
+  /**
+   * Operator close (`agent.end`, registry removal): fenced, so no control, note or answer is written to
+   * the child while it closes; the fence lifts once the close is over, not when this waiter gives up.
+   */
   async close(id: string): Promise<LaneResult | null> {
     const lane = this.lane(id);
     if (lane === undefined) return null;
@@ -1879,7 +2122,7 @@ export class Lanes {
     try {
       return await lane.op({ type: "lane.close", opId }, opId, LANE_OP_MS);
     } finally {
-      lift();
+      this.liftAfterOps(lane, lift);
     }
   }
 
@@ -1893,20 +2136,29 @@ export class Lanes {
   /**
    * `POST /assistant/rollover {agent, since, deadlineMs}` (C2): `since` is the job's window start (the
    * window's identity), `deadlineMs` its remaining budget, counted on the host's monotonic clock from
-   * here. The answer comes by then: `rolled`, `pending`, `failed`, `fresh`, `busy`, `held` or `not_managed`.
+   * here; the gate drain is charged to it too. The answer comes by then: `rolled`, `pending`, `failed`,
+   * `fresh`, `busy`, `held` or `not_managed`. Contract 6: a same-window call while the op runs, or after
+   * it, only reads (`Lane.rolloverStatus`: no fence, no second op); a started op keeps its fence until
+   * the op is over (old child closed, new child primed, the line's admission known), not until `pending`.
    */
   async rollover(id: string, since: number, deadlineMs = LANE_OP_MS): Promise<{ result: string; detail?: string }> {
-    const received = performance.now();
+    const clock = (): number => this.deps.clock?.() ?? performance.now();
+    const deadline = clock() + deadlineMs;
     const lane = this.lane(id);
     if (lane === undefined) return { result: "not_managed" };
-    // L2: mutation gate wraps this call (no control, note or answer is written while the old child closes).
-    const lift = await this.exclusive(id, "rolling over");
+    const window = new Date(since).toISOString();
+    const known = lane.rolloverStatus(window, deadline);
+    if (known !== null) return known;
+    // L2: mutation gate wraps the op (no control, note or answer is written while the old child closes or the new one starts).
+    const lift = await this.exclusive(id, "rolling over", Math.max(0, Math.min(GATE_DRAIN_MS, deadline - clock())));
     if (lift === null) return { result: "busy", detail: `${lane.title} is switching over or still taking a control; nothing changed` };
-    try {
-      return await lane.rollover(new Date(since).toISOString(), deadlineMs - (performance.now() - received));
-    } finally {
+    const started = lane.startRollover(window, deadline);
+    if (!("answer" in started)) {
       lift();
+      return started;
     }
+    this.liftAfterOps(lane, lift);
+    return started.answer;
   }
 
   /**
@@ -2160,7 +2412,7 @@ export class Lanes {
           out[lane.id] = result.ok ? result.value : `${result.code}: ${result.message}`;
           return result.ok;
         } finally {
-          lift();
+          this.liftAfterOps(lane, lift);
         }
       }),
     );
@@ -2179,19 +2431,23 @@ export class Lanes {
   }
 
   /**
-   * Shutdown's first step: EOF to every own child, then, for any child still running after
-   * `SHUTDOWN_MS`, the force ladder (SIGTERM now, SIGKILL after): no child refusing EOF outlives
-   * the host (Sol SF). Bounded by `SHUTDOWN_MS` plus the ladder's SIGTERM and SIGKILL waits.
+   * Shutdown's first step: every launch in flight is cancelled (its seed killed and joined, a child it
+   * spawned force-closed), EOF to every own child, then, for any child still running after
+   * `SHUTDOWN_MS`, the force ladder (SIGTERM now, SIGKILL after): no child refusing EOF and no seed
+   * outlives the host (Sol SF). Bounded by `SHUTDOWN_MS` plus the ladder's SIGTERM and SIGKILL waits.
    */
   async shutdown(): Promise<void> {
     this.sealedAll = true;
-    const children = [...this.lanes.values()].flatMap((lane) => (lane.child === null ? [] : [lane.child]));
-    if (children.length === 0) return;
+    const lanes = [...this.lanes.values()];
+    const launches = lanes.flatMap((lane) => lane.stopLaunch("the host is shutting down") ?? []);
+    const children = lanes.flatMap((lane) => (lane.child === null ? [] : [lane.child]));
     await Promise.race([Promise.allSettled(children.map((child) => child.close("operator"))), sleep(SHUTDOWN_MS)]);
     const refusing = children.filter((child) => child.alive());
-    if (refusing.length === 0) return;
-    this.deps.log(`managed lanes: ${String(refusing.length)} omp child(ren) still running after EOF; stopping them (SIGTERM, then SIGKILL)`);
-    await Promise.allSettled(refusing.map((child) => child.close("force")));
+    if (refusing.length > 0) {
+      this.deps.log(`managed lanes: ${String(refusing.length)} omp child(ren) still running after EOF; stopping them (SIGTERM, then SIGKILL)`);
+      await Promise.allSettled(refusing.map((child) => child.close("force")));
+    }
+    await Promise.allSettled(launches);
   }
 
   listing(): LaneListing[] {

@@ -13,6 +13,11 @@
 // `cancel` for the dialog before that response means omp took the answer; a `cancel` first means it
 // was ignored; no response (timeout, EPIPE, exit) leaves it unknown. Ignored and unknown answers,
 // and dialogs the child stopped under, leave an error row the phone shows.
+// Each answer call returns once its first line is written (sent) with a promise of how it settled:
+// `observed` (omp read it before any cancel), `cancelled` (omp had closed that dialog), or `unknown`
+// (no barrier answer, a lost walk, the child stopped). Every later step of a walk (a checkbox list
+// toggled row by row) is written before that promise settles, so a caller holding the lanes' mutation
+// gate until then keeps every step inside one admitted operation (Astra 7).
 //
 // What a phone can answer of omp's built-in `ask` tool. Over RPC the tool walks its HTML form one
 // field at a time (pinned `tools/ask.ts:494-508`; `set_ask_dialog` only changes an extension's
@@ -146,6 +151,8 @@ interface Sending {
   /** A real answer, as opposed to a dismissal. */
   readonly answered: boolean;
   timer: NodeJS.Timeout | null;
+  /** Resolves the caller's promise once the answer settled. */
+  readonly settled: (outcome: AnswerOutcome) => void;
 }
 
 interface OpenRequest {
@@ -163,6 +170,9 @@ interface OpenRequest {
 }
 
 type Outcome = "taken" | "ignored" | "unknown" | "lost";
+
+/** How a sent answer settled, as its caller sees it (see the header). */
+export type AnswerOutcome = "observed" | "cancelled" | "unknown";
 
 const invalid = (message: string): AckFailure => new AckFailure({ code: "invalid_command", message });
 const cannotRespond = (message: string): AckFailure => new AckFailure({ code: "agent_cannot_respond", message });
@@ -320,20 +330,20 @@ export class OmpDialogs {
     if (sending.next < sending.steps.length) this.finish(request, "ignored");
   }
 
-  /** A device's answer: written (sent) now, settled once omp is seen to have read it. */
-  answerAsk(askId: string, results: readonly AgentAskAnswer[]): void {
+  /** A device's answer: written (sent) now, settled once omp is seen to have read it (the promise). */
+  answerAsk(askId: string, results: readonly AgentAskAnswer[]): Promise<AnswerOutcome> {
     const request = this.answerable("ask", askId);
     if (request.plan === undefined) throw cannotRespond(`ask ${askId} takes no answer`);
     // Validation first: a rejected answer writes nothing and leaves the card open.
-    this.send(request, request.plan(results), true);
+    return this.send(request, request.plan(results), true);
   }
 
-  cancelAsk(askId: string): void {
+  cancelAsk(askId: string): Promise<AnswerOutcome> {
     const request = this.answerable("ask", askId);
-    this.send(request, [() => ({ cancelled: true })], false);
+    return this.send(request, [() => ({ cancelled: true })], false);
   }
 
-  decideApproval(id: string, allow: boolean, confirmed?: ApprovalConfirmation): void {
+  decideApproval(id: string, allow: boolean, confirmed?: ApprovalConfirmation): Promise<AnswerOutcome> {
     const request = this.answerable("approval", id);
     if (request.approve === undefined) throw cannotRespond(`approval ${id} takes no decision`);
     // Every managed approval needs a confirmation: a rendered prompt is not known to be complete.
@@ -342,14 +352,17 @@ export class OmpDialogs {
         code: "biometric_required",
         message: "approving needs Face ID or the desktop",
       });
-    this.send(request, [value(allow ? request.approve : DENY)], true);
+    return this.send(request, [value(allow ? request.approve : DENY)], true);
   }
 
   /** The child is gone: resolve every card, write nothing. */
   dismissAll(reason: string): void {
     const all = this.open.splice(0);
     if (all.length === 0) return;
-    for (const request of all) clearTimeout(request.sending?.timer ?? undefined);
+    for (const request of all) {
+      clearTimeout(request.sending?.timer ?? undefined);
+      request.sending?.settled("unknown");
+    }
     const unconfirmed = all.some((request) => request.sending !== null);
     this.deps.row(unconfirmed ? `${reason} before it confirmed your answer; it may not have been used. Check the thread.` : `${reason}; its open question was closed.`, "error");
     const shown = [this.exposed.ask, this.exposed.approval];
@@ -373,13 +386,15 @@ export class OmpDialogs {
     return request;
   }
 
-  private send(request: OpenRequest, steps: Step[], answered: boolean): void {
+  private send(request: OpenRequest, steps: Step[], answered: boolean): Promise<AnswerOutcome> {
     const body = steps[0]?.(request.frame) ?? null;
     if (body === null) throw invalid("nothing to send");
     if (!this.writeOrStop({ type: "extension_ui_response", id: request.id, ...body }, request.id)) throw cannotRespond(`${this.deps.title} stopped`);
-    const sending: Sending = { steps, next: 1, lastId: request.id, ignored: false, answered, timer: null };
+    const { promise, resolve } = Promise.withResolvers<AnswerOutcome>();
+    const sending: Sending = { steps, next: 1, lastId: request.id, ignored: false, answered, timer: null, settled: resolve };
     request.sending = sending;
     this.advance(request, sending);
+    return promise;
   }
 
   /** After a step is written: wait for omp's next prompt of the walk, or confirm the last one. */
@@ -426,6 +441,7 @@ export class OmpDialogs {
   private finish(request: OpenRequest, outcome: Outcome): void {
     const sending = request.sending;
     clearTimeout(sending?.timer ?? undefined);
+    sending?.settled(outcome === "taken" ? "observed" : outcome === "ignored" ? "cancelled" : "unknown");
     const what = request.kind === "approval" ? "approval" : "question";
     const title = this.deps.title;
     if (outcome === "ignored")

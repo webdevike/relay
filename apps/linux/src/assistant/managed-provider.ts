@@ -20,6 +20,7 @@ import type {
   GateStatus,
   GuestEntry,
 } from "@relay/protocol";
+import type { AnswerOutcome } from "../agents/omp-ui";
 import { AckFailure, type AgentConfigChange, type AgentProvider, type AgentProviderChange, type GateCommand } from "../seams";
 import type { Lanes } from "./lane";
 
@@ -118,6 +119,27 @@ export class ManagedProvider implements AgentProvider {
     }
   }
 
+  /**
+   * An own child's dialog answer through the gate (Astra 7). The caller hears back once its first line
+   * is written (sent); the admission is held until omp's handling of it settled (`AnswerOutcome`: every
+   * later step of a checkbox walk and the read barrier), so a close, rollover or backout cannot fence
+   * the lane between the steps of one answer. A refused answer writes nothing and releases at once.
+   */
+  private answering(sessionId: string, what: string, write: () => Promise<AnswerOutcome>): void {
+    const release = this.lanes.admit(sessionId, what);
+    let settled: Promise<AnswerOutcome>;
+    try {
+      settled = write();
+    } catch (error) {
+      release();
+      throw error;
+    }
+    void settled.then((outcome) => {
+      release();
+      if (outcome !== "observed") this.log(`managed lanes: ${what} on ${sessionId} settled ${outcome}`);
+    }, release);
+  }
+
   async reply(sessionId: string, text: string, submit: boolean, images?: readonly AgentImage[]): Promise<void> {
     if (!this.lanes.owns(sessionId)) return this.gated(sessionId, "a message", () => this.bridge.reply(sessionId, text, submit, images));
     if (!submit) throw new AckFailure({ code: "invalid_command", message: "this assistant has no terminal editor; send the message instead" });
@@ -185,17 +207,13 @@ export class ManagedProvider implements AgentProvider {
   }
 
   async answerAsk(sessionId: string, askId: string, results: readonly AgentAskAnswer[]): Promise<void> {
-    return this.gated(sessionId, "an answer", () => {
-      if (!this.lanes.owns(sessionId)) return this.bridge.answerAsk(sessionId, askId, results);
-      this.lanes.answerAsk(sessionId, askId, results);
-    });
+    if (!this.lanes.owns(sessionId)) return this.gated(sessionId, "an answer", () => this.bridge.answerAsk(sessionId, askId, results));
+    this.answering(sessionId, "an answer", () => this.lanes.answerAsk(sessionId, askId, results));
   }
 
   async cancelAsk(sessionId: string, askId: string): Promise<void> {
-    return this.gated(sessionId, "a cancel", () => {
-      if (!this.lanes.owns(sessionId)) return this.bridge.cancelAsk(sessionId, askId);
-      this.lanes.cancelAsk(sessionId, askId);
-    });
+    if (!this.lanes.owns(sessionId)) return this.gated(sessionId, "a cancel", () => this.bridge.cancelAsk(sessionId, askId));
+    this.answering(sessionId, "a cancel", () => this.lanes.cancelAsk(sessionId, askId));
   }
 
   pendingAsk(sessionId: string): AgentAsk | null {
@@ -203,10 +221,8 @@ export class ManagedProvider implements AgentProvider {
   }
 
   async decideApproval(sessionId: string, approvalId: string, allow: boolean, confirmed?: ApprovalConfirmation): Promise<void> {
-    return this.gated(sessionId, "an approval", () => {
-      if (!this.lanes.owns(sessionId)) return this.bridge.decideApproval(sessionId, approvalId, allow, confirmed);
-      this.lanes.decideApproval(sessionId, approvalId, allow, confirmed);
-    });
+    if (!this.lanes.owns(sessionId)) return this.gated(sessionId, "an approval", () => this.bridge.decideApproval(sessionId, approvalId, allow, confirmed));
+    this.answering(sessionId, "an approval", () => this.lanes.decideApproval(sessionId, approvalId, allow, confirmed));
   }
 
   pendingApproval(sessionId: string): AgentApproval | null {
