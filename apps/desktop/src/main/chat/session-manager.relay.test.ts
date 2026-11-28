@@ -505,6 +505,32 @@ describe('SessionManager with Relay: chats omp runs outside this app', () => {
       expect(shown()).toEqual(['user:hi', 'notice:Not confirmed: check the thread before answering again (Blue)'])
     })
 
+    // r9 Astra/Sol: Relay's resolved frame beats the cancel ack; "Stopping…" must not outlive the card.
+    it('Stop with a sent answer: a resolved frame before the cancel ack leaves no Stopping…', async () => {
+      const { mgr, relay, shown } = asked()
+      await mgr.answerUi('pane-1', 'ask:k1', blue)
+      relay.during = () => relay.emit({ kind: 'askResolved', session: 'out', id: 'k1' })
+      expect(await mgr.abort('pane-1')).toBe(true)
+      expect(mgr.snapshot('pane-1').dialog).toBeNull()
+      expect(shown()).toEqual(['user:hi', 'notice:Not confirmed: check the thread before answering again (Blue)'])
+    })
+
+    it('Stop with nothing answered: a resolved frame before the cancel ack leaves the log without Stopping…', async () => {
+      const { mgr, relay, shown } = asked()
+      relay.during = () => relay.emit({ kind: 'askResolved', session: 'out', id: 'k1' })
+      await mgr.abort('pane-1')
+      expect(mgr.snapshot('pane-1').dialog).toBeNull()
+      expect(shown()).toEqual(['user:hi'])
+    })
+
+    it('Stop whose cancel is refused takes Stopping… back down and keeps the card', async () => {
+      const { mgr, relay, shown } = asked()
+      relay.refuse = { code: 'unavailable', message: 'no' } as never
+      await mgr.abort('pane-1')
+      expect(mgr.snapshot('pane-1').dialog?.id).toBe('ask:k1')
+      expect(shown()).toEqual(['user:hi', 'notice:Which color?'])
+    })
+
     it('Stop then a resolve naming the outcome: cancelled is not used; with nothing pending the card just goes', async () => {
       const h = asked()
       await h.mgr.answerUi('pane-1', 'ask:k1', blue)

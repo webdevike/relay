@@ -1084,15 +1084,19 @@ export class SessionManager {
     const b = this.blockers.get(session)
     const cancel = b && !this.stopping.has(blockerDialog(b).id) ? answerFor(session, b, { kind: 'cancel' }) : null
     if (b && cancel) {
+      // "Stopping…" goes up before the cancel is sent, so Relay's resolved frame, which may beat the ack, clears it
+      // (`settle`) instead of an ack landing after the card settled. A cancel that is refused takes it back down.
+      const id = blockerDialog(b).id
+      this.stopping.add(id)
+      this.note(session, makeMessage(stoppingRowId(id), 'notice', 'Stopping…'))
+      this.renderSession(session)
+      // The ack means the cancel was sent, not taken: the card stays, "Stopping…", until Relay's resolved frame.
       const cancelled = await relay.command(cancel.cmd).then(
         () => true,
         () => false,
       )
-      // The ack means the cancel was sent, not taken: the card stays, "Stopping…", until Relay's resolved frame.
-      if (cancelled) {
-        const id = blockerDialog(b).id
-        this.stopping.add(id)
-        this.note(session, makeMessage(stoppingRowId(id), 'notice', 'Stopping…'))
+      if (!cancelled && this.stopping.delete(id)) {
+        this.note(session, null, stoppingRowId(id))
         this.renderSession(session)
       }
     }

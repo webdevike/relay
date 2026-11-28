@@ -93,6 +93,11 @@ export interface AssistantStore {
  * command, one omp drops) retires once acked and the thread has gone idle with something newer
  * than the send.
  *
+ * An echo whose first send is still unanswered (`sending`, not uncertain) is kept the same way: a row
+ * is not its row until the host has said it took it, and retiring it earlier drops its id and photos, so
+ * a refusal could not give the words back and a later send of them would mint a new id. Its ack
+ * (`setPendingState`) settles it against the then-current snapshot.
+ *
  * An uncertain echo (`unconfirmed`: its ack is overdue; `unknown`: `turn_unknown`, the host handed it
  * on and never saw it taken; or `sending` again during its Try again) is the exception: no row or idle
  * thread retires it. Rows carry no id of the turn, so another device's turn, or a later one of this
@@ -103,7 +108,7 @@ export function settlePending(snapshot: AssistantSnapshot, pending: readonly Pen
   if (pending.length === 0) return pending;
   const claimed = new Set<string>();
   const kept = pending.filter((echo) => {
-    if (echo.uncertain) return true;
+    if (echo.uncertain || echo.state === "sending") return true;
     const row = snapshot.messages.find((message) => message.role === "user" && message.at > echo.since && !echo.before.has(message.id) && !claimed.has(message.id) && backgroundOf(message) === null);
     if (row !== undefined) {
       claimed.add(row.id);
@@ -248,11 +253,14 @@ export const useAssistantStore = create<AssistantStore>((set, get) => {
     },
     setPendingState: (agent, id, state) => {
       if (!threadOf(get(), agent).pending.some((echo) => echo.id === id && echo.state !== state)) return;
-      update(agent, (thread) => ({
-        pending: thread.pending.map((echo) =>
+      update(agent, (thread) => {
+        // The ack of a first send (never uncertain) is the moment a row that already landed may retire it.
+        const firstAck = state === "sent" && thread.pending.some((echo) => echo.id === id && echo.state === "sending" && !echo.uncertain);
+        const pending = thread.pending.map((echo) =>
           echo.id === id ? { ...echo, state, uncertain: state === "unconfirmed" || state === "unknown" || (state === "sending" && echo.uncertain) } : echo,
-        ),
-      }));
+        );
+        return { pending: firstAck && thread.snapshot !== null ? settlePending(thread.snapshot, pending) : pending };
+      });
     },
     dropPending: (agent, id) => {
       update(agent, (thread) => ({ pending: thread.pending.filter((echo) => echo.id !== id) }));
