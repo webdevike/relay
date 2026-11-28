@@ -74,6 +74,7 @@ import { CONSULT_TURN, type ConsultDeps, Consults } from "./consult";
 import { splitReplies } from "./replies";
 import { type FillSpawn, runFill } from "./signin";
 import type { TurnReceipt, TurnReceiptStore } from "./turn-receipts";
+import type { QueuedTurn } from "./turn-queue";
 import type { AssistantStore } from "./store";
 import { errorRow, type FailingAgent, pendingFailure, providerOfModel } from "./turn-failure";
 import { splitVoiceTurn, withoutDetailsMarker } from "./voice";
@@ -111,6 +112,13 @@ export const SNAPSHOT_DEBOUNCE_MS = 150;
 export const REGISTER_TIMEOUT_MS = 30_000;
 /** Phone turn ids a thread remembers (`AssistantService.turns`), oldest forgotten first. */
 const MAX_TURN_IDS = 256;
+
+/** A queued turn as a host row quotes it: its words (cut at 300 characters), its pictures and, once moved aside, where they are kept. */
+function quoteTurn(text: string, images: readonly AgentImage[] | undefined, kept?: string | null): string {
+  const count = images?.length ?? 0;
+  const where = kept === undefined || kept === null ? "" : ` (kept in ${kept})`;
+  return `“${text.length > 300 ? `${text.slice(0, 300)}…` : text}”${count === 0 ? "" : ` with ${String(count)} picture${count === 1 ? "" : "s"}${where}`}`;
+}
 
 export interface AssistantServiceDeps {
   /** The registry entry this thread starts with; `configure` takes later versions of it. */
@@ -186,6 +194,14 @@ export interface AssistantLaneHooks {
    * lane takes no phone turn that carries an id.
    */
   everManaged(id: string): boolean;
+  /**
+   * Stacking: a phone turn of `text` now goes to the thread's queue: turns are already queued
+   * (`queued`, their order is kept), or the lane still works on Isaac's unfinished last one (its
+   * "still working" refusal). Never a lane operation (`/new`, `/exit`) or a refused slash command.
+   */
+  wouldWait(id: string, text: string, images: readonly AgentImage[] | undefined, queued: boolean): boolean;
+  /** Stacking: the lane takes a user turn right now (no unfinished one, not held, closing, switching or sealed). */
+  free(id: string): boolean;
 }
 
 /** "No AI account" as the start fails with it: what failed, what to do, where the log is. */
@@ -442,6 +458,11 @@ export class AssistantService implements AssistantThread {
    * (`IndeterminateAck`: it may have landed), which the retry is answered with again.
    */
   private readonly turns = new Map<string, Promise<void>>();
+  /** The queue's delivery loop runs (`drainQueue`); `drainAgain` asks it to look once more when it ends. */
+  private draining = false;
+  private drainAgain = false;
+  /** What a dead host left in this thread's queue was surfaced (once per host). */
+  private queueRecovered = false;
   /** The thread's transcripts as the work fold reads them (`assistant.work.req`). */
   private readonly workReader = new WorkReader();
 
@@ -449,6 +470,10 @@ export class AssistantService implements AssistantThread {
     this.id = deps.agent.id;
     this.agent = deps.agent;
     this.prefix = statusPrefix(deps.agent.title);
+    // A host replaced while turns were queued sends them now (or surfaces what it cannot), not on the next message.
+    queueMicrotask(() => {
+      this.drainQueue();
+    });
   }
 
   get title(): string {
@@ -788,6 +813,9 @@ export class AssistantService implements AssistantThread {
     if (receipts !== undefined) {
       const receipt = receipts.get(this.id, clientId);
       if (receipt !== undefined && (retry === true || receipt.state !== "refused")) return this.fromReceipt(receipts, clientId, receipt);
+      // Stacking: behind Isaac's unfinished last turn, or behind turns already queued (their order is kept), it is queued.
+      if (managed && retry !== true && this.deps.lanes.wouldWait(this.id, text, images, receipts.queue(this.id).length > 0))
+        return this.once(clientId, this.enqueue(receipts, text, images, clientId));
       if (managed) return this.managedTurn(receipts, text, images, clientId, retry === true);
       if (retry === true && this.deps.lanes?.everManaged(this.id) === true) {
         this.deps.log(`assistant ${this.id}: turn ${clientId} sent again with no receipt to a lane managed before; not delivered`);
@@ -831,7 +859,7 @@ export class AssistantService implements AssistantThread {
     } catch (error) {
       this.deps.log(`assistant ${this.id}: turn ${clientId} receipt not renewed: ${error instanceof Error ? error.message : String(error)}`);
     }
-    if (receipt.state === "delivered") return Promise.resolve();
+    if (receipt.state === "delivered" || receipt.state === "queued") return Promise.resolve();
     if (receipt.state === "refused")
       return Promise.reject(new AckFailure(receipt.error ?? { code: "agent_cannot_respond", message: `${this.title} did not take this message; nothing was sent.` }));
     return Promise.reject(this.unknownTurn("it was handed over before and never confirmed"));
@@ -880,6 +908,196 @@ export class AssistantService implements AssistantThread {
   }
 
   /**
+   * Stacking (PLAN §2.13): a phone turn that would wait behind Isaac's unfinished last one, or behind
+   * turns already queued. Its words and photos, then its `queued` receipt, go to disk before the ack
+   * (`TurnReceipts.enqueue`; unrecordable → refused, nothing kept); a card says it waits. Nothing is
+   * written to the child here: `drainQueue` sends it once the lane is free.
+   */
+  private enqueue(receipts: TurnReceiptStore, text: string, images: readonly AgentImage[] | undefined, clientId: string): Promise<void> {
+    try {
+      receipts.enqueue(this.id, clientId, text, images);
+    } catch (error) {
+      this.deps.log(`assistant ${this.id}: turn ${clientId} not queued (${error instanceof Error ? error.message : String(error)}); nothing kept`);
+      return Promise.reject(new AckFailure({ code: "agent_cannot_respond", message: `${this.title} is still working and could not keep this message for later, so nothing was sent. Send it again once it replies.` }));
+    }
+    const waiting = receipts.queue(this.id).length;
+    this.deps.log(`assistant ${this.id}: turn ${clientId} queued (${String(waiting)} waiting)`);
+    this.hostRow({
+      id: `queued-${clientId}`,
+      role: "card",
+      title: "Queued",
+      text: `Will send ${quoteTurn(text, images)} when ${this.title} finishes${waiting > 1 ? ` (${String(waiting)} waiting)` : ""}.`,
+      at: this.deps.clock.now(),
+    });
+    this.drainQueue();
+    return Promise.resolve();
+  }
+
+  /**
+   * Sends the queue, oldest first, one ordinary turn per queued message (as herdr delivers stacked
+   * messages: each its own user message, PLAN §2.13), whenever the lane is free: a managed lane once
+   * Isaac's last turn finished (`AssistantLaneHooks.free`), a herdr lane (after a backout) at once,
+   * as herdr itself stacks them. Each turn's receipt goes `pending` before the write and gets its
+   * outcome after, exactly as a direct turn. A refusal while the lane stopped being free (held,
+   * closing, switching) leaves the turn queued; any other refusal quotes it back ("Not sent"); an
+   * unknown outcome quotes it as unknown and stops. Called on every lane or session change (`observe`),
+   * on each new queued turn and once at construction (a replaced host); one loop at a time.
+   */
+  drainQueue(): void {
+    const receipts = this.deps.receipts;
+    if (receipts?.broken !== null) return;
+    if (this.draining) {
+      this.drainAgain = true;
+      return;
+    }
+    if (!this.queueRecovered) {
+      this.queueRecovered = true;
+      this.surfaceRecovered(receipts);
+    }
+    if (receipts.queue(this.id).length === 0) return;
+    this.draining = true;
+    this.drainLoop(receipts)
+      .catch((error: unknown) => {
+        this.deps.log(`assistant ${this.id}: queue not sent: ${error instanceof Error ? error.message : String(error)}`);
+      })
+      .finally(() => {
+        this.draining = false;
+        if (!this.drainAgain) return;
+        this.drainAgain = false;
+        this.drainQueue();
+      });
+  }
+
+  /** The lane takes the next queued turn now: a managed one is free, a herdr one is not being flipped. */
+  private queueOpen(): boolean {
+    const lanes = this.deps.lanes;
+    return lanes?.managed(this.id) === true ? lanes.free(this.id) : lanes?.flipping(this.id) !== true;
+  }
+
+  private async drainLoop(receipts: TurnReceiptStore): Promise<void> {
+    // Never inside the lane's own frame handling or the caller's synchronous work: the loop goes on once that returned.
+    await Promise.resolve();
+    for (;;) {
+      const turn = receipts.queue(this.id)[0];
+      if (turn === undefined) return;
+      if (!this.queueOpen()) return;
+      try {
+        receipts.record(this.id, turn.clientId, "pending");
+      } catch (error) {
+        this.deps.log(`assistant ${this.id}: queued turn ${turn.clientId} not recorded (${error instanceof Error ? error.message : String(error)}); kept queued`);
+        return;
+      }
+      const outcome = (state: "queued" | "delivered" | "unknown" | "refused", error?: AckFailure["error"]): void => {
+        try {
+          receipts.record(this.id, turn.clientId, state, error);
+        } catch (failure) {
+          // The `pending` line stays: never sent again (a replaced host quotes it as unknown).
+          this.deps.log(`assistant ${this.id}: queued turn ${turn.clientId} outcome ${state} not recorded: ${failure instanceof Error ? failure.message : String(failure)}`);
+        }
+      };
+      try {
+        await this.deliver(turn.text, turn.images);
+      } catch (error) {
+        if (error instanceof AckFailure && !(error instanceof IndeterminateAck)) {
+          // Nothing was written. The lane stopped taking turns (held, closing, switching): it waits for the next change.
+          if (!this.queueOpen()) {
+            this.deps.log(`assistant ${this.id}: queued turn ${turn.clientId} waits (${error.error.message})`);
+            outcome("queued");
+            return;
+          }
+          outcome("refused", error.error);
+          this.quoteBack(receipts, turn, error.error.message);
+          continue;
+        }
+        outcome("unknown");
+        const kept = receipts.finish(turn, true);
+        this.hostRow({
+          id: `unknown-${turn.clientId}`,
+          role: "error",
+          title: `${this.title} may not have it`,
+          text: `${this.title} did not confirm your queued message ${quoteTurn(turn.text, turn.images, kept)}. It may still answer; check what completed before sending it again.`,
+          at: this.deps.clock.now(),
+        });
+        return;
+      }
+      outcome("delivered");
+      receipts.finish(turn, false);
+      this.deps.log(`assistant ${this.id}: queued turn ${turn.clientId} sent`);
+    }
+  }
+
+  /** A queued turn that will not be sent: its file kept for review, a card quoting it (`why`). Its receipt is recorded by the caller. */
+  private quoteBack(receipts: TurnReceiptStore, turn: QueuedTurn, why: string): void {
+    const kept = receipts.finish(turn, true);
+    this.deps.log(`assistant ${this.id}: queued turn ${turn.clientId} not sent: ${why}`);
+    this.hostRow({
+      id: `notsent-${turn.clientId}`,
+      role: "card",
+      title: "Not sent",
+      text: `Not sent to ${this.title} (${why}): ${quoteTurn(turn.text, turn.images, kept)}. Send it again if you still want it.`,
+      at: this.deps.clock.now(),
+    });
+  }
+
+  /**
+   * Isaac stopped the lane (abort, `/exit`, `/new`; `Lanes` calls this before the stop is written): every
+   * turn still queued is quoted back, none sent, as omp's own terminal puts queued messages back in the
+   * editor on Esc. A turn already being sent is not queued any more and is left to its own outcome.
+   */
+  returnQueue(why: string): void {
+    const receipts = this.deps.receipts;
+    if (receipts?.broken !== null) return;
+    for (const turn of receipts.queue(this.id)) {
+      if (receipts.get(this.id, turn.clientId)?.state !== "queued") continue;
+      try {
+        receipts.record(this.id, turn.clientId, "refused", { code: "agent_cannot_respond", message: `${this.title} did not get this message: ${why}.` });
+      } catch (error) {
+        // Still `queued` on disk: a replaced host would send it. Left queued here as well, so both hosts agree.
+        this.deps.log(`assistant ${this.id}: queued turn ${turn.clientId} could not be returned (${error instanceof Error ? error.message : String(error)}); still queued`);
+        continue;
+      }
+      this.quoteBack(receipts, turn, why);
+    }
+  }
+
+  /**
+   * A replaced host's queue (once per thread): a turn the dead host may have written (`pending`) is
+   * quoted as unknown and never sent; a queued turn whose words cannot be read is said lost. Both are
+   * recorded `unknown` (a phone's send again of either is `turn_unknown`).
+   */
+  private surfaceRecovered(receipts: TurnReceiptStore): void {
+    const { interrupted, lost } = receipts.recover(this.id);
+    const unknown = (clientId: string): void => {
+      try {
+        receipts.record(this.id, clientId, "unknown");
+      } catch (error) {
+        this.deps.log(`assistant ${this.id}: queued turn ${clientId} outcome unknown not recorded: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    };
+    for (const turn of interrupted) {
+      unknown(turn.clientId);
+      const kept = receipts.finish(turn, true);
+      this.hostRow({
+        id: `unknown-${turn.clientId}`,
+        role: "error",
+        title: `${this.title} may not have it`,
+        text: `${this.title} may have received your queued message ${quoteTurn(turn.text, turn.images, kept)} before the host restarted. Check what completed before sending it again.`,
+        at: this.deps.clock.now(),
+      });
+    }
+    for (const clientId of lost) {
+      unknown(clientId);
+      this.hostRow({
+        id: `lost-${clientId}`,
+        role: "error",
+        title: `${this.title} did not get it`,
+        text: `A message you queued for ${this.title} could not be read back after the host restarted, so it was not sent. Check the thread and send it again.`,
+        at: this.deps.clock.now(),
+      });
+    }
+  }
+
+  /**
    * A herdr-lane start, delivery or host close of this thread is in flight (a flip refuses until none
    * is). Every other write to its session (generic replies, notes, guest rows, settings, answers) is
    * counted by the lanes' mutation gate (`Lanes.admit`), which the flip checks as well.
@@ -908,9 +1126,13 @@ export class AssistantService implements AssistantThread {
   }
 
   say(text: string): Promise<void> {
-    // A job line to a managed lane is refused, not held, while the lane is busy (the caller sees it was not delivered).
+    // A job line to a managed lane is refused, not held, while the lane is busy (the caller sees it was not delivered),
+    // and while Isaac's turns are queued: it never goes ahead of them.
     const lanes = this.deps.lanes;
-    if (lanes?.managed(this.id) === true) return this.submitManaged(lanes, `${this.prefix}${text}`, "background");
+    if (lanes?.managed(this.id) === true) {
+      if ((this.deps.receipts?.queue(this.id).length ?? 0) > 0) return Promise.reject(new AckFailure({ code: "agent_cannot_respond", message: `${this.title} is busy; nothing was sent` }));
+      return this.submitManaged(lanes, `${this.prefix}${text}`, "background");
+    }
     return this.turn(`${this.prefix}${text}`);
   }
 
@@ -980,6 +1202,8 @@ export class AssistantService implements AssistantThread {
   /** Takes a provider change; true when this agent's `assistant.agents` row may have changed (its status moved, an omp `ask` opened or closed, or a reply settled). */
   observe(change: AgentProviderChange): boolean {
     if (change.kind === "sessions") {
+      // A lane moved (a turn finished, a hold released, a backout returned): the queue may go on.
+      this.drainQueue();
       const managed = this.deps.lanes?.managed(this.id) === true;
       const session = this.current();
       // Before the key check: the file can arrive in a later status report that changes nothing else.

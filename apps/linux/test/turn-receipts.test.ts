@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -161,5 +161,48 @@ describe("TurnReceipts", () => {
       store.record("polaris", "c2", "pending");
     }).toThrow(/unreadable/);
     chmodSync(working, 0o600);
+  });
+
+  // Stacking (PLAN §2.13): the words go to disk before the `queued` receipt; a rollback reads a queued line as pending.
+  it("queues a turn as words on disk then a `pending`+`queued` line, which an older host reads as pending", () => {
+    const path = join(tempDir(), "omp-lanes", "turn-receipts.jsonl");
+    const store = new TurnReceipts(path, () => 5);
+    const turn = store.enqueue("polaris", "c1", "also this", [{ mimeType: "image/png", data: "aGk=" }]);
+    expect(lines(path)).toEqual([{ agent: "polaris", clientId: "c1", at: 5, state: "pending", queued: true }]);
+    const dir = join(path, "..", "turn-queue", "polaris");
+    expect(readdirSync(dir)).toEqual([`${String(turn.seq).padStart(16, "0")}.json`]);
+    expect(statSync(join(dir, readdirSync(dir)[0] ?? "")).mode & 0o777).toBe(0o600);
+    const again = new TurnReceipts(path, () => 6);
+    expect(again.get("polaris", "c1")?.state).toBe("queued");
+    expect(again.queue("polaris")).toEqual([{ v: 1, agent: "polaris", clientId: "c1", seq: turn.seq, at: 5, text: "also this", images: [{ mimeType: "image/png", data: "aGk=" }] }]);
+    expect(again.recover("polaris")).toEqual({ interrupted: [], lost: [] });
+  });
+
+  it("a replaced host's queue: queued stays, pending is interrupted (never queued again), an outcome or no receipt removes the file, a queued receipt without words is lost, a bad file is set aside", () => {
+    const path = join(tempDir(), "omp-lanes", "turn-receipts.jsonl");
+    const first = new TurnReceipts(path, () => 10);
+    first.enqueue("polaris", "kept", "kept");
+    first.enqueue("polaris", "writing", "writing");
+    first.record("polaris", "writing", "pending");
+    first.enqueue("polaris", "sent", "sent");
+    first.record("polaris", "sent", "delivered");
+    const gone = first.enqueue("polaris", "gone", "gone");
+    const dir = join(path, "..", "turn-queue", "polaris");
+    rmSync(join(dir, `${String(gone.seq).padStart(16, "0")}.json`));
+    // A file whose receipt never got written (the host died between them: never acked), and one that does not parse.
+    writeFileSync(join(dir, "9999999999999998.json"), JSON.stringify({ v: 1, agent: "polaris", clientId: "unacked", seq: 9_999_999_999_999_998, at: 1, text: "unacked" }));
+    writeFileSync(join(dir, "9999999999999999.json"), "{torn");
+    const second = new TurnReceipts(path, () => 20);
+    expect(second.queue("polaris").map((turn) => turn.clientId)).toEqual(["kept"]);
+    const found = second.recover("polaris");
+    expect(found.interrupted.map((turn) => turn.clientId)).toEqual(["writing"]);
+    expect(found.lost).toEqual(["gone"]);
+    expect(second.recover("polaris")).toEqual({ interrupted: [], lost: [] });
+    const left = readdirSync(dir);
+    expect(left.filter((name) => name.endsWith(".json"))).toHaveLength(2);
+    expect(left.some((name) => name.startsWith("9999999999999999.json.bad-"))).toBe(true);
+    const writing = found.interrupted[0];
+    if (writing === undefined) throw new Error("no interrupted turn");
+    expect(second.finish(writing, true)).toContain(join("turn-queue", "returned", "polaris"));
   });
 });

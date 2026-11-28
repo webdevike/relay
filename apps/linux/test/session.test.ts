@@ -2875,6 +2875,8 @@ describe("assistant.turn whose outcome is unknown", () => {
       close: () => Promise.resolve(),
       flipping: () => false,
       everManaged: () => false,
+      wouldWait: () => false,
+      free: () => false,
     };
     // `turn` reaches only the agent, its lane hooks and the log; the rest of the thread is not under test.
     const nova = new AssistantService({ agent: { id: "nova", title: "Nova" }, lanes, log: () => undefined } as unknown as AssistantServiceDeps);
@@ -3013,6 +3015,8 @@ describe("managed turn receipts across a host replacement", () => {
       close: () => Promise.resolve(),
       flipping: () => false,
       everManaged: () => false,
+      wouldWait: () => false,
+      free: () => false,
     };
     const nova = new AssistantService({ agent: { id: "nova", title: "Nova" }, lanes, receipts: new TurnReceipts(path), log: () => undefined } as unknown as AssistantServiceDeps);
     const assistant: AssistantRelaying = {
@@ -3168,6 +3172,8 @@ describe("managed turn receipts across a host replacement", () => {
       // The herdr path's first refusal: proves the turn went the herdr way without a herdr fixture.
       flipping: () => true,
       everManaged: () => false,
+      wouldWait: () => false,
+      free: () => false,
     };
     const astra = new AssistantService({ agent: { id: "astra", title: "Astra" }, lanes, receipts: new TurnReceipts(path), log: () => undefined } as unknown as AssistantServiceDeps);
     await expect(astra.turn("hi", undefined, "c1", true)).rejects.toMatchObject({ error: { code: "agent_cannot_respond", message: "Astra is switching over; nothing was sent. Send again in a minute." } });
@@ -3190,6 +3196,8 @@ describe("managed turn receipts across a host replacement", () => {
       close: () => Promise.resolve(),
       flipping: () => false,
       everManaged: () => false,
+      wouldWait: () => false,
+      free: () => false,
     };
     const nova = new AssistantService({ agent: { id: "nova", title: "Nova" }, lanes, receipts: new TurnReceipts(path), log: () => undefined } as unknown as AssistantServiceDeps);
     await expect(nova.say("build done")).rejects.toBeInstanceOf(IndeterminateAck);
@@ -3246,6 +3254,8 @@ describe("C4: receipts answer a turn after its lane was switched back to herdr",
       close: () => Promise.resolve(),
       flipping: () => false,
       everManaged: () => polaris.managed || polaris.returnedAt !== null,
+      wouldWait: () => false,
+      free: () => false,
     };
     const agents = {
       sessions: [{ id: `${agent.id}-pane`, kind: "assistant", assistant: agent.id, status: "idle" }],

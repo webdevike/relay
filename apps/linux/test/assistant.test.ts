@@ -951,6 +951,8 @@ describe("AssistantService turns", () => {
       close: () => Promise.resolve(),
       flipping: () => flipping,
       everManaged: () => false,
+      wouldWait: () => false,
+      free: () => false,
     };
     const h = harness({ lanes });
     h.register("idle");

@@ -125,6 +125,7 @@ const lanes: Lanes = new Lanes({
   blocked: () => false,
   row: (id, row) => say({ row: id, text: row.text }),
   changed: () => undefined,
+  stopped: () => undefined,
   providerChange: () => undefined,
   hostEnv: { HOME: join(root, "home"), USER: "rig", LOGNAME: "rig", SHELL: "/bin/zsh", TMPDIR: join(root, "tmp"), LANG: "en_US.UTF-8" },
   hostOwnedEnv: () => ({ RELAY_AGENTS_SOCKET: join(root, "agents.sock") }),

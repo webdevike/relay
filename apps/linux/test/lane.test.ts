@@ -78,6 +78,8 @@ interface Rig {
   readonly sessionsRoot: string;
   /** Dialog cards (and other provider changes) the lanes emitted, oldest first. */
   readonly providerChanges: AgentProviderChange[];
+  /** `LanesDeps.stopped` calls (Isaac's abort, `/exit`, `/new`), in order. */
+  readonly stops: { id: string; why: string }[];
   /** Commands the fake omp of spawn `i` received. */
   commands(i: number): Record<string, unknown>[];
   /** A hello as the bridge handles it: the gate decides, and an `own` connection is announced once bound. */
@@ -283,6 +285,7 @@ function rig(o: {
   const registry: LaneAgent[] = [...AGENTS, ...(o.agents ?? [])];
   const sessionsRoot = join(root, "xdg", "relay", "omp-sessions");
   const providerChanges: AgentProviderChange[] = [];
+  const stops: { id: string; why: string }[] = [];
   o.setup?.({ assistantsDir, sessionsRoot });
   let lanes: Lanes | null = null;
   const created: Rig = {
@@ -301,6 +304,7 @@ function rig(o: {
     logs,
     registry,
     providerChanges,
+    stops,
     sessionsRoot,
     commands: (i) => {
       const s = spawns[i];
@@ -349,6 +353,7 @@ function rig(o: {
       if (lanes !== null) o.changed?.(lanes, id);
     },
     providerChange: (change) => providerChanges.push(change),
+    stopped: (id, why) => stops.push({ id, why }),
     hostEnv: { HOME: join(root, "home"), USER: "rig", LOGNAME: "rig", SHELL: "/bin/zsh", TMPDIR: join(root, "tmp"), LANG: "en_US.UTF-8" },
     hostOwnedEnv: () => ({ RELAY_AGENTS_SOCKET: join(root, "agents.sock") }),
     preflightDeps: {
@@ -927,6 +932,48 @@ describe("one unconfirmed input (Sol B2 / Astra 6)", { timeout: 20_000 }, () => 
     expect(prompts(r, 0)).toEqual(["PRIME polaris", "start"]);
     expect(r.commands(0).some((c) => c["type"] === "extension_ui_response")).toBe(false);
     expect(r.lanes.listing()[0]?.openDialogs).toBe(1);
+  });
+});
+
+// Stacking (PLAN §2.13): the thread queues Isaac's turn exactly where contract 5 would refuse it, and sends it once the lane is free.
+describe("stacking hooks", { timeout: 20_000 }, () => {
+  it("wouldWait exactly while Isaac's last turn is unfinished or turns are queued (never /new, /exit or a refused slash), free otherwise; his prompt_result is a change", async () => {
+    const changes: string[] = [];
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, changed: (_lanes, id) => changes.push(id) });
+    // Idle: a turn launches the lane, so it is free; only turns already queued make one wait.
+    expect(r.lanes.free("polaris")).toBe(true);
+    expect(r.lanes.wouldWait("polaris", "hi", undefined, false)).toBe(false);
+    expect(r.lanes.wouldWait("polaris", "hi", undefined, true)).toBe(true);
+    await r.lanes.submit("polaris", "start", "user");
+    expect(r.lanes.free("polaris")).toBe(false);
+    expect(r.lanes.wouldWait("polaris", "more", [PNG], false)).toBe(true);
+    expect(r.lanes.wouldWait("polaris", "/compact", undefined, false)).toBe(true);
+    expect(r.lanes.wouldWait("polaris", "/exit", undefined, true)).toBe(false);
+    expect(r.lanes.wouldWait("polaris", "/new", undefined, false)).toBe(false);
+    // The same moment contract 5 refuses it.
+    expect((await refusal(r.lanes.submit("polaris", "more", "user"))).message).toBe(STILL_WORKING);
+    changes.length = 0;
+    await finish(r, 0, "start");
+    expect(changes).toContain("polaris");
+    expect(r.lanes.free("polaris")).toBe(true);
+    expect(r.lanes.wouldWait("polaris", "more", undefined, false)).toBe(false);
+    expect(r.lanes.wouldWait("nova", "not a lane", undefined, true)).toBe(false);
+    expect(r.lanes.free("nova")).toBe(false);
+  });
+
+  it("a held lane is not free; Isaac's abort and /exit announce the stop (stopped) before they reach omp", async () => {
+    const held = rig({ lanes: { polaris: { v: 1, history: [], held: { reason: "orphan_unverified", at: "2026-11-28T00:00:00.000Z" } } } });
+    expect(held.lanes.free("polaris")).toBe(false);
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } } });
+    await r.lanes.submit("polaris", "start", "user");
+    const session = r.lanes.sessionOf("polaris");
+    if (session === null) throw new Error("no own session");
+    await r.lanes.rpcTo(session, { type: "abort" });
+    expect(r.stops).toEqual([{ id: "polaris", why: "you stopped Polaris" }]);
+    expect(r.commands(0).some((c) => c["type"] === "abort")).toBe(true);
+    await finish(r, 0, "start", "aborted");
+    await r.lanes.submit("polaris", "/exit", "user");
+    expect(r.stops.at(-1)).toEqual({ id: "polaris", why: "you closed it with /exit" });
   });
 });
 

@@ -522,6 +522,8 @@ function serve(
           blocked: (sessionId) => agents.pendingAsk(sessionId) !== null || agents.pendingApproval(sessionId) !== null,
           row: (id, row) => assistant?.thread(id)?.hostRow(row),
           changed: () => routed?.emit({ kind: "sessions" }),
+          // Isaac's abort, `/exit` or `/new`: his queued turns are quoted back, not sent into the next turn.
+          stopped: (id, why) => assistant?.thread(id)?.returnQueue(why),
           providerChange: (change) => routed?.emit(change),
           hostEnv: {
             HOME: process.env["HOME"],

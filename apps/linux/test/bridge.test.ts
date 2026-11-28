@@ -353,6 +353,7 @@ describe("hello gate (managed lanes)", () => {
       blocked: () => false,
       row: () => undefined,
       changed: () => undefined,
+      stopped: () => undefined,
       providerChange: () => undefined,
       hostEnv: { HOME: root, USER: "u", LOGNAME: "u", SHELL: "/bin/sh", TMPDIR: root, LANG: "C" },
       hostOwnedEnv: () => ({}),

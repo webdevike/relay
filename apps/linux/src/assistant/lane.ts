@@ -143,8 +143,13 @@ export interface LanesDeps {
   readonly blocked: (sessionId: string) => boolean;
   /** Puts a host row into the lane's thread (an exit, a command's output, a held notice). */
   readonly row: (id: string, row: AssistantMessage) => void;
-  /** A lane's state moved: its listing may have changed. */
+  /** A lane's state moved: its listing may have changed. Also when Isaac's unfinished input finished (its `prompt_result`): his queued turns may go on. */
   readonly changed: (id: string) => void;
+  /**
+   * Isaac stopped the lane (abort, a phone `/exit` or `/new`): called before the stop is written, so the
+   * thread quotes back the turns it queued instead of sending them into the next turn (PLAN §2.13).
+   */
+  readonly stopped: (id: string, why: string) => void;
   /** Dialog cards of an own child, as provider changes for the transport. */
   readonly providerChange: (change: AgentProviderChange) => void;
   /** Host env the child inherits by name (HOME, USER, LOGNAME, SHELL, TMPDIR, LANG). */
@@ -1124,6 +1129,8 @@ class Lane {
     const deps = this.lanes.deps;
     ticket.phase = "done";
     this.tickets.delete(ticket.requestId);
+    // Isaac's turn is finished with: the lane is free for his next (stacked) one, a change listeners hear.
+    if (ticket.item.kind === "user") deps.changed(this.id);
     const status = frame["status"];
     if (status !== "aborted" && status !== "error") return;
     deps.log(`assistant ${this.id}: ${ticket.requestId} ended ${String(status)}`);
@@ -1176,6 +1183,26 @@ class Lane {
   /** The user input omp has not completed (written or admitted, no `prompt_result` yet), if any (contract 5). */
   private unfinished(): Ticket | undefined {
     return [...this.tickets.values()].find((ticket) => ticket.item.kind === "user" && (ticket.phase === "written" || ticket.phase === "admitted"));
+  }
+
+  /** The machine takes an input now (idle: it launches; ready and open: it writes). */
+  private accepts(): boolean {
+    return this.actor.getSnapshot().can({ type: "input.submit", input: { opId: "probe", text: "", kind: "user", deadline: 0 } });
+  }
+
+  /**
+   * Isaac's last input is unfinished: omp has not completed it, or it is still being launched for or
+   * written. Exactly when `submit` refuses his next turn "still working" (contract 5); stacking queues it instead.
+   */
+  waitsOnUser(): boolean {
+    if (this.unfinished() !== undefined) return true;
+    const context = this.actor.getSnapshot().context;
+    return !this.accepts() && (context.unobserved ?? context.pending)?.kind === "user";
+  }
+
+  /** The lane takes Isaac's next turn now: the machine accepts an input and none of his is unfinished (a held lane accepts none). */
+  free(): boolean {
+    return this.accepts() && this.unfinished() === undefined;
   }
 
   /** A native command's result as a card in the thread (the phone shows it). */
@@ -1244,6 +1271,7 @@ class Lane {
   /** The phone's `/exit` (a managed close, as `agent.end`) and `/new` (that close, then a fresh seeded launch; never a resume). */
   private async laneCommand(op: "new" | "exit", deadline: number): Promise<void> {
     const opId = this.opId(op === "new" ? "new" : "close");
+    this.lanes.deps.stopped(this.id, op === "new" ? "you started a fresh thread with /new" : "you closed it with /exit");
     const result =
       op === "new"
         ? await this.op({ type: "lane.new", opId, deadline }, opId, deadline - this.clock() + LANE_CLEANUP_MS)
@@ -1527,6 +1555,8 @@ class Lane {
   async rpc(command: Record<string, unknown>): Promise<Record<string, unknown>> {
     const child = this.child;
     if (child === null || !child.alive()) throw new AckFailure({ code: "agent_not_found", message: `${this.title} is not running` });
+    // Isaac's stop: what he queued is quoted back before omp ends the turn (its `prompt_result` would free the lane for them).
+    if (command["type"] === "abort") this.lanes.deps.stopped(this.id, `you stopped ${this.title}`);
     const answer = await child.request(command, LANE_DELIVER_MS);
     if (answer["success"] !== true)
       throw new AckFailure({ code: "agent_cannot_respond", message: String(answer["error"] ?? `${String(command["type"])} refused`) });
@@ -2224,6 +2254,25 @@ export class Lanes {
   /** A flip of herdr lane `id` is under way: its herdr path takes no turn, line, start or control until it ends. */
   flipping(id: string): boolean {
     return this.switching.has(id) && this.lanes.get(id) === undefined;
+  }
+
+  /**
+   * Stacking (PLAN §2.13): Isaac's turn `text` goes to his thread's queue rather than to lane `id` now:
+   * turns are queued already (`queued`), or the lane still works on his unfinished last one (contract 5's
+   * "still working"). A lane operation (`/new`, `/exit`) or a slash command the lane refuses never waits.
+   */
+  wouldWait(id: string, text: string, images: LaneInputItem["images"], queued: boolean): boolean {
+    const lane = this.lane(id);
+    if (lane === undefined) return false;
+    const kind = classifySlash(text, images ?? [], lane.commands()).kind;
+    return kind !== "lane" && kind !== "refuse" && (queued || lane.waitsOnUser());
+  }
+
+  /** Stacking: lane `id` takes Isaac's next turn right now (the same gates as `submit`, and none of his unfinished). */
+  free(id: string): boolean {
+    const lane = this.lane(id);
+    if (lane === undefined || !this.runnable(id) || this.switching.has(id) || this.sealedAll || this.fences.has(id) || this.withdrawn.has(id)) return false;
+    return !lane.actor.getSnapshot().matches("held") && lane.free();
   }
 
   /** The assistant a listed session belongs to: its own child's lane, its `assistant` label, or (during a flip) the assistant whose recorded transcript it runs. */
@@ -3000,6 +3049,8 @@ export class Lanes {
     const handBack = this.handBack(lane, force).finally(() => {
       this.switching.delete(id);
       lock.release();
+      // Back on herdr (or still on omp): either way the thread's queued turns may go on now that no switch runs.
+      this.deps.changed(id);
     });
     const stop = new AbortController();
     const answer = await Promise.race([handBack, sleep(this.deps.backoutAnswerMs ?? BACKOUT_ANSWER_MS, null, { signal: stop.signal, ref: false }).catch(() => null)]);
