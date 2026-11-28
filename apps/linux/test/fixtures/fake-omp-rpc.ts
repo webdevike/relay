@@ -31,6 +31,8 @@
 //                        its own session (omp's externals are), so the bun is adopted by launchd in a group with no
 //                        live leader; it inherits this process's environment (a lane's `RELAY_LANE_PROC` token
 //                        included). Its pid goes to <dir>/node.pid.
+//   --group-daemon=<dir> at start, as omp starts an MCP server: `group-daemon.ts server <dir>` in this process's own
+//                        group (r14 Astra 1: a daemon there can serve another client, whose worker runs in the group)
 
 import { spawn } from "node:child_process";
 import { appendFileSync } from "node:fs";
@@ -67,6 +69,7 @@ if (flags.has("orphans")) {
   const script = `'${process.execPath}' -e 'setTimeout(() => {}, 600000)' >/dev/null 2>&1 & echo $! > '${dir}/node.tmp' && mv '${dir}/node.tmp' '${dir}/node.pid'`;
   spawn("/bin/sh", ["-c", script], { detached: true, stdio: "ignore" }).unref();
 }
+if (flags.has("group-daemon")) spawn(process.execPath, [`${import.meta.dir}/group-daemon.ts`, "server", flags.get("group-daemon") as string], { stdio: "ignore" }).unref();
 
 let openUi: string | null = null;
 

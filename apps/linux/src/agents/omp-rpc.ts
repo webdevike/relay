@@ -379,7 +379,7 @@ export class Unanswered extends Error {
   }
 }
 
-/** `quiet`/`operator`: EOF then the ladder. `force`: EOF and an immediate SIGTERM to its group, without waiting for the EOF exit. */
+/** `quiet`/`operator`: EOF then the ladder. `force`: EOF and an immediate SIGTERM to the child, without waiting for the EOF exit. */
 export type CloseMode = "quiet" | "operator" | "force";
 
 export interface CloseResult {
@@ -422,8 +422,7 @@ const SIGINFO_BYTES = 104;
 
 /**
  * `pid` is a child of this process that nobody has reaped (running, stopped or a zombie): while that holds no
- * other process can have its pid, nor its process group id (a group exists only while a member has its id as
- * pgid, and only a process with that pid can create it). Under Bun on macOS the kernel says, without reaping
+ * other process can have its pid. Under Bun on macOS the kernel says, without reaping
  * (`WNOWAIT`); Bun reaps only on the JS thread, so the answer holds until this task yields. Its `exitCode` alone
  * would not do: Bun reaps a child before the handle sets it (r13 probe: 4 in 75k looks). Under Node, libuv sets
  * `exitCode` in the very callback that reaps, so the handle's own answer is exact. Anywhere else: false.
@@ -448,18 +447,18 @@ function unreaped(proc: ChildProcess): boolean {
 }
 
 /**
- * r13: the host's only way to signal a process. `proc` is a child this host spawned detached (its own session
- * and process group: pgid = its pid); the signal goes to it (`group` false) or to its whole group, itself
- * included (`kill(-pid)`), only while it is `unreaped`, checked in the same task as the signal: then its pid and
- * group are its own, and the group holds only it and what it started that stayed in it (a group can be joined
- * only from inside its session). Work that left the group (its own session; a double fork) is never reached.
- * False when nothing was sent (it is reaped, or that cannot be told); ESRCH counts as sent (it is exiting).
+ * r13, r14: the host's only way to signal a process. `proc` is a child this host spawned; the signal goes to it
+ * alone, only while it is `unreaped`, checked in the same task as the signal: then its pid is its own. Never to its
+ * process group (r14, Astra r14 1): a group is no ownership (a daemon the child started there can run a worker
+ * for another client in it), so what the child leaves in its group, like what left it, is never reached: it exits
+ * with the child, or holds the lane (`lane-procs.ts`). False when nothing was sent (it is reaped, or that cannot be
+ * told); ESRCH counts as sent (it is exiting).
  */
-export function signalOwn(proc: ChildProcess, signal: "SIGTERM" | "SIGKILL", group: boolean): boolean {
+export function signalOwn(proc: ChildProcess, signal: "SIGTERM" | "SIGKILL"): boolean {
   const pid = proc.pid;
   if (pid === undefined || !unreaped(proc)) return false;
   try {
-    process.kill(group ? -pid : pid, signal);
+    process.kill(pid, signal);
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "ESRCH";
   }
@@ -507,7 +506,7 @@ export class OmpChild {
   }): OmpChild {
     const [cmd, ...args] = o.launcher === undefined ? o.argv : [...o.launcher, ...o.argv];
     if (!cmd || o.argv.length === 0) throw new Error("argv is empty");
-    // `detached`: its own process group and session, apart from the host's (pgid = its pid): the close ladder signals that group (`signalOwn`).
+    // `detached`: its own process group and session, apart from the host's (nothing sent to the host's group reaches it). The close ladder signals only the child itself (`signalOwn`, r14).
     const stdio: ("pipe" | number)[] = o.holdFd === undefined ? ["pipe", "pipe", "pipe"] : ["pipe", "pipe", "pipe", o.holdFd];
     const proc = spawn(cmd, args, { cwd: o.cwd, env: o.env, detached: true, stdio });
     // Spawn failure (ENOENT, EACCES) surfaces as an async 'error' with no pid; never leave it unhandled.
@@ -802,13 +801,13 @@ export class OmpChild {
   }
 
   /**
-   * Signals the child's whole group (omp and what it started that stayed in its group: its MCP servers) while
-   * its spawn handle has not reaped it (`signalOwn`): no `ps` lookup is needed or trusted. What omp's shell put
-   * in its own session is out of reach: it ends with omp, or holds the lane (`lane-procs.ts` strays).
+   * Signals the child alone (omp; r14: never its group) while its spawn handle has not reaped it (`signalOwn`):
+   * no `ps` lookup is needed or trusted. What it started (its MCP servers in its group, its shell's externals in
+   * their own sessions) is out of reach: it ends with omp, or holds the lane (`lane-procs.ts` leftovers).
    */
   private signalLeader(signal: "SIGTERM" | "SIGKILL"): boolean {
-    const sent = signalOwn(this.proc, signal, true);
-    this.log(`omp child pid=${this.identity.pid}: ${signal} to its group ${sent ? "sent" : "not sent (reaped or not its own)"}`);
+    const sent = signalOwn(this.proc, signal);
+    this.log(`omp child pid=${this.identity.pid}: ${signal} to it ${sent ? "sent" : "not sent (reaped or not its own)"}`);
     return sent;
   }
 

@@ -1,6 +1,6 @@
-import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -383,6 +383,8 @@ describe("sha256File", () => {
 // ---------------------------------------------------------------------------------------------
 
 const FAKE = join(__dirname, "fixtures/fake-omp-rpc.ts");
+/** r14 Astra 1's fixture: a daemon in the child's group serving another client (`fixtures/group-daemon.ts`). */
+const GROUP_DAEMON = join(__dirname, "fixtures/group-daemon.ts");
 const children: OmpChild[] = [];
 const dirs: string[] = [];
 
@@ -632,8 +634,8 @@ describe("OmpChild close ladder", () => {
     const r = await child.close("quiet");
     expect(r.outcome).toBe("forced");
     expect(r.signal).toBe("SIGTERM");
-    expect(logs.some((l) => l.includes("SIGTERM to its group sent"))).toBe(true);
-    expect(logs.some((l) => l.includes("SIGKILL to its group sent"))).toBe(false);
+    expect(logs.some((l) => l.includes("SIGTERM to it sent"))).toBe(true);
+    expect(logs.some((l) => l.includes("SIGKILL to it sent"))).toBe(false);
   });
 
   it("forced via SIGKILL when SIGTERM is ignored", async () => {
@@ -673,15 +675,15 @@ describe("OmpChild close ladder", () => {
     expect(await child.close("quiet")).toMatchObject({ outcome: "exit_error", code: 4 });
   });
 
-  it("r13: the ladder signals the child's own group (pgid = its pid, the child unreaped) through its spawn handle and nothing else; a stuck ladder is not cached: the next close runs again and reports the observed exit", async () => {
-    // The first SIGKILL to the child's group is swallowed: to the ladder that is exactly a child that outlived SIGKILL.
+  it("r13, r14: the ladder signals the child alone (never its group: r14 Astra 1) while its spawn handle has not reaped it, and nothing else; a stuck ladder is not cached: the next close runs again and reports the observed exit", async () => {
+    // The first SIGKILL to the child is swallowed: to the ladder that is exactly a child that outlived SIGKILL.
     let swallowKill = true;
     let target = 0;
     const targets: number[] = [];
     const realKill = process.kill.bind(process);
     const kill = vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
       if (signal !== 0 && signal !== undefined) targets.push(pid);
-      if (pid === -target && signal === "SIGKILL" && swallowKill) return true;
+      if (pid === target && signal === "SIGKILL" && swallowKill) return true;
       return realKill(pid, signal);
     });
     onTestFinished(() => kill.mockRestore());
@@ -697,7 +699,50 @@ describe("OmpChild close ladder", () => {
     expect(second.outcome).toBe("forced");
     expect(second.signal).toBe("SIGKILL");
     expect(isAlive(child.identity.pid)).toBe(false);
-    expect(targets).toEqual([-target, -target, -target, -target]);
+    expect(targets).toEqual([target, target, target, target]);
+  });
+
+  it("r14 Astra 1 (a daemon in the child's group serving another client, real processes): the live child started a server in its own group; an independent client in another session asks it for work, and the server's worker (empty environment) runs in the child's group. A force close sends SIGTERM to the child alone: the server and the worker are never signalled, the worker finishes and the other client gets its answer", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "omp-rpc-group-"));
+    dirs.push(dir);
+    const targets: string[] = [];
+    const realKill = process.kill.bind(process);
+    const kill = vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
+      if (signal !== 0 && signal !== undefined) targets.push(`${String(signal)} ${String(pid)}`);
+      return realKill(pid, signal);
+    });
+    onTestFinished(() => kill.mockRestore());
+    const { child } = start([], { argv: ["bun", GROUP_DAEMON, "leader", dir, "stay"], timings: { eofMs: 30_000, termMs: 2000, killMs: 2000 } });
+    const leader = child.identity.pid;
+    await until(() => existsSync(join(dir, "server.pid")));
+    const server = Number(readFileSync(join(dir, "server.pid"), "utf8"));
+    const client = spawn("bun", [GROUP_DAEMON, "client", dir], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
+    let answer = "";
+    client.stdout?.on("data", (chunk: Buffer) => (answer += chunk.toString()));
+    const clientExit = Promise.withResolvers<number | null>();
+    client.once("close", clientExit.resolve);
+    await until(() => existsSync(join(dir, "worker.pid")) && readFileSync(join(dir, "worker.pid"), "utf8").endsWith("\n"));
+    const worker = Number(readFileSync(join(dir, "worker.pid"), "utf8"));
+    onTestFinished(() => {
+      for (const pid of [server, worker])
+        try {
+          realKill(pid, "SIGKILL");
+        } catch {
+          // already gone
+        }
+    });
+    // The worker is in the live child's group; the client is not (its own session).
+    const pgid = (pid: number): number => Number(spawnSync("/bin/ps", ["-o", "pgid=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim());
+    expect([pgid(server), pgid(worker)]).toEqual([leader, leader]);
+    expect(pgid(client.pid as number)).not.toBe(leader);
+    const closed = await child.close("force");
+    expect(closed).toMatchObject({ outcome: "forced", signal: "SIGTERM" });
+    expect(targets).toEqual([`SIGTERM ${String(leader)}`]);
+    expect([isAlive(server), isAlive(worker)]).toEqual([true, true]);
+    writeFileSync(join(dir, "release"), "go\n");
+    expect(await clientExit.promise).toBe(0);
+    expect(answer.trim()).toBe("done");
+    expect(isAlive(server)).toBe(true);
   });
 
   it("never signals once the spawn handle reported the exit", async () => {

@@ -58,6 +58,8 @@ const alive = (pid: number): boolean => {
 
 const UID = process.getuid?.() ?? 0;
 const SHELL_OMP = join(__dirname, "fixtures/fake-omp-shell.ts");
+/** r14 Astra 1's fixture: a daemon in a lane leader's group serving another client (`fixtures/group-daemon.ts`). */
+const GROUP_DAEMON = join(__dirname, "fixtures/group-daemon.ts");
 
 /** `ps -o lstart=` of `pid` as the record keeps it: C locale, UTC, whitespace collapsed. */
 const lstart = (pid: number): string =>
@@ -304,7 +306,7 @@ describe("lane process record (r8 C2, r9 D1)", { timeout: 20_000 }, () => {
     expect(alive(proc.pid as number)).toBe(true);
     signals.kill(proc.pid as number, "SIGKILL");
     await until(() => !alive(proc.pid as number));
-    expect(await r.procs().attest("polaris")).toEqual({ ok: true, attested: ["L1.seed"] });
+    expect(await r.procs().attest("polaris")).toEqual({ ok: true, attested: ["L1.seed"], kept: [] });
     expect(await r.procs().prove("polaris")).toEqual({ ok: true });
     expect(r.record("polaris")).toBeNull();
     expect(signals.sent).toEqual([]);
@@ -655,7 +657,7 @@ describe("lane process record (r8 C2, r9 D1)", { timeout: 20_000 }, () => {
     expect(new LaneProcs({ dir: r.dir, log: () => undefined, nice: TAG }).increment()).toBe(TAG);
   });
 
-  it("attest: refused while nothing is unaccounted or ps fails; for unaccounted entries alone, with no lane work left in the listing, it marks them ended (attestedAt) and signals nothing; another program's orphan is no lane work; the next proof is ok", async () => {
+  it("attest: refused while nothing is unaccounted or ps fails; r14: what stays in the gone leader's group (another program's process, below the tag) is named, so the clearance refuses until the operator keeps it with a reason; then it marks the entries ended (attestedAt), records the keep and signals nothing; the kept process runs on and the next proof is ok", async () => {
     const r = rig();
     expect(await r.procs().attest("polaris")).toMatchObject({ ok: false });
     const [leader, member] = await leaderless();
@@ -663,8 +665,14 @@ describe("lane process record (r8 C2, r9 D1)", { timeout: 20_000 }, () => {
     const noPs = new LaneProcs({ dir: r.dir, log: () => undefined, ps: "/usr/bin/false" });
     expect(await noPs.attest("polaris")).toMatchObject({ ok: false, reason: expect.stringContaining("ps failed") });
     expect(r.record("polaris")?.[0]?.ended).toBeUndefined();
-    expect(await r.procs().attest("polaris")).toEqual({ ok: true, attested: ["L1.child"] });
+    expect(await r.procs().attest("polaris")).toMatchObject({ ok: false, reason: expect.stringContaining(`${String(member)} (`) });
+    expect(await r.procs().attest("polaris", { pids: [member], reason: " " })).toMatchObject({ ok: false, reason: expect.stringContaining("needs the reason") });
+    expect(await r.procs().attest("polaris", { pids: [member, 999_999], reason: "another program's" })).toMatchObject({ ok: false, reason: expect.stringContaining("--keep 999999: no process this check names now") });
+    expect(existsSync(join(r.dir, "polaris.kept.jsonl"))).toBe(false);
+    expect(r.record("polaris")?.[0]?.ended).toBeUndefined();
+    expect(await r.procs().attest("polaris", { pids: [member], reason: "another program's" })).toEqual({ ok: true, attested: ["L1.child"], kept: [expect.objectContaining({ pid: member, pgid: leader })] });
     expect(r.record("polaris")?.[0]).toMatchObject({ ended: expect.any(String), attestedAt: expect.any(String) });
+    expect(JSON.parse(readFileSync(join(r.dir, "polaris.kept.jsonl"), "utf8"))).toMatchObject({ pid: member, start: lstart(member), pgid: leader, reason: "another program's", entries: ["L1.child"] });
     expect(await r.procs().prove("polaris")).toEqual({ ok: true });
     expect(signals.sent).toEqual([]);
     expect(alive(member)).toBe(true);
@@ -713,8 +721,11 @@ describe("r13: nothing but a spawn handle signals; no proof clears on missing ev
     const proof = await procs.prove("polaris");
     expect(signals.sent).toEqual([]);
     expect(proof).toMatchObject({ ok: false, unaccounted: ["L1.child"] });
-    expect(named(proof)).toEqual([71001]);
+    // r14: its group's member is named too (a group id is the leader's while the group lives).
+    expect(named(proof)).toEqual([71001, 71002]);
     expect(await procs.attest("polaris")).toMatchObject({ ok: false, reason: expect.stringContaining("71001 (") });
+    expect(await procs.attest("polaris", { pids: [71001], reason: "looks like another app" })).toMatchObject({ ok: false, reason: expect.stringContaining("own recorded process") });
+    expect(existsSync(join(r.dir, "polaris.kept.jsonl"))).toBe(false);
     expect(signals.sent).toEqual([]);
     expect(t.rows.map((row) => row.stat)).toEqual(["Ss", "S", "S", "S"]);
   });
@@ -736,7 +747,7 @@ describe("r13: nothing but a spawn handle signals; no proof clears on missing ev
     expect(alive(sibling.pid as number)).toBe(true);
   });
 
-  it("r13 (a lane-started shared daemon serving another client, real processes): a daemon the lane started (at the lane tag, carrying the token, adopted by launchd) runs a job for someone else with a clean environment: `ended` requests no signal to either, refuses naming the daemon; both still run", async () => {
+  it("r13 → r14 (a lane-started shared daemon serving another client, real processes): a daemon the lane started (at the lane tag, carrying the token, adopted by launchd) runs a job for someone else with a clean environment: `ended` requests no signal to either, refuses naming the daemon; the operator keeps it (Astra r14 2): the clearance passes, a later launch's `ended` and the proof pass beside it, both still run, zero signals", async () => {
     const r = rig();
     const procs = r.procs();
     const { token } = await exitedLaunch(procs, "polaris", "L1");
@@ -750,7 +761,51 @@ describe("r13: nothing but a spawn handle signals; no proof clears on missing ev
     expect(await procs.ended("polaris", "L1", "child")).toBe(false);
     expect(signals.sent).toEqual([]);
     expect(named(await r.procs().prove("polaris"))).toEqual([server]);
+    expect(await r.procs().attest("polaris", { pids: [server], reason: "shared daemon serving another client" })).toMatchObject({ ok: true, attested: ["L1.child"], kept: [expect.objectContaining({ pid: server })] });
+    await exitedLaunch(procs, "polaris", "L2");
+    expect(await procs.ended("polaris", "L2", "child")).toBe(true);
+    expect(await r.procs().prove("polaris")).toEqual({ ok: true });
     expect([alive(server), alive(job)]).toEqual([true, true]);
+    expect(signals.sent).toEqual([]);
+  });
+
+  it("r14 Astra 1 (what stays in the leader's group, real processes): a lane leader started a server in its own group and exited; an independent client in another session gets the server to run a worker (its parent the server, no stray) in that group: `ended` refuses and the proof names both, zero signals; the clearance refuses while either runs unkept, passes once the operator keeps both; the client's job then completes", async () => {
+    const r = rig();
+    const procs = r.procs();
+    const dir = mkdtempSync(join(tmpdir(), "group-"));
+    roots.push(dir);
+    const { fd } = procs.intent("polaris", "L1", "child");
+    const proc = launched(procs, fd, ["bun", GROUP_DAEMON, "leader", dir]);
+    const exited = once(proc, "exit");
+    closeSync(fd);
+    const leader = proc.pid as number;
+    procs.spawned("polaris", "L1", "child", leader);
+    await until(() => existsSync(join(dir, "server.pid")));
+    const server = Number(readFileSync(join(dir, "server.pid"), "utf8"));
+    pids.push(server);
+    await exited;
+    const client = spawn("bun", [GROUP_DAEMON, "client", dir], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
+    pids.push(client.pid as number);
+    let answer = "";
+    client.stdout?.on("data", (chunk: Buffer) => (answer += chunk.toString()));
+    const closed = Promise.withResolvers<number | null>();
+    client.once("close", closed.resolve);
+    await until(() => existsSync(join(dir, "worker.pid")) && readFileSync(join(dir, "worker.pid"), "utf8").endsWith("\n"));
+    const worker = Number(readFileSync(join(dir, "worker.pid"), "utf8"));
+    pids.push(worker);
+    expect([ppidOf(server), ppidOf(worker)]).toEqual([1, server]);
+    expect(await procs.ended("polaris", "L1", "child")).toBe(false);
+    const proof = await r.procs().prove("polaris");
+    expect(named(proof).sort()).toEqual([server, worker].sort());
+    expect(await r.procs().attest("polaris")).toMatchObject({ ok: false, reason: expect.stringContaining(`${String(worker)} (`) });
+    expect(await r.procs().attest("polaris", { pids: [server], reason: "shared daemon" })).toMatchObject({ ok: false, reason: expect.stringContaining(`${String(worker)} (`) });
+    expect(existsSync(join(r.dir, "polaris.kept.jsonl"))).toBe(false);
+    expect(await r.procs().attest("polaris", { pids: [server, worker], reason: "the shared daemon and its job for another client" })).toMatchObject({ ok: true, attested: ["L1.child"] });
+    expect(await r.procs().prove("polaris")).toEqual({ ok: true });
+    writeFileSync(join(dir, "release"), "go\n");
+    expect(await closed.promise).toBe(0);
+    expect(answer.trim()).toBe("done");
+    expect(alive(server)).toBe(true);
     expect(signals.sent).toEqual([]);
   });
 

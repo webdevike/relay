@@ -98,17 +98,17 @@ const loose: number[] = [];
 
 /**
  * Every signal this test process sends from now on (r13, `fixtures/signals.ts`): delivered only to a rig's own
- * omp child or its group (what the host's spawn handles may signal), recorded and dropped otherwise. The test's
- * own hand (cleanup, the operator) uses `kill`.
+ * omp child itself (r14: what the host's spawn handles may signal; never its group), recorded and dropped
+ * otherwise. The test's own hand (cleanup, the operator) uses `kill`.
  */
 function recorder(): Signals {
-  const signals = recordSignals((target) => rigs.some((one) => one.spawns.some((spawned) => spawned.child.identity.pid === Math.abs(target))));
+  const signals = recordSignals((target) => rigs.some((one) => one.spawns.some((spawned) => spawned.child.identity.pid === target)));
   recorders.push(signals);
   return signals;
 }
 
-/** Recorded requests whose target is none of `r`'s own omp children nor their groups. */
-const foreign = (signals: Signals, r: Rig): string[] => signals.sent.filter((line) => !r.spawns.some((spawned) => spawned.child.identity.pid === Math.abs(Number(line.split(" ")[1]))));
+/** Recorded requests whose target is none of `r`'s own omp children (r14: a group target, `-pid`, is foreign too). */
+const foreign = (signals: Signals, r: Rig): string[] => signals.sent.filter((line) => !r.spawns.some((spawned) => spawned.child.identity.pid === Number(line.split(" ")[1])));
 
 afterEach(async () => {
   for (const signals of recorders.splice(0)) signals.restore();
@@ -991,7 +991,7 @@ describe("child exit", { timeout: 20_000 }, () => {
     expect(first.env[LANE_PROC_ENV]).toMatch(/^[0-9a-f]{32}$/);
   });
 
-  it("r13 (the r12 born-before exemption withdrawn): an adopted process of this uid in the host's coalition at the lane tag holds Polaris whenever it started (there only lane work runs at the tag): the backout fails naming it and never signals it; once the operator stopped it, procs-checked and the backout return", async () => {
+  it("r13 → r14 (Astra r14 2: a Polaris-only backout beside a persistent bystander): an adopted process of this uid in the host's coalition at the lane tag holds Polaris whenever it started: the backout fails naming it and never signals it; procs-checked refuses while it runs unkept; the operator keeps it with a reason: procs-checked passes and the backout returns while it runs on, never signalled", async () => {
     const sh = spawn("/usr/bin/nice", ["-n", "5", "/bin/sh", "-c", "/bin/sleep 60 </dev/null >/dev/null 2>&1 & echo $!"], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
     let out = "";
     sh.stdout?.on("data", (chunk: Buffer) => (out += chunk.toString()));
@@ -1012,13 +1012,51 @@ describe("child exit", { timeout: 20_000 }, () => {
     expect(await r.lanes.backout("polaris", true)).toMatchObject({ result: "failed", detail: expect.stringContaining(String(bystander)) });
     expect(alive(bystander)).toBe(true);
     expect(foreign(signals, r)).toEqual([]);
-    signals.kill(bystander, "SIGKILL");
-    await until(() => !alive(bystander));
-    expect((await r.lanes.procsChecked("polaris")).result).toBe("checked");
+    expect(await r.lanes.procsChecked("polaris")).toMatchObject({ result: "refused", detail: expect.stringContaining(`${String(bystander)} (`) });
+    expect(await r.lanes.procsChecked("polaris", { pids: [bystander], reason: "an unrelated loop the operator started" })).toMatchObject({ result: "checked", detail: expect.stringContaining(`kept running, recorded as not its work: ${String(bystander)} (`) });
     expect((await r.lanes.backout("polaris", true)).result).toBe("returned");
+    expect(alive(bystander)).toBe(true);
+    expect(foreign(signals, r)).toEqual([]);
   });
 
-  it("r13 Sol B1 row 5 / Astra 2 (an own child's close, modeled): while Polaris's omp is closed the listing shows another program's process under its pid (a reused slot, or anything the host never started): the close signals only its own child's group through the spawn handle and nothing to that process; the backout returns", async () => {
+  it("r14 Astra 1 + 2 (a daemon in omp's group serving another client, through the real backout): Polaris's omp started a server in its own group (as it starts an MCP server); an independent client gets it to run a worker there. A forced backout sends SIGTERM to omp alone: the server and the worker are never signalled, the backout fails naming both, the worker finishes and the other client gets its answer; procs-checked refuses while the server runs unkept; the operator keeps it with a reason and the backout returns while it runs on", async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "lane-group-")));
+    roots.push(dir);
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } }, flags: [`--group-daemon=${dir}`, "--prompt-result"] });
+    await r.lanes.submit("polaris", "hi", "user");
+    await drain(r, 0);
+    const omp = (r.spawns[0] as Spawned).child.identity.pid;
+    await until(() => existsSync(join(dir, "server.pid")));
+    const server = Number(readFileSync(join(dir, "server.pid"), "utf8"));
+    loose.push(server);
+    const client = spawn("bun", [join(__dirname, "fixtures/group-daemon.ts"), "client", dir], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
+    procs.push(client);
+    let answer = "";
+    client.stdout?.on("data", (chunk: Buffer) => (answer += chunk.toString()));
+    const closed = Promise.withResolvers<number | null>();
+    client.once("close", closed.resolve);
+    await until(() => existsSync(join(dir, "worker.pid")) && readFileSync(join(dir, "worker.pid"), "utf8").endsWith("\n"));
+    const worker = Number(readFileSync(join(dir, "worker.pid"), "utf8"));
+    loose.push(worker);
+    const pgid = (pid: number): number => Number(execFileSync("/bin/ps", ["-o", "pgid=", "-p", String(pid)], { encoding: "utf8" }).trim());
+    expect([pgid(server), pgid(worker)]).toEqual([omp, omp]);
+    const signals = recorder();
+    const failed = await r.lanes.backout("polaris", true);
+    expect(failed).toMatchObject({ result: "failed", detail: expect.stringContaining(`${String(server)} (`) });
+    expect(String(failed.detail)).toContain(`${String(worker)} (`);
+    expect(signals.sent).toEqual([`SIGTERM ${String(omp)}`]);
+    expect([alive(omp), alive(server), alive(worker)]).toEqual([false, true, true]);
+    writeFileSync(join(dir, "release"), "go\n");
+    expect(await closed.promise).toBe(0);
+    expect(answer.trim()).toBe("done");
+    expect(await r.lanes.procsChecked("polaris")).toMatchObject({ result: "refused", detail: expect.stringContaining(`${String(server)} (`) });
+    expect(await r.lanes.procsChecked("polaris", { pids: [server], reason: "a shared daemon serving another client" })).toMatchObject({ result: "checked" });
+    expect((await r.lanes.backout("polaris", true)).result).toBe("returned");
+    expect(alive(server)).toBe(true);
+    expect(foreign(signals, r)).toEqual([]);
+  });
+
+  it("r13 Sol B1 row 5 / Astra 2 (an own child's close, modeled): while Polaris's omp is closed the listing shows another program's process under its pid (a reused slot, or anything the host never started): the close signals only its own child through the spawn handle and nothing to that process; the backout returns", async () => {
     const shadow = realpathSync(mkdtempSync(join(tmpdir(), "lane-shadow-")));
     roots.push(shadow);
     const ps = join(shadow, "ps");

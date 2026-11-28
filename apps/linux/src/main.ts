@@ -286,9 +286,11 @@ const USAGE = `relay-linux <command>
   assistant lanes                  the running host's managed lanes (JSON)
   assistant lane-release --agent <id>
                                    clear a managed lane's hold once no child of it runs
-  assistant lane-procs-checked --agent <id>
+  assistant lane-procs-checked --agent <id> [--keep <pid> ... --reason "why"]
                                    after checking its candidate orphans: record a held lane's
-                                   unaccounted processes as ended (signals nothing)
+                                   unaccounted processes as ended (signals nothing); --keep leaves
+                                   named processes that are positively not its work running and
+                                   records them with the reason (they no longer hold the lane)
   assistant receipts-reload        after fixing a broken turn-receipts file (permissions, or a corrupt
                                    line moved to a kept turn-receipts.jsonl.bad-<iso> copy): read
                                    it again on the running host (JSON: reloaded, or broken + why)
@@ -1822,13 +1824,13 @@ async function assistantSay(agent: string | undefined, positionals: string[]): P
 /**
  * `assistant lane --agent <id> --backend omp|herdr [--force]` (`POST /assistant/lane`), `assistant lanes`
  * (`GET /assistant/lanes`), `assistant lane-release --agent <id>` (`POST /assistant/lane/release`),
- * `assistant lane-procs-checked --agent <id>` (`POST /assistant/lane/procs-checked`), `assistant receipts-reload`
+ * `assistant lane-procs-checked --agent <id> [--keep <pid> ... --reason <why>]` (`POST /assistant/lane/procs-checked`), `assistant receipts-reload`
  * (`POST /assistant/receipts/reload`).
  * Prints the host's JSON answer; exits 1 unless the host answered 2xx.
  */
 async function assistantLane(
   verb: "lane" | "lanes" | "lane-release" | "lane-procs-checked" | "receipts-reload",
-  options: { agent: string | undefined; backend: string | undefined; force: boolean },
+  options: { agent: string | undefined; backend: string | undefined; force: boolean; keep: readonly string[]; reason: string | undefined },
 ): Promise<void> {
   let response: Response;
   if (verb === "lanes") response = await hostFetch(`${hostUrl()}/assistant/lanes`);
@@ -1842,10 +1844,17 @@ async function assistantLane(
     if (options.agent === undefined || options.agent === "") throw new Error(`assistant ${verb}: missing --agent <id>`);
     if (verb === "lane" && options.backend !== "omp" && options.backend !== "herdr")
       throw new Error("assistant lane: --backend omp|herdr");
+    const keep = options.keep.map((pid) => {
+      if (!/^[1-9][0-9]*$/.test(pid)) throw new Error(`assistant ${verb}: --keep takes a pid, not ${JSON.stringify(pid)}`);
+      return Number(pid);
+    });
+    if (verb !== "lane-procs-checked" && (keep.length > 0 || options.reason !== undefined)) throw new Error(`assistant ${verb}: --keep and --reason belong to lane-procs-checked`);
+    if ((keep.length > 0) !== (options.reason !== undefined && options.reason.trim() !== ""))
+      throw new Error(`assistant ${verb}: --keep <pid> and --reason "why it is not the lane's work" go together`);
     const body =
       verb === "lane"
         ? { agent: options.agent, backend: options.backend, ...(options.force ? { force: true } : {}) }
-        : { agent: options.agent };
+        : { agent: options.agent, ...(keep.length > 0 ? { keep, reason: options.reason } : {}) };
     response = await hostFetch(`${hostUrl()}/assistant/${verb === "lane" ? "lane" : verb === "lane-release" ? "lane/release" : "lane/procs-checked"}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -2947,6 +2956,8 @@ async function main(argv: string[]): Promise<void> {
       help: { type: "boolean", short: "h", default: false },
       version: { type: "boolean", default: false },
       device: { type: "string" },
+      keep: { type: "string", multiple: true, default: [] },
+      reason: { type: "string" },
     },
   });
   const command = positionals[0] ?? "serve";
@@ -3073,7 +3084,7 @@ async function main(argv: string[]): Promise<void> {
         return;
       }
       if (verb === "lane" || verb === "lanes" || verb === "lane-release" || verb === "lane-procs-checked" || verb === "receipts-reload") {
-        await assistantLane(verb, { agent: values.agent, backend: values.backend, force: values.force });
+        await assistantLane(verb, { agent: values.agent, backend: values.backend, force: values.force, keep: values.keep, reason: values.reason });
         return;
       }
       if (verb === "consult") {

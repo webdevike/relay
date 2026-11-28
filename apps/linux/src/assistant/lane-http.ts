@@ -38,6 +38,8 @@ export function isLanePath(path: string): boolean {
 
 const LaneBody = z.object({ agent: z.string().min(1), backend: z.enum(["omp", "herdr"]), force: z.boolean().optional() });
 const AgentBody = z.object({ agent: z.string().min(1) });
+/** r14: `keep` the pids the operator found positively not the lane's work (left running), with the `reason`. */
+const ProcsCheckedBody = z.object({ agent: z.string().min(1), keep: z.array(z.number().int().positive()).optional(), reason: z.string().trim().min(1).optional() });
 const RolloverBody = z.object({ agent: z.string().min(1), since: z.string().min(1), deadlineMs: z.number().int().min(0).optional() });
 
 async function body<T>(request: Request, schema: z.ZodType<T>, shape: string): Promise<T | Response> {
@@ -97,9 +99,11 @@ export async function handleLanes(lanes: Lanes | null, request: Request, remote:
       return Response.json(out, { status: out.result === "released" ? 200 : 409 });
     }
     if (path === "/assistant/lane/procs-checked") {
-      const read = await body(request, AgentBody, "{ agent }");
+      const read = await body(request, ProcsCheckedBody, "{ agent, keep?: pid[], reason? (required with keep) }");
       if (read instanceof Response) return read;
-      const out = await lanes.procsChecked(read.agent);
+      const keep = read.keep ?? [];
+      if ((keep.length > 0) !== (read.reason !== undefined)) return new Response("keep and reason go together: the pids kept running and why they are not the lane's work", { status: 400 });
+      const out = await lanes.procsChecked(read.agent, keep.length === 0 ? undefined : { pids: keep, reason: read.reason as string });
       return Response.json(out, { status: out.result === "checked" ? 200 : 409 });
     }
     // /assistant/rollover

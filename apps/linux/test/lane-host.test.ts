@@ -173,7 +173,7 @@ async function heldUntilStopped(root: string, second: Host, stop: readonly numbe
 }
 
 describe("host replacement (Sol SF failure-bound, r8 C2, r9 D1, r13)", { timeout: 60_000 }, () => {
-  it("r13 Astra 2 / Sol B1 (a seed's and a child's tree, real host): the SIGTERM shutdown signals only its own child's and its seed's groups through their spawn handles: never the external that left the child's group, never another program's process the listing shows below the seed or the child; the external is named, so the child's end goes unrecorded and the replacement holds both lanes, signalling none of the first host's processes, until the operator stopped it", async () => {
+  it("r13 Astra 2 / Sol B1 → r14 (a seed's and a child's tree, real host): the SIGTERM shutdown signals only its own child and its seed themselves through their spawn handles (r14: never a group): never the external that left the child's group, never another program's process the listing shows below the seed or the child; the external is named, so the child's end goes unrecorded and the replacement holds both lanes, signalling none of the first host's processes, until the operator stopped it", async () => {
     const shadow = realpathSync(mkdtempSync(join(tmpdir(), "lane-host-shadow-")));
     roots.push(shadow);
     const { root, first, iris, external, seed } = await serving({ LANE_HOST_SIGNAL: "record", LANE_HOST_PS: shadowPs(shadow) });
@@ -182,10 +182,10 @@ describe("host replacement (Sol SF failure-bound, r8 C2, r9 D1, r13)", { timeout
     first.proc.kill("SIGTERM");
     expect(await first.exited).toBe(0);
     expect(first.lines).toContainEqual({ shutdown: "done" });
-    // Only its own two children's groups (each its own leader) were ever a target.
-    expect(requested(first.lines).filter((target) => ![iris, seed].includes(Math.abs(target)))).toEqual([]);
-    expect(requested(first.lines)).toContain(-iris);
-    expect(requested(first.lines)).toContain(-seed);
+    // Only its own two children themselves (never a group, r14) were ever a target.
+    expect(requested(first.lines).filter((target) => ![iris, seed].includes(target))).toEqual([]);
+    expect(requested(first.lines)).toContain(iris);
+    expect(requested(first.lines)).toContain(seed);
     expect([alive(iris), alive(seed), alive(external)]).toEqual([false, false, true]);
     // The external left the child's group and outlived it at the lane tag: the child's end is not recorded. The seed
     // was killed first, while the child (the external's parent) still ran: nothing it left was adopted, so its end is.

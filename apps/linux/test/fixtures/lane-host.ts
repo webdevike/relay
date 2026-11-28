@@ -14,7 +14,7 @@
 // Env: LANE_HOST_PS=<path> the `ps` the process record uses (a failing one: nothing can be verified; a shim may
 // add rows); LANE_HOST_SIGNAL=record  every signal this host requests (`process.kill` with a signal, wherever the
 // host's code calls it; r13: its only signal path) is printed (`{signal:[target,name]}`, a negative target is a
-// group) and delivered only when the target (or the group's leader) is this host's own direct child, so a request
+// group) and delivered only when the target is this host's own direct child itself (r14: never a group), so a request
 // at anything else is visible and harmless; LANE_HOST_CHECK=1 (replace)  after the backouts, the operator's
 // clearance of iris (`procsChecked`, printed as `early` while lane work runs, `checked` once the operator stopped it:
 // the file `operator-stopped` exists) and a second iris backout (`after`), then the same for polaris.
@@ -57,7 +57,7 @@ if (process.env["LANE_HOST_SIGNAL"] === "record") {
   process.kill = ((target: number, signal?: string | number): true => {
     if (signal === 0) return real(target, 0);
     say({ signal: [target, signal ?? "SIGTERM"] });
-    return ownChild(Math.abs(target)) ? real(target, signal) : true;
+    return target > 0 && ownChild(target) ? real(target, signal) : true;
   }) as typeof process.kill;
 }
 const oldAlive = (): boolean[] =>
