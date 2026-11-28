@@ -1,8 +1,9 @@
 // The agent provider every client-facing path uses: the omp bridge, except that a session run by a
 // managed lane's own child (`lane.ts`) takes its input and control over omp RPC through the lane:
 // replies (slash commands included) as `prompt`, abort, model and thinking changes, ask and
-// approval answers, `end` as a lane close. Every other session, and everything that only reads
-// (sessions, conversation, images, notes, gate), goes to the bridge unchanged.
+// approval answers, `end` as a lane close. A herdr pane whose assistant is being flipped takes no
+// input or control at all until the flip ends. Every other session, and everything that only reads
+// (sessions, conversation, images, gate), goes to the bridge unchanged.
 
 import type {
   AgentApproval,
@@ -63,13 +64,21 @@ export class ManagedProvider implements AgentProvider {
     return this.bridge.conversation(sessionId);
   }
 
+  /** The flip of this pane's assistant is closing it: nothing may reach it meanwhile (`Lanes.sealedSession`). */
+  private sealed(sessionId: string): void {
+    if (this.lanes.sealedSession(sessionId))
+      throw new AckFailure({ code: "agent_cannot_respond", message: "this assistant is switching over; nothing was sent. Try again in a minute." });
+  }
+
   async reply(sessionId: string, text: string, submit: boolean, images?: readonly AgentImage[]): Promise<void> {
+    this.sealed(sessionId);
     if (!this.lanes.owns(sessionId)) return this.bridge.reply(sessionId, text, submit, images);
     if (!submit) throw new AckFailure({ code: "invalid_command", message: "this assistant has no terminal editor; send the message instead" });
     return this.lanes.submitTo(sessionId, text, images);
   }
 
-  note(sessionId: string, text: string): Promise<boolean> {
+  async note(sessionId: string, text: string): Promise<boolean> {
+    this.sealed(sessionId);
     return this.bridge.note(sessionId, text);
   }
 
@@ -91,6 +100,7 @@ export class ManagedProvider implements AgentProvider {
   }
 
   async configure(change: AgentConfigChange): Promise<void> {
+    this.sealed(change.sessionId);
     if (!this.lanes.owns(change.sessionId)) return this.bridge.configure(change);
     if (change.title !== undefined) await this.lanes.rpcTo(change.sessionId, { type: "set_session_name", name: change.title });
     if (change.model !== undefined)
@@ -99,21 +109,25 @@ export class ManagedProvider implements AgentProvider {
   }
 
   async abort(sessionId: string): Promise<void> {
+    this.sealed(sessionId);
     if (!this.lanes.owns(sessionId)) return this.bridge.abort(sessionId);
     await this.lanes.rpcTo(sessionId, { type: "abort" });
   }
 
-  end(sessionId: string): Promise<void> {
+  async end(sessionId: string): Promise<void> {
+    this.sealed(sessionId);
     if (!this.lanes.owns(sessionId)) return this.bridge.end(sessionId);
     return this.lanes.closeSession(sessionId);
   }
 
   async answerAsk(sessionId: string, askId: string, results: readonly AgentAskAnswer[]): Promise<void> {
+    this.sealed(sessionId);
     if (!this.lanes.owns(sessionId)) return this.bridge.answerAsk(sessionId, askId, results);
     this.lanes.answerAsk(sessionId, askId, results);
   }
 
   async cancelAsk(sessionId: string, askId: string): Promise<void> {
+    this.sealed(sessionId);
     if (!this.lanes.owns(sessionId)) return this.bridge.cancelAsk(sessionId, askId);
     this.lanes.cancelAsk(sessionId, askId);
   }
@@ -123,6 +137,7 @@ export class ManagedProvider implements AgentProvider {
   }
 
   async decideApproval(sessionId: string, approvalId: string, allow: boolean, confirmed?: ApprovalConfirmation): Promise<void> {
+    this.sealed(sessionId);
     if (!this.lanes.owns(sessionId)) return this.bridge.decideApproval(sessionId, approvalId, allow, confirmed);
     this.lanes.decideApproval(sessionId, approvalId, allow, confirmed);
   }

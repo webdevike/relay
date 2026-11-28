@@ -463,6 +463,15 @@ export class AckFailure extends Error {
   }
 }
 
+/**
+ * The command was handed on but its outcome is unknown (a managed lane wrote the input to omp and
+ * got no answer, or omp stopped while taking it). The phone sees an ordinary `nack`; the host keeps
+ * the turn's client id, so the same turn sent again gets this answer instead of a second delivery.
+ */
+export class IndeterminateAck extends AckFailure {
+  readonly indeterminate = true;
+}
+
 export type AgentProviderChange =
   /** The session list (or any session's status/activity) changed; read `sessions` again. */
   | { readonly kind: "sessions" }

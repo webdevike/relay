@@ -15,27 +15,29 @@
 
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import type { AgentApproval, AgentAsk, AgentAskAnswer, AgentSession, ApprovalConfirmation, AssistantMessage } from "@relay/protocol";
-import { type Actor, createActor, fromPromise, type StateValue, waitFor } from "xstate";
+import { type Actor, createActor, fromPromise, type SnapshotFrom, type StateValue, waitFor } from "xstate";
 import {
   type ChildEnvConfig,
   childArgv,
   composeEnv,
   OmpChild,
+  Unanswered,
   parseChildEnv,
   type PreflightDeps,
   preflight,
 } from "../agents/omp-rpc";
 import { type OmpDialogChange, OmpDialogs } from "../agents/omp-ui";
-import { AckFailure, type AgentProviderChange } from "../seams";
+import { AckFailure, type AgentProviderChange, IndeterminateAck } from "../seams";
 import {
   type LaneChildRef,
   type LaneCloseResult,
   type LaneInputItem,
   type DeliverOutput,
   type LaneResult,
+  INDETERMINATE,
   laneMachine,
 } from "./lane.machine";
 import { herdrStore, type LaneRecord, LaneStore, laneFromHerdr, withHistory } from "./lane-store";
@@ -44,18 +46,22 @@ import { herdrStore, type LaneRecord, LaneStore, laneFromHerdr, withHistory } fr
 export const LANE_REGISTER_MS = 30_000;
 /** How long the seed (recap) may run before the launch is refused. */
 export const LANE_SEED_MS = 10_000;
-/** How long omp has to admit one input (RPC `prompt` response). */
-export const LANE_DELIVER_MS = 15_000;
+/** The longest omp has to admit one input (RPC `prompt` response); omp://rpc.md allows up to 20 s for images. */
+export const LANE_DELIVER_MS = 20_000;
+/** The least time a text input needs left before its line is written; with images, `LANE_DELIVER_MS`. */
+export const LANE_ADMIT_MIN_MS = 5_000;
 /** How long `get_state` may take during a quiet check. */
 export const LANE_STATE_MS = 3_000;
 /** The rollover job's busy rule: a transcript touched in this window is busy. */
 export const LANE_BUSY_MS = 10 * 60_000;
 /** How long the host waits for a lane operation's answer before reporting it pending. */
 export const LANE_OP_MS = 25_000;
-/** How long a phone turn may wait for a cold start before it is refused (the phone gives up at 45 s). */
+/** How long a phone turn may take from arrival to omp's admission, cold start included (the phone gives up at 45 s). */
 export const LANE_TURN_MS = 40_000;
-/** How long flip waits for the pre-flip pane to go. */
+/** How long flip waits for the pre-flip pane's omp to disconnect and its process to exit. */
 export const FLIP_PANE_MS = 20_000;
+/** Quarantined connections a lane keeps listed (oldest dropped first). */
+export const QUARANTINE_KEEP = 32;
 /** How long shutdown waits for every child together. */
 export const SHUTDOWN_MS = 3_000;
 
@@ -80,8 +86,14 @@ export interface LanesDeps {
   readonly agent: (id: string) => LaneAgent | undefined;
   /** The bridge's live sessions (quarantined connections are never in it). */
   readonly sessions: () => readonly AgentSession[];
-  /** Closes the live bridge session `sessionId` (its herdr pane): the flip's pre-flip pane. */
-  readonly closeSession: (sessionId: string) => Promise<void>;
+  /** What the bridge knows of a live connection's process: pid, herdr pane, transcript. Null once it is gone. */
+  readonly paneOf: (sessionId: string) => { readonly pid: number | null; readonly herdrPane: string | null; readonly sessionFile: string | null } | null;
+  /** Foreground pids of herdr pane `paneId` (`herdr pane process-info`); rejects when herdr cannot say. */
+  readonly paneProcesses: (paneId: string) => Promise<readonly number[]>;
+  /** Closes herdr pane `paneId` (`herdr pane close`); rejects when herdr refuses. No other way to stop it is tried. */
+  readonly closePane: (paneId: string) => Promise<void>;
+  /** The herdr-lane thread of `id` has a start or a delivery in flight (flip waits for none). */
+  readonly legacyBusy: (id: string) => boolean;
   /** The bridge's pending ask/approval for a session (pre-flip pane checks). */
   readonly blocked: (sessionId: string) => boolean;
   /** Puts a host row into the lane's thread (an exit, a command's output, a held notice). */
@@ -100,7 +112,9 @@ export interface LanesDeps {
   readonly now: () => number;
   /** Test seams. */
   readonly spawnChild?: typeof OmpChild.spawn;
-  readonly runSeed?: (argv: string[], env: Record<string, string>, timeoutMs: number) => Promise<{ code: number | null; out: string }>;
+  readonly runSeed?: (argv: string[], env: Record<string, string>, timeoutMs: number, signal?: AbortSignal) => Promise<{ code: number | null; out: string }>;
+  /** Test seam: the longest wait for omp's admission of one input (default `LANE_DELIVER_MS`). */
+  readonly admitMs?: number;
 }
 
 /** What a bridge hello says about itself, as the gate needs it. */
@@ -143,6 +157,16 @@ function isFile(path: string | undefined): path is string {
   if (path === undefined) return false;
   try {
     return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** Two paths name one file (as given, or after resolving links). */
+function sameFile(a: string, b: string): boolean {
+  if (a === b) return true;
+  try {
+    return realpathSync(a) === realpathSync(b);
   } catch {
     return false;
   }
@@ -203,8 +227,79 @@ function grewPast(file: string | null, cursor: number): boolean {
   return false;
 }
 
-function statusRow(id: string, at: number, text: string): AssistantMessage {
-  return { id: `lane-${id}-${String(at)}-${Math.random().toString(36).slice(2, 6)}`, role: "status", text, at };
+/** The text of each user message row a transcript gained past byte `cursor` (omp's row shape: `message.content[].text`). */
+function userTextsPast(file: string | undefined, cursor: number): string[] {
+  if (!isFile(file)) return [];
+  const size = statSync(file).size;
+  if (size <= cursor) return [];
+  const fd = openSync(file, "r");
+  const buf = Buffer.alloc(size - cursor);
+  try {
+    readSync(fd, buf, 0, buf.length, cursor);
+  } finally {
+    closeSync(fd);
+  }
+  const texts: string[] = [];
+  for (const line of buf.toString("utf8").split("\n")) {
+    if (!line.startsWith('{"type":"message"')) continue;
+    let row: unknown;
+    try {
+      row = JSON.parse(line);
+    } catch {
+      continue; // a row still being written
+    }
+    if (typeof row !== "object" || row === null || !("message" in row)) continue;
+    const message = row.message;
+    if (typeof message !== "object" || message === null || !("role" in message) || message.role !== "user" || !("content" in message)) continue;
+    const content = message.content;
+    if (typeof content === "string") texts.push(content);
+    else if (Array.isArray(content))
+      texts.push(content.map((part: unknown) => (typeof part === "object" && part !== null && "text" in part && typeof part.text === "string" ? part.text : "")).join(""));
+  }
+  return texts;
+}
+
+/** The session id in a transcript's header row (`{"type":"session","id":…}`, after omp's title row); null when it has none yet. */
+function headerId(file: string): string | null {
+  const fd = openSync(file, "r");
+  const buf = Buffer.alloc(16 * 1024);
+  let n: number;
+  try {
+    n = readSync(fd, buf, 0, buf.length, 0);
+  } finally {
+    closeSync(fd);
+  }
+  for (const line of buf.subarray(0, n).toString("utf8").split("\n")) {
+    if (!line.startsWith('{"type":"session"')) continue;
+    let row: unknown;
+    try {
+      row = JSON.parse(line);
+    } catch {
+      return null;
+    }
+    return typeof row === "object" && row !== null && "id" in row && typeof row.id === "string" ? row.id : null;
+  }
+  return null;
+}
+
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/** A row the host puts into the thread: `status` (quiet), `card` (a command's output, titled), `error` (shown and pushed). */
+function hostRow(id: string, at: number, role: "status" | "card" | "error", text: string, title?: string): AssistantMessage {
+  return {
+    id: `lane-${id}-${String(at)}-${Math.random().toString(36).slice(2, 6)}`,
+    role,
+    text,
+    at,
+    ...(title === undefined ? {} : { title }),
+  };
 }
 
 class Lane {
@@ -221,6 +316,11 @@ class Lane {
   /** Request id of the `prompt` carrying the lane's current input, and of the last one whose `prompt_result` arrived. */
   private awaiting: string | null = null;
   private landed: string | null = null;
+  /** The awaited input's text and the transcript size when it was written: its own user row past that point is the durable receipt. */
+  private awaitingText: string | null = null;
+  private awaitingCursor = 0;
+  /** The running launch (seed, spawn, hello, prime) until it has settled; backout joins it before handing the lane back. */
+  private launchRun: Promise<unknown> | null = null;
 
   constructor(
     readonly id: string,
@@ -231,7 +331,7 @@ class Lane {
     const machine = laneMachine.provide({
       actors: {
         launch: fromPromise(({ input, signal }) => this.launch(input.rollover, signal)),
-        deliver: fromPromise(({ input }) => this.deliver(input.input)),
+        deliver: fromPromise(({ input }) => this.deliver(input.input, input.afterLaunch)),
         close: fromPromise(({ input }) => this.close(input.mode, input.purpose)),
         returnToHerdr: fromPromise(({ input }) => this.returnToHerdr(input.force)),
       },
@@ -239,14 +339,18 @@ class Lane {
         showExit: ({ context }) => {
           const at = deps.now();
           const quoted = context.unobserved ?? context.pending;
+          const pictures = quoted?.images?.length ?? 0;
+          // An error row: shown on the phone and pushed (a status row is hidden there).
           deps.row(
             id,
-            statusRow(
+            hostRow(
               id,
               at,
+              "error",
               quoted === null
-                ? `${context.title} stopped.`
-                : `${context.title} stopped before taking: “${quoted.text.slice(0, 200)}”. Check what happened before sending it again.`,
+                ? `${context.title} stopped. Your next message starts a fresh, recapped context.`
+                : `${context.title} stopped before your message was confirmed: “${quoted.text.slice(0, 200)}”${pictures > 0 ? ` (with ${String(pictures)} picture${pictures === 1 ? "" : "s"})` : ""}. Check the thread for what it did before sending it again.`,
+              `${context.title} stopped`,
             ),
           );
           this.dialogs?.dismissAll(`${context.title} stopped`);
@@ -256,7 +360,10 @@ class Lane {
           deps.log(`assistant ${id}: lane held: ${reason}`);
           const read = lanes.store.read(id);
           if (read.kind === "ok") lanes.store.write(id, { ...read.record, held: { reason, at: new Date(deps.now()).toISOString() } });
-          deps.row(id, statusRow(id, deps.now(), `${context.title} is paused (${reason}); Eva has been told.`));
+          deps.row(
+            id,
+            hostRow(id, deps.now(), "error", `${context.title} is paused (${reason}). Nothing new is sent to it until it is switched back or released.`, `${context.title} is paused`),
+          );
         },
         clearHeld: () => {
           const read = lanes.store.read(id);
@@ -370,8 +477,8 @@ class Lane {
     );
   }
 
-  /** Recaps `from` into thread.md through `child-env.json`'s seed command; throws on any failure. */
-  async seed(config: ChildEnvConfig, env: Record<string, string>, from: string, stamp: string | null): Promise<void> {
+  /** Recaps `from` into thread.md through `child-env.json`'s seed command; throws on any failure. Aborting `signal` kills it, and the call still waits for its exit. */
+  async seed(config: ChildEnvConfig, env: Record<string, string>, from: string, stamp: string | null, signal?: AbortSignal): Promise<void> {
     const deps = this.lanes.deps;
     const argv = [
       ...config.seed,
@@ -386,7 +493,8 @@ class Lane {
       ...(stamp === null ? [] : ["--stamp", stamp]),
     ];
     const run = deps.runSeed ?? runSeed;
-    const { code, out } = await run(argv, env, LANE_SEED_MS);
+    const { code, out } = await run(argv, env, LANE_SEED_MS, signal);
+    if (signal?.aborted === true) throw new Error("launch cancelled");
     if (code !== 0) {
       throw new AckFailure({
         code: "agent_launch_failed",
@@ -395,18 +503,34 @@ class Lane {
     }
   }
 
-  private async launch(rollover: boolean, signal: AbortSignal): Promise<LaneChildRef> {
+  /** One launch; its run is kept until it settles (child stopped on failure), so a backout can join it. */
+  private launch(rollover: boolean, signal: AbortSignal): Promise<LaneChildRef> {
+    const run = this.runLaunch(rollover, signal);
+    const settled = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.launchRun = settled;
+    void settled.then(() => {
+      if (this.launchRun === settled) this.launchRun = null;
+    });
+    return run;
+  }
+
+  private async runLaunch(rollover: boolean, signal: AbortSignal): Promise<LaneChildRef> {
     const deps = this.lanes.deps;
     const agent = deps.agent(this.id);
     if (agent === undefined || agent.external === true)
       throw new AckFailure({ code: "agent_launch_failed", message: `${this.id} is not a registry assistant the host can run` });
     const config = this.childEnv();
+    const prime = this.prime();
+    if (prime === null) throw new AckFailure({ code: "agent_launch_failed", message: `${this.title} has no prime.md (or it is empty); nothing was sent.` });
     const launchId = randomUUID();
     const env = this.env(config, launchId);
     const record = this.record();
     if (record === null) throw new AckFailure({ code: "agent_launch_failed", message: `${this.title}'s lane file is unreadable` });
     const source = isFile(record.sessionFile) ? record.sessionFile : [...record.history].reverse().find((file) => isFile(file));
-    if (source !== undefined) await this.seed(config, env, source, rollover ? new Date(deps.now()).toISOString() : null);
+    if (source !== undefined) await this.seed(config, env, source, rollover ? new Date(deps.now()).toISOString() : null, signal);
     if (signal.aborted) throw new Error("launch cancelled");
     const launchDir = join(deps.sessionsRoot, this.id, launchId);
     mkdirSync(launchDir, { recursive: true, mode: 0o700 });
@@ -433,13 +557,13 @@ class Lane {
       title: this.title,
       write: (frame) => child.send(frame),
       changed: (change) => this.dialogChanged(change),
-      row: (text) => deps.row(this.id, statusRow(this.id, deps.now(), text)),
+      row: (text) => deps.row(this.id, hostRow(this.id, deps.now(), "status", text)),
       log: deps.log,
     });
     child.onFrame = (frame) => this.frame(child, frame);
     child.onProtocolError = (reason) => {
       deps.log(`assistant ${this.id}: omp ${String(child.identity.pid)} protocol failure: ${reason}`);
-      deps.row(this.id, statusRow(this.id, deps.now(), `${this.title} sent something Relay can't read; it was stopped.`));
+      deps.row(this.id, hostRow(this.id, deps.now(), "error", `${this.title} sent something Relay can't read; it was stopped.`, `${this.title} stopped`));
       void child.close("operator");
     };
     void child.exited.then(({ code, signal: sig }) => {
@@ -482,15 +606,17 @@ class Lane {
       await child.request({ type: "set_ask_dialog", enabled: true }, LANE_DELIVER_MS).catch((error: unknown) => {
         deps.log(`assistant ${this.id}: set_ask_dialog failed (asks arrive one question at a time): ${error instanceof Error ? error.message : String(error)}`);
       });
-      const prime = this.prime();
-      if (prime !== null) {
-        const answer = await child.request({ type: "prompt", message: prime }, LANE_DELIVER_MS);
-        if (answer["success"] !== true)
-          throw new AckFailure({ code: "agent_launch_failed", message: `${this.title} refused its prime: ${String(answer["error"] ?? "no reason")}` });
-      }
+      const answer = await child.request({ type: "prompt", message: prime }, LANE_DELIVER_MS);
+      if (answer["success"] !== true)
+        throw new AckFailure({ code: "agent_launch_failed", message: `${this.title} refused its prime: ${String(answer["error"] ?? "no reason")}` });
       return ref;
     } catch (error) {
-      void child.close("force");
+      // The launch failed: its child is stopped and seen to exit before the lane can launch again.
+      const closed = await child.close("force");
+      if (child.alive()) {
+        deps.log(`assistant ${this.id}: omp ${String(ref.pid)} outlived its failed launch (${closed.outcome}); lane held`);
+        throw new ChildStuck({ code: "agent_launch_failed", message: `${this.title} could not start, and its omp ${String(ref.pid)} did not stop` });
+      }
       throw error;
     } finally {
       signal.removeEventListener("abort", abort);
@@ -520,59 +646,108 @@ class Lane {
         else this.dialogs?.onRequest(frame);
         return;
       case "command_output":
+        // A card: the phone shows it (a status row is hidden there).
         if (typeof frame["text"] === "string" && frame["text"].trim() !== "")
-          this.lanes.deps.row(this.id, statusRow(this.id, this.lanes.deps.now(), frame["text"].trim().slice(0, 4000)));
+          this.lanes.deps.row(this.id, hostRow(this.id, this.lanes.deps.now(), "card", frame["text"].trim().slice(0, 4000), "Command output"));
         return;
       case "prompt_result":
         // Only the waiting input's own result (matched by request id; the prime's is not it): it settled, so it is no longer unobserved.
         if (this.awaiting === null || frame["id"] !== this.awaiting) return;
         this.landed = this.awaiting;
-        if (this.actor.getSnapshot().matches({ ready: "awaitingRow" })) this.actor.send({ type: "row.observed" });
+        this.checkLanded();
+        return;
+      case "response":
+        // The answer to an input whose wait ran out: a refusal means omp never took it, so it is no longer unobserved.
+        if (this.awaiting === null || frame["id"] !== this.awaiting || frame["success"] === true) return;
+        this.lanes.deps.log(`assistant ${this.id}: omp refused ${this.awaiting} late: ${String(frame["error"] ?? "no reason")}`);
+        this.landed = this.awaiting;
+        this.lanes.deps.row(this.id, hostRow(this.id, this.lanes.deps.now(), "error", `${this.title} did not take your last message (${String(frame["error"] ?? "no reason")}). Send it again.`, `${this.title} did not take it`));
+        this.checkLanded();
         return;
       default:
         return;
     }
   }
 
-  /** A bridge change for the own session: a user row means omp took the waiting input. */
-  observe(change: AgentProviderChange): void {
-    if (change.kind !== "conversation" || change.sessionId !== this.sessionId) return;
-    if (change.appended.some((message) => message.role === "user") && this.actor.getSnapshot().matches({ ready: "awaitingRow" }))
-      this.actor.send({ type: "row.observed" });
+  /** The awaited input's own user row is in the transcript past where it was written: omp persisted it. */
+  private durable(): boolean {
+    const text = this.awaitingText;
+    if (text === null || text === "") return false;
+    return userTextsPast(this.record()?.sessionFile, this.awaitingCursor).some((row) => row.trim() === text);
   }
 
-  private async deliver(input: LaneInputItem): Promise<DeliverOutput> {
+  /**
+   * Releases the one unobserved input once it is accounted for: omp's own `prompt_result` (or late
+   * refusal) for its request id, or its own user row on disk. A bridge row alone is not a receipt: it
+   * can precede the file (F34) or belong to another input.
+   */
+  checkLanded(): void {
+    if (!this.actor.getSnapshot().matches({ ready: "awaitingRow" })) return;
+    if ((this.awaiting !== null && this.landed === this.awaiting) || this.durable()) this.actor.send({ type: "row.observed" });
+  }
+
+  /** A bridge change for the own session: its rows trigger the disk check, again shortly after (the file lags the bridge by ms, F34). */
+  observe(change: AgentProviderChange): void {
+    if (change.kind !== "conversation" || change.sessionId !== this.sessionId) return;
+    if (!this.actor.getSnapshot().matches({ ready: "awaitingRow" })) return;
+    this.checkLanded();
+    for (const ms of [50, 500]) setTimeout(() => this.checkLanded(), ms).unref?.();
+  }
+
+  private async deliver(input: LaneInputItem, afterLaunch: boolean): Promise<DeliverOutput> {
+    const deps = this.lanes.deps;
     const child = this.child;
-    if (child === null || !child.alive()) throw new AckFailure({ code: "agent_cannot_respond", message: `${this.title} is not running` });
-    if (input.deadline !== undefined && this.lanes.deps.now() > input.deadline)
-      throw new AckFailure({ code: "agent_cannot_respond", message: `${this.title} took too long to start; nothing was sent. Send it again.` });
-    const dialogs = this.dialogs;
-    if (dialogs !== null && dialogs.openCount() > 0) {
-      if (input.kind === "background") throw new AckFailure({ code: "agent_cannot_respond", message: `${this.title} is waiting on Isaac; nothing was sent` });
-      // Isaac typing over an open question answers it the way the terminal does: the question is dropped.
-      dialogs.cancelAll();
+    if (child === null || !child.alive()) throw new AckFailure({ code: "agent_cannot_respond", message: `${this.title} is not running; nothing was sent` });
+    // One deadline from arrival: the line is written only while omp still has the time to admit it.
+    const admit = deps.admitMs ?? LANE_DELIVER_MS;
+    const left = input.deadline === undefined ? admit : input.deadline - deps.now();
+    const need = (input.images?.length ?? 0) > 0 ? admit : Math.min(admit, LANE_ADMIT_MIN_MS);
+    if (left < need) throw new AckFailure({ code: "agent_cannot_respond", message: `${this.title} took too long to start; nothing was sent. Send it again.` });
+    // A launch's trigger (the rollover line, a cold job line) steers in right behind the host's own prime: nothing else runs yet.
+    if (input.kind === "background" && !afterLaunch) {
+      if ((this.dialogs?.openCount() ?? 0) > 0) throw new AckFailure({ code: "agent_cannot_respond", message: `${this.title} is waiting on Isaac; nothing was sent` });
+      // omp's own state decides, not the bridge's status (it lags, or is missing during a reconnect): a job line is never queued behind work.
+      const state = await child.getState(LANE_STATE_MS).catch(() => null);
+      if (state === null || state["isSettled"] !== true || state["isStreaming"] === true || state["queuedMessageCount"] !== 0)
+        throw new AckFailure({ code: "agent_cannot_respond", message: `${this.title} is busy; nothing was sent` });
     }
+    // Isaac typing over an open question: omp's own steer interrupts the ask and the turn goes on (F31).
+    // No explicit cancel first: that ends the running turn as aborted.
     const requestId = `turn-${input.opId}`;
+    const file = this.record()?.sessionFile;
     this.awaiting = requestId;
     this.landed = null;
-    const answer = await child.request(
-      {
-        type: "prompt",
-        id: requestId,
-        message: input.text,
-        streamingBehavior: "steer",
-        ...(input.images === undefined || input.images.length === 0
-          ? {}
-          : { images: input.images.map((image) => ({ type: "image", data: image.data, mimeType: image.mimeType })) }),
-      },
-      LANE_DELIVER_MS,
-    );
+    this.awaitingText = input.text.trim();
+    this.awaitingCursor = isFile(file) ? statSync(file).size : 0;
+    let answer: Record<string, unknown>;
+    try {
+      answer = await child.request(
+        {
+          type: "prompt",
+          id: requestId,
+          message: input.text,
+          streamingBehavior: "steer",
+          ...(input.images === undefined || input.images.length === 0
+            ? {}
+            : { images: input.images.map((image) => ({ type: "image", data: image.data, mimeType: image.mimeType })) }),
+        },
+        Math.min(admit, left),
+      );
+    } catch (error) {
+      // Written, unanswered: omp may have taken it. It stays the lane's one unobserved input; the sender is told so.
+      if (error instanceof Unanswered)
+        throw new IndeterminateAck({
+          code: "agent_cannot_respond",
+          message: `${this.title} did not confirm your message in time; it may still answer. Check the thread before sending it again.`,
+        });
+      throw new AckFailure({ code: "agent_cannot_respond", message: `${this.title} did not take it (${error instanceof Error ? error.message : String(error)}); nothing was sent` });
+    }
     if (answer["success"] !== true)
       throw new AckFailure({ code: "agent_cannot_respond", message: `${this.title} did not take it: ${String(answer["error"] ?? "no reason")}` });
-    // A command omp ran by itself (`agentInvoked: false`) leaves no row to wait for; nor does an input whose result came with its admission.
+    // A command omp ran by itself (`agentInvoked: false`) leaves no row to wait for; nor does an input already settled or on disk.
     const data = answer["data"];
     const builtin = typeof data === "object" && data !== null && "agentInvoked" in data && data.agentInvoked === false;
-    return { landed: builtin || this.landed === requestId };
+    return { landed: builtin || this.landed === requestId || this.durable() };
   }
 
   session(): AgentSession | undefined {
@@ -610,26 +785,44 @@ class Lane {
     return { outcome: result.outcome, late, detail: `code ${String(result.code)} signal ${String(result.signal)}` };
   }
 
+  /** The own child still runs (its close ended `stuck`, or a failed launch's cleanup did): nothing may treat the lane as free. */
+  childAlive(): boolean {
+    return this.child !== null && this.child.alive();
+  }
+
+  /**
+   * Hands the lane back to herdr, only once no process of it can still run: a launch in flight is
+   * joined (its abort stopped the seed and the child), and the own child must be seen to exit.
+   * A child that outlives its close ladder fails the backout: the lane stays on omp, held, child kept.
+   */
   private async returnToHerdr(force: boolean): Promise<string> {
     const deps = this.lanes.deps;
     const notes: string[] = [];
+    if (this.launchRun !== null) {
+      await this.launchRun;
+      notes.push("launch joined");
+    }
     const child = this.child;
     if (child !== null && child.alive()) {
       const closed = await child.close(force ? "force" : "operator");
       notes.push(`child ${closed.outcome}`);
+      if (child.alive())
+        throw new Error(`omp ${String(child.identity.pid)} is still running after its close (${closed.outcome}); ${this.title} stays on omp, run the backout again`);
     } else notes.push("no child");
     const read = this.lanes.store.read(this.id);
     const herdr = herdrStore(deps.assistantsDir, this.id);
     const record = read.kind === "ok" ? read.record : laneFromHerdr(herdr.load());
     const candidates = [record.sessionFile, ...[...record.history].reverse()];
     const last = candidates.find((file) => isFile(file) && hasMessages(file));
+    let recap: string | null = null;
     if (last !== undefined) {
       try {
         const config = this.childEnv();
         await this.seed(config, this.env(config, "backout"), last, null);
         notes.push("recap ok");
       } catch (error) {
-        notes.push(`recap failed: ${error instanceof AckFailure ? error.error.message : error instanceof Error ? error.message : String(error)}`);
+        recap = error instanceof AckFailure ? error.error.message : error instanceof Error ? error.message : String(error);
+        notes.push(`recap failed: ${recap}`);
       }
     } else notes.push("nothing to recap");
     const history = withHistory(record.history.filter((file) => isFile(file)), isFile(record.sessionFile) ? record.sessionFile : undefined);
@@ -637,7 +830,17 @@ class Lane {
     const moved = this.lanes.store.retire(this.id, new Date(deps.now()));
     notes.push(`lane file ${moved ?? "absent"}`);
     deps.log(`assistant ${this.id}: returned to herdr: ${notes.join("; ")}`);
-    deps.row(this.id, statusRow(this.id, deps.now(), `${this.title} switched back to its terminal; its next reply starts a fresh, recapped context.`));
+    deps.row(
+      this.id,
+      hostRow(
+        this.id,
+        deps.now(),
+        "status",
+        recap === null
+          ? `${this.title} switched back to its terminal; its next reply starts a fresh, recapped context.`
+          : `${this.title} switched back to its terminal; its notes could not be refreshed, so its next reply starts from the notes as they were.`,
+      ),
+    );
     return notes.join("; ");
   }
 
@@ -652,13 +855,22 @@ class Lane {
   }
 }
 
-async function runSeed(argv: string[], env: Record<string, string>, timeoutMs: number): Promise<{ code: number | null; out: string }> {
+/** A failed launch whose child did not exit: the lane holds with the child kept (`lane.machine.ts`). */
+class ChildStuck extends AckFailure {
+  readonly childStuck = true;
+}
+
+async function runSeed(argv: string[], env: Record<string, string>, timeoutMs: number, signal?: AbortSignal): Promise<{ code: number | null; out: string }> {
   const [cmd, ...args] = argv;
   if (cmd === undefined) return { code: null, out: "empty seed argv" };
   const proc = Bun.spawn([cmd, ...args], { env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-  const timer = setTimeout(() => proc.kill("SIGKILL"), timeoutMs);
+  const kill = (): void => proc.kill("SIGKILL");
+  const timer = setTimeout(kill, timeoutMs);
+  signal?.addEventListener("abort", kill, { once: true });
+  // Joined either way: a killed seed is waited for, so it cannot write thread.md after its caller moved on.
   const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   clearTimeout(timer);
+  signal?.removeEventListener("abort", kill);
   return { code, out: `${stdout}${stderr}` };
 }
 
@@ -674,7 +886,17 @@ export class Lanes {
     for (const id of this.store.ids()) this.load(id);
   }
 
+  /** A registry assistant the host can run: external and unknown ids never take a lane, whatever files exist for them. */
+  private runnable(id: string): boolean {
+    const agent = this.deps.agent(id);
+    return agent !== undefined && agent.external !== true;
+  }
+
   private load(id: string): Lane | undefined {
+    if (!this.runnable(id)) {
+      if (this.store.exists(id)) this.deps.log(`assistant ${id}: ${id}.lane.json ignored: not a registry assistant the host runs (external or unknown)`);
+      return undefined;
+    }
     const read = this.store.read(id);
     if (read.kind === "absent") return undefined;
     const held = read.kind === "invalid" ? `lane file unreadable: ${read.reason}` : (read.record.held?.reason ?? null);
@@ -691,6 +913,7 @@ export class Lanes {
    * change listeners, and stopping an actor mid-operation would cut off whoever waits on its answer.
    */
   private lane(id: string): Lane | undefined {
+    if (!this.runnable(id)) return undefined;
     const lane = this.lanes.get(id);
     if (lane === undefined) return this.store.exists(id) ? this.load(id) : undefined;
     const snapshot = lane.actor.getSnapshot();
@@ -706,6 +929,17 @@ export class Lanes {
 
   managed(id: string): boolean {
     return this.lane(id) !== undefined;
+  }
+
+  /** A flip of herdr lane `id` is under way: its herdr path takes no turn, line, start or control until it ends. */
+  flipping(id: string): boolean {
+    return this.switching.has(id) && this.lanes.get(id) === undefined;
+  }
+
+  /** `sessionId` is a herdr pane of an assistant being flipped: session-addressed controls are refused meanwhile. */
+  sealedSession(sessionId: string): boolean {
+    const session = this.deps.sessions().find((entry) => entry.id === sessionId);
+    return session?.kind === "assistant" && session.assistant !== undefined && this.flipping(session.assistant);
   }
 
   /** The own child's live session for `id`, if any. */
@@ -728,38 +962,45 @@ export class Lanes {
   }
 
   /**
-   * The bridge's hello gate. `own`: this lane's spawned child (first hello or reconnect, or an
-   * in-process session change inside its launch dir). `quarantine`: any other hello naming a
-   * managed assistant or an own child's session. `null`: not ours; the bridge's own path runs.
+   * The bridge's hello gate. `own`: this lane's spawned child (its first hello, carrying the launch
+   * id; a reconnect; or an in-process session change inside its launch dir). `quarantine`: any other
+   * hello naming a managed assistant or an own child's session. `null`: not ours (unmanaged, external
+   * and unknown assistants): the bridge's own path runs unchanged.
    */
   helloGate(facts: HelloFacts): "own" | "quarantine" | null {
     for (const lane of this.lanes.values()) {
       const ref = lane.childRef;
       if (ref === null || lane.child === null || !lane.child.alive()) continue;
-      // Our spawned pid is our child. Its first hello carries the launch id; a re-announce after an
-      // in-process session change carries none (F33), so only a *different* launch id disqualifies.
       if (facts.pid !== ref.pid) continue;
+      // Our spawned pid. Its first hello must carry our launch id; a re-announce after an in-process
+      // session change carries none (F33), so after registration only a *different* launch id disqualifies.
       if (facts.launchId !== undefined && facts.launchId !== ref.launchId) return this.quarantine(lane, facts, "own pid with another launch id");
+      if (lane.sessionId === null && facts.launchId === undefined) return this.quarantine(lane, facts, "own pid's first hello carries no launch id");
       const fileOk = facts.sessionFile === undefined || under(ref.launchDir, facts.sessionFile);
-      if (facts.kind === "assistant" && facts.assistant === lane.id && fileOk) {
-        lane.ownHello(facts);
-        return "own";
+      if (facts.kind !== "assistant" || facts.assistant !== lane.id || !fileOk) return this.quarantine(lane, facts, "own pid with the wrong identity");
+      // A transcript already on disk must be this session's own (its header names the hello's session id).
+      if (isFile(facts.sessionFile)) {
+        const header = headerId(facts.sessionFile);
+        if (header !== null && header !== facts.sessionId) return this.quarantine(lane, facts, `transcript header names session ${header}`);
       }
-      return this.quarantine(lane, facts, "own pid with the wrong identity");
+      lane.ownHello(facts);
+      return "own";
     }
-    for (const lane of this.lanes.values()) {
-      if (facts.assistant === lane.id) return this.quarantine(lane, facts, "claims a managed assistant");
+    for (const lane of this.lanes.values())
       if (lane.sessionId !== null && facts.sessionId === lane.sessionId) return this.quarantine(lane, facts, "claims the own child's session");
-    }
-    if (facts.assistant !== undefined && this.store.exists(facts.assistant)) {
-      const lane = this.lane(facts.assistant);
-      if (lane !== undefined) return this.quarantine(lane, facts, "claims a managed assistant");
-    }
-    return null;
+    if (facts.assistant === undefined) return null;
+    const lane = this.lane(facts.assistant);
+    return lane === undefined ? null : this.quarantine(lane, facts, "claims a managed assistant");
   }
 
   private quarantine(lane: Lane, facts: HelloFacts, why: string): "quarantine" {
+    lane.quarantined.delete(facts.sessionId);
     lane.quarantined.set(facts.sessionId, { sessionId: facts.sessionId, pid: facts.pid ?? null, at: this.deps.now() });
+    // Diagnostics only, so bounded: the oldest entries go first.
+    for (const key of lane.quarantined.keys()) {
+      if (lane.quarantined.size <= QUARANTINE_KEEP) break;
+      lane.quarantined.delete(key);
+    }
     this.deps.log(`assistant ${lane.id}: quarantined omp ${String(facts.pid ?? "?")} session ${facts.sessionId}: ${why} (left running, not listed)`);
     return "quarantine";
   }
@@ -771,6 +1012,7 @@ export class Lanes {
         if (lane.sessionId === null) continue;
         const file = this.deps.sessions().find((session) => session.id === lane.sessionId)?.sessionFile;
         if (file !== undefined) lane.noteFile(file);
+        lane.checkLanded();
       }
       return;
     }
@@ -802,18 +1044,17 @@ export class Lanes {
       if (kind === "background") throw new AckFailure({ code: "agent_cannot_respond", message: `${title} is busy; nothing was sent` });
       throw new AckFailure({ code: "agent_cannot_respond", message: `${title} hasn't taken your last message yet; send this after it shows.` });
     }
-    // A job line is never queued behind running work: queued input dies with the child on EOF (F36), after a 2xx.
-    const status = lane.session()?.status;
-    if (kind === "background" && status !== undefined && status !== "idle")
-      throw new AckFailure({ code: "agent_cannot_respond", message: `${title} is busy (${status}); nothing was sent` });
+    // Job lines: omp's own `get_state` decides inside the delivery (never queued behind running work, F36).
     const result = await lane.op(event, input.opId, LANE_TURN_MS + LANE_DELIVER_MS + 1_000);
-    if (!result.ok) {
-      const code = result.code === "pending" || result.code === "busy" || result.code === "refused" ? "agent_cannot_respond" : result.code;
-      throw new AckFailure({
-        code: code as "agent_cannot_respond",
+    if (result.ok) return;
+    // Possibly taken by omp: the sender must check, and the same turn sent again is not delivered twice.
+    if (result.code === INDETERMINATE || result.code === "pending")
+      throw new IndeterminateAck({
+        code: "agent_cannot_respond",
         message: result.code === "pending" ? `${title} did not answer in time; check the thread before sending again.` : result.message,
       });
-    }
+    const code = result.code === "busy" || result.code === "refused" ? "agent_cannot_respond" : result.code;
+    throw new AckFailure({ code: code as "agent_cannot_respond", message: result.message });
   }
 
   /** `agent.reply` and friends for an own child's session. */
@@ -893,19 +1134,29 @@ export class Lanes {
       kind: "background",
     };
     const result = await lane.op({ type: "lane.rollover", opId, line }, opId, LANE_OP_MS);
-    const out = result.ok ? { result: result.value } : { result: result.code === "busy" ? "busy" : result.code === "pending" ? "pending" : "held", detail: result.message };
+    // `refused`: the lane was taking an input (no close may interrupt a write); the job retries like `busy`.
+    const out = result.ok
+      ? { result: result.value }
+      : { result: result.code === "busy" || result.code === "refused" ? "busy" : result.code === "pending" ? "pending" : "held", detail: result.message };
     lane.lastRollover = { at: this.deps.now(), result: out.result };
     this.deps.log(`assistant ${id}: rollover ${out.result}${"detail" in out && out.detail !== undefined ? ` (${out.detail})` : ""}`);
     return out;
   }
 
-  /** `assistant lane --backend omp`: closes the pre-flip pane by id, writes the lane file. */
+  /**
+   * `assistant lane --backend omp`. Seals the assistant first (its herdr path takes no turn, line,
+   * start or session control meanwhile), then closes exactly the pane that runs the thread's recorded
+   * transcript, verified by its omp pid in herdr's own process list, through herdr only, and writes
+   * the lane file once that omp has disconnected and its process is gone. Anything else is refused
+   * with nothing done, or, once the close was asked for, reported as `failed`/`unknown`, never flipped.
+   */
   async flip(id: string): Promise<{ result: string; detail?: string }> {
     const agent = this.deps.agent(id);
     if (agent === undefined || agent.external === true)
       throw new AckFailure({ code: "invalid_command", message: `${id} is not an assistant the host can run` });
     if (this.store.exists(id)) throw new AckFailure({ code: "invalid_command", message: `${id} already runs on omp` });
     if (this.switching.has(id)) throw new AckFailure({ code: "invalid_command", message: `${id} is already switching` });
+    if (this.sealedAll) throw new AckFailure({ code: "invalid_command", message: "lanes are sealed for an install; flip after it" });
     let json: unknown;
     try {
       json = JSON.parse(readFileSync(this.deps.childEnvPath, "utf8"));
@@ -918,36 +1169,74 @@ export class Lanes {
     if (!checked.ok) throw new AckFailure({ code: "agent_launch_failed", message: checked.reason });
     this.switching.add(id);
     try {
-      const pane = this.deps
-        .sessions()
-        .find((session) => session.kind === "assistant" && session.assistant === id && session.status !== "ended");
+      // Sealed above, so nothing new starts; anything already under way must finish first.
+      if (this.deps.legacyBusy(id)) return { result: "busy", detail: `${agent.title} has a start or a message in flight; nothing changed` };
+      const herdr = herdrStore(this.deps.assistantsDir, id).load();
+      const panes = this.deps.sessions().filter((session) => session.kind === "assistant" && session.assistant === id && session.status !== "ended");
+      if (panes.length > 1)
+        return { result: "refused", detail: `${String(panes.length)} sessions claim ${agent.title} (${panes.map((pane) => pane.id).join(", ")}); nothing changed` };
+      const pane = panes[0];
+      let closed = "no pane was running";
       if (pane !== undefined) {
         if (pane.status !== "idle" || this.deps.blocked(pane.id) || (pane.backgroundJobs?.length ?? 0) > 0)
           return { result: "busy", detail: `the running ${agent.title} is ${pane.status}; nothing changed` };
-        const gone = this.deps.closeSession(pane.id);
-        const timeout = sleep(FLIP_PANE_MS, "timeout" as const);
-        if ((await Promise.race([gone.then(() => "gone" as const), timeout])) === "timeout")
-          return { result: "busy", detail: "the running pane did not close within 20 s; nothing changed" };
+        const facts = this.deps.paneOf(pane.id);
+        if (facts === null || facts.pid === null || facts.herdrPane === null)
+          return { result: "refused", detail: `session ${pane.id} is not a herdr pane with a known omp pid; nothing changed` };
+        const recorded = herdr?.sessionFile;
+        if (recorded === undefined || facts.sessionFile === null || !sameFile(facts.sessionFile, recorded))
+          return {
+            result: "refused",
+            detail: `session ${pane.id} runs ${facts.sessionFile ?? "no reported transcript"}, not ${agent.title}'s recorded ${recorded ?? "(none)"}; nothing changed`,
+          };
+        let pids: readonly number[];
+        try {
+          pids = await this.deps.paneProcesses(facts.herdrPane);
+        } catch (error) {
+          return { result: "refused", detail: `herdr could not list pane ${facts.herdrPane}'s processes (${error instanceof Error ? error.message : String(error)}); nothing changed` };
+        }
+        if (!pids.includes(facts.pid))
+          return { result: "refused", detail: `herdr pane ${facts.herdrPane} does not run omp ${String(facts.pid)} (it runs ${pids.join(", ") || "nothing"}); nothing changed` };
+        try {
+          await this.deps.closePane(facts.herdrPane);
+        } catch (error) {
+          return {
+            result: "failed",
+            detail: `herdr did not close pane ${facts.herdrPane} (${error instanceof Error ? error.message : String(error)}); the pane may still run; not flipped`,
+          };
+        }
+        // Positive exit: the omp's connection is gone and its process is gone.
+        const until = this.deps.now() + FLIP_PANE_MS;
+        while (this.deps.paneOf(pane.id) !== null || pidAlive(facts.pid)) {
+          if (this.deps.now() > until)
+            return {
+              result: "unknown",
+              detail: `asked herdr to close pane ${facts.herdrPane}; after ${String(FLIP_PANE_MS / 1000)} s omp ${String(facts.pid)} ${pidAlive(facts.pid) ? "still runs" : "is gone but still connected"}; not flipped. Check \`herdr pane list\` before trying again.`,
+            };
+          await sleep(100);
+        }
+        closed = `pane ${facts.herdrPane} (session ${pane.id}, omp ${String(facts.pid)}) closed and gone`;
       }
-      const herdr = herdrStore(this.deps.assistantsDir, id).load();
       this.store.write(id, laneFromHerdr(herdr));
       this.load(id);
-      this.deps.log(`assistant ${id}: flipped to omp (lane file written; ${pane === undefined ? "no pane was running" : `pane session ${pane.id} closed`})`);
-      return { result: "flipped" };
+      this.deps.log(`assistant ${id}: flipped to omp (lane file written; ${closed})`);
+      return { result: "flipped", detail: closed };
     } finally {
       this.switching.delete(id);
     }
   }
 
-  /** `assistant lane --backend herdr [--force]`: from any lane state, back to a fresh herdr pane. */
+  /** `assistant lane --backend herdr [--force]`: from any lane state, back to a fresh herdr pane, once no process of the lane runs. */
   async backout(id: string, force: boolean): Promise<{ result: string; detail?: string }> {
     const lane = this.lane(id);
     if (lane === undefined) throw new AckFailure({ code: "invalid_command", message: `${id} is not on omp` });
     this.switching.add(id);
     try {
-      // A close already running ends within its ladder (≤ 13 s): backout follows it instead of being refused.
-      if (lane.actor.getSnapshot().matches("closing"))
-        await waitFor(lane.actor, (snapshot) => !snapshot.matches("closing"), { timeout: LANE_OP_MS }).catch(() => undefined);
+      // A close or an input write already running ends within its own bound (ladder ≤ 13 s, admission ≤ 20 s):
+      // backout follows it instead of interrupting a write it cannot take back.
+      const busy = (snapshot: SnapshotFrom<typeof laneMachine>): boolean =>
+        snapshot.matches("closing") || snapshot.matches("admitting") || snapshot.matches({ ready: "delivering" });
+      if (busy(lane.actor.getSnapshot())) await waitFor(lane.actor, (snapshot) => !busy(snapshot), { timeout: LANE_OP_MS }).catch(() => undefined);
       const opId = lane.opId("backout");
       const result = await lane.op({ type: "lane.backout", opId, force }, opId, LANE_OP_MS + 20_000);
       if (result.ok) {
@@ -961,17 +1250,19 @@ export class Lanes {
     }
   }
 
-  /** Clears `held` (operator); refused while a stuck child lives. */
+  /** Clears `held` (operator); refused while any child of the lane still runs. */
   async release(id: string): Promise<{ result: string; detail?: string }> {
     const lane = this.lane(id);
     if (lane === undefined) throw new AckFailure({ code: "invalid_command", message: `${id} is not on omp` });
+    if (lane.childAlive()) return { result: "refused", detail: `${lane.title}'s omp still runs; back it out instead` };
     const opId = lane.opId("release");
     const result = await lane.op({ type: "lane.release", opId }, opId, LANE_OP_MS);
     return result.ok ? { result: result.value } : { result: "refused", detail: result.message };
   }
 
-  /** Install: seal every lane after a quiet clean close; any refusal unseals all. */
+  /** Install: seal (no new input, no flip) before looking at any lane, then a quiet clean close of each; any refusal unseals all. */
   async quiesce(): Promise<{ result: "sealed" | "refused"; lanes: Record<string, string> }> {
+    this.sealedAll = true;
     const out: Record<string, string> = {};
     const lanes = [...this.lanes.values()];
     const results = await Promise.all(
@@ -982,10 +1273,7 @@ export class Lanes {
         return result.ok;
       }),
     );
-    if (results.every(Boolean)) {
-      this.sealedAll = true;
-      return { result: "sealed", lanes: out };
-    }
+    if (results.every(Boolean)) return { result: "sealed", lanes: out };
     await this.unquiesce();
     return { result: "refused", lanes: out };
   }

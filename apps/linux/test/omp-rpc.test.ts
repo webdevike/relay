@@ -11,6 +11,7 @@ import {
   STDERR_MAX_BYTES,
   type ChildEnvConfig,
   type PreflightDeps,
+  Unanswered,
 } from "../src/agents/omp-rpc";
 
 const SHA_A = "a".repeat(64);
@@ -276,7 +277,6 @@ describe("OmpChild requests", () => {
     const { child } = start();
     expect(child.identity.pgid).toBe(child.identity.pid);
     expect(child.identity.launchId).toBe("L-test");
-    expect(child.identity.lstart).not.toBe("");
     expect((await child.close("quiet")).outcome).toBe("clean");
   });
 
@@ -312,7 +312,10 @@ describe("OmpChild requests", () => {
 
   it("rejects on timeout", async () => {
     const { child } = start();
-    await expect(child.request({ type: "fake_silent" }, 100)).rejects.toThrow(/timed out/);
+    const timedOut = await child.request({ type: "fake_silent" }, 100).catch((e: unknown) => e);
+    // Written, never answered: the caller cannot tell whether omp acted on it.
+    expect(timedOut).toBeInstanceOf(Unanswered);
+    expect(timedOut).toMatchObject({ why: "timeout" });
     // the child is still usable
     expect((await child.request({ type: "abort" }, 3000))["success"]).toBe(true);
   });
@@ -329,11 +332,14 @@ describe("OmpChild requests", () => {
     const { child } = start();
     const pending = child.request({ type: "fake_silent" }, 5000);
     child.send({ type: "fake_exit", code: 7 });
-    await expect(pending).rejects.toThrow(/exited|closed/);
+    await expect(pending).rejects.toMatchObject({ why: "exited" });
     expect(await child.exited).toMatchObject({ code: 7 });
     expect(child.alive()).toBe(false);
     expect(() => child.send({ type: "abort" })).toThrow(/closed/);
-    await expect(child.request({ type: "abort" }, 1000)).rejects.toThrow(/closed/);
+    // Never written: a plain error, not `Unanswered`.
+    const unwritten = await child.request({ type: "abort" }, 1000).catch((e: unknown) => e);
+    expect(unwritten).not.toBeInstanceOf(Unanswered);
+    expect(String(unwritten)).toMatch(/closed/);
   });
 });
 
@@ -450,26 +456,23 @@ describe("OmpChild close ladder", () => {
     expect(await child.close("quiet")).toMatchObject({ outcome: "exit_error", code: 4 });
   });
 
-  it("stuck: identity re-check fails, nothing is signalled", async () => {
-    let calls = 0;
-    const { child, logs } = start(["--ignore-eof"], {
-      lstartOf: (pid) => (calls++ === 0 ? "Thu Jan  1 00:00:00 2026" : `changed ${pid} ${calls}`),
-    });
-    const r = await child.close("quiet");
-    expect(r.outcome).toBe("stuck");
-    expect(isAlive(child.identity.pid)).toBe(true);
-    expect(logs.some((l) => l.includes("SIGTERM sent") || l.includes("SIGKILL sent"))).toBe(false);
-    expect(logs.some((l) => l.includes("refusing SIGTERM"))).toBe(true);
+  it("a stuck ladder is not cached: the next close runs again and reports the observed exit", async () => {
+    // A SIGKILL wait of 0 ms ends the first ladder before the exit can be seen (as a child surviving SIGKILL would).
+    const { child } = start(["--ignore-eof", "--ignore-term"], { timings: { eofMs: 50, termMs: 50, killMs: 0 } });
+    const first = await child.close("operator");
+    expect(first.outcome).toBe("stuck");
+    await child.exited;
+    const second = await child.close("operator");
+    expect(second.outcome).not.toBe("stuck");
+    expect(second.signal).toBe("SIGKILL");
+    expect(isAlive(child.identity.pid)).toBe(false);
   });
 
-  it("lstart mismatch never signals, even in force mode", async () => {
-    let calls = 0;
-    const { child, logs } = start(["--ignore-eof", "--ignore-term"], {
-      lstartOf: () => (calls++ === 0 ? "orig" : null),
-    });
-    const r = await child.close("force");
-    expect(r.outcome).toBe("stuck");
-    expect(isAlive(child.identity.pid)).toBe(true);
+  it("never signals once the spawn handle reported the exit", async () => {
+    const { child, logs } = start();
+    child.send({ type: "fake_exit", code: 0 });
+    await child.exited;
+    expect((await child.close("force")).outcome).toBe("clean");
     expect(logs.some((l) => l.includes("sent to group"))).toBe(false);
   });
 });

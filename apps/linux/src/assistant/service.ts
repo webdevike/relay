@@ -65,6 +65,7 @@ import {
   type AssistantWorkQuery,
   type ConsultRequest,
   type ConsultResult,
+  IndeterminateAck,
 } from "../seams";
 import type { SessionClock } from "../session";
 import { type AskStore, MAX_ASK_FROM, MAX_ASK_REPLIES, MAX_ASK_REPLY } from "./ask-store";
@@ -171,6 +172,8 @@ export interface AssistantLaneHooks {
   record(id: string): { readonly sessionFile?: string | undefined; readonly history: readonly string[] } | null;
   submit(id: string, text: string, kind: "user" | "background", images?: readonly AgentImage[]): Promise<void>;
   close(id: string): Promise<unknown>;
+  /** A flip of herdr lane `id` is under way: its herdr path refuses turns, lines, starts and stray resumes until it ends. */
+  flipping(id: string): boolean;
 }
 
 /** "No AI account" as the start fails with it: what failed, what to do, where the log is. */
@@ -401,6 +404,8 @@ export class AssistantService implements AssistantThread {
   private exits: AssistantMessage[] = [];
   private cancelFlush: (() => void) | null = null;
   private starting: Promise<AgentSession> | null = null;
+  /** Herdr-lane deliveries in flight (a flip waits for none). */
+  private delivering = 0;
   private waiter: Starting | null = null;
   private persisted: string | null = null;
   /** Set once a stray omp on the remembered transcript set off a resume; cleared when the thread is live again. */
@@ -421,7 +426,8 @@ export class AssistantService implements AssistantThread {
   /**
    * Phone turns by `clientId`, newest last (`MAX_TURN_IDS`): the delivery in flight or done. A turn
    * sent again under the same id (a phone that never heard the ack) shares it instead of landing
-   * twice; a failed delivery forgets its id, so a retry does deliver.
+   * twice; a failed delivery forgets its id, so a retry does deliver, unless its outcome is unknown
+   * (`IndeterminateAck`: it may have landed), which the retry is answered with again.
    */
   private readonly turns = new Map<string, Promise<void>>();
   /** The thread's transcripts as the work fold reads them (`assistant.work.req`). */
@@ -745,19 +751,33 @@ export class AssistantService implements AssistantThread {
     try {
       await delivery;
     } catch (error) {
-      if (this.turns.get(clientId) === delivery) this.turns.delete(clientId);
+      if (this.turns.get(clientId) === delivery && !(error instanceof IndeterminateAck)) this.turns.delete(clientId);
       throw error;
     }
   }
 
+  /** A herdr-lane start or delivery of this thread is in flight (a flip refuses until none is). */
+  legacyBusy(): boolean {
+    return this.starting !== null || this.delivering > 0;
+  }
+
   private async deliver(text: string, images?: readonly AgentImage[]): Promise<void> {
-    if (this.deps.lanes?.managed(this.id) === true) {
+    const lanes = this.deps.lanes;
+    if (lanes?.managed(this.id) === true) {
       this.deps.log(`assistant ${this.id}: turn to its managed lane`);
-      return this.deps.lanes.submit(this.id, text, "user", images);
+      return lanes.submit(this.id, text, "user", images);
     }
-    const session = await this.ensureSession();
-    this.deps.log(`assistant ${this.id}: turn to session ${session.id} (${session.status})`);
-    await this.deps.agents.reply(session.id, text, true, images);
+    // A flip closes this thread's pane: nothing may reach it, or start another, until the flip ends.
+    if (lanes?.flipping(this.id) === true)
+      throw new AckFailure({ code: "agent_cannot_respond", message: `${this.title} is switching over; nothing was sent. Send again in a minute.` });
+    this.delivering += 1;
+    try {
+      const session = await this.ensureSession();
+      this.deps.log(`assistant ${this.id}: turn to session ${session.id} (${session.status})`);
+      await this.deps.agents.reply(session.id, text, true, images);
+    } finally {
+      this.delivering -= 1;
+    }
   }
 
   say(text: string): Promise<void> {
@@ -978,6 +998,8 @@ export class AssistantService implements AssistantThread {
    */
   private resumeOverStray(): void {
     if (this.strayHandled || this.starting !== null || this.deps.agentHome === null || this.agent.external === true) return;
+    // A flip is closing this thread's pane on purpose: no resume over it.
+    if (this.deps.lanes?.flipping(this.id) === true) return;
     const file = this.deps.store.load()?.sessionFile;
     if (file === undefined) return;
     const stray = this.deps.holder(file);

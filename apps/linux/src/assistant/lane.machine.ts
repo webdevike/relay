@@ -5,11 +5,14 @@
 // `context.result` with that id, so a caller waits for its own answer and nothing else.
 //
 //   idle -> starting -> admitting -> ready.{open, delivering, awaitingRow} -> closing -> idle | starting | held | sealed | returning
-//   any of idle, starting, ready, held, sealed -> returning -> returned (the lane is a herdr lane again)
+//   any of idle, starting, ready.open, ready.awaitingRow, held, sealed -> returning -> returned (a herdr lane again)
 //
-// What it rules out: a second launch while one runs; a second input omp has accepted but not yet
-// recorded (`awaitingRow` takes no `input.submit`); input while closing, sealed, held or returning;
-// a rollover or close while starting; a routine close that was not clean counting as one.
+// What it rules out: a second launch while one runs; a second input omp has accepted, or may have
+// accepted, but not yet recorded (`awaitingRow` takes no `input.submit`); input while closing,
+// sealed, held or returning; any close, rollover, quiesce or backout while an input is being written
+// (`admitting`, `ready.delivering`: the write cannot be taken back, so they wait for its answer);
+// a routine close that was not clean counting as one; handing the lane back while the own child
+// may still run (`stuck` holds the lane with the child kept).
 
 import { assign, fromPromise, setup } from "xstate";
 
@@ -90,6 +93,8 @@ export interface LaunchInput {
 export interface DeliverInput {
   readonly child: LaneChildRef;
   readonly input: LaneInputItem;
+  /** The launch's trigger input, right behind the host's own prime: no running work to check for. */
+  readonly afterLaunch: boolean;
 }
 export interface DeliverOutput {
   /** omp settled the input before the host saw its admission: there is no row to wait for. */
@@ -114,6 +119,15 @@ const errorCode = (error: unknown): string => {
   const inner = error.error;
   return typeof inner === "object" && inner !== null && "code" in inner && typeof inner.code === "string" ? inner.code : "internal";
 };
+/**
+ * The input's line was written to omp but no answer came (`IndeterminateAck`): omp may have taken
+ * it. It stays the lane's one unobserved input until omp's own result for it, its durable row, or
+ * the child's exit; the sender is told to check the thread, never to send again blindly.
+ */
+const indeterminate = (error: unknown): boolean =>
+  typeof error === "object" && error !== null && "indeterminate" in error && error.indeterminate === true;
+/** A lane result the provider turns into `IndeterminateAck`. */
+export const INDETERMINATE = "indeterminate";
 
 export const laneMachine = setup({
   types: {
@@ -192,6 +206,21 @@ export const laneMachine = setup({
         onDone: { target: "admitting", actions: assign({ child: ({ event }) => event.output }) },
         onError: [
           {
+            // The launch failed and its child outlived the cleanup (`ChildStuck`): no relaunch over it; the lane holds until a backout sees it gone.
+            guard: ({ event }) => typeof event.error === "object" && event.error !== null && "childStuck" in event.error && event.error.childStuck === true,
+            target: "held",
+            actions: [
+              assign({
+                held: ({ event }) => `launch failed and its child did not stop: ${errorText(event.error)}`,
+                result: ({ context, event }) =>
+                  context.pending === null ? null : fail(context.pending.opId, errorCode(event.error), errorText(event.error)),
+                pending: null,
+                rollover: false,
+              }),
+              "recordHeld",
+            ],
+          },
+          {
             // A rollover whose seed or launch failed holds the lane: the job must not keep trying it.
             guard: ({ context }) => context.rollover,
             target: "held",
@@ -231,7 +260,7 @@ export const laneMachine = setup({
     admitting: {
       invoke: {
         src: "deliver",
-        input: ({ context }) => ({ child: context.child as LaneChildRef, input: context.pending as LaneInputItem }),
+        input: ({ context }) => ({ child: context.child as LaneChildRef, input: context.pending as LaneInputItem, afterLaunch: true }),
         onDone: [
           {
             guard: ({ event }) => event.output.landed,
@@ -252,22 +281,36 @@ export const laneMachine = setup({
             }),
           },
         ],
-        onError: {
-          target: "ready.open",
-          actions: assign({
-            result: ({ context, event }) => fail((context.pending as LaneInputItem).opId, errorCode(event.error), errorText(event.error)),
-            pending: null,
-            rollover: false,
-          }),
-        },
+        onError: [
+          {
+            guard: ({ event }) => indeterminate(event.error),
+            target: "ready.awaitingRow",
+            actions: assign({
+              unobserved: ({ context }) => context.pending,
+              result: ({ context, event }) => fail((context.pending as LaneInputItem).opId, INDETERMINATE, errorText(event.error)),
+              pending: null,
+              rollover: false,
+            }),
+          },
+          {
+            target: "ready.open",
+            actions: assign({
+              result: ({ context, event }) => fail((context.pending as LaneInputItem).opId, errorCode(event.error), errorText(event.error)),
+              pending: null,
+              rollover: false,
+            }),
+          },
+        ],
       },
       on: {
+        // The input's line may be out already: the sender learns it is unknown, the exit row quotes it.
         "child.exited": {
           target: "idle",
           actions: [
             assign({
               unobserved: ({ context }) => context.pending,
-              result: ({ context }) => fail((context.pending as LaneInputItem).opId, "agent_launch_failed", `${context.title} stopped while starting`),
+              result: ({ context }) =>
+                fail((context.pending as LaneInputItem).opId, INDETERMINATE, `${context.title} stopped while taking it; check the thread before sending it again`),
               pending: null,
               rollover: false,
             }),
@@ -275,41 +318,48 @@ export const laneMachine = setup({
             assign({ child: null, unobserved: null }),
           ],
         },
-        "lane.backout": {
-          target: "closing",
-          actions: assign({
-            purpose: "backout",
-            force: ({ event }) => event.force,
-            closeOp: ({ event }) => event.opId,
-          }),
-        },
       },
     },
     ready: {
       initial: "open",
       on: {
-        "child.exited": { target: "idle", actions: ["showExit", assign({ child: null, unobserved: null })] },
-        "lane.close": { target: "closing", actions: assign({ purpose: "operator", force: false, closeOp: ({ event }) => event.opId }) },
-        "lane.rollover": {
-          target: "closing",
-          actions: assign({ purpose: "rollover", force: false, closeOp: ({ event }) => event.opId, pending: ({ event }) => event.line }),
+        "child.exited": {
+          target: "idle",
+          actions: [
+            assign({
+              // An input mid-write (`delivering`) may have reached omp: unknown to its sender, quoted in the exit row.
+              unobserved: ({ context }) => context.unobserved ?? context.pending,
+              result: ({ context }) =>
+                context.pending === null
+                  ? context.result
+                  : fail(context.pending.opId, INDETERMINATE, `${context.title} stopped while taking it; check the thread before sending it again`),
+              pending: null,
+            }),
+            "showExit",
+            assign({ child: null, unobserved: null }),
+          ],
         },
-        "lane.backout": {
-          target: "closing",
-          actions: assign({ purpose: "backout", force: ({ event }) => event.force, closeOp: ({ event }) => event.opId }),
-        },
-        "lane.quiesce": { target: "closing", actions: assign({ purpose: "quiesce", force: false, closeOp: ({ event }) => event.opId }) },
       },
       states: {
         open: {
           on: {
             "input.submit": { target: "delivering", actions: assign({ pending: ({ event }) => event.input }) },
+            "lane.close": { target: "#assistantLane.closing", actions: assign({ purpose: "operator", force: false, closeOp: ({ event }) => event.opId }) },
+            "lane.rollover": {
+              target: "#assistantLane.closing",
+              actions: assign({ purpose: "rollover", force: false, closeOp: ({ event }) => event.opId, pending: ({ event }) => event.line }),
+            },
+            "lane.backout": {
+              target: "#assistantLane.closing",
+              actions: assign({ purpose: "backout", force: ({ event }) => event.force, closeOp: ({ event }) => event.opId }),
+            },
+            "lane.quiesce": { target: "#assistantLane.closing", actions: assign({ purpose: "quiesce", force: false, closeOp: ({ event }) => event.opId }) },
           },
         },
         delivering: {
           invoke: {
             src: "deliver",
-            input: ({ context }) => ({ child: context.child as LaneChildRef, input: context.pending as LaneInputItem }),
+            input: ({ context }) => ({ child: context.child as LaneChildRef, input: context.pending as LaneInputItem, afterLaunch: false }),
             onDone: [
               {
                 guard: ({ event }) => event.output.landed,
@@ -325,17 +375,41 @@ export const laneMachine = setup({
                 }),
               },
             ],
-            onError: {
-              target: "open",
-              actions: assign({
-                result: ({ context, event }) => fail((context.pending as LaneInputItem).opId, errorCode(event.error), errorText(event.error)),
-                pending: null,
-              }),
-            },
+            onError: [
+              {
+                guard: ({ event }) => indeterminate(event.error),
+                target: "awaitingRow",
+                actions: assign({
+                  unobserved: ({ context }) => context.pending,
+                  result: ({ context, event }) => fail((context.pending as LaneInputItem).opId, INDETERMINATE, errorText(event.error)),
+                  pending: null,
+                }),
+              },
+              {
+                target: "open",
+                actions: assign({
+                  result: ({ context, event }) => fail((context.pending as LaneInputItem).opId, errorCode(event.error), errorText(event.error)),
+                  pending: null,
+                }),
+              },
+            ],
           },
         },
         awaitingRow: {
-          on: { "row.observed": { target: "open", actions: assign({ unobserved: null }) } },
+          on: {
+            "row.observed": { target: "open", actions: assign({ unobserved: null }) },
+            // A quiet close answers busy (the input is unobserved); operator and force closes interrupt it and the exit row quotes it.
+            "lane.close": { target: "#assistantLane.closing", actions: assign({ purpose: "operator", force: false, closeOp: ({ event }) => event.opId }) },
+            "lane.rollover": {
+              target: "#assistantLane.closing",
+              actions: assign({ purpose: "rollover", force: false, closeOp: ({ event }) => event.opId, pending: ({ event }) => event.line }),
+            },
+            "lane.backout": {
+              target: "#assistantLane.closing",
+              actions: assign({ purpose: "backout", force: ({ event }) => event.force, closeOp: ({ event }) => event.opId }),
+            },
+            "lane.quiesce": { target: "#assistantLane.closing", actions: assign({ purpose: "quiesce", force: false, closeOp: ({ event }) => event.opId }) },
+          },
         },
         hist: { type: "history" },
       },
@@ -350,18 +424,20 @@ export const laneMachine = setup({
         }),
         onDone: [
           {
+            // Entered only from `open` or `awaitingRow` (no write in flight): history lands back there and never re-invokes a delivery.
             guard: ({ event }) => event.output.outcome === "busy",
             target: "ready.hist",
             actions: assign({
               lastClose: ({ event }) => event.output,
               result: ({ context, event }) => fail(context.closeOp as string, "busy", event.output.detail ?? "busy"),
-              pending: ({ context }) => (context.purpose === "rollover" ? null : context.pending),
+              pending: null,
               purpose: null,
             }),
           },
           {
-            // Backout goes on whatever the close found: the operator chose it, `force` included.
-            guard: { type: "purposeIs", params: { purpose: "backout" } },
+            // Backout goes on whatever the close found (the operator chose it, `force` included) once the child is
+            // positively gone; a `stuck` child holds the lane below, child kept, and a later backout runs the ladder again.
+            guard: ({ context, event }) => context.purpose === "backout" && event.output.outcome !== "stuck",
             target: "returning",
             actions: assign({ lastClose: ({ event }) => event.output, child: null, unobserved: null }),
           },
@@ -429,7 +505,13 @@ export const laneMachine = setup({
         },
         "lane.close": { actions: assign({ result: ({ context, event }) => fail(event.opId, "held", context.held ?? "held") }) },
         "lane.rollover": { actions: assign({ result: ({ context, event }) => fail(event.opId, "held", context.held ?? "held") }) },
-        "lane.quiesce": { actions: assign({ result: ({ event }) => ok(event.opId, "held") }) },
+        // A held lane with no child is quiet; one whose child outlived its close is not.
+        "lane.quiesce": {
+          actions: assign({
+            result: ({ context, event }) =>
+              context.child === null ? ok(event.opId, "held") : fail(event.opId, "busy", `held with its child still running (${context.held ?? "held"})`),
+          }),
+        },
       },
     },
     sealed: {

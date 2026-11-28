@@ -292,6 +292,23 @@ export async function closeHerdrPane(paneId: string): Promise<void> {
   }
 }
 
+const ProcessInfo = z.object({
+  process_info: z.object({ foreground_processes: z.array(z.object({ pid: z.number().int() })) }),
+});
+
+/**
+ * The pids herdr sees in the foreground of pane `paneId` (`herdr pane process-info`). Rejects with
+ * `AckFailure` (`agent_launch_failed`) when herdr is missing, refuses, or answers another shape.
+ */
+export async function herdrPaneProcesses(paneId: string): Promise<number[]> {
+  try {
+    return result(ProcessInfo, await herdr(["pane", "process-info", "--pane", paneId])).process_info.foreground_processes.map((p) => p.pid);
+  } catch (error) {
+    if (error instanceof HerdrError) throw fail(`herdr: ${error.message}`);
+    throw error;
+  }
+}
+
 const AgentPane = z.object({
   agent: z.string(),
   agent_status: z.string().optional(),

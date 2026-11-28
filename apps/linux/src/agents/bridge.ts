@@ -598,6 +598,12 @@ export class OmpBridgeProvider implements AgentProvider {
     return this.find(sessionId)?.sessionFile ?? null;
   }
 
+  /** The process behind a live session's connection: its pid, herdr pane and transcript as it reported them; null once it is gone. */
+  paneOf(sessionId: string): { pid: number | null; herdrPane: string | null; sessionFile: string | null } | null {
+    const connection = this.find(sessionId);
+    return connection === undefined ? null : { pid: connection.pid, herdrPane: connection.herdrPane, sessionFile: connection.sessionFile ?? null };
+  }
+
   private find(sessionId: string): Connection | undefined {
     for (const connection of this.connections) {
       if (connection.session?.id === sessionId) return connection;
@@ -734,6 +740,19 @@ export class OmpBridgeProvider implements AgentProvider {
         connection.herdrPane = frame.herdrPane ?? null;
         for (const other of [...this.connections]) {
           if (other === connection || other.session?.id !== frame.sessionId) continue;
+          // A managed lane's own child (verdict `own`) never enters the arbitration below, which closes
+          // panes: its own earlier socket is replaced; any other connection on its session is parked
+          // exactly as the gate parks a foreign hello (kept open, unlisted, never retired or ended).
+          if (verdict === "own") {
+            if (other.pid !== null && other.pid === connection.pid) this.drop(other);
+            else {
+              other.quarantined = true;
+              other.session = null;
+              this.log(`agent session ${frame.sessionId}: omp ${other.pid ?? "(pid unknown)"} parked: the managed lane's own omp ${connection.pid ?? "?"} runs this session`);
+              this.publish();
+            }
+            continue;
+          }
           // The same omp reconnecting before its old socket closed (or an extension too old to say
           // which process it is): the newer connection replaces the older.
           if (other.pid === null || connection.pid === null || other.pid === connection.pid) {

@@ -121,7 +121,7 @@ import { CalibrationLog } from "./eta/calibration";
 import { RunHistory, sessionRoots, sessionSources } from "./eta/history";
 import { formatReport, runEtaReport } from "./eta/report";
 import { EtaService } from "./eta/service";
-import { listHerdrAgents } from "./agents/herdr";
+import { closeHerdrPane, herdrPaneProcesses, listHerdrAgents } from "./agents/herdr";
 import { canvasAgentConfig, type CanvasAgentConfig } from "./canvas/agent-config";
 import { mindConfigOverlay, ompMinds, resolveOmp } from "./canvas/brain";
 import { MODELS } from "@relay/canvas-live/shared";
@@ -493,8 +493,11 @@ function serve(
           logDir: join(relayConfigDir(), "omp-lanes"),
           agent: (id) => registry.find((entry) => entry.id === id),
           sessions: () => agents.sessions,
-          // The flip's pre-flip herdr pane: closed by its pane id (`retire`), resolving once its omp disconnected.
-          closeSession: (sessionId) => agents.close(sessionId),
+          // The flip's pre-flip pane: identified by the bridge (pid, pane, transcript) and herdr's process list, closed through herdr only.
+          paneOf: (sessionId) => agents.paneOf(sessionId),
+          paneProcesses: (paneId) => herdrPaneProcesses(paneId),
+          closePane: (paneId) => closeHerdrPane(paneId),
+          legacyBusy: (id) => assistant?.thread(id)?.legacyBusy() ?? false,
           blocked: (sessionId) => agents.pendingAsk(sessionId) !== null || agents.pendingApproval(sessionId) !== null,
           row: (id, row) => assistant?.thread(id)?.hostRow(row),
           changed: () => routed?.emit({ kind: "sessions" }),

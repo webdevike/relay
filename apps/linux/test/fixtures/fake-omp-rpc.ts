@@ -16,7 +16,10 @@
 //                        response carries data {agentInvoked:false} and a command_output frame follows
 //   --prompt-result      after every other `prompt` response, write {type:"prompt_result"}
 //   --ui-on=<message>    after the response to a `prompt` with exactly this message, write a confirm
-//                        extension_ui_request (id "ui-2"): a question opened mid-turn
+//                        extension_ui_request (id "ui-2"): a question opened mid-turn. A later `prompt`
+//                        while it is open cancels it first (`method:"cancel"`), as omp's steer does (F31)
+//   --refuse-prompt      answer every `prompt` with success:false
+//   --slow=<message>:<ms> delay the response (and prompt_result) to the `prompt` with exactly this message
 
 import { appendFileSync } from "node:fs";
 
@@ -48,28 +51,44 @@ if (flags.has("emit-garbage")) out("this is not json\n");
 if (flags.has("emit-ui")) frame({ type: "extension_ui_request", id: "ui-1", method: "confirm", title: "Run it?", message: "ok?" });
 if (flags.has("emit-oversized")) out(`${"x".repeat(num("emit-oversized", 0))}\n`);
 
+let openUi: string | null = null;
+
 function respond(cmd: Record<string, unknown>): void {
   const type = String(cmd["type"]);
   const id = cmd["id"];
   if (flags.has("log")) appendFileSync(flags.get("log") as string, `${JSON.stringify(cmd)}\n`);
   if (type === "fake_silent") return;
+  if (type === "extension_ui_response" && cmd["id"] === openUi) openUi = null;
   const send = () => {
     if (type === "fake_raw") out(String(cmd["raw"]));
     if (type === "fake_frames") for (const f of cmd["frames"] as unknown[]) frame(f);
     if (type === "fake_exit") process.exit(Number(cmd["code"] ?? 0));
     const builtin = flags.get("builtin");
     if (type === "get_state") frame({ id, type: "response", command: type, success: true, data: state });
+    else if (type === "prompt" && flags.has("refuse-prompt")) frame({ id, type: "response", command: type, success: false, error: "refused by the fake" });
     else if (type === "prompt" && builtin !== undefined && String(cmd["message"]).startsWith(builtin)) {
       frame({ id, type: "response", command: type, success: true, data: { agentInvoked: false } });
       frame({ type: "command_output", text: `ran ${String(cmd["message"])}` });
     } else {
+      if (type === "prompt" && openUi !== null) {
+        frame({ type: "extension_ui_request", id: `cancel-${openUi}`, method: "cancel", targetId: openUi });
+        openUi = null;
+      }
       frame({ id, type: "response", command: type, success: true });
       if (type === "prompt" && flags.has("prompt-result")) frame({ type: "prompt_result", id, agentInvoked: true, status: "completed" });
-      if (type === "prompt" && flags.get("ui-on") === cmd["message"])
+      if (type === "prompt" && flags.get("ui-on") === cmd["message"]) {
         frame({ type: "extension_ui_request", id: "ui-2", method: "confirm", title: "Go on?", message: "go on?" });
+        openUi = "ui-2";
+      }
     }
   };
-  const delay = typeof cmd["delayMs"] === "number" ? cmd["delayMs"] : num("delay", 0);
+  const slow = flags.get("slow")?.split(":");
+  const delay =
+    typeof cmd["delayMs"] === "number"
+      ? cmd["delayMs"]
+      : type === "prompt" && slow !== undefined && slow[0] === cmd["message"]
+        ? Number(slow[1])
+        : num("delay", 0);
   if (delay > 0) setTimeout(send, delay);
   else send();
 }

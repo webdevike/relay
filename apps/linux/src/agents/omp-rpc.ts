@@ -2,7 +2,7 @@
  * Managed assistant child: one `omp --mode rpc-ui` process per lane, spoken to over NDJSON on stdin/stdout.
  * Pure parts (env, argv, preflight) take their effects as parameters; `OmpChild` is the only thing that spawns.
  */
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { closeSync, ftruncateSync, openSync, writeSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { z } from "zod";
@@ -204,8 +204,21 @@ export function preflight(
 export interface ChildIdentity {
   pid: number;
   pgid: number;
-  lstart: string;
   launchId: string;
+}
+
+/**
+ * A request omp may have read but never answered: its line was written, then the response did not
+ * come in time, or the child exited or was closed first. The caller cannot tell whether omp acted on
+ * it; a request that could not be written rejects with a plain `Error` instead.
+ */
+export class Unanswered extends Error {
+  constructor(
+    message: string,
+    readonly why: "timeout" | "exited" | "closing",
+  ) {
+    super(message);
+  }
 }
 
 /** `quiet`/`operator`: EOF then the ladder. `force`: EOF and an immediate SIGTERM, without waiting for the EOF exit. */
@@ -233,15 +246,6 @@ interface LadderTimings {
 }
 const DEFAULT_TIMINGS: LadderTimings = { eofMs: 5000, termMs: 3000, killMs: 2000 };
 
-function psLstart(pid: number): string | null {
-  try {
-    const out = execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-    return out === "" ? null : out;
-  } catch {
-    return null;
-  }
-}
-
 interface Pending {
   resolve: (frame: Record<string, unknown>) => void;
   reject: (e: Error) => void;
@@ -257,7 +261,6 @@ export class OmpChild {
   onProtocolError: ((reason: string) => void) | null = null;
 
   private readonly proc: ChildProcess;
-  private readonly lstartOf: (pid: number) => string | null;
   private readonly log: (l: string) => void;
   private readonly maxFrameBytes: number;
   private readonly timings: LadderTimings;
@@ -283,7 +286,6 @@ export class OmpChild {
     stderrPath: string;
     log: (l: string) => void;
     maxFrameBytes?: number;
-    lstartOf?: (pid: number) => string | null;
     /** Test seam: shortens the close ladder (defaults 5 s EOF, 3 s after SIGTERM, 2 s after SIGKILL). */
     timings?: Partial<LadderTimings>;
   }): OmpChild {
@@ -298,20 +300,16 @@ export class OmpChild {
     if (proc.pid === undefined) {
       throw spawnError ?? new Error(`spawn ${cmd} failed`);
     }
-    const lstartOf = o.lstartOf ?? psLstart;
-    const identity: ChildIdentity = { pid: proc.pid, pgid: proc.pid, lstart: lstartOf(proc.pid) ?? "", launchId: o.launchId };
-    return new OmpChild(proc, identity, o, lstartOf);
+    return new OmpChild(proc, { pid: proc.pid, pgid: proc.pid, launchId: o.launchId }, o);
   }
 
   private constructor(
     proc: ChildProcess,
     identity: ChildIdentity,
     o: { stderrPath: string; log: (l: string) => void; maxFrameBytes?: number; timings?: Partial<LadderTimings> },
-    lstartOf: (pid: number) => string | null,
   ) {
     this.proc = proc;
     this.identity = identity;
-    this.lstartOf = lstartOf;
     this.log = o.log;
     this.maxFrameBytes = o.maxFrameBytes ?? DEFAULT_MAX_FRAME_BYTES;
     this.timings = { ...DEFAULT_TIMINGS, ...o.timings };
@@ -336,7 +334,7 @@ export class OmpChild {
     proc.stdin?.on("error", (e) => {
       this.stdinClosed = true;
       this.log(`omp child stdin error: ${(e as NodeJS.ErrnoException).code ?? "unknown"}`);
-      this.rejectAll(new Error("omp child stdin closed"));
+      this.rejectAll(new Unanswered("omp child stdin closed", "exited"));
     });
     proc.stdin?.once("close", () => {
       this.stdinClosed = true;
@@ -352,7 +350,7 @@ export class OmpChild {
     this.exited = this.procExit.then(async (info) => {
       // Trailing frames written just before exit may still be in the pipe.
       if (!stdoutEnded) await Promise.race([stdoutDone, new Promise((r) => setTimeout(r, STDOUT_DRAIN_MS))]);
-      this.rejectAll(new Error("omp child exited"));
+      this.rejectAll(new Unanswered("omp child exited", "exited"));
       return info;
     });
   }
@@ -473,7 +471,7 @@ export class OmpChild {
 
   // -- stdin --------------------------------------------------------------------------------
 
-  private rejectAll(error: Error): void {
+  private rejectAll(error: Unanswered): void {
     for (const [id, p] of this.pending) {
       this.pending.delete(id);
       clearTimeout(p.timer);
@@ -493,14 +491,18 @@ export class OmpChild {
     this.write(frame);
   }
 
-  /** Sends `command` and resolves with its `response`. A caller that must match later frames to it (a `prompt`'s `prompt_result`) passes its own `id`. */
+  /**
+   * Sends `command` and resolves with its `response`. A caller that must match later frames to it
+   * (a `prompt`'s `prompt_result`) passes its own `id`. Rejects with `Unanswered` once the line was
+   * written but no response came (timeout, exit, close), else with a plain `Error` (nothing written).
+   */
   request(command: Record<string, unknown>, timeoutMs: number): Promise<Record<string, unknown>> {
     return new Promise((resolve, reject) => {
       const id = typeof command["id"] === "string" && command["id"] !== "" ? command["id"] : `relay-${this.nextId++}`;
       const type = typeof command["type"] === "string" ? command["type"] : "?";
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`omp request ${type} timed out after ${timeoutMs} ms`));
+        reject(new Unanswered(`omp request ${type} timed out after ${timeoutMs} ms`, "timeout"));
       }, timeoutMs);
       this.pending.set(id, { resolve, reject, timer });
       try {
@@ -518,7 +520,7 @@ export class OmpChild {
     try {
       res = await this.request({ type: "get_state" }, timeoutMs);
     } catch (e) {
-      if (e instanceof Error && e.message.includes("timed out")) return null;
+      if (e instanceof Unanswered && e.why === "timeout") return null;
       throw e;
     }
     const data = res["data"];
@@ -528,14 +530,22 @@ export class OmpChild {
 
   // -- close --------------------------------------------------------------------------------
 
-  /** Concurrent and repeated calls share one ladder; a `force` joining a running one skips its remaining EOF wait. */
+  /**
+   * Concurrent and repeated calls share one ladder; a `force` joining a running one skips its
+   * remaining EOF wait. A ladder that ended `stuck` (the child outlived SIGKILL) is not kept: the next
+   * call runs the ladder again, so the owner can retry until the child is positively gone.
+   */
   close(mode: CloseMode): Promise<CloseResult> {
     if (this.closing) {
       if (mode === "force") this.skipEofWait?.();
       return this.closing;
     }
-    this.closing = this.runClose(mode);
-    return this.closing;
+    const closing = this.runClose(mode).then((result) => {
+      if (result.outcome === "stuck" && this.closing === closing) this.closing = null;
+      return result;
+    });
+    this.closing = closing;
+    return closing;
   }
 
   private classifyExit(info: ExitInfo, started: number, forced: boolean): CloseResult {
@@ -560,13 +570,13 @@ export class OmpChild {
     }
   }
 
-  /** Signals the group only while the pid is still the process we spawned. */
+  /**
+   * Signals the child's process group while the spawn handle has not reported the exit. Until then
+   * the child is unreaped, so its pid (= its group id) cannot belong to anyone else: the handle is
+   * the identity, no `ps` lookup is needed or trusted.
+   */
   private signalGroup(signal: "SIGTERM" | "SIGKILL"): boolean {
     if (!this.alive()) return false;
-    if (this.lstartOf(this.identity.pid) !== this.identity.lstart) {
-      this.log(`omp child pid=${this.identity.pid}: identity changed, refusing ${signal}`);
-      return false;
-    }
     try {
       process.kill(-this.identity.pgid, signal);
       this.log(`omp child pid=${this.identity.pid}: ${signal} sent to group`);
@@ -583,7 +593,7 @@ export class OmpChild {
     if (alreadyGone) return this.classifyExit(alreadyGone, started, false);
 
     this.stdinClosed = true;
-    this.rejectAll(new Error("omp child closing"));
+    this.rejectAll(new Unanswered("omp child closing", "closing"));
     try {
       this.proc.stdin?.end();
     } catch {
@@ -607,7 +617,7 @@ export class OmpChild {
     return { outcome: "stuck", code: null, signal: null, ms: Date.now() - started };
   }
 
-  /** A signal was refused: either the process just exited (report it) or the pid is no longer ours / unsignalable (stuck, nothing sent). */
+  /** A signal could not be sent: either the process just exited (report it) or it is unsignalable (stuck). */
   private afterRefusal(started: number): CloseResult {
     const gone = this.exitInfo;
     if (gone) return this.classifyExit(gone, started, true);
