@@ -305,6 +305,9 @@ class Lane {
       if (result?.opId === opId) return result;
       return { opId, ok: false, code: "refused", message: "lane returned" };
     } catch {
+      // The actor can be stopped (lane returned and dropped) before this waiter sees its last snapshot: read the answer from it.
+      const result = this.actor.getSnapshot().context.result;
+      if (result?.opId === opId) return result;
       return { opId, ok: false, code: "pending", message: "still running; see GET /assistant/lanes" };
     }
   }
@@ -572,7 +575,7 @@ class Lane {
     return { landed: builtin || this.landed === requestId };
   }
 
-  private session(): AgentSession | undefined {
+  session(): AgentSession | undefined {
     return this.lanes.deps.sessions().find((session) => session.id === this.sessionId && session.status !== "ended");
   }
 
@@ -682,12 +685,19 @@ export class Lanes {
     return lane;
   }
 
-  /** The lane of `id` while it is managed; a lane whose file vanished is dropped once it has no child. */
+  /**
+   * The lane of `id` while it is managed. A returned lane is dropped; so is a lane whose file vanished,
+   * but only while no operation runs on it (`idle`, `held`, `sealed`, no child): this is read from
+   * change listeners, and stopping an actor mid-operation would cut off whoever waits on its answer.
+   */
   private lane(id: string): Lane | undefined {
     const lane = this.lanes.get(id);
     if (lane === undefined) return this.store.exists(id) ? this.load(id) : undefined;
-    if (lane.actor.getSnapshot().status === "done" || (!this.store.exists(id) && lane.child === null)) {
-      lane.actor.stop();
+    const snapshot = lane.actor.getSnapshot();
+    const done = snapshot.status === "done";
+    const resting = lane.child === null && (snapshot.matches("idle") || snapshot.matches("held") || snapshot.matches("sealed"));
+    if (done || (resting && !this.store.exists(id))) {
+      if (!done) lane.actor.stop();
       this.lanes.delete(id);
       return this.store.exists(id) ? this.load(id) : undefined;
     }
@@ -792,6 +802,10 @@ export class Lanes {
       if (kind === "background") throw new AckFailure({ code: "agent_cannot_respond", message: `${title} is busy; nothing was sent` });
       throw new AckFailure({ code: "agent_cannot_respond", message: `${title} hasn't taken your last message yet; send this after it shows.` });
     }
+    // A job line is never queued behind running work: queued input dies with the child on EOF (F36), after a 2xx.
+    const status = lane.session()?.status;
+    if (kind === "background" && status !== undefined && status !== "idle")
+      throw new AckFailure({ code: "agent_cannot_respond", message: `${title} is busy (${status}); nothing was sent` });
     const result = await lane.op(event, input.opId, LANE_TURN_MS + LANE_DELIVER_MS + 1_000);
     if (!result.ok) {
       const code = result.code === "pending" || result.code === "busy" || result.code === "refused" ? "agent_cannot_respond" : result.code;

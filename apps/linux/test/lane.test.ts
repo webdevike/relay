@@ -330,6 +330,12 @@ describe("lane changes", { timeout: 20_000 }, () => {
     expect(seen.every((line) => line === "polaris true 1")).toBe(true);
     expect(r.logs.filter((line) => line.includes("managed lane"))).toHaveLength(1);
   });
+
+  it("answers a backout as returned even when a change listener reads the lanes as the lane finishes", async () => {
+    const r = rig({ lanes: { polaris: "{corrupt" }, changed: (lanes, id) => void lanes.managed(id) });
+    expect(await r.lanes.backout("polaris", false)).toMatchObject({ result: "returned" });
+    expect(r.lanes.managed("polaris")).toBe(false);
+  });
 });
 
 describe("hello gate", { timeout: 20_000 }, () => {
@@ -394,6 +400,19 @@ describe("one unobserved input", { timeout: 20_000 }, () => {
     await r.lanes.submit("polaris", "one", "user");
     await until(() => r.lanes.listing()[0]?.state === "ready.open");
     await r.lanes.submit("polaris", "two", "user");
+  });
+
+  it("refuses a job line while the child is working, but lets Isaac's turn steer in", async () => {
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } } });
+    await r.lanes.submit("polaris", "first", "user");
+    const sessionId = r.lanes.sessionOf("polaris") as string;
+    r.lanes.observe(userRow(sessionId));
+    r.sessions.push(fixtureSession({ id: sessionId, status: "working" }));
+    const line = await refusal(r.lanes.submit("polaris", "job line", "background"));
+    expect(line.message).toContain("busy (working)");
+    await r.lanes.submit("polaris", "steer this", "user");
+    await until(() => r.commands(0).some((c) => c["message"] === "steer this"));
+    expect(r.commands(0).some((c) => c["message"] === "job line")).toBe(false);
   });
 
   it("runs a slash command through the same RPC prompt and shows its output as a row", async () => {
