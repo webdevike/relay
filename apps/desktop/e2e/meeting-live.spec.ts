@@ -200,15 +200,16 @@ test("a live meeting shows as a card in its assistant's chat and opens beside it
   await expect(tab.locator(sel('meeting-tab-when'))).toHaveText(/^1[67] min$/)
   await proofShot(app, shell, 'after-tab', { phase: 'live-meeting' })
 
-  // 3. An Ask menu item lands in Astra's thread as Isaac's words, sent like the composer sends them
-  // (`agent.reply` to her session; main adds the device surface line in front, as for any prompt).
+  // 3. An Ask menu item lands in Astra's thread as Isaac's turn (`assistant.turn` with a `clientId`,
+  // as the phone sends it; main adds the device surface line in front, as for any prompt).
   await tab.locator(sel('meeting-ask')).click()
   await shell.locator(sel('meeting-ask-item')).filter({ hasText: 'Catch me up' }).click()
   await expect
     .poll(() =>
-      host.commands
-        .filter((c) => c.cmd.kind === 'agent.reply' && c.cmd.sessionId === 'astra-1')
-        .map((c) => String(c.cmd.text).split('\n').at(-1)),
+      host
+        .turns()
+        .filter((t) => t.agent === 'astra')
+        .map((t) => t.text.split('\n').at(-1)),
     )
     .toContain('Catch me up on the meeting')
 

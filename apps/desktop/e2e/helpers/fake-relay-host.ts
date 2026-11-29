@@ -1291,6 +1291,22 @@ export class FakeRelayHost {
       }))
   }
 
+  /**
+   * Isaac's own turns to registry assistants: `assistant.turn` with a `clientId` (the chat pane's
+   * reply into an assistant's one live session, and `assistants.turn` from widgets, links and
+   * meetings). Background lines and the start greeting carry no `clientId` and are not listed.
+   */
+  turns(): Array<{ agent: string; text: string; clientId: string; images: number }> {
+    return this.commands
+      .filter((c) => c.cmd.kind === 'assistant.turn' && typeof c.cmd.clientId === 'string')
+      .map((c) => ({
+        agent: String(c.cmd.agent),
+        text: String(c.cmd.text),
+        clientId: String(c.cmd.clientId),
+        images: Array.isArray(c.cmd.images) ? c.cmd.images.length : 0,
+      }))
+  }
+
   kinds(): string[] {
     return this.commands.map((c) => String(c.cmd.kind))
   }

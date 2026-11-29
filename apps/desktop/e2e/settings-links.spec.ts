@@ -121,8 +121,8 @@ test('Settings > Links routes clicked chat links by site, saved in links.json', 
   expect(await launches(app)).toEqual(expected)
   if (shots) await shell.screenshot({ path: path.join(shots, 'links-chat.png') })
 
-  // A Linear issue is an item: it opens in Reviews in this tab, launching nothing.
+  // A Linear issue is an item: it opens its ticket page in this tab, launching nothing.
   await log.getByRole('link', { name: 'the ticket' }).click()
-  await expect(shell.getByTestId('reviews-page')).toBeVisible()
+  await expect(shell.getByTestId('ticket-page')).toBeVisible()
   expect(await launches(app)).toEqual(expected)
 })

@@ -86,7 +86,9 @@ export const test = base.extend<Fixtures>({
     // Per-worker prefix: parallel workers never share a config dir (or a path to confuse by hand).
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), `evaos-e2e-w${testInfo.parallelIndex}-`))
     await use(dir)
-    fs.rmSync(dir, { recursive: true, force: true })
+    // Retries: something the app started can still be writing here as it exits, and rm then races
+    // it with ENOTEMPTY on a loaded Mac (memory-setup, nightly 2026-11-29).
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   },
   app: async ({ configDir, launchEnv }, use) => {
     const app = await launchApp(configDir, launchEnv)
