@@ -140,12 +140,13 @@ export interface LaneProcsDeps {
   /** `<sessionsRoot>/.procs`. */
   readonly dir: string;
   readonly log: (line: string) => void;
-  /** Test seams: the `ps` executable, how long `ended` waits for lane work to leave the listing (default `SETTLE_MS`), the lane tag (default `LANE_NICE`), a pid's coalition (default `coalitionOf`), a pid's kernel birth (default `kernelBirthOf`). */
+  /** Test seams: the `ps` executable, how long `ended` waits for lane work to leave the listing (default `SETTLE_MS`), the lane tag (default `LANE_NICE`), a pid's coalition (default `coalitionOf`), a pid's kernel birth (default `kernelBirthOf`), how many checks a clearance takes before it answers busy (default `QUIET_TRIES`). */
   readonly ps?: string;
   readonly settleMs?: number;
   readonly nice?: number;
   readonly coalition?: (pid: number) => bigint | null;
   readonly kernelBirth?: (pid: number) => string | null;
+  readonly quietTries?: number;
 }
 
 /** A process the refusal names for the operator to look at (never signalled). */
@@ -210,6 +211,8 @@ export type Proof =
 /** How long `ended` waits for what the process leaves (its group's members, exiting after it) to leave the listing. */
 export const SETTLE_MS = 3_000;
 const POLL_MS = 100;
+/** r19: how many checks a clearance takes, `POLL_MS` apart, for one that is quiescent (`LaneProcs.leftovers`) before it answers busy. */
+const QUIET_TRIES = 8;
 const TOOL_MS = 5_000;
 /** The only environment `ps` runs with: the same process always reads the same, whatever the host's locale or zone. */
 const PS_ENV = { LC_ALL: "C", TZ: "UTC0" } as const;
@@ -573,7 +576,7 @@ export class LaneProcs {
     try {
       const until = performance.now() + (this.deps.settleMs ?? SETTLE_MS);
       for (;;) {
-        const doubt = await this.leftovers(id, [birth.pid], [entry]);
+        const { found: doubt } = await this.leftovers(id, [birth.pid], [entry], new Set([birth.pid]));
         if (doubt.length === 0) break;
         if (performance.now() >= until) return fail(`a process that may be its work outlived it (in its group, or adopted by launchd at the lane tag) and still runs: ${named(doubt)}; nothing was signalled`);
         await sleep(POLL_MS);
@@ -637,11 +640,17 @@ export class LaneProcs {
       const bare = [...keeps, ...stales].filter((one) => !INSTANCE.test(one));
       if (bare.length > 0)
         return { ok: false, reason: `${bare.join(", ")}: name each process as the check printed it, <pid>@<kernel birth> (a pid alone may be another process by now); ${nothing}` };
-      const proof = await this.proveNow(id, new Set(stales));
+      // r19: only a quiescent check may clear, keep or recover; one that saw this lane's processes change is taken again, a bounded number of times.
+      const tries = this.deps.quietTries ?? QUIET_TRIES;
+      let proof = await this.proveNow(id, new Set(stales));
+      for (let n = 1; n < tries && !proof.ok && (proof.doubted ?? []).length > 0; n++) {
+        await sleep(POLL_MS);
+        proof = await this.proveNow(id, new Set(stales));
+      }
       if (proof.ok) return { ok: false, reason: `nothing is unaccounted for: the lane's processes are proven${keeps.length + stales.length > 0 ? `; ${nothing}` : ""}` };
       if (proof.unaccounted === undefined) return { ok: false, reason: proof.reason };
       // r18: a check that did not read a pid it relies on as one process throughout clears nothing, keeps nothing, recovers nothing.
-      if ((proof.doubted ?? []).length > 0) return { ok: false, reason: `${(proof.doubted ?? []).join("; ")}. ${nothing}, and nothing was ended` };
+      if ((proof.doubted ?? []).length > 0) return { ok: false, reason: `busy, retry: this lane's processes changed while ${String(tries)} checks in a row read them: ${(proof.doubted ?? []).join("; ")}. ${nothing}, and nothing was ended` };
       const keys = new Set(proof.unaccounted);
       const read = this.read(id);
       if (!read.ok) return { ok: false, reason: read.reason };
@@ -803,13 +812,11 @@ export class LaneProcs {
       this.drop(id, accounted);
       if (unaccounted.length === 0) return { ok: true };
       const left = unaccounted.map(({ entry }) => entry);
-      const rest = await this.leftovers(id, leaders, left, ledger);
-      // r18 (Sol r18, Astra r18): one rule for every pid the proof relies on, whatever any later filter did with its row.
-      const conflict = conflicts(ledger);
-      const select = this.selector(leaders, left);
       const relied = new Set(born.values());
-      const candidates = held(merged(running, rest, recovered.filter((one) => conflict.has(one.pid))), conflict, ledger, (row) => relied.has(row.pid) || select(row, () => this.coalitionOf(row.pid)));
-      const doubted = [...conflict].filter(([pid]) => relied.has(pid) || candidates.some((one) => one.pid === pid)).map(([, why]) => why);
+      // r18/r19: one verdict for every pid the proof relies on or its listings select, over every reading in order, after the closing listing.
+      const { found: rest, doubted: conflict } = await this.leftovers(id, leaders, left, relied, ledger);
+      const candidates = held(merged(running, rest, recovered.filter((one) => conflict.has(one.pid))), conflict, ledger, (row) => relied.has(row.pid));
+      const doubted = [...conflict.values()];
       return {
         ok: false,
         reason: `${unaccounted.map(({ entry, why }) => {
@@ -854,13 +861,22 @@ export class LaneProcs {
    * the listing selects is observed once more (`observe`) and judged, exempted and named as that instance: one
    * that exited meanwhile is no candidate; one whose pid changed hands while it was read is named unverified (it
    * holds, with no instance to keep or recover). r18: its listings and birth reads join `ledger` (the proof's, or
-   * this call's own); a pid any listing in it selects that did not read as one process throughout is named held,
-   * whatever its last reading said (exited, kept or no longer selected).
+   * this call's own). r19: then a closing listing, and the verdict of `unsettled` over every reading in order:
+   * each pid it names (a pid `relied` on or one any listing selects) is shown held, whatever its last reading said,
+   * and `doubted` says why. Only a call whose `doubted` is empty may certify an end, give stop advice or accept a
+   * keep or a recovery.
    */
-  private async leftovers(id: string, leaders: readonly number[], judged: readonly ProcEntry[], ledger: Ledger = { listings: [], births: new Map() }): Promise<Orphan[]> {
+  private async leftovers(
+    id: string,
+    leaders: readonly number[],
+    judged: readonly ProcEntry[],
+    relied: ReadonlySet<number> = new Set(),
+    ledger: Ledger = { listings: [], births: new Map() },
+  ): Promise<{ readonly found: Orphan[]; readonly doubted: Map<number, string> }> {
     const kept = this.kept(id);
     const selected = this.selector(leaders, judged);
-    const listed = [...(await this.rows(ledger)).values()].filter((row) => selected(row, () => this.coalitionOf(row.pid)));
+    const pick = (row: Row): boolean => selected(row, () => this.coalitionOf(row.pid));
+    const listed = [...(await this.rows(ledger)).values()].filter(pick);
     const seen = await this.observe(listed.map((row) => row.pid), ledger);
     const out: Orphan[] = [];
     for (const row of listed) {
@@ -869,7 +885,9 @@ export class LaneProcs {
       if (one.kind === "seen" && (kept.has(one.instance) || !selected(one.row, () => one.coalition))) continue;
       out.push(shown(one));
     }
-    return held(out, conflicts(ledger), ledger, (row) => selected(row, () => this.coalitionOf(row.pid)));
+    await this.rows(ledger);
+    const doubted = unsettled(ledger, relied, pick, new Set(listed.map((row) => row.pid)));
+    return { found: held(out, doubted, ledger, (row) => relied.has(row.pid) || pick(row)), doubted };
   }
 
   /** Whether a row is in a group of `leaders` or a stray of `judged` (`leftovers`); `coalition` is read only when needed. */
@@ -941,6 +959,51 @@ function conflicts(ledger: Ledger): Map<number, string> {
         pid,
         `pid ${String(pid)} did not read as one process throughout this check (listed as ${[...new Set(rows.map((row) => `${row.command} (parent ${String(row.ppid)}, group ${String(row.pgid)}, uid ${String(row.uid)}, nice ${String(row.nice)}, started ${row.start})`))].join(", then ")}; kernel birth ${births.length === 0 ? "unread" : births.join(", then ")}): who it is is not verified; act on nothing shown for it, check again`,
       );
+  }
+  return out;
+}
+
+/**
+ * r19 (Sol r19, Astra r19; Nova: quiescence, not more cases): each pid of `ledger` that keeps one check from being
+ * acted on, with why. A pid matters when the check relies on it (`relied`: a recorded leader's birth pid) or a live
+ * listing has it `eligible` (a group member or a stray). It is unsettled when:
+ * - its readings disagree (`conflicts`, r18);
+ * - it is relied on and was not in one state throughout: live in every listing, or gone (absent or a zombie) in
+ *   every listing. Live then gone retires what an earlier listing showed (the old instance, match or recovery);
+ *   gone then live is another process at that pid;
+ * - the last two listings (complete `ps -A` snapshots, the second taken after everything else was read) differ for
+ *   it: present in one only, or with another command, parent, group, uid, nice, state or start;
+ * - it is eligible and live in the closing listing but `scanned` (the pids the first group and stray listing
+ *   selected, the ones judged) lacks it: it appeared while the check read, so nothing judged it.
+ * A quiescent check has none: its last two listings agree on every eligible pid, so what it judged is what runs.
+ */
+function unsettled(ledger: Ledger, relied: ReadonlySet<number>, eligible: (row: Row) => boolean, scanned: ReadonlySet<number>): Map<number, string> {
+  const out = new Map<number, string>();
+  const add = (pid: number, why: string): void => {
+    if (!out.has(pid)) out.set(pid, `pid ${String(pid)} ${why}: act on nothing shown for it, check again`);
+  };
+  const shownAs = (row: Row | undefined): string =>
+    row === undefined ? "not listed" : `${live(row) ? "" : "zombie "}${row.command} (parent ${String(row.ppid)}, group ${String(row.pgid)}, uid ${String(row.uid)}, nice ${String(row.nice)}, started ${row.start})`;
+  const matters = (pid: number): boolean =>
+    relied.has(pid) ||
+    ledger.listings.some((listing) => {
+      const row = listing.get(pid);
+      return live(row) && eligible(row);
+    });
+  for (const [pid, why] of conflicts(ledger)) if (matters(pid)) out.set(pid, why);
+  for (const pid of relied) {
+    const states = ledger.listings.map((listing) => live(listing.get(pid)));
+    if (states.some((state) => state !== states[0]))
+      add(pid, `was not one process throughout this check (${states.map((state) => (state ? "running" : "gone")).join(", then ")}${states.slice(states.indexOf(false)).includes(true) ? ": gone, then running again is another process at that pid" : ""})`);
+  }
+  const [before, closing] = ledger.listings.slice(-2);
+  if (before !== undefined && closing !== undefined) {
+    for (const pid of new Set([...before.keys(), ...closing.keys()])) {
+      if (!matters(pid)) continue;
+      const [a, b] = [shownAs(before.get(pid)), shownAs(closing.get(pid))];
+      if (a !== b) add(pid, `changed between the last two listings of this check (${a}, then ${b})`);
+    }
+    for (const row of closing.values()) if (live(row) && eligible(row) && !scanned.has(row.pid) && !relied.has(row.pid)) add(row.pid, `first appeared while this check read (${shownAs(row)}), so nothing judged it`);
   }
   return out;
 }

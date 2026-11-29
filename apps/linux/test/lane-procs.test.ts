@@ -71,13 +71,16 @@ const GROUP_DAEMON = join(__dirname, "fixtures/group-daemon.ts");
 const lstart = (pid: number): string =>
   execFileSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], { env: { LC_ALL: "C", TZ: "UTC0" }, encoding: "utf8" }).trim().split(/\s+/).join(" ");
 
-function rig(seams: { ps?: string } = {}): {
+/** One test's record dir on a fresh tmp root (`rig`). */
+interface Rig {
   root: string;
   dir: string;
   procs: () => LaneProcs;
   record: (id: string) => ProcEntry[] | null;
   write: (id: string, procs: unknown[]) => void;
-} {
+}
+
+function rig(seams: { ps?: string } = {}): Rig {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "lane-procs-")));
   roots.push(root);
   const dir = join(root, ".procs");
@@ -981,7 +984,7 @@ describe("r16: one inspection binds every word it shows to one instance", { time
   it("Sol r16 (r18: held): the slot passes to a Polaris worker after the listing, before the birth lookup, in the same second: the proof never pairs the other assistant's details with the worker's instance (r18: the pid did not read as one process through the check, so it is held with no instance at all); a keep of the other assistant's instance is refused, nothing kept or ended, the worker still named; zero signals", async () => {
     const r = rig();
     const t = table(r.root, [...machine(), { ...other }]);
-    const procs = new LaneProcs({ dir: r.dir, log: () => undefined, settleMs: 200, ps: t.ps, coalition: t.coalition, kernelBirth: swapping(t, 71002, { ...worker }, "before") });
+    const procs = new LaneProcs({ dir: r.dir, log: () => undefined, settleMs: 200, quietTries: 1, ps: t.ps, coalition: t.coalition, kernelBirth: swapping(t, 71002, { ...worker }, "before") });
     r.write("polaris", [gone]);
     const before = readFileSync(join(r.dir, "polaris.json"), "utf8");
     const seen = await procs.prove("polaris");
@@ -998,7 +1001,7 @@ describe("r16: one inspection binds every word it shows to one instance", { time
   it("Astra r16: the slot passes to a Polaris worker while one inspection reads it (between its two kernel-birth reads): the candidate is named unverified with no instance to keep, the proof says to check again with no stop instruction, any keep of either instance is refused with nothing kept or ended; the next inspection names the worker as its own instance; zero signals", async () => {
     const r = rig();
     const t = table(r.root, [...machine(), { ...other }]);
-    const procs = new LaneProcs({ dir: r.dir, log: () => undefined, settleMs: 200, ps: t.ps, coalition: t.coalition, kernelBirth: swapping(t, 71002, { ...worker }, "after") });
+    const procs = new LaneProcs({ dir: r.dir, log: () => undefined, settleMs: 200, quietTries: 1, ps: t.ps, coalition: t.coalition, kernelBirth: swapping(t, 71002, { ...worker }, "after") });
     r.write("polaris", [gone]);
     const before = readFileSync(join(r.dir, "polaris.json"), "utf8");
     const seen = await procs.prove("polaris");
@@ -1006,7 +1009,7 @@ describe("r16: one inspection binds every word it shows to one instance", { time
     expect(seen.ok ? "" : seen.reason).toContain("check again");
     expect(seen.ok ? "" : seen.reason).not.toContain("stop it");
     for (const keep of ["71002@1795867260.250000", "71002@1795867260.750000"]) {
-      const once = new LaneProcs({ dir: r.dir, log: () => undefined, settleMs: 200, ps: t.ps, coalition: t.coalition, kernelBirth: swapping(t, 71002, { ...other }, "after") });
+      const once = new LaneProcs({ dir: r.dir, log: () => undefined, settleMs: 200, quietTries: 1, ps: t.ps, coalition: t.coalition, kernelBirth: swapping(t, 71002, { ...other }, "after") });
       t.rows[2] = { ...worker };
       t.save();
       const out = await once.attest("polaris", { keep: [keep], stale: [], reason: "keeping the other assistant" });
@@ -1026,7 +1029,7 @@ describe("r16: one inspection binds every word it shows to one instance", { time
     const own: TableRow = { pid: 71001, ppid: 1, pgid: 71001, uid: UID, nice: 3, stat: "S", lstart: "Sat Nov 28 12:00:00 2026", comm: "/fixture/polaris-omp", birth: "1795867200.400000" };
     const program: TableRow = { ...own, nice: 0, comm: "/Applications/Other.app/program", coalition: OTHER, birth: "1795867200.900000" };
     const t = table(r.root, [...machine(), { ...own }]);
-    const procs = new LaneProcs({ dir: r.dir, log: () => undefined, settleMs: 200, ps: t.ps, coalition: t.coalition, kernelBirth: swapping(t, 71001, { ...program }, "after") });
+    const procs = new LaneProcs({ dir: r.dir, log: () => undefined, settleMs: 200, quietTries: 1, ps: t.ps, coalition: t.coalition, kernelBirth: swapping(t, 71001, { ...program }, "after") });
     r.write("polaris", [{ launchId: "L1", role: "child", at: "2026-11-28T12:00:00.000Z", pid: 71001, born: "Sat Nov 28 12:00:00 2026", kernelBirth: "1795867200.400000", coalition: String(HOST_COALITION) }]);
     const seen = await procs.prove("polaris");
     expect(seen).toMatchObject({ ok: false, matches: [] });
@@ -1074,7 +1077,7 @@ describe("r17: a slot change seen anywhere in one proof voids what that proof of
     const r = rig();
     const unrelated: TableRow = { ...own, nice: 0, comm: "/fixture/unrelated", coalition: OTHER, birth: "1795867200.900000" };
     const t = table(r.root, [...machine(), { ...own }]);
-    const swapping = (): LaneProcs => new LaneProcs({ dir: r.dir, log: () => undefined, settleMs: 200, ps: t.ps, coalition: t.coalition, kernelBirth: swapAfter(t, 71001, { ...unrelated }, 3) });
+    const swapping = (): LaneProcs => new LaneProcs({ dir: r.dir, log: () => undefined, settleMs: 200, quietTries: 1, ps: t.ps, coalition: t.coalition, kernelBirth: swapAfter(t, 71001, { ...unrelated }, 3) });
     r.write("polaris", [entry]);
     const before = readFileSync(join(r.dir, "polaris.json"), "utf8");
     const proof = await swapping().prove("polaris");
@@ -1105,13 +1108,13 @@ describe("r17: a slot change seen anywhere in one proof voids what that proof of
     const t = table(r.root, [...machine(), { ...own }]);
     r.write("polaris", [entry]);
     const before = readFileSync(join(r.dir, "polaris.json"), "utf8");
-    const out = await new LaneProcs({ dir: r.dir, log: () => undefined, settleMs: 200, ps: t.ps, coalition: t.coalition, kernelBirth: swapAfter(t, 71001, { ...bystander }, 1) }).attest("polaris");
+    const out = await new LaneProcs({ dir: r.dir, log: () => undefined, settleMs: 200, quietTries: 1, ps: t.ps, coalition: t.coalition, kernelBirth: swapAfter(t, 71001, { ...bystander }, 1) }).attest("polaris");
     expect(out).toMatchObject({ ok: false, reason: expect.stringContaining("check again") });
     expect(out.ok ? "" : out.reason).not.toContain("stop it");
     expect(readFileSync(join(r.dir, "polaris.json"), "utf8")).toBe(before);
     expect(existsSync(join(r.dir, "polaris.kept.jsonl"))).toBe(false);
     reset(t, own);
-    const proof = await new LaneProcs({ dir: r.dir, log: () => undefined, settleMs: 200, ps: t.ps, coalition: t.coalition, kernelBirth: swapAfter(t, 71001, { ...bystander }, 1) }).prove("polaris");
+    const proof = await new LaneProcs({ dir: r.dir, log: () => undefined, settleMs: 200, quietTries: 1, ps: t.ps, coalition: t.coalition, kernelBirth: swapAfter(t, 71001, { ...bystander }, 1) }).prove("polaris");
     expect(proof).toMatchObject({ ok: false, matches: [], candidates: [{ pid: 71001, instance: null, unverified: expect.stringContaining("check again") }] });
     expect(proof.ok ? "" : proof.reason).not.toContain("stop it");
     expect(await tabled(r.dir, t).attest("polaris")).toMatchObject({ ok: true, attested: ["L1.child"], kept: [], stale: [] });
@@ -1170,7 +1173,7 @@ describe("r18: every pid a proof relies on reads as one process throughout it, o
     const fresh = (): LaneProcs => {
       reset(t);
       const s = swapping(t, outside, 3); // birth read, coalition read, closing birth read: then the slot changes (the reviewers' schedule)
-      return new LaneProcs({ dir: r.dir, log: () => undefined, settleMs: 200, ps: t.ps, coalition: s.coalition, kernelBirth: s.kernelBirth });
+      return new LaneProcs({ dir: r.dir, log: () => undefined, settleMs: 200, quietTries: 1, ps: t.ps, coalition: s.coalition, kernelBirth: s.kernelBirth });
     };
     const proof = await fresh().prove("polaris");
     expect(proof).toMatchObject({ ok: false, matches: [], candidates: [{ pid: 71001, instance: null, unverified: expect.stringContaining("check again") }], doubted: [expect.stringContaining("pid 71001 did not read as one process")] });
@@ -1199,7 +1202,7 @@ describe("r18: every pid a proof relies on reads as one process throughout it, o
     r.write("polaris", [spawned]);
     const before = readFileSync(join(r.dir, "polaris.json"), "utf8");
     const s = swapping(t, outside, 3);
-    const out = await new LaneProcs({ dir: r.dir, log: () => undefined, settleMs: 200, ps: t.ps, coalition: s.coalition, kernelBirth: s.kernelBirth }).attest("polaris", { keep: [], stale: [old], reason: "found by hand: not Polaris" });
+    const out = await new LaneProcs({ dir: r.dir, log: () => undefined, settleMs: 200, quietTries: 1, ps: t.ps, coalition: s.coalition, kernelBirth: s.kernelBirth }).attest("polaris", { keep: [], stale: [old], reason: "found by hand: not Polaris" });
     expect(out).toMatchObject({ ok: false, reason: expect.stringContaining("check again") });
     expect(out.ok ? "" : out.reason).not.toContain("stop it");
     expect(existsSync(join(r.dir, "polaris.kept.jsonl"))).toBe(false);
@@ -1240,7 +1243,7 @@ describe("r18: every pid a proof relies on reads as one process throughout it, o
       const before = readFileSync(join(r.dir, "polaris.json"), "utf8");
       reset(t);
       const s = swapping(t, next, 1 + random(6));
-      const procs = new LaneProcs({ dir: r.dir, log: () => undefined, settleMs: 200, ps: t.ps, coalition: s.coalition, kernelBirth: s.kernelBirth });
+      const procs = new LaneProcs({ dir: r.dir, log: () => undefined, settleMs: 200, quietTries: 1, ps: t.ps, coalition: s.coalition, kernelBirth: s.kernelBirth });
       const out = call === 0 ? await procs.prove("polaris") : await procs.attest("polaris", call === 1 ? undefined : { keep: call === 2 ? [old] : [], stale: call === 3 ? [old] : [], reason: "x" });
       const what = `trial ${String(trial)}: ${JSON.stringify({ next: next?.comm ?? null, stat: next?.stat, kernelBirth: "kernelBirth" in entry, call })}: ${JSON.stringify(out)}`;
       if (!s.seen()) continue;
@@ -1253,6 +1256,264 @@ describe("r18: every pid a proof relies on reads as one process throughout it, o
       expect(readFileSync(join(r.dir, "polaris.json"), "utf8"), what).toBe(before);
     }
     expect(observed).toBeGreaterThan(24);
+    expect(signals.sent).toEqual([]);
+  });
+});
+
+// r19 (reviews/r19.md Sol, reviews/r19-astra.md Astra; Nova's rule: quiescence, not one more case): a check may
+// certify an end, give stop advice or accept a keep or a recovery only when its last two complete listings agree on
+// every pid that matters (a relied-on leader, a group member, a stray) and every relied-on pid was in one state
+// throughout; anything else is doubted: nothing acted on. The clearance takes the check again a bounded number of
+// times (`quietTries`), then answers "busy, retry"; `ended` keeps waiting its settle time, then refuses.
+describe("r19: only a quiescent check certifies an end, gives stop advice or accepts a keep or a recovery", { timeout: 120_000 }, () => {
+  const own: TableRow = { pid: 71001, ppid: 1, pgid: 71001, uid: UID, nice: 3, stat: "S", lstart: "Sat Nov 28 12:00:00 2026", comm: "/fixture/polaris-omp", birth: "1795867200.400000" };
+  const entry = { launchId: "L1", role: "child", at: "2026-11-28T12:00:00.000Z", pid: 71001, born: "Sat Nov 28 12:00:00 2026", kernelBirth: "1795867200.400000", coalition: String(HOST_COALITION) };
+  const old = "71001@1795867200.400000";
+  type Change = { readonly pid: number; readonly n: number; readonly change: (rows: TableRow[]) => void };
+  /** The table's kernel-birth seam: right after the `n`th birth read of `pid` returns, `change` edits the table (each fires once). Every birth read is followed by a listing in the same check, so its closing listing is the final table. */
+  const onBirth = (t: Table, changes: readonly Change[]): ((pid: number) => string | null) => {
+    const reads = new Map<number, number>();
+    return (asked) => {
+      const out = t.kernelBirth(asked);
+      const count = (reads.get(asked) ?? 0) + 1;
+      reads.set(asked, count);
+      for (const one of changes)
+        if (one.pid === asked && one.n === count) {
+          one.change(t.rows);
+          t.save();
+        }
+      return out;
+    };
+  };
+  /** A change that puts `row` at `pid` (or, null, removes what is there). */
+  const put =
+    (pid: number, row: TableRow | null) =>
+    (rows: TableRow[]): void => {
+      const index = rows.findIndex((one) => one.pid === pid);
+      if (row === null) {
+        if (index !== -1) rows.splice(index, 1);
+      } else if (index === -1) rows.push({ ...row });
+      else rows[index] = { ...row };
+    };
+  const lane = (r: Rig, t: Table, kernelBirth: (pid: number) => string | null, quietTries?: number): LaneProcs =>
+    new LaneProcs({ dir: r.dir, log: () => undefined, settleMs: 200, ...(quietTries === undefined ? {} : { quietTries }), ps: t.ps, coalition: t.coalition, kernelBirth });
+  const reasonOf = (out: { readonly ok: boolean }): string => ("reason" in out ? String(out.reason) : "");
+
+  it("Sol r19 #1: listings 1 and 2 and both birth reads confirm the own leader, then the next listing shows its slot empty or another zombie (the next second, another parent and group, nice 0): --keep and --stale of the old instance get no 'stop it' (one check: busy, retry; the default retries: the settled refusal), no audit, record byte-identical; prove offers no own match; zero signals", async () => {
+    const zombie: TableRow = { pid: 71001, ppid: 70900, pgid: 70900, uid: UID, nice: 0, stat: "Z", lstart: "Sat Nov 28 12:00:01 2026", comm: "<defunct>", birth: "1795867201.200000" };
+    for (const next of [null, zombie]) {
+      for (const tries of [1, undefined]) {
+        for (const call of [
+          { keep: [old], stale: [] },
+          { keep: [], stale: [old] },
+        ]) {
+          const r = rig();
+          const t = table(r.root, [...machine(), { ...own }]);
+          r.write("polaris", [entry]);
+          const before = readFileSync(join(r.dir, "polaris.json"), "utf8");
+          const what = JSON.stringify({ next: next?.stat ?? null, tries, call });
+          const out = await lane(r, t, onBirth(t, [{ pid: 71001, n: 2, change: put(71001, next) }]), tries).attest("polaris", { ...call, reason: "x" });
+          expect(out.ok, what).toBe(false);
+          expect(reasonOf(out), what).not.toContain("stop it");
+          if (tries === 1) expect(reasonOf(out), what).toContain("busy, retry");
+          expect(existsSync(join(r.dir, "polaris.kept.jsonl")), what).toBe(false);
+          expect(readFileSync(join(r.dir, "polaris.json"), "utf8"), what).toBe(before);
+        }
+      }
+      const r = rig();
+      const t = table(r.root, [...machine(), { ...own }]);
+      r.write("polaris", [entry]);
+      const proof = await lane(r, t, onBirth(t, [{ pid: 71001, n: 2, change: put(71001, next) }])).prove("polaris");
+      expect(proof.ok).toBe(false);
+      expect(reasonOf(proof)).not.toContain("stop it");
+      expect(proof.ok ? [] : (proof.matches ?? [])).toEqual([]);
+    }
+    expect(signals.sent).toEqual([]);
+  });
+
+  it("Sol r19 #2 = Astra r19 #1: the leader is gone; its group's worker 71002 forks 71003 (same group, adopted, nice 3) and exits while the check reads it: one check is busy, the default retries refuse naming 71003, ended() returns false; nothing ended, no attestedAt; the genuine exit (no 71003) clears both ways; zero signals", async () => {
+    const worker: TableRow = { pid: 71002, ppid: 1, pgid: 71001, uid: UID, nice: 3, stat: "S", lstart: "Sat Nov 28 12:00:05 2026", comm: "/fixture/polaris-worker", birth: "1795867205.100000" };
+    const forked: TableRow = { ...worker, pid: 71003, lstart: "Sat Nov 28 12:00:06 2026", comm: "/fixture/polaris-worker-child", birth: "1795867206.300000" };
+    const handoff: Change = {
+      pid: 71002,
+      n: 1,
+      change: (rows) => {
+        put(71002, null)(rows);
+        put(71003, forked)(rows);
+      },
+    };
+    const exit: Change = { pid: 71002, n: 1, change: put(71002, null) };
+    const start = (): { r: Rig; t: Table; before: string } => {
+      const r = rig();
+      const t = table(r.root, [...machine(), { ...worker }]);
+      r.write("polaris", [entry]);
+      return { r, t, before: readFileSync(join(r.dir, "polaris.json"), "utf8") };
+    };
+    {
+      const { r, t, before } = start();
+      const out = await lane(r, t, onBirth(t, [handoff]), 1).attest("polaris");
+      expect(out).toMatchObject({ ok: false, reason: expect.stringContaining("busy, retry") });
+      expect(reasonOf(out)).toContain("pid 71003");
+      expect(readFileSync(join(r.dir, "polaris.json"), "utf8")).toBe(before);
+    }
+    {
+      const { r, t, before } = start();
+      const out = await lane(r, t, onBirth(t, [handoff])).attest("polaris");
+      expect(out).toMatchObject({ ok: false, reason: expect.stringContaining("71003@1795867206.300000") });
+      expect(reasonOf(out)).not.toContain("busy");
+      expect(readFileSync(join(r.dir, "polaris.json"), "utf8")).toBe(before);
+      expect(await tabled(r.dir, t).prove("polaris")).toMatchObject({ ok: false, candidates: [expect.objectContaining({ pid: 71003, instance: "71003@1795867206.300000" })] });
+    }
+    {
+      const { r, t, before } = start();
+      expect(await lane(r, t, onBirth(t, [handoff])).ended("polaris", "L1", "child")).toBe(false);
+      expect(readFileSync(join(r.dir, "polaris.json"), "utf8")).toBe(before);
+    }
+    {
+      const { r, t } = start();
+      expect(await lane(r, t, onBirth(t, [exit]), 1).attest("polaris")).toMatchObject({ ok: true, attested: ["L1.child"], kept: [], stale: [] });
+      expect(r.record("polaris")?.[0]).toMatchObject({ ended: expect.any(String), attestedAt: expect.any(String) });
+    }
+    {
+      const { r, t } = start();
+      expect(await lane(r, t, onBirth(t, [exit])).ended("polaris", "L1", "child")).toBe(true);
+      expect(r.record("polaris")?.[0]).toMatchObject({ ended: expect.any(String) });
+    }
+    expect(signals.sent).toEqual([]);
+  });
+
+  it("Astra r19 #2: listings 1 and 2 confirm the own leader, listing 3 shows it a zombie (or absent) and an unrelated stray, whose bracket's listing shows 71001 live again (same parent, group, uid, nice and displayed start; another kernel birth, never read): no 'stop it' for --keep or --stale of the old instance, no own match, no audit, record byte-identical; zero signals", async () => {
+    const stray: TableRow = { pid: 71005, ppid: 1, pgid: 71005, uid: UID, nice: 3, stat: "S", lstart: "Sat Nov 28 12:00:07 2026", comm: "/fixture/unrelated-candidate", birth: "1795867207.500000" };
+    const again: TableRow = { ...own, birth: "1795867200.700000" };
+    for (const gone of [{ ...own, stat: "Z" }, null]) {
+      const schedule = (t: Table): ((pid: number) => string | null) =>
+        onBirth(t, [
+          {
+            pid: 71001,
+            n: 2,
+            change: (rows) => {
+              put(71001, gone)(rows);
+              put(71005, stray)(rows);
+            },
+          },
+          { pid: 71005, n: 1, change: put(71001, again) },
+        ]);
+      for (const tries of [1, undefined]) {
+        for (const call of [
+          { keep: [old], stale: [] },
+          { keep: [], stale: [old] },
+        ]) {
+          const r = rig();
+          const t = table(r.root, [...machine(), { ...own }]);
+          r.write("polaris", [entry]);
+          const before = readFileSync(join(r.dir, "polaris.json"), "utf8");
+          const what = JSON.stringify({ gone: gone?.stat ?? null, tries, call });
+          const out = await lane(r, t, schedule(t), tries).attest("polaris", { ...call, reason: "x" });
+          expect(out.ok, what).toBe(false);
+          expect(reasonOf(out), what).not.toContain("stop it");
+          if (tries === 1) expect(reasonOf(out), what).toContain("busy, retry");
+          expect(existsSync(join(r.dir, "polaris.kept.jsonl")), what).toBe(false);
+          expect(readFileSync(join(r.dir, "polaris.json"), "utf8"), what).toBe(before);
+        }
+      }
+      const r = rig();
+      const t = table(r.root, [...machine(), { ...own }]);
+      r.write("polaris", [entry]);
+      const proof = await lane(r, t, schedule(t)).prove("polaris");
+      expect(proof.ok).toBe(false);
+      expect(reasonOf(proof)).not.toContain("stop it");
+      expect(proof.ok ? [] : (proof.matches ?? []).filter((one) => one.own)).toEqual([]);
+    }
+    expect(signals.sent).toEqual([]);
+  });
+
+  it("property: random fork, exit, zombie and reuse schedules (each fired on a kernel-birth read, so the closing listing is the final table), for prove, bare clearance, --keep and --stale of the old instance and ended(): never ok or an end while the final table holds a live eligible pid (a stray at the lane tag, or the own leader); never 'stop it' or an own match once 71001 changed during the call; a refusal leaves the record and audit untouched; never a signal", async () => {
+    let seed = 0x5eed19;
+    const random = (below: number): number => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let x = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+      return ((x ^ (x >>> 14)) >>> 0) % below;
+    };
+    const reused: TableRow[] = [
+      { ...own, birth: "1795867200.700000" },
+      { ...own, nice: 0, coalition: OTHER, comm: "/fixture/other", birth: "1795867200.900000" },
+      { ...own, stat: "Z" },
+      { ...own, ppid: 70900, pgid: 70900, nice: 0, lstart: "Sat Nov 28 12:00:01 2026", comm: "/fixture/next-second", birth: "1795867201.100000" },
+    ];
+    const noise: TableRow = { pid: 72000, ppid: 1, pgid: 72000, uid: UID, nice: 0, stat: "S", lstart: "Sat Nov 28 11:00:00 2026", comm: "/fixture/bystander", coalition: OTHER };
+    const eligible = (row: TableRow): boolean =>
+      !row.stat.startsWith("Z") &&
+      row.pid !== process.pid &&
+      ((row.ppid === 1 && row.uid === UID && (row.nice ?? 0) >= 3 && (row.coalition ?? HOST_COALITION) === HOST_COALITION) || (row.pid === 71001 && row.birth === own.birth));
+    const r = rig();
+    const t = table(r.root, machine());
+    let risky = 0;
+    let cleared = 0;
+    for (let trial = 0; trial < 64; trial++) {
+      const rows: TableRow[] = [...machine(), { ...noise }];
+      if (random(3) !== 0) rows.push({ ...own });
+      for (let w = 0; w < random(3); w++) rows.push({ pid: 71002 + w, ppid: 1, pgid: 71001, uid: UID, nice: 3, stat: "S", lstart: "Sat Nov 28 12:00:05 2026", comm: "/fixture/polaris-worker", birth: `1795867205.${String(100000 + w)}` });
+      t.rows.splice(0, t.rows.length, ...rows);
+      t.save();
+      let changed = false;
+      let born = 0;
+      const events: { readonly at: number; readonly op: number }[] = Array.from({ length: 1 + random(3) }, () => ({ at: 1 + random(8), op: random(3) }));
+      let reads = 0;
+      const kernelBirth = (pid: number): string | null => {
+        const out = t.kernelBirth(pid);
+        reads += 1;
+        for (const event of events.filter((one) => one.at === reads)) {
+          if (event.op === 0) {
+            born += 1;
+            t.rows.push({ pid: 71100 + born, ppid: 1, pgid: 71001, uid: UID, nice: 3, stat: "S", lstart: "Sat Nov 28 12:00:06 2026", comm: "/fixture/polaris-fork", birth: `1795867206.${String(100000 + born)}` });
+          } else if (event.op === 1) {
+            const lanes = t.rows.filter((one) => one.pgid === 71001 && !one.stat.startsWith("Z"));
+            const victim = lanes[random(Math.max(lanes.length, 1))];
+            if (victim !== undefined) {
+              if (victim.pid === 71001) changed = true;
+              put(victim.pid, random(2) === 0 ? null : { ...victim, stat: "Z" })(t.rows);
+            }
+          } else {
+            changed = true;
+            put(71001, reused[random(reused.length)] ?? null)(t.rows);
+          }
+          t.save();
+        }
+        return out;
+      };
+      const call = random(5);
+      rmSync(join(r.dir, "polaris.kept.jsonl"), { force: true });
+      r.write("polaris", [entry]);
+      const before = readFileSync(join(r.dir, "polaris.json"), "utf8");
+      const procs = lane(r, t, kernelBirth, 1 + random(2));
+      const out =
+        call === 4
+          ? { ok: await procs.ended("polaris", "L1", "child") }
+          : call === 0
+            ? await procs.prove("polaris")
+            : await procs.attest("polaris", call === 1 ? undefined : { keep: call === 2 ? [old] : [], stale: call === 3 ? [old] : [], reason: "x" });
+      const final = t.rows.filter(eligible).map((one) => one.pid);
+      const what = `trial ${String(trial)}: ${JSON.stringify({ call, events, changed, final, rows: t.rows.filter((one) => one.pid > 70000) })}: ${JSON.stringify(out)}`;
+      if (final.length > 0 && reads > 0) risky += 1;
+      if (out.ok) {
+        cleared += 1;
+        expect(final, what).toEqual([]);
+      } else {
+        expect(readFileSync(join(r.dir, "polaris.json"), "utf8"), what).toBe(before);
+        expect(existsSync(join(r.dir, "polaris.kept.jsonl")), what).toBe(false);
+      }
+      if (changed) {
+        expect(reasonOf(out), what).not.toContain("stop it");
+        const matches = "candidates" in out ? ((out as Extract<Proof, { ok: false }>).matches ?? []) : [];
+        expect(
+          matches.some((one) => one.pid === 71001 && one.own),
+          what,
+        ).toBe(false);
+      }
+    }
+    expect(risky).toBeGreaterThan(16);
+    expect(cleared).toBeGreaterThan(4);
     expect(signals.sent).toEqual([]);
   });
 });
