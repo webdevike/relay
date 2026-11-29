@@ -18,6 +18,10 @@ import { protoFrameMachine } from '../renderer/canvas/cards/proto-frame.machine'
 import { cardGenMachine } from '../renderer/canvas/agent/card-gen.machine'
 import { shareSnapshotsMachine } from './meetings/share-snapshots.machine'
 import { cardStackMachine } from '../renderer/chat/stack/card-stack.machine'
+import { cardMoveMachine } from '../renderer/agents-board/card-move.machine'
+import { prMergeMachine } from '../renderer/reviews/pr-merge.machine'
+import { assistantAskMachine } from '../renderer/tickets/assistant-ask.machine'
+import { timelinePlanMachine } from '../renderer/agents-board/timeline/plan.machine'
 
 const MACHINES: readonly { file: string; title: string; machine: AnyStateMachine }[] = [
   {
@@ -51,6 +55,26 @@ const MACHINES: readonly { file: string; title: string; machine: AnyStateMachine
     file: 'card-stack-desktop',
     title: 'Card stack on the composer: asks and running sessions (desktop)',
     machine: cardStackMachine,
+  },
+  {
+    file: 'card-move',
+    title: 'Dragging a Board card to another column (desktop)',
+    machine: cardMoveMachine,
+  },
+  {
+    file: 'pr-merge',
+    title: 'Merging a pull request from its page (desktop)',
+    machine: prMergeMachine,
+  },
+  {
+    file: 'assistant-ask',
+    title: 'A private ask to an assistant on a ticket (desktop)',
+    machine: assistantAskMachine,
+  },
+  {
+    file: 'timeline-plan',
+    title: 'Timeline drafts, Astra re-plan and Apply (desktop)',
+    machine: timelinePlanMachine,
   },
 ]
 

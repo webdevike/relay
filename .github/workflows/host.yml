@@ -1,9 +1,13 @@
 name: host
 
-# Relay Host (apps/linux): the suites that cover the assistant lanes, the omp RPC child, the agent bridge,
-# the phone/desktop surfaces of a managed lane and the ASR worker's no-bytecode rule. Runs on macOS (the
-# host's platform; the lane tests spawn real child processes and signal process groups). The rest of
-# apps/linux has no CI job yet; these files are the ones a host release (build.sh) must not regress.
+# Relay Host (apps/linux) and the wire protocol, two jobs:
+# - check (ubuntu): protocol tests and typecheck, and the host suites for tickets, Reviews, sessions and
+#   host config. The host's own typecheck and canvas-pacing (a bun:test file) are left out until their
+#   baseline failures are fixed.
+# - lanes (macOS, the host's platform; the lane tests spawn real child processes and signal process
+#   groups): the suites that cover the assistant lanes, the omp RPC child, the agent bridge, the
+#   phone/desktop surfaces of a managed lane and the ASR worker's no-bytecode rule; a host release
+#   (build.sh) must not regress them.
 on:
   push:
     paths: ["apps/linux/**", "apps/mobile/src/**", "apps/desktop/src/main/**", "packages/**", "pnpm-lock.yaml", ".github/workflows/host.yml"]
@@ -15,7 +19,29 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # The root workspace's packageManager (pnpm 9).
+      - uses: pnpm/action-setup@v4
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Protocol tests
+        working-directory: packages/protocol
+        run: pnpm test
+      - name: Protocol typecheck
+        working-directory: packages/protocol
+        run: pnpm typecheck
+      - name: Host suites (tickets incl. host-config opt-in, Reviews, session)
+        working-directory: apps/linux
+        run: pnpm exec vitest run test/tickets- test/reviews test/session.test.ts test/host-owner.test.ts
+
+  lanes:
     runs-on: macos-14
     timeout-minutes: 30
     steps:

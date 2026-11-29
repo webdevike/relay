@@ -16,8 +16,13 @@
 // Done: an item marked Done stays hidden until it changes again (its `updatedAt` moves past the
 // one recorded with Done).
 //
-// Pure module: zod only, no imports from the rest of the protocol (index.ts re-exports it).
+// PR actions (REVIEWS_ACTIONS_FEATURE, PLAN §2.6): `prPrepare {mutation}` / `prCommit {approvalId?,
+// opId, mutation}` write to GitHub as Isaac through the host's MutationGate, with the tickets
+// family's approval, outcome and refusal shapes. A merge binds to the head Isaac saw (`expectHead`).
+//
+// Pure module: zod only; the only protocol import is tickets.ts (also pure), for the gate's shapes.
 import { z } from "zod";
+import { TicketApproval, TicketOpId, TicketOutcome, TicketsRefusalCode } from "./tickets";
 
 const ms = z.number().finite();
 const nonEmpty = z.string().min(1);
@@ -112,6 +117,69 @@ export const ReviewCheck = z.object({
 });
 export type ReviewCheck = z.infer<typeof ReviewCheck>;
 
+export const PR_MERGE_METHODS = ["merge", "squash", "rebase"] as const;
+export const PrMergeMethod = z.enum(PR_MERGE_METHODS);
+export type PrMergeMethod = z.infer<typeof PrMergeMethod>;
+
+/** A check with its Actions identity; `attempt` is read only for a failed Actions run (Re-run failed). */
+export const ReviewActionCheck = z.object({
+  name: z.string(),
+  state: ReviewCheck.shape.state,
+  url: z.string().nullable(),
+  workflow: z.string().nullable(),
+  runId: z.number().int().nullable(),
+  runNumber: z.number().int().nullable(),
+  attempt: z.number().int().nullable(),
+  /** The commit the check ran on (the PR's head when read). */
+  headSha: z.string(),
+});
+export type ReviewActionCheck = z.infer<typeof ReviewActionCheck>;
+
+/** What the PR page's merge box, reviewers and checks act on; absent from older hosts. */
+export const ReviewPrActions = z.object({
+  /** gh's login that read these facts: PR actions send it back (`login`) and the host refuses another. */
+  viewerLogin: z.string().nullable(),
+  /** ADMIN, MAINTAIN, WRITE, TRIAGE, READ; null when GitHub does not say. */
+  viewerPermission: z.string().nullable(),
+  /** MERGEABLE, CONFLICTING, UNKNOWN. */
+  mergeable: z.string(),
+  /** BLOCKED, BEHIND, DIRTY, UNSTABLE, DRAFT, CLEAN, HAS_HOOKS, UNKNOWN. */
+  mergeStateStatus: z.string(),
+  /** The repo's allowed merge methods. */
+  methods: z.object({ merge: z.boolean(), squash: z.boolean(), rebase: z.boolean() }),
+  /** `required`: the base branch merges through a queue; `inQueue`/`entryState`: this PR's place in it. */
+  mergeQueue: z.object({ required: z.boolean(), inQueue: z.boolean(), entryState: z.string().nullable() }),
+  /** The latest review per reviewer. */
+  reviews: z.array(z.object({ login: z.string(), state: z.string(), at: ms })),
+  checks: z.array(ReviewActionCheck),
+});
+export type ReviewPrActions = z.infer<typeof ReviewPrActions>;
+
+/** Review comments one PR read carries. */
+export const MAX_REVIEW_COMMENTS = 300;
+
+/**
+ * One review (line) comment. `line` is its line in the current diff (null when outdated),
+ * `originalLine` the line it was written on; `side` LEFT is the old file. A reply has `inReplyTo`
+ * (its thread root's id) and its root's place.
+ */
+export const ReviewComment = z.object({
+  id: z.number().int(),
+  inReplyTo: z.number().int().nullable(),
+  path: z.string(),
+  line: z.number().int().nullable(),
+  originalLine: z.number().int().nullable(),
+  side: z.enum(["LEFT", "RIGHT"]),
+  outdated: z.boolean(),
+  author: z.string(),
+  /** Markdown. */
+  body: z.string(),
+  at: ms,
+  /** Who reacted with each emoji (unicode); absent from older hosts. */
+  reactions: z.array(z.object({ emoji: z.string(), users: z.array(z.string()) })).optional(),
+});
+export type ReviewComment = z.infer<typeof ReviewComment>;
+
 export const ReviewPr = z.object({
   repo: z.string(),
   number: z.number().int(),
@@ -119,13 +187,19 @@ export const ReviewPr = z.object({
   url: z.string(),
   state: z.string(),
   draft: z.boolean(),
+  /** GitHub's review decision (`REVIEW_REQUIRED`, `APPROVED`, `CHANGES_REQUESTED`), null without one; absent from older hosts. */
+  reviewDecision: z.string().nullable().optional(),
   author: Person,
   createdAt: ms,
   updatedAt: ms,
   body: z.string(),
+  /** Who reacted to the body with each emoji (unicode); absent from older hosts. */
+  bodyReactions: z.array(z.object({ emoji: z.string(), users: z.array(z.string()) })).optional(),
   base: z.string(),
   head: z.string(),
   headSha: z.string(),
+  /** The base commit the diff was read against (`base...head`); absent from older hosts. */
+  baseSha: z.string().optional(),
   additions: z.number(),
   deletions: z.number(),
   reviewers: z.array(z.object({ login: z.string(), state: z.string() })),
@@ -145,6 +219,10 @@ export const ReviewPr = z.object({
       /** A review's verdict (`APPROVED`, `CHANGES_REQUESTED`, `COMMENTED`); a commit's short sha. */
       state: z.string().nullable(),
       at: ms,
+      /** A comment's REST id (reactions go to it); absent on reviews, commits and from older hosts. */
+      id: z.number().int().optional(),
+      /** Who reacted to a comment with each emoji (unicode); absent from older hosts. */
+      reactions: z.array(z.object({ emoji: z.string(), users: z.array(z.string()) })).optional(),
     }),
   ),
   checks: z.array(ReviewCheck),
@@ -157,21 +235,64 @@ export const ReviewPr = z.object({
       change: z.string(),
     }),
   ),
-  /** `gh pr diff` (unified, every file), cut at `MAX_REVIEW_DIFF`. */
+  /** The unified diff (every file) at exactly `baseSha...headSha`, cut at `MAX_REVIEW_DIFF` (the Guide reads the same cut). */
   diff: z.string(),
   diffTruncated: z.boolean(),
+  /** Merge, review and check facts for PR actions; absent from older hosts and when GitHub could not say. */
+  actions: ReviewPrActions.optional(),
+  /** Review (line) comments, oldest first, at most `MAX_REVIEW_COMMENTS`; absent from older hosts and when GitHub could not say. */
+  reviewComments: z.array(ReviewComment).optional(),
 });
 export type ReviewPr = z.infer<typeof ReviewPr>;
 
-/** The Guide: the PR's changed files grouped into sections a reviewer reads top to bottom. */
+const GuideSide = z.enum(["old", "new"]);
+
+/** One hunk a v2 section shows (`id` is `path#oldStart,newStart`), with notes on its lines. */
+export const ReviewGuideHunk = z.object({
+  id: z.string(),
+  path: z.string(),
+  side: GuideSide,
+  /** Lines of `side` inside the hunk the reviewer should read. */
+  start: z.number().int(),
+  end: z.number().int(),
+  callouts: z.array(z.object({ line: z.number().int(), side: GuideSide, note: z.string() })),
+});
+export type ReviewGuideHunk = z.infer<typeof ReviewGuideHunk>;
+
+/**
+ * The Guide: the PR as sections a reviewer reads top to bottom. v1 has `title/why/files` per
+ * section; a v2 Guide (`version: 2`, written by `@relay/protocol/review-guide`) adds an overview,
+ * risk, per-section explanation, checks, risks and selected hunks, the files it does not show,
+ * follow-ups and a checklist, and still fills `why/files` for older clients. Every v2 field is
+ * optional so a v1 record parses.
+ */
 export const ReviewGuide = z.object({
-  /** The head commit the Guide was written for (kept per head). */
+  /** The head commit the Guide was written for (kept per base and head). */
   headSha: z.string(),
   /** `model`: written from the title, body and diff; `folders`: the fallback grouping. */
   source: z.enum(["model", "folders"]),
   /** Why the written walkthrough is missing, when `source` is `folders`. */
   error: z.string().nullable(),
-  sections: z.array(z.object({ title: z.string(), why: z.string(), files: z.array(z.string()) })),
+  sections: z.array(
+    z.object({
+      title: z.string(),
+      why: z.string(),
+      files: z.array(z.string()),
+      explanation: z.string().optional(),
+      check: z.array(z.string()).optional(),
+      risks: z.array(z.string()).optional(),
+      hunks: z.array(ReviewGuideHunk).optional(),
+    }),
+  ),
+  version: z.literal(2).optional(),
+  overview: z.string().optional(),
+  risk: z.enum(["low", "medium", "high"]).optional(),
+  riskWhy: z.string().optional(),
+  notCovered: z.array(z.object({ path: z.string(), why: z.string() })).optional(),
+  followUps: z.array(z.string()).optional(),
+  checklist: z.array(z.string()).optional(),
+  /** The model read only part of the PR (the prompt was cut for size). */
+  partial: z.boolean().optional(),
 });
 export type ReviewGuide = z.infer<typeof ReviewGuide>;
 
@@ -295,10 +416,113 @@ export const AstraItem = z.object({
   /** A question or approval the session is blocked on, answered from the session. */
   waiting: z.string().nullable(),
   error: z.string().nullable(),
+  /** The assistant's registry id when it is not Astra (absent means Astra, and on older hosts). */
+  agent: z.string().optional(),
 });
 export type AstraItem = z.infer<typeof AstraItem>;
 
 const Body = z.string().min(1).max(MAX_REVIEW_TEXT);
+/**
+ * A registry assistant id ("astra", "nova"): each has its own private session per item. Sent only
+ * to a host whose `welcome.features` has REVIEWS_ASSISTANTS_FEATURE.
+ */
+const ItemAssistant = z.string().regex(/^[a-z][a-z0-9-]*$/).max(64);
+const PrNumber = z.number().int().positive();
+/** A full commit SHA (SHA-1 or SHA-256 repos). */
+const CommitSha = z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/);
+/** A user login or an `org/team` slug; never starts with `-` (it becomes a gh argument). */
+const ReviewerLogin = z
+  .string()
+  .regex(/^[A-Za-z0-9][A-Za-z0-9-]*(?:\[bot\]|\/[A-Za-z0-9][\w.-]*)?$/)
+  .max(100);
+/** The gh login a device saw the host act as. */
+const GithubAccount = z.string().min(1).max(100);
+/** A comment's REST id. */
+const GithubId = z.number().int().positive();
+
+/** GitHub's reaction content values. */
+export const GITHUB_REACTIONS = ["+1", "-1", "laugh", "confused", "heart", "hooray", "rocket", "eyes"] as const;
+export const GithubReaction = z.enum(GITHUB_REACTIONS);
+export type GithubReaction = z.infer<typeof GithubReaction>;
+
+/** Where a reaction goes: the PR's body, a conversation comment, or a review (line) comment. Reviews have none. */
+export const PrReactionTarget = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("prBody") }),
+  z.object({ kind: z.literal("issueComment"), id: GithubId }),
+  z.object({ kind: z.literal("reviewComment"), id: GithubId }),
+]);
+export type PrReactionTarget = z.infer<typeof PrReactionTarget>;
+
+/** Every GitHub write Isaac can make on a PR from Relay (PLAN §5); never `--admin`. */
+export const PrMutation = z.discriminatedUnion("kind", [
+  /**
+   * Merge now, exactly `expectHead` into `expectBase` (REST merge with `sha`): never auto-merge or a
+   * merge queue, which merge later at whatever head the PR has then. Fields older clients sent
+   * (`intent`, `expectOutcome`) are dropped on parse.
+   */
+  z.object({
+    kind: z.literal("merge"),
+    repo: RepoName,
+    number: PrNumber,
+    method: PrMergeMethod,
+    expectHead: CommitSha,
+    /** The base branch Isaac confirmed; another one refuses `conflict`. */
+    expectBase: z.string().min(1).max(255),
+  }),
+  /** Re-run the failed jobs of one Actions run, refused unless it is a failed run of `headSha` at `attempt`. */
+  z.object({
+    kind: z.literal("rerun"),
+    repo: RepoName,
+    number: PrNumber,
+    runId: GithubId,
+    attempt: z.number().int().positive(),
+    headSha: CommitSha,
+  }),
+  z.object({
+    kind: z.literal("requestReview"),
+    repo: RepoName,
+    number: PrNumber,
+    logins: z.array(ReviewerLogin).min(1).max(15),
+  }),
+  /** Desired state: the host no-ops when Isaac's reaction is already so. */
+  z.object({
+    kind: z.literal("react"),
+    repo: RepoName,
+    number: PrNumber,
+    target: PrReactionTarget,
+    emoji: GithubReaction,
+    on: z.boolean(),
+  }),
+  z.object({ kind: z.literal("comment"), repo: RepoName, number: PrNumber, body: Body }),
+  /** A new review thread on one line of the diff. */
+  z.object({
+    kind: z.literal("reviewComment"),
+    repo: RepoName,
+    number: PrNumber,
+    commitId: CommitSha,
+    path: z.string().min(1).max(1000),
+    line: z.number().int().positive(),
+    side: z.enum(["LEFT", "RIGHT"]),
+    body: Body,
+  }),
+  /** A reply in a review thread (`commentId`: its root's REST id). */
+  z.object({ kind: z.literal("reviewReply"), repo: RepoName, number: PrNumber, commentId: GithubId, body: Body }),
+]);
+export type PrMutation = z.infer<typeof PrMutation>;
+export type PrMutationKind = PrMutation["kind"];
+
+/** Kinds that need `prPrepare` then `prCommit {approvalId}`. */
+export const CONFIRMED_PR_MUTATIONS: ReadonlySet<PrMutationKind> = new Set([
+  "merge",
+  "requestReview",
+  "comment",
+  "reviewComment",
+  "reviewReply",
+]);
+
+export function prMutationConfirmed(mutation: PrMutation): boolean {
+  return CONFIRMED_PR_MUTATIONS.has(mutation.kind);
+}
 
 /**
  * Approve on an eCard auto-work draft PR: its ledger on the host is at "9 PR (draft)" with the move
@@ -328,8 +552,8 @@ export const ReviewsOp = z.discriminatedUnion("kind", [
   /** The queue; `refresh` reads every source again (Slack in the background, pushed when done). */
   z.object({ kind: z.literal("queue"), refresh: z.boolean() }),
   z.object({ kind: z.literal("pr"), repo: RepoName, number: z.number().int().positive() }),
-  /** Slow the first time per head commit (a model writes it). */
-  z.object({ kind: z.literal("guide"), repo: RepoName, number: z.number().int().positive() }),
+  /** Slow the first time per base and head commit (a model writes it). `headSha`/`baseSha`: the commits the client shows; a Guide read at others is refused. */
+  z.object({ kind: z.literal("guide"), repo: RepoName, number: z.number().int().positive(), headSha: z.string().optional(), baseSha: z.string().optional() }),
   z.object({ kind: z.literal("linear"), key: LinearKey }),
   /** The last read thread at once, or (`refresh`) a fresh read, which takes a minute or more. */
   z.object({
@@ -366,10 +590,10 @@ export const ReviewsOp = z.discriminatedUnion("kind", [
     threadTs: SlackTs.nullable(),
     text: Body,
   }),
-  /** Isaac's question to the item's Astra session, starting or resuming it first. */
-  z.object({ kind: z.literal("astraAsk"), url: nonEmpty, ref: ReviewRef, text: Body }),
-  /** The item's Astra session, if it has one. */
-  z.object({ kind: z.literal("astra"), url: nonEmpty }),
+  /** Isaac's question to the item's session with `agent` (Astra when absent), starting or resuming it first. */
+  z.object({ kind: z.literal("astraAsk"), url: nonEmpty, ref: ReviewRef, text: Body, agent: ItemAssistant.optional() }),
+  /** The item's session with `agent` (Astra when absent), if it has one. */
+  z.object({ kind: z.literal("astra"), url: nonEmpty, agent: ItemAssistant.optional() }),
   /** Hides an item until `until` (epoch ms); null brings it back now. */
   z.object({ kind: z.literal("snooze"), url: nonEmpty, until: ms.nullable() }),
   /** Marks an item seen (`read`, with the `updatedAt` it was seen at) or unread again. */
@@ -391,6 +615,19 @@ export const ReviewsOp = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("prList"), list: z.enum(["completed", "created"]) }),
   /** One PR's state, checks and reviews as `gh pr view --json PR_VIEW_FIELDS` reports them; answers `view`. */
   z.object({ kind: z.literal("prView"), repo: RepoName, number: z.number().int().positive() }),
+  /**
+   * A confirmed PR action's approval (only to a host with REVIEWS_ACTIONS_FEATURE); answers `approval`
+   * or `refused`. `login`: the GitHub account the device showed (`ReviewPrActions.viewerLogin`).
+   */
+  z.object({ kind: z.literal("prPrepare"), login: GithubAccount, mutation: PrMutation }),
+  /** The PR write; answers `outcome` or `refused`. A repeated `opId` answers the stored outcome. */
+  z.object({
+    kind: z.literal("prCommit"),
+    login: GithubAccount,
+    approvalId: z.string().min(1).max(200).optional(),
+    opId: TicketOpId,
+    mutation: PrMutation,
+  }),
 ]);
 export type ReviewsOp = z.infer<typeof ReviewsOp>;
 
@@ -417,6 +654,12 @@ export const ReviewsResult = z.object({
   prs: z.object({ items: z.array(ReviewItem).max(50), total: z.number().int().nonnegative() }).optional(),
   /** Answer to `prView`: gh's JSON of `PR_VIEW_FIELDS`, as gh wrote it. */
   view: z.record(z.string(), z.unknown()).optional(),
+  /** The gate said no (`prPrepare`/`prCommit`); nothing was written. */
+  refused: z.object({ code: TicketsRefusalCode, message: z.string().max(2000) }).optional(),
+  /** Answer to `prPrepare`. */
+  approval: TicketApproval.optional(),
+  /** Answer to `prCommit`; `result.merge` says where a merge stands. */
+  outcome: TicketOutcome.optional(),
 });
 export type ReviewsResult = z.infer<typeof ReviewsResult>;
 
