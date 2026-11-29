@@ -4,6 +4,7 @@ import type { Assistants } from '@evaos/contract'
 import type { MainContext } from '../context'
 import { emit, handle } from '../ipc/handle'
 import type { RelayFrames, RelayHostInfo, RelayLink } from '../relay/client'
+import { turnCommand } from '../relay/commands'
 import {
   assistantIdFrom,
   AssistantsService,
@@ -70,8 +71,9 @@ export function registerAssistantsIpc(
     await relay.command({ kind: 'assistant.turn', agent, text: `Hi ${title}` }, START_TIMEOUT_MS)
     return { started: true as const }
   })
+  // Isaac's words from a widget, board, link or meeting: his turn, with a `clientId` (queued by a busy managed lane).
   handle(ctx, 'assistants.turn', async ({ agent, text }) => {
-    await relay.command({ kind: 'assistant.turn', agent, text }, START_TIMEOUT_MS)
+    await relay.command(turnCommand(agent, text), START_TIMEOUT_MS)
     return { sent: true as const }
   })
   // The host writes the registry and opens the new thread with "Hi <title>"; the assistant gets to

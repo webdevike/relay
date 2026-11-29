@@ -10,6 +10,7 @@ import {
   decideCommand,
   relayImages,
   replyCommand,
+  turnCommand,
   subscribeFrame,
   unsubscribeFrame,
 } from './commands'
@@ -29,6 +30,30 @@ describe('Relay commands', () => {
       submit: true,
       images: [{ mimeType: 'image/png', data: 'AAA' }],
     })
+  })
+
+  it("builds Isaac's assistant turn with a fresh clientId each time, images only when there are some", () => {
+    const one = turnCommand('polaris', 'hello')
+    const two = turnCommand('polaris', 'hello', [{ mimeType: 'image/png', data: 'AAA' }])
+    expect(one).toEqual({
+      kind: 'assistant.turn',
+      agent: 'polaris',
+      text: 'hello',
+      clientId: expect.any(String),
+    })
+    expect(two).toEqual({
+      kind: 'assistant.turn',
+      agent: 'polaris',
+      text: 'hello',
+      clientId: expect.any(String),
+      images: [{ mimeType: 'image/png', data: 'AAA' }],
+    })
+    // The host dedupes by clientId: the same words sent twice are two turns.
+    expect(
+      one.kind === 'assistant.turn' &&
+        two.kind === 'assistant.turn' &&
+        one.clientId !== two.clientId,
+    ).toBe(true)
   })
 
   it("keeps a reply's images within what Relay takes", () => {

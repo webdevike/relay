@@ -270,6 +270,55 @@ describe('SessionManager with Relay: chats omp runs outside this app', () => {
     expect(transports).toEqual([])
   })
 
+  it("Isaac's send to a registry assistant's session is his assistant.turn with a fresh clientId (a working managed lane queues it, as the phone's)", async () => {
+    const { mgr, relay, shown, transports } = setup()
+    relay.set([{ id: 'out', status: 'working', kind: 'assistant', assistant: 'polaris' }])
+    mgr.open('pane-1', FILE, [user('u1', 'hi')], meta)
+    await mgr.send('pane-1', 'and owls?')
+    await mgr.send('pane-1', 'this one', { images: [{ mimeType: 'image/png', data: 'AAA' }] })
+    expect(relay.commands).toEqual([
+      {
+        kind: 'assistant.turn',
+        agent: 'polaris',
+        text: `${TAG}and owls?`,
+        clientId: expect.any(String),
+      },
+      {
+        kind: 'assistant.turn',
+        agent: 'polaris',
+        text: `${TAG}this one`,
+        clientId: expect.any(String),
+        images: [{ mimeType: 'image/png', data: 'AAA' }],
+      },
+    ])
+    // One id per send: the host receipts and queues each turn once, never two sends as one.
+    const ids = relay.commands.map((c) => (c.kind === 'assistant.turn' ? c.clientId : undefined))
+    expect(new Set(ids).size).toBe(2)
+    // Acked (sent or queued): the words stay, unconfirmed, until the transcript has them.
+    expect(shown()).toEqual(['user:hi', 'user:and owls??', 'user:this one?'])
+    // Refused (a held lane, a host that cannot take it): the words are taken back, as for a reply.
+    relay.refuse = new RelayCommandError(
+      'agent_cannot_respond',
+      'Polaris is paused; nothing was sent.',
+    )
+    await expect(mgr.send('pane-1', 'later')).rejects.toMatchObject({ code: 'relay-failed' })
+    expect(shown()).toEqual(['user:hi', 'user:and owls??', 'user:this one?'])
+    expect(transports).toEqual([])
+  })
+
+  it("a send into one of two live sessions naming the same assistant stays agent.reply to that session (the host's turn would go to the other)", async () => {
+    const { mgr, relay } = setup()
+    relay.set([
+      { id: 'out', status: 'working', kind: 'assistant', assistant: 'polaris' },
+      { id: 'stray', status: 'idle', kind: 'assistant', assistant: 'polaris' },
+    ])
+    mgr.open('pane-1', FILE, [user('u1', 'hi')], meta)
+    await mgr.send('pane-1', 'and owls?')
+    expect(relay.commands).toEqual([
+      { kind: 'agent.reply', sessionId: 'out', text: `${TAG}and owls?`, submit: true },
+    ])
+  })
+
   it('a reply is the same agent.reply whether the session works (steer) or idles (prompt)', async () => {
     const { mgr, relay, write, shown, transports } = setup()
     relay.set([{ id: 'out', status: 'working' }])
