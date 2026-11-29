@@ -119,6 +119,7 @@ test('the header pencil opens Edit avatar and Edit instructions; Save sends the 
   await shell.locator(sel('agent-edit-instructions')).click()
   await expect(shell.locator(sel('files-panel'))).toBeVisible()
   expect(host.replies()).toEqual([])
+  expect(host.turns()).toEqual([])
 
   // 4. Edit avatar: the live editor lands in the thread, starting from Nova's current face.
   await shell.locator(sel('agent-portrait-nova')).first().hover()
@@ -151,11 +152,12 @@ test('the header pencil opens Edit avatar and Edit instructions; Save sends the 
   if (PROOF !== '') await editor.screenshot({ path: path.join(PROOF, '4-editor-dark-closeup.png') })
   await pickScheme(shell, 'light')
 
-  // 6. Save: the message is Isaac's next turn, and the editor closes.
+  // 6. Save: the message is Isaac's next turn to Nova (`assistant.turn` with a `clientId`, as the
+  // phone sends it), and the editor closes.
   await editor.locator(sel('avatar-editor-save')).click()
   await expect(shell.locator(sel('avatar-editor'))).toHaveCount(0)
   const saved = (): string | undefined =>
-    host.replies().find((r) => r.text.includes('Save my avatar: '))?.text
+    host.turns().find((t) => t.agent === 'nova' && t.text.includes('Save my avatar: '))?.text
   await expect.poll(saved).toBeTruthy()
   const text = saved()!
   const sent = JSON.parse(

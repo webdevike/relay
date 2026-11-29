@@ -153,14 +153,16 @@ test("Nova's thread tab, dragged onto its pane's edge, splits into a pane that i
   await expect(view.locator(sel('artifacts-button'))).toBeVisible()
   await expectLogBelowNotch(view)
 
-  // A reply typed in the pane goes to Nova's session through Relay and shows at once.
+  // A reply typed in the pane is Isaac's turn to Nova (her one live session) through Relay, with a
+  // `clientId` so a working managed lane queues it, and shows at once.
   const box = view.locator(sel('composer-input'))
   await expect(box).toBeEnabled()
   await box.fill('And the vet?')
   await box.press('Enter')
   await expect
-    .poll(() => host.replies().map((r) => [r.session, r.text]))
-    .toEqual([['nova-1', expect.stringContaining('And the vet?')]])
+    .poll(() => host.turns().map((t) => [t.agent, t.text]))
+    .toEqual([['nova', expect.stringContaining('And the vet?')]])
+  expect(host.replies()).toEqual([])
   await expect(view.locator(sel('chat-log'))).toContainText('And the vet?')
 
   // Nova's answer streams into the pane while Relay hears her working.

@@ -308,9 +308,10 @@ test('the Meeting panel: Now, a transcript that follows, key moments, one Ask me
   await items.filter({ hasText: 'Catch me up' }).click()
   await expect
     .poll(() =>
-      host.commands
-        .filter((c) => c.cmd.kind === 'agent.reply' && c.cmd.sessionId === 'astra-1')
-        .map((c) => String(c.cmd.text).split('\n').at(-1)),
+      host
+        .turns()
+        .filter((t) => t.agent === 'astra')
+        .map((t) => t.text.split('\n').at(-1)),
     )
     .toContain('Catch me up on the meeting')
   await expect(items).toHaveCount(0)
