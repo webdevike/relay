@@ -58,7 +58,7 @@
       },
       "createdAt": 1795705200000,
       "updatedAt": 1795797000000,
-      "body": "Edits lock 30 minutes after an item is created; the item route answers **423** for a locked item.\n\n<img width=\"320\" alt=\"Locked banner\" src=\"{{origin}}/reviews/media/a91ee88d0ad8e236ef5806b3b2e53c25ed8c7e4e.png/e2e-token\">\n\n### How it flows\n\n![Request flow](/reviews/media/1f66ef59700c79fa583239afc1e04d4affdeef1e.png/e2e-token)\n\n- Minutes, not milliseconds\n- Owners can edit too",
+      "body": "Edits lock 30 minutes after an item is created; the item route answers **423** for a locked item.\n\n<img width=\"320\" alt=\"Locked banner\" src=\"/reviews/media/a91ee88d0ad8e236ef5806b3b2e53c25ed8c7e4e.png/{{token}}\">\n\n### How it flows\n\n![Request flow](/reviews/media/1f66ef59700c79fa583239afc1e04d4affdeef1e.png/{{token}})\n\n- Minutes, not milliseconds\n- Owners can edit too",
       "base": "main",
       "head": "dana/edit-lock",
       "headSha": "c0ffee42d00dfeedfacecafebeefbadc0de5eed1",
@@ -92,7 +92,7 @@
         {
           "kind": "comment",
           "author": "sam-reviewer",
-          "body": "Looks right. This is what a locked item shows now:\n\n![Locked item](/reviews/media/f77acc77d489188cf82d873b3cb9a6246b4c7371.png/e2e-token \"w=480\")",
+          "body": "Looks right. This is what a locked item shows now:\n\n![Locked item](/reviews/media/f77acc77d489188cf82d873b3cb9a6246b4c7371.png/{{token}} \"w=480\")",
           "state": null,
           "at": 1795799400000
         }

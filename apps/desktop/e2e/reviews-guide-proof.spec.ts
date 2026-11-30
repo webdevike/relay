@@ -136,8 +136,9 @@ test('the Reviews PR page: Guide, conversation images and Files over reviews.req
   await shell.locator(sel('review-tab-diff')).click()
   const files = shell.locator(sel('review-files'))
   await expect(files).toBeVisible()
-  await expect(files).toContainText('src/old.ts')
-  await expect(shell.locator(sel('review-diff')).first()).toBeVisible()
+  const deleted = files.locator('[data-file="src/old.ts"]')
+  await expect(deleted).toBeVisible()
+  await expect(deleted.getByTestId('review-diff')).toContainText('legacyLock')
   await shot(shell, 'diff')
 
   expect(host.reviewOps.map((o) => o.kind)).toEqual(
