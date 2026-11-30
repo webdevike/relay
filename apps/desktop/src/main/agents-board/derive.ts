@@ -350,6 +350,8 @@ export interface SyncedTickets {
   tickets: readonly TicketBoardFacts[]
   /** The host advertises `tickets.writes`. */
   writes: boolean
+  /** The Linear account the host syncs as; null when unresolved (no ticket cards then). */
+  viewerId: string | null
 }
 
 export interface BoardInput {
@@ -883,7 +885,8 @@ function runCard(r: Run, ctx: Ctx): AgentCard | null {
 
 /**
  * The board: one card per ticket or work item with agent work (its runs and synced facts folded
- * in), one per synced Linear issue with none (same key: one card), one per run of its own.
+ * in), one per synced Linear issue with none assigned to the viewer (same key: one card), one per
+ * run of its own. The host also syncs issues Isaac follows or is mentioned in; those stay off.
  */
 export function buildBoard(input: BoardInput): AgentBoard['cards'] {
   const keys = ticketKeys(input)
@@ -895,7 +898,10 @@ export function buildBoard(input: BoardInput): AgentBoard['cards'] {
   const synced = new Map((s?.tickets ?? []).map((t) => [t.key, t]))
   const started = new Set(input.linearStarted.map((l) => l.identifier))
   const ctx: Ctx = { input, items, auto, started, prsOf, runsOf, synced }
-  const pure = s ? s.tickets.filter((t) => !keys.has(t.key)) : []
+  const viewer = s?.viewerId ?? null
+  const pure = s
+    ? s.tickets.filter((t) => !keys.has(t.key) && viewer !== null && t.assignee?.id === viewer)
+    : []
   const cards = [
     ...[...keys].map((k) => itemCard(k, ctx)),
     ...pure.map((t) => syncedCard(t, s!, input.now)),

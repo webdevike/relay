@@ -424,7 +424,7 @@ describe('buildBoard', () => {
       tickets: TicketBoardFacts[],
       writes = true,
     ): Pick<BoardInput, 'tickets' | 'linear' | 'linearStarted'> => ({
-      tickets: { tickets, writes },
+      tickets: { tickets, writes, viewerId: 'u-isaac' },
       linear: () => null,
       linearStarted: [],
     })
@@ -581,6 +581,24 @@ describe('buildBoard', () => {
       const keys = buildBoard(input(synced([old, fresh]))).map((c) => c.key)
       expect(keys).not.toContain('ENG-8001')
       expect(keys).toContain('ENG-8002')
+    })
+
+    it('shows only issues assigned to the viewer: a teammate’s In Progress issue stays off', () => {
+      const mine = ticket('ENG-7900', { state: 'In Progress', type: 'started' })
+      const theirs = ticket('ENG-7918', { state: 'In Progress', type: 'started' })
+      theirs.assignee = { id: 'u-nc', name: 'NC', avatarUrl: null }
+      const unassigned = ticket('ENG-7919', { state: 'In Progress', type: 'started' })
+      unassigned.assignee = null
+      const team = synced([mine, theirs, unassigned])
+      const cards = buildBoard(input(team))
+      expect(cards.find((c) => c.key === 'ENG-7900')).toMatchObject({ column: 'working' })
+      expect(cards.map((c) => c.key)).not.toContain('ENG-7918')
+      expect(cards.map((c) => c.key)).not.toContain('ENG-7919')
+      // Sessions are untouched.
+      expect(cards.some((c) => c.kind === 'helper' && c.column === 'working')).toBe(true)
+      // No resolved viewer: no ticket cards at all.
+      const unknown = { ...team, tickets: { ...team.tickets!, viewerId: null } }
+      expect(buildBoard(input(unknown)).some((c) => c.kind === 'ticket')).toBe(false)
     })
   })
 })
