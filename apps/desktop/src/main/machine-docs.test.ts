@@ -20,6 +20,7 @@ import { shareSnapshotsMachine } from './meetings/share-snapshots.machine'
 import { cardStackMachine } from '../renderer/chat/stack/card-stack.machine'
 import { cardMoveMachine } from '../renderer/agents-board/card-move.machine'
 import { prMergeMachine } from '../renderer/reviews/pr-merge.machine'
+import { reviewSubmitMachine } from '../renderer/reviews/review-submit.machine'
 import { assistantAskMachine } from '../renderer/tickets/assistant-ask.machine'
 import { timelinePlanMachine } from '../renderer/agents-board/timeline/plan.machine'
 
@@ -31,6 +32,11 @@ const MACHINES: readonly { file: string; title: string; machine: AnyStateMachine
   },
   { file: 'design-mode', title: 'Design Mode in a page tab (desktop)', machine: designModeMachine },
   { file: 'media-slot', title: 'Chat media load order (desktop)', machine: mediaSlotMachine },
+  {
+    file: 'review-submit',
+    title: 'Drafting a pull request review (desktop)',
+    machine: reviewSubmitMachine,
+  },
   {
     file: 'chat-model-viewer',
     title: 'Chat 3D model, poster until clicked (desktop)',

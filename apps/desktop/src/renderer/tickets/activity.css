@@ -216,6 +216,10 @@
   background: color-mix(in srgb, var(--mantine-color-yellow-4) 32%, transparent);
   pointer-events: none;
 }
+.eva-tk-hl[data-local] {
+  border-bottom-color: var(--eva-c-accent);
+  background: color-mix(in srgb, var(--eva-c-accent) 20%, transparent);
+}
 .eva-tk-hl[data-resolved] {
   border-bottom-color: var(--eva-c-border);
   background: color-mix(in srgb, var(--mantine-color-gray-5) 18%, transparent);
@@ -249,6 +253,20 @@
 .eva-tk-inline-foot:empty {
   display: none;
 }
+.eva-tk-blockpicker {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  z-index: 1;
+  opacity: 0;
+  pointer-events: none;
+}
+.eva-tk-inline:hover .eva-tk-blockpicker,
+.eva-tk-inline:focus-within .eva-tk-blockpicker,
+.eva-tk-blockpicker[data-open] {
+  opacity: 1;
+  pointer-events: auto;
+}
 .eva-tk-inline-removed {
   display: flex;
   flex-direction: column;
@@ -274,4 +292,33 @@
 }
 .eva-tk-inline-draft .eva-tk-quoted {
   margin-left: 0;
+}
+.eva-tk-inline-list {
+  align-self: stretch;
+  display: grid;
+  gap: var(--mantine-spacing-xs);
+}
+.eva-tk-inline-entry {
+  border: 1px solid var(--eva-c-border);
+  border-radius: var(--eva-radius-sm);
+  padding: var(--mantine-spacing-xs);
+}
+.eva-tk-inline-entry .eva-tk-quoted {
+  margin-left: 0;
+}
+.eva-tk-inline-preview {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.eva-tk-local-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--mantine-spacing-xs);
+}
+.eva-tk-local-comment {
+  display: grid;
+  gap: calc(var(--mantine-spacing-xs) / 2);
+  padding-block: var(--mantine-spacing-xs);
+  border-bottom: 1px solid var(--eva-c-border);
 }

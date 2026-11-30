@@ -10,7 +10,7 @@ export interface EvaDrawerProps {
   onClose: () => void
   title?: ReactNode
   size?: number | string
-  position?: 'left' | 'right'
+  position?: 'left' | 'right' | 'bottom'
   testid?: string
   children?: ReactNode
 }

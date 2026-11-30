@@ -5,6 +5,8 @@
 // twice shows on its first match, marked ambiguous; one no longer found is "on removed text".
 // Pure: offsets are into the rendered text (the description's text nodes joined), no DOM.
 
+import { plainInlineQuote } from '@relay/protocol'
+
 /** The words around a quote when it was made, whitespace removed (survives reflow and formatting). */
 export interface AnchorContext {
   prefix: string
@@ -35,23 +37,11 @@ function squeeze(text: string): { s: string; at: number[] } {
   return { s, at }
 }
 
-const strip = (text: string): string => squeeze(text).s
-
-/**
- * The quote as the description renders it: Markdown emphasis, code and strike markers and link
- * targets removed (`**save**` -> `save`, `[docs](https://x)` -> `docs`), whitespace dropped.
- */
-export function plainQuote(quote: string): string {
-  const text = quote
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/(\*\*|__|~~|`)/g, '')
-    .replace(/(^|\s)[*_]([^*_\s][^*_]*)[*_](?=\s|$|[.,;:!?])/g, '$1$2')
-  return strip(text)
-}
+const strip = (text: string): string => text.replace(/\s/g, '')
 
 /** Every occurrence of `quote` in `text` (rendered offsets), first first. */
 export function findAll(text: string, quote: string): Span[] {
-  const q = plainQuote(quote)
+  const q = plainInlineQuote(quote)
   if (!q) return []
   const { s, at } = squeeze(text)
   const out: Span[] = []

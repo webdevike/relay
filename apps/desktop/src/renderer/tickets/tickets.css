@@ -16,7 +16,13 @@
   container: eva-tk / inline-size;
 }
 [data-mantine-color-scheme='dark'] .eva-tk {
-  --eva-tk-page: color-mix(in srgb, var(--eva-c-background) 88%, black);
+  --eva-tk-page: #0f0f10;
+  --eva-c-foreground: #ececed;
+  --eva-c-muted-foreground: #8a8f98;
+  --eva-surface: #1c1c1e;
+  --eva-border: #2a2a2d;
+  --eva-c-border: #232326;
+  --mantine-color-anchor: #929aff;
 }
 .eva-tk-spacer {
   flex: 1 1 auto;
@@ -37,7 +43,7 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: var(--mantine-spacing-xs);
+  gap: calc(var(--mantine-spacing-xs) * 0.4);
   min-height: 40px;
   padding: 0 var(--mantine-spacing-md);
   border-bottom: 1px solid var(--eva-c-border);
@@ -53,7 +59,7 @@
   display: inline-flex;
   align-items: center;
   gap: calc(var(--mantine-spacing-xs) * 0.6);
-  padding: calc(var(--mantine-spacing-xs) * 0.3) calc(var(--mantine-spacing-xs) * 0.6);
+  padding: calc(var(--mantine-spacing-xs) * 0.4) calc(var(--mantine-spacing-xs) * 0.6);
   border-radius: var(--eva-radius);
   color: var(--eva-c-foreground);
   font-size: inherit;
@@ -142,22 +148,21 @@
 .eva-tk-body {
   display: flex;
   align-items: flex-start;
-  gap: var(--mantine-spacing-xl);
+  gap: calc(var(--mantine-spacing-sm) * 4.5);
   width: 100%;
   max-width: 1180px;
   margin: 0 auto;
-  padding: 0 var(--mantine-spacing-lg);
+  padding: 0 calc(var(--mantine-spacing-sm) * 2);
   box-sizing: border-box;
 }
 .eva-tk-body[data-side='off'] {
-  max-width: 920px;
+  max-width: 928px;
 }
 .eva-tk-main {
   flex: 1 1 0;
   min-width: 0;
-  max-width: 760px;
-  margin: 0 auto;
-  padding: var(--mantine-spacing-xs) 0 var(--mantine-spacing-xl);
+  margin: 0;
+  padding: calc(var(--mantine-spacing-xs) * 0.8) 0 var(--mantine-spacing-xl);
 }
 .eva-tk-title {
   margin: var(--mantine-spacing-md) 0 var(--mantine-spacing-lg);
@@ -193,6 +198,41 @@
 .eva-tk-subs {
   margin-top: var(--mantine-spacing-lg);
 }
+.eva-tk-addsub {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--mantine-spacing-xs) * 0.6);
+  min-height: 28px;
+  color: var(--eva-c-muted-foreground);
+  font-size: var(--eva-fz-body);
+}
+.eva-tk-addsub:hover {
+  color: var(--eva-c-foreground);
+}
+.eva-tk-fields {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.eva-tk-resbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.eva-tk-desc-actions {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--mantine-spacing-xs) * 0.4);
+  margin-top: var(--mantine-spacing-xs);
+}
+.eva-tk-desc-actions .eva-tk-reactions {
+  margin: 0;
+  padding: 0;
+}
+.eva-tk-desc-actions + .eva-tk-subs {
+  margin-top: calc(var(--mantine-spacing-xs) * 0.4);
+}
 .eva-tk-subrow,
 .eva-tk-resrow {
   display: flex;
@@ -219,6 +259,7 @@ button.eva-tk-resrow:hover {
 .eva-tk-reshead {
   display: inline-flex;
   align-items: center;
+  min-block-size: 24px;
   gap: calc(var(--mantine-spacing-xs) * 0.5);
   font-size: var(--eva-fz-body);
   font-weight: var(--eva-fw-medium);
@@ -238,6 +279,10 @@ button.eva-tk-resrow:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.eva-tk-resrow[data-pr] .eva-tk-res-t {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .eva-tk-agent {
   display: flex;
@@ -297,7 +342,7 @@ button.eva-tk-resrow:hover {
   top: 0;
   flex: none;
   width: var(--eva-tk-side-w);
-  padding: var(--mantine-spacing-md) 0 var(--mantine-spacing-xl);
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-md) var(--mantine-spacing-xl);
   font-size: var(--eva-fz-body);
 }
 .eva-tk-sect + .eva-tk-sect {
@@ -371,13 +416,23 @@ button.eva-tk-prow:hover {
   align-items: center;
   gap: var(--mantine-spacing-xs);
   width: 100%;
-  min-height: 38px;
+  min-height: 44px;
   padding: 0 var(--mantine-spacing-md);
   font-size: var(--eva-fz-body);
   color: var(--eva-c-foreground);
 }
+.eva-tk-prl-row + .eva-tk-prl-row {
+  border-top: 1px solid var(--eva-c-border);
+}
 .eva-tk-prl-row:hover {
   background: var(--eva-hover);
+}
+.eva-tk-prl-row:focus-visible {
+  background: var(--eva-c-accent-background);
+  outline-offset: -2px;
+}
+.eva-tk-prl-row:focus-visible .eva-tk-rel-t {
+  text-decoration: underline;
 }
 .eva-tk-prl-row > svg,
 .eva-tk-prl-n {
@@ -450,6 +505,25 @@ button.eva-tk-prow:hover {
   min-height: 0;
 }
 
+.eva-tk-compactbar,
+.eva-tk-dock {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-md);
+}
+.eva-tk-dock {
+  margin: var(--mantine-spacing-xs) var(--mantine-spacing-md);
+  min-height: 42px;
+  border-radius: var(--eva-radius-round);
+  border: 1px solid var(--eva-border);
+  background: var(--eva-surface);
+  color: var(--eva-c-muted-foreground);
+}
+.eva-tk-sheet .eva-tk-side {
+  width: 100%;
+  padding: 0;
+}
 /* A narrow pane (the page's own width, not the window's): a slimmer sidebar, then under the main column. */
 @container eva-tk (max-width: 960px) {
   .eva-tk-body {
@@ -458,6 +532,32 @@ button.eva-tk-prow:hover {
   }
   .eva-tk-side {
     --eva-tk-side-w: 240px;
+  }
+}
+.eva-tk-mobile-prs {
+  display: none;
+}
+@container eva-tk (max-width: 599px) {
+  .eva-tk-title {
+    font-size: 21px;
+    margin: calc(var(--mantine-spacing-xs) * 0.6) 0 calc(var(--mantine-spacing-xs) * 1.4);
+  }
+  .eva-tk-mobile-prs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: calc(var(--mantine-spacing-xs) * 0.6);
+    margin-bottom: calc(var(--mantine-spacing-xs) * 1.4);
+  }
+  .eva-tk-mobile-pr {
+    display: inline-flex;
+    align-items: center;
+    gap: calc(var(--mantine-spacing-xs) * 0.5);
+    min-height: 30px;
+    padding: 0 var(--mantine-spacing-xs);
+    border: 1px solid var(--eva-border);
+    border-radius: 15px;
+    background: var(--eva-surface);
+    font-size: 13px;
   }
 }
 @container eva-tk (max-width: 640px) {

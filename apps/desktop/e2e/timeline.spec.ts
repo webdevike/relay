@@ -11,7 +11,7 @@
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { TICKETS_FEATURE, TICKETS_WRITES_FEATURE } from '@relay/protocol'
 import { test as base, expect } from './fixtures'
 import { FakeRelayHost } from './helpers/fake-relay-host'
@@ -59,6 +59,10 @@ const test = base.extend({
     host = await FakeRelayHost.start(relayDir)
     host.features = ['render.report', TICKETS_FEATURE, TICKETS_WRITES_FEATURE]
     host.tickets.board.tickets = timelineTickets()
+    host.tickets.status.features = {
+      ...(host.tickets.status.features as Record<string, unknown>),
+      replanInstructions: true,
+    }
     // ENG-9001 also gets a Relay start: a mixed row.
     host.replanProposal = hostProposal(
       host.tickets.board.tickets,
@@ -151,6 +155,25 @@ async function openBoard(shell: Page): Promise<void> {
   await shell.evaluate(() => (window as unknown as Shell).__evaosShell.openPlace('board'))
 }
 
+async function dragBy(shell: Page, target: Locator, dx: number, dy: number, edge = false) {
+  await target.scrollIntoViewIfNeeded()
+  const bounds = (await target.boundingBox())!
+  const x = bounds.x + (edge ? bounds.width - 2 : bounds.width / 2)
+  const y = bounds.y + bounds.height / 2
+  await shell.mouse.move(x, y)
+  await shell.mouse.down()
+  await shell.mouse.move(x + dx, y + dy, { steps: 12 })
+  await shell.mouse.up()
+}
+
+async function askAstra(shell: Page, instructions = '') {
+  await shell.getByRole('button', { name: 'Ask Astra to re-plan', exact: true }).click()
+  const prompt = shell.locator(sel('plan-replan-prompt'))
+  await expect(prompt.getByLabel('Project or milestone')).toHaveValue('project-board/ms-beta')
+  if (instructions) await prompt.getByLabel('Planning instructions').fill(instructions)
+  await prompt.getByRole('button', { name: 'Plan', exact: true }).click()
+}
+
 test('the Timeline: switch, zoom, open a ticket, re-plan with Astra, apply and discard', async ({
   app,
   shell,
@@ -167,7 +190,16 @@ test('the Timeline: switch, zoom, open a ticket, re-plan with Astra, apply and d
   await expect(shell.locator(sel('agents-board'))).toHaveCount(0)
   const bar = shell.locator('.wx-bar[data-id=":ENG-9001"]')
   await expect(bar).toBeVisible({ timeout: 30_000 })
+  const projected = timeline.locator('.wx-bar[data-id=":ENG-9004"] [data-projected]')
+  const projections = timeline.getByRole('checkbox', { name: /Show projected dates/ })
+  await expect(projected).toBeVisible()
+  await expect(projections).toBeChecked()
+  await projections.uncheck()
   await expect(shell.locator(sel('timeline-nodate'))).toContainText('ENG-9004')
+  await expect(projected).toHaveCount(0)
+  await projections.check()
+  await expect(projected).toBeVisible()
+  expect(host.mutations).toEqual([])
   await shell.waitForTimeout(600) // the pref's save debounce
   await shell.reload()
   await openBoard(shell)
@@ -188,6 +220,23 @@ test('the Timeline: switch, zoom, open a ticket, re-plan with Astra, apply and d
   await labelsClearOfScale(shell)
   await zoomBar.getByText('Week', { exact: true }).click()
   await expect(timeline).toHaveAttribute('data-zoom', 'week')
+  await expect(timeline.getByRole('list', { name: 'Timeline statuses' })).toContainText(
+    'In Progress',
+  )
+  const grid = timeline.locator('.wx-grid')
+  const project = grid.getByRole('button', { name: /^(Collapse|Expand) Sample board/ })
+  const beta = grid.getByRole('button', { name: /^(Collapse|Expand) Beta/ })
+  const ticketRow = grid.getByRole('button', { name: /^Open ENG-9001/ })
+  await project.click()
+  await expect(project).toHaveAttribute('aria-expanded', 'false')
+  await expect(beta).toHaveCount(0)
+  await project.press('Enter')
+  await expect(beta).toBeVisible()
+  await beta.press('Space')
+  await expect(beta).toHaveAttribute('aria-expanded', 'false')
+  await expect(ticketRow).toHaveCount(0)
+  await beta.click()
+  await expect(ticketRow).toBeVisible()
   fs.mkdirSync(SHOTS, { recursive: true })
   await shell.screenshot({ path: path.join(SHOTS, 'timeline.png') })
 
@@ -198,27 +247,53 @@ test('the Timeline: switch, zoom, open a ticket, re-plan with Astra, apply and d
   await shell.locator(sel('ticket-crumb-board')).click()
   await expect(timeline).toBeVisible({ timeout: 30_000 })
 
-  // Ask Astra to re-plan the milestone: her proposal becomes the draft.
+  // Moving and resizing the real chart bar creates only a draft, and Discard clears it.
+  const panel = shell.locator(sel('plan-panel'))
+  for (const edge of [false, true]) {
+    await dragBy(shell, bar, 24, 0, edge)
+    await expect(panel).toHaveAttribute('data-plan', 'drafting')
+    await expect(panel.locator('[data-plan-row="ENG-9001"]')).toContainText('Due')
+    expect(host.mutations).toEqual([])
+    await panel.getByRole('button', { name: 'Discard' }).click()
+    await expect(panel).toHaveCount(0)
+  }
+
+  // A row moves within its milestone and stages an order/priority comparison, never a write.
+  const secondRow = grid.locator('.wx-row[data-id=":ENG-9002"]')
+  await dragBy(shell, secondRow, 0, -40)
+  await expect(panel).toHaveAttribute('data-plan', 'drafting')
+  await expect(panel.locator('[data-plan-row="ENG-9002"]')).toBeVisible()
+  await panel.getByRole('button', { name: 'Discard' }).click()
+  await expect(panel).toHaveCount(0)
+
+  // Ask Astra to re-plan the selected milestone: her proposal becomes the draft.
   await timeline
+    .locator('.wx-grid')
     .getByText(/^Beta \(/)
     .first()
     .click()
-  const ask = shell.getByRole('button', { name: 'Ask Astra to re-plan' })
-  await expect(ask).toBeEnabled()
-  await ask.click()
-  const panel = shell.locator(sel('plan-panel'))
+  const instructions = 'Keep the first week clear for rollout.'
+  await shell.getByRole('button', { name: 'Ask Astra to re-plan', exact: true }).click()
+  await shell.locator(sel('plan-replan-prompt')).getByRole('button', { name: 'Cancel' }).click()
+  expect(ops('replan')).toEqual([])
+  await askAstra(shell, instructions)
   await expect(panel).toHaveAttribute('data-plan', 'reviewingProposal', { timeout: 30_000 })
   await expect(panel).toContainText('Land Beta by its target date')
   await expect(panel.locator('[data-plan-row="ENG-9001"]')).toContainText('2027-01-08')
   await expect(panel.locator('[data-plan-row="ENG-9002"]')).toContainText('Blocks the Beta release')
   expect(ops('replan')).toEqual([
-    { kind: 'replan', projectId: 'project-board', milestoneId: 'ms-beta' },
+    {
+      kind: 'replan',
+      projectId: 'project-board',
+      milestoneId: 'ms-beta',
+      instruction: instructions,
+    },
   ])
   expect(host.mutations).toEqual([])
   await shell.screenshot({ path: path.join(SHOTS, 'proposal.png') })
 
   // Apply: the confirm lists every change; one prepare + one commit of `applyPlan`.
-  await panel.getByRole('button', { name: 'Apply' }).click()
+  await panel.getByRole('button', { name: 'Apply all', exact: true }).click()
   const confirm = shell.getByRole('dialog', { name: 'Apply this plan?' })
   await expect(confirm).toBeVisible()
   await expect(confirm).toContainText('ENG-9001')
@@ -245,11 +320,86 @@ test('the Timeline: switch, zoom, open a ticket, re-plan with Astra, apply and d
   await panel.getByRole('button', { name: 'OK' }).click()
   await expect(panel).toHaveCount(0)
 
-  // Another proposal, discarded: nothing more is written.
-  await ask.click()
-  await expect(panel).toHaveAttribute('data-plan', 'reviewingProposal', { timeout: 30_000 })
+  // Another proposal: checkbox selection limits the host write, Cancel changes nothing.
+  await askAstra(shell)
+  await expect(panel).toHaveAttribute('data-plan', 'reviewingProposal')
+  await panel.getByRole('checkbox', { name: 'Include ENG-9002' }).uncheck()
+  await panel.getByRole('button', { name: 'Apply selected (1)', exact: true }).click()
+  await expect(confirm).toContainText('ENG-9001')
+  await expect(confirm).not.toContainText('ENG-9002')
+  await confirm.getByRole('button', { name: 'Cancel' }).click()
+  expect(host.mutations).toHaveLength(2)
+  await expect(panel.getByRole('checkbox', { name: 'Include ENG-9002' })).not.toBeChecked()
+  await panel.getByRole('button', { name: 'Apply selected (1)', exact: true }).click()
+  await shell.locator(sel('plan-confirm-apply')).click()
+  await expect(panel).toHaveAttribute('data-plan', 'applied')
+  expect(
+    mutations()
+      .slice(2)
+      .map((m) => [m.kind, m.mutation?.rows?.map((r) => r.key)]),
+  ).toEqual([
+    ['prepare', ['ENG-9001']],
+    ['commit', ['ENG-9001']],
+  ])
+  await panel.getByRole('button', { name: 'OK' }).click()
+
+  await askAstra(shell)
+  await expect(panel).toHaveAttribute('data-plan', 'reviewingProposal')
   await panel.getByRole('button', { name: 'Discard' }).click()
   await expect(panel).toHaveCount(0)
-  expect(ops('replan')).toHaveLength(2)
-  expect(host.mutations).toHaveLength(2)
+  expect(ops('replan')).toHaveLength(3)
+  expect(host.mutations).toHaveLength(4)
+})
+
+test('the narrow Timeline keeps nested rows, ticket details and chart controls reachable', async ({
+  app,
+  shell,
+}) => {
+  await app.evaluate(({ BaseWindow }) => {
+    const win = BaseWindow.getAllWindows()[0]!
+    win.setMinimumSize(440, 640)
+    win.setSize(620, 820)
+  })
+  await openBoard(shell)
+  await shell.locator(sel('agents-view-timeline')).click()
+  const timeline = shell.locator(sel('timeline'))
+  await expect(timeline).toHaveAttribute('data-narrow', 'true')
+  const beta = timeline.getByRole('button', { name: /^(Collapse|Expand) Beta/ })
+  await beta.click()
+  await expect(beta).toHaveAttribute('aria-expanded', 'false')
+  const toolbar = timeline.locator('.rb-timeline-bar')
+  await toolbar.getByText('Chart', { exact: true }).click()
+  await expect(timeline.locator('.wx-bar[data-id=":ENG-9001"]')).toHaveCount(0)
+  await toolbar.getByRole('button', { name: 'Today', exact: true }).click()
+  await expect(timeline.locator('[data-line-label="today"]')).toBeVisible()
+  await toolbar.getByText('Rows', { exact: true }).click()
+  await expect(beta).toHaveAttribute('aria-expanded', 'false')
+  await beta.click()
+  await timeline.getByRole('button', { name: /^Open ENG-9001/ }).press('Enter')
+  await expect(shell.locator(sel('ticket-page'))).toHaveAttribute('data-ticket', 'ENG-9001')
+  await shell.locator(sel('ticket-crumb-board')).click()
+  await expect(timeline).toBeVisible()
+  const projections = timeline.getByRole('checkbox', { name: /Show projected dates/ })
+  await projections.uncheck()
+  await expect(timeline.locator(sel('timeline-nodate'))).toContainText('ENG-9004')
+  await projections.check()
+  expect(host.mutations).toEqual([])
+  fs.mkdirSync(SHOTS, { recursive: true })
+  await shell.screenshot({ path: path.join(SHOTS, 'timeline-narrow.png') })
+
+  // A synced read-only host can return a private proposal but cannot stage or apply provider writes.
+  host.pushDelta({
+    status: {
+      ...host.tickets.status,
+      features: { ...(host.tickets.status.features as Record<string, unknown>), writes: false },
+    },
+  })
+  await expect(timeline.getByText(/Drag bars or rows/)).toHaveCount(0)
+  await beta.click()
+  await askAstra(shell)
+  const proposal = timeline.locator(sel('plan-panel'))
+  await expect(proposal).toHaveAttribute('data-plan', 'reviewingProposal')
+  await expect(proposal.getByRole('button', { name: 'Apply all', exact: true })).toBeDisabled()
+  await expect(proposal.getByRole('button', { name: /^Apply selected/ })).toBeDisabled()
+  expect(host.mutations).toEqual([])
 })

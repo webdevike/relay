@@ -131,9 +131,8 @@ const test = base.extend<{ hostTickets: boolean; local: boolean }>({
     host.reviews.set('linear', { ticket: LINEAR_TICKET })
     host.reviews.set('done', { done: { [URL]: Date.now() } })
     host.reviews.set('astra', { astra: null })
-    // The host ticket's images (e2e/fixtures/tickets/ENG-9101.json), as the host serves drops.
-    for (const drop of ['/drops/ticket-desc/tok', '/drops/ticket-comment/tok'])
-      host.serveFile(drop, PNG, 'image/png')
+    if (hostTickets)
+      for (const route of host.useTicketDiscussionFixture()) host.serveFile(route, PNG, 'image/png')
     // Remote mode, already paired: this app's config names the host, the host knows its secret.
     const authority = new globalThis.URL(host.origin).host
     const secretHex = randomBytes(32).toString('hex')
@@ -298,6 +297,7 @@ test.describe('a host without tickets', () => {
     await shot(shell, 'fallback')
 
     // Refresh reads it again through Reviews.
+    await shell.locator(sel('ticket-more')).click()
     await shell.locator(sel('ticket-refresh')).click()
     await expect.poll(() => reviewOps('linear').length).toBe(2)
 
@@ -413,6 +413,7 @@ test.describe('local mode, no host', () => {
 
     // Refresh reads it again.
     const reads = (await localCalls(app, 'reviews.linearTicket')).length
+    await shell.locator(sel('ticket-more')).click()
     await shell.locator(sel('ticket-refresh')).click()
     await expect
       .poll(async () => (await localCalls(app, 'reviews.linearTicket')).length)

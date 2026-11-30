@@ -4,11 +4,10 @@
 // commit at once. Every op carries the gh login the page's PR read showed (`actions.viewerLogin`);
 // the host refuses when it acts as another. The opId is minted once per `run` and reused by
 // `retry`, so a lost answer never writes twice. Merge has its own machine (pr-merge.machine.ts).
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import {
   TicketApproval,
   TicketOutcome,
-  TicketsStatus,
   prMutationConfirmed,
   type GithubReaction,
   type PrMutation,
@@ -22,6 +21,11 @@ export type { MutationView } from '../tickets/use-mutation'
 
 /** The PR's writes go through the host gate: the host read it with `actions` facts (a host with `reviews.actions`). */
 export function prWritesOn(pr: ReviewPr): boolean {
+  return !pr.discussionOnly && prDiscussionWritesOn(pr)
+}
+
+/** The read carries a provider account and a consistent head for discussion writes. */
+export function prDiscussionWritesOn(pr: ReviewPr): boolean {
   return pr.actions !== undefined && pr.headSha !== undefined
 }
 
@@ -33,7 +37,7 @@ export function prWritesOn(pr: ReviewPr): boolean {
  * only without such a host (old host, disconnected, flags off).
  */
 export function prWritePath(pr: ReviewPr): 'gate' | 'unavailable' | 'legacy' {
-  if (prWritesOn(pr)) return 'gate'
+  if (prDiscussionWritesOn(pr)) return 'gate'
   return pr.writeGate ? 'unavailable' : 'legacy'
 }
 
@@ -58,30 +62,6 @@ export const GITHUB_REACTION: Readonly<Record<string, GithubReaction>> = {
   '❤️': 'heart',
   '🚀': 'rocket',
   '👀': 'eyes',
-}
-
-let login: Promise<string | null> | null = null
-
-/** The GitHub login the host's gate acts as (its `tickets.status` identity), asked once; null when unknown. */
-export function useGithubLogin(): string | null {
-  const [me, setMe] = useState<string | null>(null)
-  useEffect(() => {
-    let live = true
-    login ??= invoke('tickets.board', {}).then((r) => {
-      if (!r.ok || r.value.source !== 'host') return null
-      const status = TicketsStatus.safeParse(r.value.status)
-      return status.success ? (status.data.identity.github?.login ?? null) : null
-    })
-    void login.then((l) => {
-      // Not known yet (host not connected, no gh login): the next page asks again.
-      if (l === null) login = null
-      if (live) setMe(l)
-    })
-    return () => {
-      live = false
-    }
-  }, [])
-  return me
 }
 
 export type PrStep =

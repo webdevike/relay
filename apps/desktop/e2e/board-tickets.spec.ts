@@ -52,6 +52,12 @@ const test = base.extend<{ hostTickets: boolean }>({
     host.features = hostTickets
       ? ['render.report', TICKETS_FEATURE, TICKETS_WRITES_FEATURE]
       : ['render.report']
+    if (hostTickets) {
+      host.tickets.status.features = {
+        ...(host.tickets.status.features as Record<string, unknown>),
+        issueActions: true,
+      }
+    }
     await use({ ...fx.env, EVAOS_RELAY_DIR: relayDir })
     await host.close()
     fs.rmSync(root, { recursive: true, force: true })
@@ -76,7 +82,7 @@ async function drag(shell: Page, card: Locator, target: Locator): Promise<void> 
   await shell.mouse.move(from.x + from.width / 2, from.y + 12)
   await shell.mouse.down()
   await shell.mouse.move(from.x + from.width / 2 + 10, from.y + 20, { steps: 4 })
-  await shell.mouse.move(to.x + to.width / 2, to.y + 60, { steps: 12 })
+  await shell.mouse.move(to.x + to.width / 2, to.y + Math.min(to.height / 2, 60), { steps: 12 })
   await shell.mouse.up()
 }
 
@@ -123,6 +129,29 @@ test('the board shows synced tickets beside agent work; hide, filter, handle, mo
   fs.mkdirSync(SHOTS, { recursive: true })
   await shell.screenshot({ path: path.join(SHOTS, 'board.png') })
 
+  // Labelled search matches real card facts and has two ways to clear it.
+  const search = shell.locator(sel('agents-search'))
+  await search.fill('ENG-9002 Second')
+  await expect(eng2).toBeVisible()
+  await expect(eng1).toHaveCount(0)
+  await expect(shell.locator(sel('agents-summary'))).toHaveText('1 item')
+  await search.press('Escape')
+  await expect(eng1).toBeVisible()
+  await search.fill('No such card')
+  await shell.getByRole('button', { name: 'Clear search' }).click()
+  await expect(search).toHaveValue('')
+  await shell.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await expect.poll(() => ops().filter((o) => o.kind === 'sync').length).toBe(1)
+
+  const newTask = shell.getByRole('dialog', { name: 'New task' })
+  await shell.getByRole('button', { name: 'New task', exact: true }).click()
+  await expect(newTask.getByLabel('Status')).toHaveValue('Todo')
+  await newTask.getByRole('button', { name: 'Cancel' }).click()
+  await shell.locator(sel('agents-add-working')).click()
+  await expect(newTask.getByLabel('Status')).toHaveValue('In Progress')
+  await newTask.getByRole('button', { name: 'Cancel' }).click()
+  expect(host.mutations).toEqual([])
+
   // Done is hidden by default; a completed ticket counts there and Show column brings it back.
   await expect(col(shell, 'done')).toHaveCount(0)
   const done = JSON.parse(JSON.stringify(host.tickets.board.tickets[1])) as Record<string, unknown>
@@ -136,6 +165,10 @@ test('the board shows synced tickets beside agent work; hide, filter, handle, mo
   host.pushDelta({ upserts: [done] })
   const hiddenDone = shell.locator(sel('agents-hidden-done'))
   await expect(hiddenDone.locator('.eva-ab-count')).toHaveText('1')
+  const hiddenGroup = shell.getByRole('button', { name: 'Hidden columns', exact: true })
+  await hiddenGroup.click()
+  await expect(hiddenDone).toHaveCount(0)
+  await hiddenGroup.click()
   await hiddenDone.locator('.eva-ab-hopen').click()
   const pop = shell.locator(sel('agents-hidden-pop-done'))
   await expect(shell.locator(sel('agents-hidden-card-ENG-9003'))).toBeVisible()
@@ -164,6 +197,7 @@ test('the board shows synced tickets beside agent work; hide, filter, handle, mo
   await eng1.hover()
   await eng1.locator(sel('agents-wait-handled')).click()
   await expect(eng1.locator(sel('agents-wait'))).toHaveCount(0)
+  await expect(shell.locator(sel('agents-waiting-count'))).toHaveText('0')
   await expect.poll(() => handledOps().length).toBe(1)
   expect(handledOps()[0]).toMatchObject({
     target: {
@@ -179,6 +213,7 @@ test('the board shows synced tickets beside agent work; hide, filter, handle, mo
   await expect.poll(() => handledOps().length).toBe(2)
   expect(handledOps()[1]).toMatchObject({ undo: true })
   await expect(eng1.locator(sel('agents-wait'))).toBeVisible()
+  await expect(shell.locator(sel('agents-waiting-count'))).toHaveText('1')
   expect(host.mutations).toEqual([])
 
   // Drag the Todo ticket to Working: the host's gate gets the state write; no card opened.
@@ -226,6 +261,93 @@ test('the board shows synced tickets beside agent work; hide, filter, handle, mo
   await expect(run).toContainText('BoardProto')
   await run.click()
   await expect(shell.locator(sel('page-board'))).toBeHidden()
+  await expect(shell.locator(sel('ticket-page'))).toHaveCount(0)
+})
+
+test('the narrow board switches columns and handles an actual Needs you reason', async ({
+  app,
+  shell,
+}) => {
+  await app.evaluate(({ BaseWindow }) => {
+    const win = BaseWindow.getAllWindows()[0]!
+    win.setMinimumSize(440, 640)
+    win.setSize(620, 820)
+  })
+  const second = host.tickets.board.tickets.find((t) => t.key === 'ENG-9002')!
+  host.pushDelta({
+    upserts: [
+      {
+        ...second,
+        attention: {
+          waiting: [],
+          needsYou: {
+            kind: 'review',
+            text: 'Review the linked work',
+            action: { kind: 'open', label: 'Open' },
+            evidence: 'review-request',
+          },
+        },
+      },
+    ],
+  })
+  await shell.waitForFunction(() => '__evaosShell' in window)
+  await shell.evaluate(() => (window as unknown as Shell).__evaosShell.openPlace('board'))
+  const page = shell.locator(sel('page-board'))
+  const eng2 = page.locator(sel('agents-card-ENG-9002'))
+  const waiting = page.locator(sel('agents-waiting'))
+  const count = page.locator(sel('agents-waiting-count'))
+  await expect(page).toHaveAttribute('data-compact', 'true')
+  await expect(waiting).toHaveAttribute('aria-pressed', 'true')
+  await expect(count).toHaveText('2')
+  await expect(eng2.locator(sel('agents-needs'))).toBeVisible()
+  await eng2.getByRole('button', { name: 'Mark as handled' }).click()
+  await expect(eng2).toHaveCount(0)
+  await expect(count).toHaveText('1')
+  await expect
+    .poll(() => handledOps())
+    .toEqual([
+      {
+        kind: 'handled',
+        target: {
+          kind: 'needs',
+          itemId: 'ENG-9002',
+          reasonKind: 'review',
+          evidence: 'review-request',
+        },
+        undo: false,
+      },
+    ])
+  await shell.locator(sel('agents-handled-undo')).click()
+  await expect(eng2).toBeVisible()
+  expect(host.mutations).toEqual([])
+
+  await page.locator(sel('agents-compact-queued')).click()
+  await expect(col(shell, 'queued').locator(sel('agents-card-ENG-9002'))).toBeVisible()
+  await page.locator(sel('agents-compact-hidden')).click()
+  await shell.locator(sel('agents-preview-done')).click()
+  await expect(col(shell, 'done')).toBeVisible()
+  await expect(col(shell, 'done')).toContainText('No cards here.')
+  await page.locator(sel('agents-compact-hidden')).click()
+  await shell.locator(sel('agents-show-done')).click()
+  await expect(page.locator(sel('agents-compact-done'))).toHaveAttribute('aria-pressed', 'true')
+  await page.locator(sel('agents-colmenu-done')).click()
+  await shell.locator(sel('agents-hide-done')).click()
+  await expect(waiting).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator(sel('agents-compact-done'))).toHaveCount(0)
+  await expect(eng2).toBeVisible()
+  fs.mkdirSync(SHOTS, { recursive: true })
+  await shell.screenshot({ path: path.join(SHOTS, 'board-narrow.png') })
+
+  const queued = page.locator(sel('agents-compact-queued'))
+  const working = page.locator(sel('agents-compact-working'))
+  await queued.click()
+  await working.scrollIntoViewIfNeeded()
+  await drag(shell, eng2, working)
+  await expect
+    .poll(() => mutations().map((m) => [m.kind, m.mutation?.kind]))
+    .toEqual([['commit', 'setState']])
+  await working.click()
+  await expect(col(shell, 'working').locator(sel('agents-card-ENG-9002'))).toBeVisible()
   await expect(shell.locator(sel('ticket-page'))).toHaveCount(0)
 })
 

@@ -5,6 +5,7 @@ import {
   byPriority,
   dateOfDay,
   dayOfDate,
+  dayOfMs,
   ganttDates,
   milestoneOf,
   NO_PROJECT,
@@ -17,8 +18,8 @@ import {
 /**
  * The Timeline's rows (PLAN T7.2): project -> milestone -> open tickets by priority then order,
  * as SVAR tasks. Summary rows are computed here (start/end of their children) and are never
- * dragged. Tickets without a due date go to the "No date" list; milestone targets and today are
- * date lines drawn by Relay's own overlay (SVAR MIT ignores `markers`).
+ * dragged. Tickets without a due date can be projected for planning or listed off the chart.
+ * Milestone targets and Today use Relay's overlay (SVAR MIT ignores `markers`).
  */
 
 /** A SVAR task (ITask-compatible). Ticket rows use the key as id. */
@@ -30,7 +31,11 @@ export interface TimelineTask {
   start: Date
   end: Date
   progress: 0
-  open?: true
+  open?: boolean
+  state?: PlanTicket['state']
+  priority?: PlanTicket['priority']
+  /** The bar has no Linear due date. Its displayed end is only an estimate. */
+  projected?: true
   /** Ticket rows: the draft changes it. */
   draft?: true
   /** Ticket rows: places moved by the draft (positive: up). */
@@ -67,7 +72,7 @@ export interface TimelineModel {
   tasks: TimelineTask[]
   lines: DateLine[]
   noDate: NoDateItem[]
-  /** Each dated ticket's bar as shown. */
+  /** Scheduled or projected bars as shown, used as the starting point of a drag. */
   bars: Record<string, Bar>
   milestones: TimelineMilestone[]
   /** The chart's range. */
@@ -86,6 +91,7 @@ interface MilestoneGroup {
 interface ProjectGroup {
   id: string | null
   name: string
+  targetDate: Day | null
   milestones: Map<string | null, MilestoneGroup>
 }
 
@@ -93,7 +99,12 @@ function projectGroup(projects: Map<string | null, ProjectGroup>, t: PlanTicket)
   const pid = t.project?.id ?? null
   let p = projects.get(pid)
   if (!p) {
-    p = { id: pid, name: t.project?.name ?? NO_PROJECT, milestones: new Map() }
+    p = {
+      id: pid,
+      name: t.project?.name ?? NO_PROJECT,
+      targetDate: t.project?.targetDate ?? null,
+      milestones: new Map(),
+    }
     projects.set(pid, p)
   }
   return p
@@ -121,7 +132,10 @@ function groupTickets(tickets: readonly PlanTicket[]): ProjectGroup[] {
     milestoneGroup(projectGroup(projects, t), t).tickets.push(t)
   }
   return [...projects.values()].sort(
-    (a, b) => Number(a.id === null) - Number(b.id === null) || a.name.localeCompare(b.name),
+    (a, b) =>
+      Number(a.id === null) - Number(b.id === null) ||
+      (a.targetDate ?? '9').localeCompare(b.targetDate ?? '9') ||
+      a.name.localeCompare(b.name),
   )
 }
 
@@ -162,9 +176,21 @@ interface Build {
   model: TimelineModel
   today: Day
   rows: readonly DraftRow[]
+  showProjected: boolean
 }
 
-/** One milestone's ticket rows; its undated tickets go to the No date list. */
+/** Same duration rule as the prototype: estimate x 1.5 days, minimum two; default 3 points. */
+function projectBar(t: PlanTicket, cursor: Day, today: Day): Bar {
+  // Bound the planning horizon per ticket, even if a team's estimate scale is very large.
+  const days = Math.min(365, Math.max(2, Math.round((t.estimate ?? 3) * 1.5)))
+  const started = t.state.type === 'started' && t.startedAt !== null ? dayOfMs(t.startedAt) : null
+  const start = t.plannedStart ?? started ?? cursor
+  const expected = addDays(start, days - 1)
+  const through = started && expected <= today ? addDays(today, 1) : expected
+  return { start, end: through }
+}
+
+/** One milestone: known dates stay fixed; available projected time starts at Today. */
 function addMilestone(
   b: Build,
   p: ProjectGroup,
@@ -176,13 +202,15 @@ function addMilestone(
   const parent = `m:${p.id ?? ''}:${m.id ?? ''}`
   const out: TimelineTask[] = []
   let previousDue: Day | null = null
+  let cursor = b.today
   sorted.forEach((t, i) => {
-    const bar = barOf(t, { previousDue, groupStart, today: b.today })
-    if (!bar) {
+    const known = barOf(t, { previousDue, groupStart, today: b.today })
+    if (!known) {
       b.model.noDate.push({ key: t.key, title: t.title, group: `${p.name} / ${m.name}` })
-      return
-    }
-    previousDue = bar.end
+      if (!b.showProjected) return
+    } else previousDue = known.end
+    const bar = known ?? projectBar(t, cursor, b.today)
+    if (bar.end >= cursor) cursor = addDays(bar.end, 1)
     b.model.bars[t.key] = bar
     const delta = i - (after.get(t.key) ?? i)
     out.push({
@@ -192,6 +220,9 @@ function addMilestone(
       parent,
       ...ganttDates(bar),
       progress: 0,
+      state: t.state,
+      priority: t.priority,
+      ...(!known ? { projected: true as const } : {}),
       ...(b.rows.some((r) => r.key === t.key) ? { draft: true as const } : {}),
       ...(delta !== 0 ? { delta } : {}),
     })
@@ -238,6 +269,7 @@ export function buildTimeline(
   tickets: readonly PlanTicket[],
   today: Day,
   rows: readonly DraftRow[] = [],
+  showProjected = true,
 ): TimelineModel {
   const model: TimelineModel = {
     tasks: [],
@@ -248,7 +280,7 @@ export function buildTimeline(
     start: dateOfDay(addDays(today, -14)),
     end: dateOfDay(addDays(today, 60)),
   }
-  const b: Build = { model, today, rows }
+  const b: Build = { model, today, rows, showProjected }
   for (const p of groupTickets(tickets)) addProject(b, p)
   const all = [...model.tasks, { start: model.start, end: model.end }, ...markedDays(model, rows)]
   const { start, end } = span(all)

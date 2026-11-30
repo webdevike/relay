@@ -8,7 +8,7 @@ import { z } from "zod";
 import type { Budget } from "../tickets/budget";
 import type { ToolRun } from "./exec";
 import type { Fetch, ReviewMedia } from "./linear";
-import { isGithubUpload, isLinearUpload, localizeImages } from "./media";
+import { localizeRecordMedia } from "./media";
 import { readReviewComments } from "./review-comments";
 import { readPrReactions, withReactions, type PrReactions } from "./pr-reactions";
 
@@ -64,7 +64,8 @@ export interface RawPr {
   isDraft: boolean;
   /** GitHub's review decision (`REVIEW_REQUIRED`, `APPROVED`, `CHANGES_REQUESTED`); gh says "" or null without one. */
   reviewDecision?: string | null;
-  author: { login: string } | null;
+  author: { login: string; name?: string } | null;
+  mergeable?: ReviewPr["mergeable"];
   createdAt: string;
   updatedAt: string;
   body: string;
@@ -84,6 +85,7 @@ export interface RawPr {
   reviewRequests: { login?: string; name?: string; slug?: string }[];
   latestReviews: { author: { login: string } | null; state: string }[];
   reviews: {
+    id?: string;
     author: { login: string } | null;
     state: string;
     body: string;
@@ -110,7 +112,7 @@ export interface RawPr {
 }
 
 export const PR_JSON_FIELDS =
-  "number,title,url,state,isDraft,reviewDecision,author,createdAt,updatedAt,body,baseRefName,headRefName,headRefOid,baseRefOid,additions,deletions,commits,files,reviewRequests,latestReviews,reviews,comments,assignees,labels,milestone,projectItems,statusCheckRollup";
+  "number,title,url,state,isDraft,reviewDecision,mergeable,author,createdAt,updatedAt,body,baseRefName,headRefName,headRefOid,baseRefOid,additions,deletions,commits,files,reviewRequests,latestReviews,reviews,comments,assignees,labels,milestone,projectItems,statusCheckRollup";
 
 const PASSED = ["SUCCESS", "NEUTRAL"];
 const FAILED = ["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"];
@@ -140,7 +142,7 @@ export function toPr(repo: string, raw: RawPr, diff: string): ReviewPr {
     ...raw.comments.map((c) => ({ kind: "comment" as const, author: login(c.author), body: c.body, state: null, at: ms(c.createdAt), ...commentId(c.url) })),
     ...raw.reviews
       .filter((r) => r.body.trim() !== "" || r.state !== "COMMENTED")
-      .map((r) => ({ kind: "review" as const, author: login(r.author), body: r.body, state: r.state, at: ms(r.submittedAt) })),
+      .map((r) => ({ kind: "review" as const, author: login(r.author), body: r.body, state: r.state, at: ms(r.submittedAt), ...(r.id ? { nodeId: r.id } : {}) })),
     ...raw.commits.map((c) => ({
       kind: "commit" as const,
       author: [c.authors[0]?.login, c.authors[0]?.name].find((s) => s !== undefined && s !== "") ?? "",
@@ -157,7 +159,8 @@ export function toPr(repo: string, raw: RawPr, diff: string): ReviewPr {
     state: raw.state,
     draft: raw.isDraft,
     reviewDecision: raw.reviewDecision || null,
-    author: { login: login(raw.author) },
+    ...(raw.mergeable === undefined ? {} : { mergeable: raw.mergeable }),
+    author: { login: login(raw.author), ...(raw.author?.name ? { name: raw.author.name } : {}) },
     createdAt: ms(raw.createdAt),
     updatedAt: ms(raw.updatedAt),
     body: raw.body,
@@ -416,7 +419,6 @@ interface PrExtras {
   readonly reviewComments: ReviewComment[] | null;
   readonly reactions: PrReactions | null;
 }
-const NO_EXTRAS: PrExtras = { actions: null, reviewComments: null, reactions: null };
 
 export class GitHub {
   constructor(
@@ -427,9 +429,8 @@ export class GitHub {
     /** The GitHub budget shared with the tickets sync; null: unpaced. */
     private readonly budget: Budget | null = null,
     /**
-     * Whether a PR read also asks for its actions facts, reactions and review (line) comments: only
-     * while this host offers PR actions (REVIEWS_ACTIONS_FEATURE). Otherwise a PR read makes the
-     * same gh calls it always did.
+     * Whether to read action facts. Discussion and reactions are provider reads even on a
+     * read-only host so their visibility doesn't depend on mutation permission.
      */
     private readonly prActions: () => boolean = () => false,
   ) {}
@@ -478,8 +479,9 @@ export class GitHub {
 
   async pr(repo: string, number: number): Promise<ReviewPr> {
     const raw = JSON.parse(await this.call(["pr", "view", String(number), "-R", repo, "--json", PR_JSON_FIELDS])) as RawPr;
-    const extras = this.prActions() ? this.extras(repo, number, raw.headRefOid) : NO_EXTRAS;
-    const [diff, { actions, reviewComments, reactions }] = await Promise.all([this.diffAt(repo, raw.baseRefOid, raw.headRefOid), extras]);
+    const [diff, { actions, reviewComments, reactions }] = await Promise.all([
+      this.diffAt(repo, raw.baseRefOid, raw.headRefOid), this.extras(repo, number, raw.headRefOid),
+    ]);
     const read = toPr(repo, raw, diff);
     const pr = {
       ...(reactions === null ? read : withReactions(read, reactions)),
@@ -490,24 +492,24 @@ export class GitHub {
     // GitHub's attachments open only signed in, and its `<img>` tags become markdown; PR bodies
     // carry Linear proof screenshots too.
     const { media, fetchFn, linearKey } = this.images;
-    const sources = [
-      { match: isGithubUpload, headers: () => this.authHeader() },
-      { match: isLinearUpload, headers: () => Promise.resolve(((key) => (key ? { authorization: key } : {}))(linearKey())) },
-    ];
-    const local = (md: string): Promise<string> => localizeImages(md, media, sources, fetchFn);
-    const [body, timeline, comments] = await Promise.all([
-      local(pr.body),
-      Promise.all(pr.timeline.map(async (t) => (t.kind === "commit" ? t : { ...t, body: await local(t.body) }))),
-      reviewComments === null ? null : Promise.all(reviewComments.map(async (c) => ({ ...c, body: await local(c.body) }))),
-    ]);
-    return { ...pr, body, timeline, ...(comments === null ? {} : { reviewComments: comments }) };
+    const discussion = pr.timeline.filter((t) => t.kind !== "commit");
+    let authorization: Promise<Record<string, string>> | undefined;
+    const { bodies } = await localizeRecordMedia(
+      `github:${repo.toLowerCase()}#${String(number)}`,
+      [pr.body, ...discussion.map((t) => t.body), ...(reviewComments ?? []).map((c) => c.body)],
+      [], media, fetchFn, { linear: linearKey, github: () => authorization ??= this.authHeader() },
+    );
+    let i = 1;
+    const timeline = pr.timeline.map((t) => t.kind === "commit" ? t : { ...t, body: bodies[i++] ?? "" });
+    const comments = reviewComments?.map((c) => ({ ...c, body: bodies[i++] ?? "" }));
+    return { ...pr, body: bodies[0] ?? "", timeline, ...(comments == null ? {} : { reviewComments: comments }) };
   }
 
   /** What the PR actions surface adds to a read: actions facts, review (line) comments and reactions, each null when GitHub can't say. */
   private async extras(repo: string, number: number, head: string): Promise<PrExtras> {
     const graphql = ghGraphql(this.run, this.gh, this.budget);
     const [actions, reviewComments, reactions] = await Promise.all([
-      this.actions(repo, number, head),
+      this.prActions() ? this.actions(repo, number, head) : null,
       readReviewComments(graphql, repo, number).catch(() => null),
       readPrReactions(graphql, repo, number).catch(() => null),
     ]);
@@ -548,16 +550,12 @@ export class GitHub {
     return Number.isInteger(attempt) && attempt > 0 ? attempt : null;
   }
 
-  private token: Promise<string | null> | null = null;
-
-  /** gh's login as a header, asked once (`gh auth token`); none when gh can't say. */
+  /** gh's active login, looked up lazily once for this parent record's media. */
   private async authHeader(): Promise<Record<string, string>> {
-    this.token ??= this.call(["auth", "token"]).then(
+    const t = await this.call(["auth", "token"]).then(
       (out) => out.trim() || null,
       () => null,
     );
-    const t = await this.token;
-    if (t === null) this.token = null;
     return t === null ? {} : { authorization: `token ${t}` };
   }
 

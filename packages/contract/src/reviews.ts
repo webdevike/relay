@@ -27,7 +27,11 @@ export const ReviewQueueSchema = z.object({
 })
 export type ReviewQueue = z.infer<typeof ReviewQueueSchema>
 
-const Person = z.object({ login: z.string(), avatarUrl: z.string().nullable() })
+const Person = z.object({
+  login: z.string(),
+  name: z.string().optional(),
+  avatarUrl: z.string().nullable(),
+})
 
 export const ReviewCheckSchema = z.object({
   name: z.string(),
@@ -106,6 +110,7 @@ export const ReviewPrSchema = z.object({
   draft: z.boolean(),
   /** GitHub's review decision (`REVIEW_REQUIRED`, `APPROVED`, `CHANGES_REQUESTED`), null without one; absent from older hosts. */
   reviewDecision: z.string().nullable().optional(),
+  mergeable: z.enum(['MERGEABLE', 'CONFLICTING', 'UNKNOWN']).optional(),
   author: Person,
   createdAt: z.number(),
   updatedAt: z.number(),
@@ -144,6 +149,7 @@ export const ReviewPrSchema = z.object({
       at: z.number(),
       /** A comment's REST id (reactions go to it); absent on reviews and from older hosts. */
       id: z.number().optional(),
+      nodeId: z.string().max(200).optional(),
       /** Who reacted to a comment with each emoji (unicode); absent from older hosts. */
       reactions: z.array(z.object({ emoji: z.string(), users: z.array(z.string()) })).optional(),
     }),
@@ -171,6 +177,12 @@ export const ReviewPrSchema = z.object({
    * legacy confirmed `reviews.comment` is the path, as before.
    */
   writeGate: z.literal(true).optional(),
+  /** This host accepts contextual issue replies through its discussion gate. */
+  discussionGate: z.literal(true).optional(),
+  /** Action facts are available for discussion, not permission to merge or manage checks. */
+  discussionOnly: z.literal(true).optional(),
+  /** Host-backed read: true only when the host supports reviewed-head review submission. */
+  reviewSubmitGate: z.boolean().optional(),
 })
 export type ReviewPr = z.infer<typeof ReviewPrSchema>
 
@@ -184,8 +196,10 @@ export const PrMutationInputSchema = z.looseObject({
     'requestReview',
     'react',
     'comment',
+    'issueReply',
     'reviewComment',
     'reviewReply',
+    'submitReview',
   ]),
 })
 

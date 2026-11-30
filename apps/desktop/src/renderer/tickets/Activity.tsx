@@ -9,17 +9,10 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button, UnstyledButton } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
 import { IconCircleCheckFilled } from '@tabler/icons-react'
-import type {
-  TicketActor,
-  TicketComment,
-  TicketConfirm,
-  TicketDetail,
-  TicketMutation,
-  TicketOutcome,
-} from '@relay/protocol'
+import type { TicketComment, TicketConfirm, TicketDetail, TicketMutation } from '@relay/protocol'
 import { mergeTimeline, type AstraThread } from '../reviews/astra-timeline'
+import { invoke } from '../ipc'
 import {
-  NO_EDITS,
   agentOf,
   askedIn,
   assistantsIn,
@@ -29,12 +22,9 @@ import {
   isInline,
   peopleOf,
   quoteAsk,
-  reactionKey,
   threadAsk,
   threadsOf,
-  withLocal,
   type CommentAction,
-  type LocalEdits,
   type Person,
   type Thread,
 } from './activity-model'
@@ -48,14 +38,7 @@ import {
 import { useMentionAssistants } from './mention-assistants'
 import { ApprovalNote } from './ApprovalNote'
 import { CommentBlock, CommentMarkdown } from './CommentBlock'
-import {
-  Composer,
-  ConfirmPost,
-  MutationNotice,
-  linearBody,
-  postLegacyComment,
-  quoteOf,
-} from './Composer'
+import { Composer, ConfirmPost, MutationNotice, linearBody, quoteOf } from './Composer'
 import type { AnchorContext } from './inline-anchor'
 import { InlineThreads, useInlineHost, useInlineHostRef, type InlineDraft } from './InlineThreads'
 import { NewIssueModal, notifyCreated } from './NewIssueModal'
@@ -124,10 +107,15 @@ export function Activity({
   focusCommentId: string | null
 }) {
   if (!data.detail) return null
-  return <TicketActivity data={data} detail={data.detail} focusCommentId={focusCommentId} />
+  return (
+    <TicketActivity
+      key={data.detail.id}
+      data={data}
+      detail={data.detail}
+      focusCommentId={focusCommentId}
+    />
+  )
 }
-
-type Edit = (l: LocalEdits) => LocalEdits
 
 /** An inline comment's place: the description's document, and for a new one its quote. */
 interface Where {
@@ -144,7 +132,7 @@ interface Post {
 }
 
 /** A new inline comment being written: the selected words and the box's text. */
-type InlineBox = InlineDraft & { text: string }
+type InlineBox = InlineDraft & { text: string; documentContentId: string }
 
 const copy = (text: string, message: string): void => {
   void navigator.clipboard.writeText(text).then(
@@ -153,41 +141,15 @@ const copy = (text: string, message: string): void => {
   )
 }
 
-/** The comment Isaac just posted, shown until the host's ticket has it (its id is the opId). */
-function postedComment(
-  o: TicketOutcome,
-  p: Post,
-  me: TicketActor | null,
-  d: TicketDetail,
-): TicketComment {
-  const where = p.where ?? {}
-  return {
-    id: o.result?.id ?? o.opId,
-    parentId: p.parentId,
-    documentContentId: where.documentContentId ?? null,
-    quotedText: where.quotedText ?? null,
-    ...(where.anchor && { anchor: where.anchor }),
-    author: me,
-    body: p.body,
-    at: Date.now(),
-    editedAt: null,
-    resolvedAt: null,
-    resolvingUser: null,
-    reactions: [],
-    url: o.result?.url ?? d.url,
-  }
-}
-
 /** A reply in an inline thread goes to the same description document (Linear's contract). */
 const replyWhere = (root: TicketComment): Where | undefined =>
   root.documentContentId === null ? undefined : { documentContentId: root.documentContentId }
 
-/**
- * Comment, reply and every comment action: the gate writes (one lifecycle for posts, one for the
- * rest), the legacy post, and this visit's local edits applied after each landed write.
- */
-function useActivityWrites(data: TicketData, detail: TicketDetail, me: TicketActor | null) {
-  const [local, setLocal] = useState<LocalEdits>(NO_EDITS)
+/** Comment, reply and every comment action: confirmed through the host, rendered from readback. */
+function useActivityWrites(data: TicketData, detail: TicketDetail) {
+  const mode = data.discussionWriteMode ?? data.writeMode
+  const [readbackId, setReadbackId] = useState<string | null>(null)
+  const [legacyError, setLegacyError] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
   const [reply, setReply] = useState<{ rootId: string; text: string } | null>(null)
   const [inline, setInline] = useState<InlineBox | null>(null)
@@ -195,7 +157,7 @@ function useActivityWrites(data: TicketData, detail: TicketDetail, me: TicketAct
   const [legacyBusy, setLegacyBusy] = useState(false)
   const [editing, setEditing] = useState<string | null>(null)
   const [pendingPost, setPendingPost] = useState<Post | null>(null)
-  const [pendingAct, setPendingAct] = useState<{ m: TicketMutation; edit: Edit } | null>(null)
+  const [pendingAct, setPendingAct] = useState<TicketMutation | null>(null)
   const refresh = data.refresh
 
   const clear = useCallback((p: Post) => {
@@ -205,43 +167,60 @@ function useActivityWrites(data: TicketData, detail: TicketDetail, me: TicketAct
   }, [])
   const post = useTicketMutation(data.me.linearViewerId, (o) => {
     if (!pendingPost) return
-    setLocal((l) => ({ ...l, posted: [...l.posted, postedComment(o, pendingPost, me, detail)] }))
+    setReadbackId(o.result?.id ?? o.opId)
     clear(pendingPost)
     refresh()
   })
   const act = useTicketMutation(data.me.linearViewerId, () => {
-    if (pendingAct) setLocal(pendingAct.edit)
     setEditing(null)
     refresh()
   })
-  const write = (m: TicketMutation, edit: Edit): void => {
-    setPendingAct({ m, edit })
+  const write = (m: TicketMutation): void => {
+    if (
+      act.view.kind === 'preparing' ||
+      act.view.kind === 'confirming' ||
+      act.view.kind === 'committing' ||
+      act.view.kind === 'unknown'
+    )
+      return
+    setPendingAct(m)
     act.run(m)
   }
 
   const postPublic = (p: Post): void => {
-    if (data.writeMode === 'gate') {
+    if (mode === 'gate') {
       setPendingPost(p)
       const parent = p.parentId ? { parentId: p.parentId } : {}
       post.run({ kind: 'comment', issueId: detail.id, body: p.body, ...parent, ...p.where })
-    } else if (data.writeMode === 'legacy') setLegacy(p)
+    } else if (mode === 'legacy' && !p.where) {
+      setPendingPost(p)
+      setLegacyError(null)
+      setLegacy(p)
+    }
   }
   const confirmLegacy = async (): Promise<void> => {
-    if (!legacy) return
+    if (!legacy || legacyBusy) return
     setLegacyBusy(true)
-    const ok = await postLegacyComment({
+    const result = await invoke('reviews.linearComment', {
       issueId: detail.id,
       parentId: legacy.parentId,
       body: legacy.body,
     })
     setLegacyBusy(false)
     setLegacy(null)
-    if (!ok) return
+    if (!result.ok) {
+      setLegacyError(result.error.message)
+      return
+    }
+    const id = /#comment-(.+)$/.exec(result.value.url)?.[1]
+    if (id) setReadbackId(id)
+    notifications.show({ message: 'Linear confirmed the post.', color: 'green' })
     clear(legacy)
     refresh()
   }
   return {
-    local,
+    readbackId,
+    mode,
     draft,
     setDraft,
     reply,
@@ -258,6 +237,8 @@ function useActivityWrites(data: TicketData, detail: TicketDetail, me: TicketAct
     postPublic,
     clear,
     legacy,
+    legacyError,
+    setLegacyError,
     legacyBusy,
     setLegacy,
     confirmLegacy,
@@ -275,28 +256,17 @@ function actionHandlers(
   return (c, a) => {
     const run: Record<CommentAction, () => void> = {
       edit: () => w.setEditing(c.id),
-      resolve: () =>
-        w.write({ kind: 'resolve', rootId: c.id, on: true }, (l) => ({
-          ...l,
-          resolved: { ...l.resolved, [c.id]: true },
-        })),
-      unresolve: () =>
-        w.write({ kind: 'resolve', rootId: c.id, on: false }, (l) => ({
-          ...l,
-          resolved: { ...l.resolved, [c.id]: false },
-        })),
+      resolve: () => w.write({ kind: 'resolve', rootId: c.id, on: true }),
+      unresolve: () => w.write({ kind: 'resolve', rootId: c.id, on: false }),
       copyLink: () => copy(c.url, 'Link copied.'),
       copyMarkdown: () => copy(c.body, 'Copied as Markdown.'),
       newIssue: () => onNewIssue(c),
       delete: () =>
-        w.write(
-          {
-            kind: 'deleteComment',
-            commentId: c.id,
-            replyCount: c.id === thread.root.id ? thread.replies.length : 0,
-          },
-          (l) => ({ ...l, deleted: [...l.deleted, c.id] }),
-        ),
+        w.write({
+          kind: 'deleteComment',
+          commentId: c.id,
+          replyCount: c.id === thread.root.id ? thread.replies.length : 0,
+        }),
     }
     run[a]()
   }
@@ -382,30 +352,21 @@ function ThreadView({ thread, ctx }: { thread: Thread; ctx: ThreadCtx }) {
       actions={commentActions(c, {
         meId: data.me.linearViewerId,
         isRoot,
-        writeMode: data.writeMode,
-      })}
+        writeMode: w.mode,
+      }).filter((action) => action !== 'newIssue' || data.writeMode === 'gate')}
       onAction={(a) => onAction(c, a)}
       onReply={
-        isRoot && data.writeMode !== 'none'
+        isRoot && w.mode !== 'none' && !ctx.busy
           ? () => w.setReply((r) => (r?.rootId === root.id ? r : { rootId: root.id, text: '' }))
           : undefined
       }
-      onQuote={quote}
-      canReact={data.writeMode === 'gate'}
-      onReact={(emoji, on) =>
-        w.write({ kind: 'react', commentId: c.id, emoji, on }, (l) => ({
-          ...l,
-          reacted: { ...l.reacted, [reactionKey(c.id, emoji)]: on },
-        }))
-      }
+      onQuote={w.mode !== 'none' && !ctx.busy ? quote : undefined}
+      canReact={w.mode === 'gate'}
+      reactBusy={w.act.view.kind === 'committing' || w.act.view.kind === 'unknown'}
+      onReact={(emoji, on) => w.write({ kind: 'react', commentId: c.id, emoji, on })}
       editing={w.editing === c.id}
       editBusy={w.act.view.kind === 'committing'}
-      onSaveEdit={(body) =>
-        w.write({ kind: 'editComment', commentId: c.id, body }, (l) => ({
-          ...l,
-          edited: { ...l.edited, [c.id]: body },
-        }))
-      }
+      onSaveEdit={(body) => w.write({ kind: 'editComment', commentId: c.id, body })}
       onCancelEdit={() => w.setEditing(null)}
       flash={ctx.flash === c.id}
       anchor={ctx.anchor(c.id)}
@@ -438,16 +399,22 @@ function ThreadView({ thread, ctx }: { thread: Thread; ctx: ThreadCtx }) {
               busy={ctx.busy}
               autoFocus
               onSend={() => ctx.send(replying.text, thread)}
-              onCancel={() => w.setReply(null)}
+              onCancel={() => {
+                if (!ctx.busy) w.setReply(null)
+              }}
               testid="ticket-reply-box"
               author={ctx.author}
             />
           ) : null}
+          {replying && w.pendingPost?.parentId === root.id ? (
+            <MutationNotice view={w.post.view} onRetry={w.post.retry} onDismiss={w.post.cancel} />
+          ) : null}
         </div>
       ) : null}
-      {!replying && data.writeMode !== 'none' ? (
+      {!replying && w.mode !== 'none' ? (
         <UnstyledButton
           className="eva-tk-replyopen"
+          disabled={ctx.busy}
           onClick={() => w.setReply({ rootId: root.id, text: '' })}
           data-testid="ticket-thread-reply"
         >
@@ -575,7 +542,7 @@ function PostConfirm({
 function Confirms({ w, detail }: { w: Writes; detail: TicketDetail }) {
   const view = w.post.view
   const acting = w.act.view.kind === 'confirming' ? w.act.view.approval : null
-  const deleting = acting ? deleteConfirm(w.pendingAct?.m, detail.comments) : null
+  const deleting = acting ? deleteConfirm(w.pendingAct ?? undefined, detail.comments) : null
   return (
     <>
       <PostConfirm
@@ -617,20 +584,15 @@ function Confirms({ w, detail }: { w: Writes; detail: TicketDetail }) {
 /** Where a message goes: the thread it answers, or the description words it is about. */
 interface Target {
   thread: Thread | null
-  inline: InlineDraft | null
+  inline: InlineBox | null
 }
 
 /** The comment Linear gets for a message to people. */
-function publicPost(
-  body: string,
-  people: Person[],
-  t: Target,
-  documentContentId: string | null,
-): Post {
+function publicPost(body: string, people: Person[], t: Target): Post {
   const text = linearBody(body, people)
   if (t.thread) return { parentId: t.thread.root.id, body: text, where: replyWhere(t.thread.root) }
-  if (t.inline && documentContentId) {
-    const { quote, anchor } = t.inline
+  if (t.inline) {
+    const { quote, anchor, documentContentId } = t.inline
     return { parentId: null, body: text, where: { documentContentId, quotedText: quote, anchor } }
   }
   return { parentId: null, body: text }
@@ -647,19 +609,14 @@ function privateAsk(body: string, t: Target): string {
  * configured assistant, a private ask to each assistant mentioned and nothing else (DECISIONS 7).
  * The box clears once it went out.
  */
-function useSend(
-  w: Writes,
-  detail: TicketDetail,
-  people: Person[],
-  sessions: readonly AssistantSession[],
-) {
+function useSend(w: Writes, people: Person[], sessions: readonly AssistantSession[]) {
   const assistants = useMentionAssistants()
   return (text: string, t: Target): void => {
     const body = text.trim()
     if (!body) return
     const named = [...new Set(assistantsIn(body, assistants).map(agentOf))]
     if (named.length === 0) {
-      w.postPublic(publicPost(body, people, t, detail.documentContentId))
+      w.postPublic(publicPost(body, people, t))
       return
     }
     void askAssistants(sessions, named, privateAsk(body, t)).then((sent) => {
@@ -699,10 +656,15 @@ function InlineDraftBox({
         busy={busy}
         autoFocus
         onSend={onSend}
-        onCancel={() => w.setInline(null)}
+        onCancel={() => {
+          if (!busy) w.setInline(null)
+        }}
         sendLabel="Comment"
         testid="inline-composer"
       />
+      {w.pendingPost?.where?.quotedText ? (
+        <MutationNotice view={w.post.view} onRetry={w.post.retry} onDismiss={w.post.cancel} />
+      ) : null}
     </div>
   )
 }
@@ -718,10 +680,7 @@ function TicketActivity({
 }) {
   const now = Date.now()
   const meId = data.me.linearViewerId
-  const me: TicketActor | null = meId
-    ? { id: meId, name: data.me.name ?? 'You', avatarUrl: null }
-    : null
-  const w = useActivityWrites(data, detail, me)
+  const w = useActivityWrites(data, detail)
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
   const [newIssue, setNewIssue] = useState<TicketComment | null>(null)
   const [openInline, setOpenInline] = useState<string | null>(null)
@@ -738,7 +697,7 @@ function TicketActivity({
     [expand],
   )
   const host = useInlineHost(detail.key)
-  const all = threadsOf(withLocal(detail.comments, w.local, me, now))
+  const all = threadsOf(detail.comments)
   // Inline threads live on the description while it is on the page.
   const inline = host ? all.filter((t) => isInline(t.root)) : []
   const threads = all.filter((t) => !inline.includes(t))
@@ -757,9 +716,13 @@ function TicketActivity({
   const priv = splitPrivate(sessions, new Set(all.map((t) => t.root.id)))
   const sessionOf = new Map(priv.loose.map((p) => [p.thread, p.session]))
   const timeline = mergeTimeline(threads, (t) => t.root.at, [...sessionOf.keys()])
-  const posting = w.post.view.kind === 'preparing' || w.post.view.kind === 'committing'
-  const busy = posting || sessions.some((s) => s.sending)
-  const send = useSend(w, detail, people, sessions)
+  const posting =
+    w.post.view.kind === 'preparing' ||
+    w.post.view.kind === 'confirming' ||
+    w.post.view.kind === 'committing' ||
+    w.post.view.kind === 'unknown'
+  const busy = posting || w.legacy !== null || sessions.some((s) => s.sending)
+  const send = useSend(w, people, sessions)
   const ctx: ThreadCtx = {
     detail,
     data,
@@ -778,6 +741,7 @@ function TicketActivity({
     author,
   }
   const quoteToComposer = (text: string): void => {
+    if (busy) return
     w.setDraft((d) => `${d}${quoteOf(text)}`)
     composer.current?.scrollIntoView({ block: 'center', behavior: 'smooth' })
     composer.current?.querySelector('textarea')?.focus()
@@ -788,14 +752,23 @@ function TicketActivity({
       {slots}
       {host ? (
         <InlineThreads
+          key={`${detail.url}:${meId ?? 'local'}`}
           host={host}
           text={detail.description}
+          scope={`${detail.url}:${meId ?? 'local'}#description`}
+          localAuthor={author.name}
           threads={inline}
-          canComment={data.writeMode === 'gate' && detail.documentContentId !== null}
+          canComment={!busy && w.mode === 'gate' && detail.documentContentId != null}
           open={openInline}
           onOpen={showInline}
           draft={w.inline}
-          onDraft={(d) => w.setInline(d ? { ...d, text: '' } : null)}
+          onDraft={(d) =>
+            w.setInline(
+              d && detail.documentContentId
+                ? { ...d, documentContentId: detail.documentContentId, text: '' }
+                : null,
+            )
+          }
           renderThread={(t) => <ThreadView thread={t} ctx={ctx} />}
           renderDraft={() =>
             w.inline ? (
@@ -809,7 +782,7 @@ function TicketActivity({
               />
             ) : null
           }
-          onQuote={quoteToComposer}
+          {...(w.mode !== 'none' && { onQuote: quoteToComposer })}
         />
       ) : null}
       <ActivityHead data={data} detail={detail} people={people} />
@@ -830,7 +803,12 @@ function TicketActivity({
       })}
       <MutationNotice view={w.act.view} onRetry={w.act.retry} onDismiss={w.act.cancel} />
       <AskNotices sessions={sessions} />
-      {data.writeMode === 'none' ? null : (
+      {w.mode === 'none' ? (
+        <p className="eva-rv-dim" role="status" data-testid="ticket-discussion-readonly">
+          Posting and reactions on Linear are unavailable for this ticket. Local annotations stay on
+          this device.
+        </p>
+      ) : (
         <div className="eva-tk-composer" data-ticket-composer ref={composer}>
           <Composer
             value={w.draft}
@@ -843,7 +821,30 @@ function TicketActivity({
             testid="ticket-composer"
             author={author}
           />
-          <MutationNotice view={w.post.view} onRetry={w.post.retry} onDismiss={w.post.cancel} />
+          {!(
+            w.pendingPost?.parentId &&
+            w.reply?.rootId === w.pendingPost.parentId &&
+            all.some((thread) => thread.root.id === w.reply?.rootId)
+          ) && !(w.pendingPost?.where?.quotedText && w.inline) ? (
+            <MutationNotice view={w.post.view} onRetry={w.post.retry} onDismiss={w.post.cancel} />
+          ) : null}
+          {w.legacyError ? (
+            <MutationNotice
+              view={{ kind: 'failed', message: w.legacyError }}
+              onRetry={() => {
+                if (w.pendingPost) w.postPublic(w.pendingPost)
+              }}
+              onDismiss={() => w.setLegacyError(null)}
+            />
+          ) : null}
+          {w.readbackId && !detail.comments.some((comment) => comment.id === w.readbackId) ? (
+            <div className="eva-tk-notice" role="status">
+              Linear confirmed the post. Waiting for it to appear in this discussion.
+              <Button size="compact-xs" variant="subtle" onClick={data.refresh}>
+                Refresh discussion
+              </Button>
+            </div>
+          ) : null}
         </div>
       )}
       <Confirms w={w} detail={detail} />

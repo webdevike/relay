@@ -9,7 +9,7 @@
 // one issue's retained comments are cut to fixed UTF-8 sizes (the ticket page reads them live).
 
 import { join } from "node:path";
-import { MAX_TICKETS, Ticket, TicketComment, type TicketBoardFacts, type TicketPrRef, type TicketTeam } from "@relay/protocol";
+import { MAX_TICKETS, Ticket, TicketComment, type TicketBoardFacts, type TicketDetail, type TicketPrRef, type TicketTeam } from "@relay/protocol";
 import { z } from "zod";
 import { readJson, writeJson } from "../reviews/exec";
 import { EMPTY_HANDLED, type HandledState, type LinearNotice, type PrAttentionInput } from "./attention";
@@ -136,6 +136,9 @@ export interface IssueEntry {
   readonly ticket: Ticket;
   /** The newest comments, oldest first (the ticket page reads all of them live). */
   readonly comments: readonly TicketComment[];
+  /** Provider attachments localized on the fresh detail read, never written to the board cache. */
+  readonly resources?: TicketDetail["resources"];
+  readonly properties?: Pick<TicketDetail, "availableLabels" | "reactions">;
   /** Set when the cache or a frame bound cut it. */
   readonly clipped?: Clipped | undefined;
 }

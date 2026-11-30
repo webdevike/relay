@@ -3,6 +3,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent,
   type MutableRefObject,
 } from 'react'
@@ -16,9 +17,11 @@ import {
   type TID,
 } from '@svar-ui/react-gantt'
 import '@svar-ui/react-gantt/all.css'
-import { SegmentedControl, Text, UnstyledButton } from '@mantine/core'
+import { Button, Checkbox, SegmentedControl, Text, UnstyledButton } from '@mantine/core'
 import { useElementSize } from '@mantine/hooks'
-import type { TicketBoardFacts } from '@relay/protocol'
+import { IconChevronDown, IconChevronRight } from '@tabler/icons-react'
+import { TERMINAL_TICKET_STATE_TYPES, type TicketBoardFacts } from '@relay/protocol'
+import { PriorityGlyph } from '../CardChips'
 import { ChartOverlay, DateLines } from './DateLines'
 import { OrderBadge, PlanGhosts, PlanPanel, ReplanButton } from './PlanDiff'
 import { usePlan, type PlanDeps, type PlanHandle } from './plan-actor'
@@ -38,7 +41,6 @@ import './timeline.css'
 
 type Zoom = 'week' | 'month' | 'quarter'
 const ZOOMS: readonly Zoom[] = ['week', 'month', 'quarter']
-const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 // cellWidth is per smallest scale unit; lengthUnit 'day' keeps drag/resize snapping to days.
 // Each preset ends with an empty row of the same unit: the band where the date lines' labels sit
 // (DateLines), so Today and milestone labels never cover a tick or a date of the scale above.
@@ -49,15 +51,15 @@ const LABEL_BAND = (unit: IScaleConfig['unit']): IScaleConfig => ({
 })
 const PRESETS: Record<Zoom, { cellWidth: number; scales: IScaleConfig[] }> = {
   week: {
-    cellWidth: 84,
+    cellWidth: 70,
     scales: [
       { unit: 'month', step: 1, format: '%F %Y' },
-      { unit: 'week', step: 1, format: (d: Date) => `${d.getDate()} ${MON[d.getMonth()]}` },
+      { unit: 'week', step: 1, format: 'Week %w' },
       LABEL_BAND('week'),
     ],
   },
   month: {
-    cellWidth: 150,
+    cellWidth: 130,
     scales: [
       { unit: 'year', step: 1, format: '%Y' },
       { unit: 'month', step: 1, format: '%F' },
@@ -65,7 +67,7 @@ const PRESETS: Record<Zoom, { cellWidth: number; scales: IScaleConfig[] }> = {
     ],
   },
   quarter: {
-    cellWidth: 220,
+    cellWidth: 240,
     scales: [
       { unit: 'year', step: 1, format: '%Y' },
       {
@@ -86,6 +88,7 @@ const PANEL_DATA = [
   { value: 'grid', label: 'Rows' },
   { value: 'chart', label: 'Chart' },
 ]
+const NO_LINKS: [] = []
 const KEY_ZOOM: Partial<Record<string, Zoom>> = {
   w: 'week',
   m: 'month',
@@ -115,34 +118,116 @@ function editsLocked(readOnly: boolean, plan: PlanHandle): boolean {
   return readOnly || READ_ONLY_STATES[String(plan.snap.value)] === true
 }
 
+/** The Gantt delegates these buttons to its real open-task/select-task events. */
+function TimelineCell({ row }: { row: TimelineTask }) {
+  if (row.type !== 'summary') {
+    return (
+      <button
+        type="button"
+        className="rb-timeline-ticket"
+        aria-label={`Open ${row.text}`}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
+        }}
+      >
+        {row.text}
+      </button>
+    )
+  }
+  const Chevron = row.open ? IconChevronDown : IconChevronRight
+  return (
+    <>
+      <button
+        type="button"
+        data-action="open-task"
+        className="rb-timeline-toggle"
+        aria-expanded={row.open === true}
+        aria-label={`${row.open ? 'Collapse' : 'Expand'} ${row.text}`}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
+        }}
+      >
+        <Chevron size={14} aria-hidden />
+      </button>
+      <span>{row.text}</span>
+    </>
+  )
+}
+
+function TimelineBar({ data }: { data: ITask }) {
+  const task = data as unknown as TimelineTask
+  if (!task.state)
+    return (
+      <span className="rb-timeline-summary-bar" title={task.text}>
+        {task.text}
+      </span>
+    )
+  const style = { '--rb-task-color': task.state.color } as CSSProperties
+  return (
+    <span
+      className="rb-timeline-task-bar"
+      data-projected={task.projected || undefined}
+      style={style}
+      title={`${task.text} (${task.state.name})${task.projected ? ' · Projected, no Linear due date' : ''}`}
+    >
+      <PriorityGlyph level={task.priority ?? 0} />
+      <span>{task.text}</span>
+    </span>
+  )
+}
+
 /** The draft's order badge beside a ticket row's title. */
 function PlanCell({ row }: { row: Partial<TimelineTask> }) {
   return row.delta ? <OrderBadge delta={row.delta} /> : null
 }
 
 const COLUMNS = [
-  { id: 'text', header: 'Project / milestone / ticket', flexgrow: 1 },
+  { id: 'text', header: 'Project / milestone / ticket', flexgrow: 1, cell: TimelineCell },
   { id: 'plan', header: '', width: 52, cell: PlanCell },
 ] as unknown as IColumnConfig[]
 
 interface Live {
   model: TimelineModel
+  scopes: ReadonlyMap<string, ReplanScope>
   tickets: readonly PlanTicket[]
   plan: PlanHandle
   onOpen(key: string): void
-  setScope(scope: ReplanScope): void
+  setScope(scope: ReplanScope | null): void
+  setExpanded(id: string, open: boolean): void
   reorderedAt: number
 }
 
 /** The re-plan scope of a row: its milestone (or the project for a project row). */
-function scopeOf(model: TimelineModel, id: string, parent: TID | undefined): ReplanScope | null {
-  const groupId = id.startsWith('p:') || id.startsWith('m:') ? id : String(parent)
-  const m = model.milestones.find((x) => x.id === groupId || `p:${x.projectId ?? ''}` === groupId)
-  if (!m?.projectId) return null
-  if (groupId.startsWith('p:')) return { projectId: m.projectId, label: m.label.split(' / ')[0]! }
-  return m.milestoneId
-    ? { projectId: m.projectId, milestoneId: m.milestoneId, label: m.label }
-    : { projectId: m.projectId, label: m.label }
+function scopeOf(
+  scopes: ReadonlyMap<string, ReplanScope>,
+  id: string,
+  parent: TID | undefined,
+): ReplanScope | null {
+  return scopes.get(id) ?? scopes.get(String(parent)) ?? null
+}
+
+function replanScopes(tickets: readonly PlanTicket[]): Map<string, ReplanScope> {
+  const scopes = new Map<string, ReplanScope>()
+  for (const t of tickets) {
+    const { project, milestone, state } = t
+    if (!project || TERMINAL_TICKET_STATE_TYPES[state.type]) continue
+    const projectKey = `p:${project.id}`
+    let projectScope = scopes.get(projectKey)
+    if (!projectScope) {
+      projectScope = { projectId: project.id, label: project.name }
+      scopes.set(projectKey, projectScope)
+    }
+    if (!milestone) {
+      scopes.set(`m:${project.id}:`, projectScope)
+    } else {
+      scopes.set(`m:${project.id}:${milestone.id}`, {
+        projectId: project.id,
+        milestoneId: milestone.id,
+        label: `${project.name} / ${milestone.name}`,
+      })
+    }
+  }
+  return scopes
 }
 
 /** A drag or resize ended: the change goes into the draft (the bar returns to Linear's dates). */
@@ -171,8 +256,7 @@ function onReorder(a: IApi, live: Live, id: TID): void {
 
 function onSelect(a: IApi, live: Live, id: TID, click: boolean): void {
   const task = a.getTask(id)
-  const scope = scopeOf(live.model, String(id), task.parent)
-  if (scope) live.setScope(scope)
+  live.setScope(scopeOf(live.scopes, String(id), task.parent))
   const recent = Date.now() - live.reorderedAt < REORDER_CLICK_MS
   if (click && task.type !== 'summary' && !recent) live.onOpen(String(id))
 }
@@ -198,15 +282,23 @@ function wire(a: IApi, ref: MutableRefObject<Live>): void {
     if (!ev.inProgress) onReorder(a, ref.current, ev.id)
   })
   a.on('select-task', (ev) => onSelect(a, ref.current, ev.id, ev.toggle === false))
+  a.on('open-task', (ev) => {
+    const id = String(ev.id)
+    ref.current.setExpanded(id, ev.mode ?? a.getTask(ev.id)?.open === true)
+    ref.current.setScope(scopeOf(ref.current.scopes, id, undefined))
+  })
 }
 
 export interface TimelineViewProps {
   tickets: TicketBoardFacts[]
-  onOpen(key: string): void
+  onOpen(key: string, keepTimeline?: boolean): void
   /** The host's plan routes (`tickets.prepare`/`commit` applyPlan, `tickets.replan`) and test seams. */
   plan?: Partial<PlanDeps>
   /** No host plan routes (fallback): no drafts, no Apply, no re-plan; the chart only reads. */
   readOnly?: boolean
+  canWrite?: boolean
+  replanEnabled?: boolean
+  replanInstructions?: boolean
 }
 
 function zoomKeys(setZoom: (f: (z: Zoom) => Zoom) => void) {
@@ -244,41 +336,105 @@ function NoDateList({ model, onOpen }: { model: TimelineModel; onOpen(key: strin
 }
 
 /** The Board's Timeline: project, milestone, tickets on SVAR Gantt, with the plan draft. */
-export function TimelineView({ tickets, onOpen, plan: deps, readOnly = false }: TimelineViewProps) {
+export function TimelineView({
+  tickets,
+  onOpen,
+  plan: deps,
+  readOnly = false,
+  canWrite = !readOnly,
+  replanEnabled = true,
+  replanInstructions = false,
+}: TimelineViewProps) {
   const plan = usePlan(deps)
   const rows = plan.snap.context.rows
   const [today] = useState(() => dayOfMs(Date.now()))
-  const model = useMemo(() => buildTimeline(tickets, today, rows), [tickets, today, rows])
+  const [showProjected, setShowProjected] = useState(true)
+  const model = useMemo(
+    () => buildTimeline(tickets, today, rows, showProjected),
+    [tickets, today, rows, showProjected],
+  )
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
+  const tasks = useMemo(
+    () =>
+      collapsed.size === 0
+        ? model.tasks
+        : model.tasks.map((t) => (collapsed.has(t.id) ? { ...t, open: false } : t)),
+    [collapsed, model.tasks],
+  )
+  const scopes = useMemo(() => replanScopes(tickets), [tickets])
+  const allowedScopes = useMemo(
+    () => [...scopes.entries()].filter(([id]) => !id.endsWith(':')).map(([, entry]) => entry),
+    [scopes],
+  )
+  const states = useMemo(() => {
+    const byId = new Map<string, PlanTicket['state']>()
+    for (const task of model.tasks) if (task.state) byId.set(task.state.id, task.state)
+    return [...byId.values()]
+  }, [model.tasks])
   const ghosts = useMemo(() => ghostsOf(model, rows), [model, rows])
   const deltas = useMemo(
     () => new Map(model.tasks.flatMap((t) => (t.delta ? [[t.id, t.delta] as const] : []))),
     [model],
   )
   const [zoom, setZoom] = useState<Zoom>('week')
-  const [panel, setPanel] = useState<'chart' | 'grid'>('chart')
+  const [panel, setPanel] = useState<'chart' | 'grid'>('grid')
   const [scope, setScope] = useState<ReplanScope | null>(null)
+  const activeScope =
+    (scope &&
+      allowedScopes.find(
+        (entry) => entry.projectId === scope.projectId && entry.milestoneId === scope.milestoneId,
+      )) ??
+    null
   const [api, setApi] = useState<IApi | null>(null)
   const [host, setHost] = useState<HTMLDivElement | null>(null)
+  // Measure the pane, not the chart: switching the No date list below the chart changes its width.
   const { ref, width } = useElementSize()
   const narrow = width > 0 && width <= 650
-  const live = useRef<Live>({ model, tickets, plan, onOpen, setScope, reorderedAt: 0 })
-  Object.assign(live.current, { model, tickets, plan, onOpen })
+  const openDetails = (key: string): void => {
+    if (rows.length > 0 || plan.snap.matches('replanning')) onOpen(key, true)
+    else onOpen(key)
+  }
+  const setExpanded = (id: string, open: boolean): void => {
+    setCollapsed((previous) => {
+      if (previous.has(id) === !open) return previous
+      const next = new Set(previous)
+      if (open) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+  const live = useRef<Live>({
+    model,
+    tickets,
+    plan,
+    scopes,
+    onOpen: openDetails,
+    setScope,
+    setExpanded,
+    reorderedAt: 0,
+  })
+  Object.assign(live.current, { model, tickets, plan, scopes, onOpen: openDetails })
   const init = useCallback(
     (a: IApi) => {
       wire(a, live)
-      const from = dateOfDay(addDays(today, -7))
+      const first = live.current.model.tasks.reduce(
+        (ms, t) => Math.min(ms, t.start.getTime()),
+        dateOfDay(today).getTime(),
+      )
+      const from = dateOfDay(addDays(dayOfMs(first), -7))
       requestAnimationFrame(() => void a.exec('scroll-chart', { date: from }))
       setApi(a)
     },
     [today],
   )
   const onKey = zoomKeys(setZoom)
-  const busy = editsLocked(readOnly, plan)
+  const busy = editsLocked(readOnly || !canWrite, plan)
   const preset = PRESETS[zoom]
   const reconfirm = (): void =>
     plan.send({ type: 'plan.reconfirm', rows: rebaseRows(rows, tickets) })
   return (
     <div
+      ref={ref}
       className="rb-timeline"
       tabIndex={0}
       onKeyDown={onKey}
@@ -289,6 +445,7 @@ export function TimelineView({ tickets, onOpen, plan: deps, readOnly = false }: 
       <div className="rb-timeline-bar">
         <SegmentedControl
           size="xs"
+          aria-label="Timeline zoom"
           value={zoom}
           onChange={(v) => setZoom(v as Zoom)}
           data={ZOOM_DATA}
@@ -296,32 +453,71 @@ export function TimelineView({ tickets, onOpen, plan: deps, readOnly = false }: 
         {narrow ? (
           <SegmentedControl
             size="xs"
+            aria-label="Timeline view"
             value={panel}
             onChange={(v) => setPanel(v as 'chart' | 'grid')}
             data={PANEL_DATA}
           />
         ) : null}
+        {states.length > 0 ? (
+          <ul className="rb-timeline-legend" aria-label="Timeline statuses">
+            {states.map((state) => (
+              <li key={state.id}>
+                <i style={{ backgroundColor: state.color }} aria-hidden />
+                {state.name}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {api && (!narrow || panel === 'chart') ? (
+          <Button
+            size="compact-xs"
+            variant="subtle"
+            color="gray"
+            onClick={() => void api.exec('scroll-chart', { date: dateOfDay(addDays(today, -7)) })}
+          >
+            Today
+          </Button>
+        ) : null}
+        {model.noDate.length > 0 ? (
+          <Checkbox
+            size="xs"
+            label={`Show projected dates (${model.noDate.length})`}
+            title="An estimate for tickets with no Linear due date. No dates are saved without Apply."
+            checked={showProjected}
+            onChange={(event) => setShowProjected(event.currentTarget.checked)}
+          />
+        ) : null}
         <Text size="xs" c="dimmed" className="rb-timeline-hint">
-          W / M / Q or - / = to zoom
+          {canWrite ? 'Drag bars or rows to draft changes. ' : ''}W / M / Q or - / = to zoom
         </Text>
-        {readOnly ? null : <ReplanButton plan={plan} scope={scope} />}
+        {readOnly ? null : (
+          <ReplanButton
+            plan={plan}
+            scope={activeScope}
+            scopes={allowedScopes}
+            enabled={replanEnabled}
+            instructions={replanInstructions}
+          />
+        )}
       </div>
       {readOnly ? null : (
-        <PlanPanel plan={plan} deltas={deltas} onOpen={onOpen} onReconfirm={reconfirm} />
+        <PlanPanel
+          plan={plan}
+          deltas={deltas}
+          onOpen={openDetails}
+          onReconfirm={reconfirm}
+          canWrite={canWrite}
+        />
       )}
       <div className="rb-timeline-body">
-        <div
-          className="rb-timeline-chart"
-          ref={(n) => {
-            ref(n)
-            setHost(n)
-          }}
-        >
+        <div className="rb-timeline-chart" ref={setHost}>
           <WillowDark fonts={false}>
             <Gantt
-              tasks={model.tasks as unknown as ITask[]}
-              links={[]}
+              tasks={tasks as unknown as ITask[]}
+              links={NO_LINKS}
               columns={COLUMNS}
+              taskTemplate={TimelineBar}
               init={init}
               start={model.start}
               end={model.end}
@@ -330,7 +526,7 @@ export function TimelineView({ tickets, onOpen, plan: deps, readOnly = false }: 
               cellWidth={preset.cellWidth}
               cellHeight={34}
               scaleHeight={28}
-              gridWidth={340}
+              gridWidth={440}
               readonly={busy}
               displayMode={narrow ? [panel] : ['grid', 'chart']}
             />
@@ -349,7 +545,7 @@ export function TimelineView({ tickets, onOpen, plan: deps, readOnly = false }: 
             />
           ) : null}
         </div>
-        <NoDateList model={model} onOpen={onOpen} />
+        {showProjected ? null : <NoDateList model={model} onOpen={openDetails} />}
       </div>
     </div>
   )

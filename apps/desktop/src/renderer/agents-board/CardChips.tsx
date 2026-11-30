@@ -1,5 +1,5 @@
 import type { KeyboardEvent, MouseEvent, ReactNode } from 'react'
-import { Avatar, Tooltip, UnstyledButton } from '@mantine/core'
+import { Tooltip, UnstyledButton } from '@mantine/core'
 import {
   IconAlertSquareFilled,
   IconBox,
@@ -25,7 +25,7 @@ import {
 } from '@tabler/icons-react'
 import type { AgentCard, AgentColumn, AgentPr, ContextTone } from '@evaos/contract'
 import type { ListTone } from '../ui/list'
-import type { CardTicket } from './board-view'
+import { agoLabel, type CardTicket } from './board-view'
 
 // The small pieces of a board card, after Linear's board: a status circle, priority bars, the
 // sub-issue ring and one chip per project, PR, label and session; plus the glyphs the ticket
@@ -94,7 +94,18 @@ export function prWords(pr: ChipPr): string {
 /** Keeps a nested control's keys (Enter, Space) off the card under it. */
 export const stopKeys = (e: KeyboardEvent): void => e.stopPropagation()
 
-/** A person's face, or their initials on a color picked from the name. */
+const AVATAR_COLORS = [
+  '#386cdc',
+  '#127a75',
+  '#754dcc',
+  '#a8476f',
+  '#b35b24',
+  '#527938',
+  '#514cc4',
+  '#5e6677',
+] as const
+
+/** Initials use only the synced name; viewing the board never loads a third-party avatar URL. */
 export function PersonAvatar({
   person,
   size,
@@ -102,17 +113,29 @@ export function PersonAvatar({
   person: { name: string; avatarUrl: string | null }
   size: number
 }) {
+  const name = person.name.trim()
+  const words = name.split(/\s+/, 2)
+  const initials =
+    words
+      .map((word) => Array.from(word)[0] ?? '')
+      .join('')
+      .toUpperCase() || '?'
+  let color = 0
+  for (let i = 0; i < name.length; i++) color = (Math.imul(color, 31) + name.charCodeAt(i)) >>> 0
   return (
-    <Avatar
-      src={person.avatarUrl}
-      name={person.name}
-      color="initials"
-      variant="filled"
-      size={size}
-      radius="xl"
+    <span
       className="eva-ab-avatar"
-      alt={person.name}
-    />
+      role="img"
+      aria-label={name || 'Unassigned'}
+      style={{
+        inlineSize: size,
+        blockSize: size,
+        backgroundColor: AVATAR_COLORS[color % AVATAR_COLORS.length],
+        fontSize: Math.round(size / 2),
+      }}
+    >
+      {initials}
+    </span>
   )
 }
 
@@ -150,7 +173,7 @@ export function StatusCircle({ card }: { card: AgentCard }) {
 const PRIORITY = ['No priority', 'Urgent', 'High', 'Medium', 'Low'] as const
 
 /** Linear's priority: a filled alert for Urgent, three bars filling High to Low, dots for none. */
-function PriorityGlyph({ level }: { level: number }) {
+export function PriorityGlyph({ level }: { level: number }) {
   if (level === 0) return <IconDots size={12} stroke={1.75} aria-hidden />
   if (level === 1) return <IconAlertSquareFilled size={12} className="eva-ab-urgent" aria-hidden />
   const bars = 5 - level
@@ -202,9 +225,10 @@ function SubRing({ done, total }: { done: number; total: number }) {
 }
 
 /** Row one: the key, its parent's key, and whose it is. */
-export function CardKeyRow({ card }: { card: AgentCard }) {
+export function CardKeyRow({ card, now }: { card: AgentCard; now: number }) {
   const parent = card.ticket?.parent ?? null
   const who = card.ticket?.assignee ?? (card.agent ? { name: card.agent, avatarUrl: null } : null)
+  const updated = agoLabel(card.ticket?.updatedAt ?? card.activityAt, now)
   return (
     <div className="eva-ab-r1">
       <span className="eva-ab-key">{card.key ?? KIND_WORD[card.kind]}</span>
@@ -215,6 +239,11 @@ export function CardKeyRow({ card }: { card: AgentCard }) {
             {parent.key}
           </span>
         </Tooltip>
+      ) : null}
+      {updated ? (
+        <span className="eva-ab-key eva-ab-narrow-age" title="Time since last update">
+          {updated}
+        </span>
       ) : null}
       <span className="eva-ab-spacer" />
       {who ? (

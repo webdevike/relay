@@ -35,6 +35,8 @@ export interface TicketData {
   /** `Linear details unavailable: <reason>`, or null. */
   unavailable: string | null
   writeMode: WriteMode
+  /** Narrow write permission when the host serves discussion without a synced board. */
+  discussionWriteMode?: WriteMode
   me: TicketMe
   /**
    * Reviews' own Linear read as it came, when it served the page (absent or null otherwise): what
@@ -151,6 +153,7 @@ export interface LoadedTicket {
   legacy: LinearTicket | null
   /** A host that serves tickets answered with an error (not "can't sync"): no legacy writes. */
   hostFailed: boolean
+  discussionOnly?: boolean
 }
 
 /** The Linear account the host acts as (its board's status), for "mine" on comments. */
@@ -170,6 +173,18 @@ export async function loadTicket(key: string): Promise<LoadedTicket> {
   const r = await invoke('tickets.ticket', { key })
   if (r.ok && r.value.source === 'host') {
     const detail = r.value.ticket as unknown as TicketDetail
+    if (r.value.discussion) {
+      const { viewerId, name } = r.value.discussion
+      return {
+        detail,
+        source: 'host',
+        unavailable: null,
+        me: { linearViewerId: viewerId, name },
+        legacy: null,
+        hostFailed: false,
+        discussionOnly: true,
+      }
+    }
     const me = await hostMe()
     return { detail, source: 'host', unavailable: null, me, legacy: null, hostFailed: false }
   }
@@ -241,7 +256,11 @@ export function useTicketData(key: string | null): TicketData {
     unavailable: loaded.unavailable,
     me: loaded.me,
     legacy: loaded.legacy,
-    writeMode: key === null ? 'none' : writeModeOf(loaded.source, hostWrites, loaded.hostFailed),
+    writeMode:
+      key === null || loaded.discussionOnly
+        ? 'none'
+        : writeModeOf(loaded.source, hostWrites, loaded.hostFailed),
+    ...(loaded.discussionOnly && { discussionWriteMode: 'gate' as const }),
     refresh,
   }
 }

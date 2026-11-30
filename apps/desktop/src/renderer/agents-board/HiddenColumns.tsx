@@ -5,7 +5,7 @@ import { IconChevronDown, IconChevronRight, IconEye } from '@tabler/icons-react'
 import type { AgentCard, AgentColumn } from '@evaos/contract'
 import { EvaPopover } from '../overlay'
 import { COLUMN_ICON } from './CardChips'
-import { showColumn } from './agents-store'
+import { selectCompactColumn, showColumn } from './agents-store'
 import { COLUMN_TITLE } from './board-view'
 
 /** Drop target ids: a column (shown or hidden) is `col:<column>`. */
@@ -105,5 +105,71 @@ export function HiddenColumns({
           ))
         : null}
     </aside>
+  )
+}
+
+/** Preview a hidden column in the narrow list or restore it to the column strip. */
+export function CompactHiddenColumns({
+  columns,
+  cards,
+  active,
+}: {
+  columns: readonly AgentColumn[]
+  cards: Record<AgentColumn, AgentCard[]>
+  active: AgentColumn | null
+}) {
+  const [open, setOpen] = useState(false)
+  if (columns.length === 0) return null
+  const activeHidden = active !== null && columns.includes(active)
+  return (
+    <EvaPopover opened={open} onChange={setOpen} position="bottom-end" width={270}>
+      <EvaPopover.Target>
+        <UnstyledButton
+          className="eva-ab-waittog"
+          data-on={activeHidden || undefined}
+          aria-label="More: hidden columns"
+          aria-expanded={open}
+          data-testid="agents-compact-hidden"
+          onClick={() => setOpen(!open)}
+        >
+          More
+          <span className="eva-ab-waitn">{columns.reduce((n, c) => n + cards[c].length, 0)}</span>
+        </UnstyledButton>
+      </EvaPopover.Target>
+      <EvaPopover.Dropdown className="eva-ab-hpop eva-ab-hpop-compact">
+        <div className="eva-ab-hghead">Hidden columns</div>
+        {columns.map((column) => {
+          const Glyph = COLUMN_ICON[column]
+          const choose = (): void => {
+            selectCompactColumn(column)
+            setOpen(false)
+          }
+          return (
+            <div key={column} className="eva-ab-hrow" data-column={column}>
+              <UnstyledButton
+                className="eva-ab-hopen"
+                onClick={choose}
+                data-testid={`agents-preview-${column}`}
+              >
+                <Glyph size={16} stroke={1.75} className="eva-ab-colicon" aria-hidden />
+                <span className="eva-ab-colname">{COLUMN_TITLE[column]}</span>
+                <span className="eva-ab-count">{cards[column].length}</span>
+              </UnstyledButton>
+              <UnstyledButton
+                className="eva-ab-hshow"
+                data-testid={`agents-show-${column}`}
+                onClick={() => {
+                  showColumn(column)
+                  choose()
+                }}
+              >
+                <IconEye size={13} stroke={1.75} aria-hidden />
+                Show
+              </UnstyledButton>
+            </div>
+          )
+        })}
+      </EvaPopover.Dropdown>
+    </EvaPopover>
   )
 }

@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react'
 import { Button, Checkbox } from '@mantine/core'
-import { IconCheck, IconDots, IconFile, IconSparkles } from '@tabler/icons-react'
+import { IconCheck, IconChevronRight, IconDots, IconFile, IconSparkles } from '@tabler/icons-react'
 import type { ReviewGuide as Guide, ReviewGuideHunk, ReviewPr } from '@evaos/contract'
 import type { GuideCallout } from '@relay/protocol/review-guide'
 import { invoke } from '../ipc'
 import { openLink } from '../navigation/open-link'
 import { EvaMenu } from '../overlay'
-import { Markdown } from '../chat/markdown/Markdown'
+import { RecordMarkdown } from '../tickets/RecordMarkdown'
 import { parseOneOf, usePref } from '../ui-prefs'
 import { DiffView } from './DiffView'
 import { calloutsFor, sectionCode, type SectionFile } from './guide-hunks'
@@ -23,6 +23,50 @@ const RELOAD_FAILED = "The PR changed and reloading it didn't work."
 const parseDiffMode = parseOneOf<'split' | 'unified'>(['split', 'unified'])
 
 type Section = Guide['sections'][number]
+
+/** An explicit proof section from the PR, including any nested headings and localized images. */
+export function proofOf(body: string): string {
+  const lines = body.replace(/<!--[\s\S]*?-->/g, '').split(/\r?\n/)
+  let from = -1
+  let level = 0
+  let fence = ''
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!
+    const mark = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
+    if (mark) {
+      const token = mark[1]!
+      if (!fence) fence = token
+      else if (token[0] === fence[0] && token.length >= fence.length && !mark[2]?.trim()) fence = ''
+      continue
+    }
+    if (fence) continue
+    const heading = /^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line)
+    if (!heading) continue
+    const rank = heading[1]!.length
+    if (from >= 0 && rank <= level) return lines.slice(from, i).join('\n').trim()
+    if (
+      from < 0 &&
+      /^(?:(?:before\s*(?:\/|&|and)\s*after|visual|ui)\s+)?proof(?: of work)?$/i.test(heading[2]!)
+    ) {
+      from = i + 1
+      level = rank
+    }
+  }
+  return from < 0 ? '' : lines.slice(from).join('\n').trim()
+}
+
+function GuideProof({ body }: { body: string }) {
+  const proof = useMemo(() => proofOf(body), [body])
+  if (!proof) return null
+  return (
+    <section className="eva-rv-gblock eva-rv-guide-proof" data-testid="review-guide-proof">
+      <h2 className="eva-rv-lsec-title">Proof from the pull request</h2>
+      <div className="eva-rv-gblock-body">
+        <RecordMarkdown text={proof} />
+      </div>
+    </section>
+  )
+}
 
 function FileMenu({ onViewInDiff, url }: { onViewInDiff: () => void; url: string }) {
   const [open, setOpen] = useState(false)
@@ -117,6 +161,7 @@ export function ReviewGuide(props: GuideProps) {
         <nav className="eva-rv-ticks" aria-hidden />
         <div className="eva-rv-lguide-col">
           <GuideWaiting error={guide} onRetry={retry} />
+          <GuideProof body={pr.body} />
         </div>
       </div>
     )
@@ -130,7 +175,7 @@ export function ReviewGuide(props: GuideProps) {
 
 function GuideWaiting({ error, onRetry }: { error: string | null; onRetry: (() => void) | null }) {
   if (error !== null && error !== HEAD_CHANGED) {
-    const retryable = error === STILL_CHANGING || error === RELOAD_FAILED
+    const retryable = onRetry !== null
     return (
       <div className="eva-rv-error" data-testid="review-guide-error">
         Couldn't build the guide: {error}
@@ -231,7 +276,7 @@ function GuideV1({ pr, guide, viewed, onViewed, onViewInDiff }: GuideProps & { g
               <h2 className="eva-rv-lsec-title">{s.title}</h2>
               {s.why ? (
                 <div className="eva-rv-lsec-why">
-                  <Markdown text={s.why} />
+                  <RecordMarkdown text={s.why} />
                 </div>
               ) : null}
               <div className="eva-rv-lsec-files">
@@ -261,6 +306,7 @@ function GuideV1({ pr, guide, viewed, onViewed, onViewInDiff }: GuideProps & { g
             </div>
           </section>
         ))}
+        <GuideProof body={pr.body} />
       </div>
     </div>
   )
@@ -392,6 +438,16 @@ function GuideV2({ pr, guide, onViewInDiff }: GuideProps & { guide: Guide }) {
               total={sections.length}
               reviewed={reviewed.has(i)}
               onReviewed={(on) => setReviewed(i, on)}
+              files={code[i]!.files}
+              onFile={(path) => {
+                const card = refs.current[i]?.querySelector<HTMLElement>(
+                  `[data-gfile="${CSS.escape(path)}"]`,
+                )
+                const details = card?.querySelector('details')
+                if (details) details.open = true
+                card?.scrollIntoView({ block: 'nearest' })
+                card?.querySelector('summary')?.focus({ preventScroll: true })
+              }}
             />
             <div className="eva-rv-lsec-right">
               {code[i]!.files.map((f) => (
@@ -407,6 +463,7 @@ function GuideV2({ pr, guide, onViewInDiff }: GuideProps & { guide: Guide }) {
             </div>
           </section>
         ))}
+        <GuideProof body={pr.body} />
         <GuideEnd
           guide={guide}
           checked={checked}
@@ -432,7 +489,7 @@ function Overview({ guide }: { guide: Guide }) {
       </div>
       {guide.overview ? (
         <div className="eva-rv-lsec-why">
-          <Markdown text={guide.overview} />
+          <RecordMarkdown text={guide.overview} />
         </div>
       ) : null}
       {guide.riskWhy ? (
@@ -499,12 +556,16 @@ function SectionText({
   total,
   reviewed,
   onReviewed,
+  files,
+  onFile,
 }: {
   section: Section
   index: number
   total: number
   reviewed: boolean
   onReviewed: (on: boolean) => void
+  files: readonly SectionFile[]
+  onFile: (path: string) => void
 }) {
   return (
     <div className="eva-rv-lsec-left">
@@ -522,11 +583,27 @@ function SectionText({
       <h2 className="eva-rv-lsec-title">{section.title}</h2>
       {section.explanation ? (
         <div className="eva-rv-lsec-why">
-          <Markdown text={section.explanation} />
+          <RecordMarkdown text={section.explanation} />
         </div>
       ) : null}
       <Bullets label="What to check" items={section.check} />
       <Bullets label="Risks" items={section.risks} />
+      {files.length > 0 ? (
+        <div className="eva-rv-lsec-files" aria-label="Files in this step">
+          {files.map((file) => (
+            <button
+              type="button"
+              key={file.path}
+              className="eva-rv-lsec-file"
+              title={file.path}
+              onClick={() => onFile(file.path)}
+            >
+              <IconFile size={13} className="eva-rv-dim" aria-hidden />
+              <span className="eva-rv-ellipsis">{splitPath(file.path).name}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -579,25 +656,30 @@ function SectionHunks({
 }) {
   const { dir, name } = splitPath(file.path)
   return (
-    <div className="eva-rv-gcard" data-gfile={file.path}>
-      <div className="eva-rv-gcard-head">
-        <IconFile size={14} className="eva-rv-dim" />
-        <span className="eva-rv-ellipsis">
-          {name} <span className="eva-rv-dim">{dir}</span>
-        </span>
-        <span className="eva-rv-spacer" />
-        <CitedStats file={file} />
+    <div className="eva-rv-gcard eva-rv-ghunk" data-gfile={file.path}>
+      <details open>
+        <summary className="eva-rv-gcard-head">
+          <IconChevronRight size={14} className="eva-rv-ghunk-caret eva-rv-dim" aria-hidden />
+          <IconFile size={14} className="eva-rv-dim" aria-hidden />
+          <span className="eva-rv-ellipsis">
+            {name} <span className="eva-rv-dim">{dir}</span>
+          </span>
+          <span className="eva-rv-spacer" />
+          <CitedStats file={file} />
+        </summary>
+        <DiffView
+          hunks={file.hunks}
+          mode={mode}
+          path={file.path}
+          annotate={(lines) => {
+            const items = calloutsFor(file.callouts, lines)
+            return items.length > 0 ? <Callouts items={items} /> : null
+          }}
+        />
+      </details>
+      <div className="eva-rv-ghunk-tools">
         <FileMenu url={`${pr.url}/files`} onViewInDiff={() => onViewInDiff(file.path)} />
       </div>
-      <DiffView
-        hunks={file.hunks}
-        mode={mode}
-        path={file.path}
-        annotate={(lines) => {
-          const items = calloutsFor(file.callouts, lines)
-          return items.length > 0 ? <Callouts items={items} /> : null
-        }}
-      />
     </div>
   )
 }

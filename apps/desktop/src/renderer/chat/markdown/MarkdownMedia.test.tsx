@@ -9,6 +9,7 @@ import { invoke } from '../../ipc'
 import { collectMessageImages } from './collect-images'
 import { dismissTop } from '../../hotkeys/dismiss'
 import { dispatchChord } from '../../hotkeys/router'
+import { RecordMarkdown } from '../../tickets/RecordMarkdown'
 
 vi.mock('../../ipc', () => ({ invoke: vi.fn(), on: vi.fn() }))
 vi.mock('../widgets/rich/model-scene', () => ({ mountModel: vi.fn() }))
@@ -179,6 +180,35 @@ describe('markdown media: image or inline video', () => {
       'src',
       mediaUrl('https://cdn.example.com/a.png'),
     )
+  })
+})
+
+describe('provider record Markdown', () => {
+  it('does not activate arbitrary media or privileged links and keeps viewers inside their own body', async () => {
+    const first = `/reviews/media/${'a'.repeat(40)}.png`
+    const second = `/reviews/media/${'b'.repeat(40)}.png`
+    render(
+      <MantineProvider>
+        <RecordMarkdown
+          text={[
+            `![Description screenshot](${first} "w=320")`,
+            '![Remote tracking pixel](https://example.com/t.png)',
+            '![Local file](/tmp/private.png)',
+            '[Privileged action](relay://open/settings)',
+            '```html-widget\n<p>Inert example</p>\n```',
+          ].join('\n\n')}
+        />
+        <RecordMarkdown text={`[![Comment screenshot](${second})](https://example.com/comment)`} />
+      </MantineProvider>,
+    )
+    expect(screen.getByAltText('Description screenshot')).toHaveAttribute('src', mediaUrl(first))
+    expect(screen.getByText('Remote tracking pixel: attachment unavailable')).toBeInTheDocument()
+    expect(screen.getByText('Local file: attachment unavailable')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Privileged action' })).toBeNull()
+    expect(screen.getByText('<p>Inert example</p>')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Open Comment screenshot' }))
+    expect(await screen.findByAltText('Image 1 of 1')).toHaveAttribute('src', mediaUrl(second))
+    expect(screen.queryByTestId('viewer-next')).toBeNull()
   })
 })
 

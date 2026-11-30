@@ -51,7 +51,7 @@ const detail = {
   id: 'issue-1',
   title: 'Sample',
   url: 'https://linear.app/x/issue/ENG-1/sample',
-  description: 'See ![shot](https://uploads.linear.app/a/b/shot.png "w=120")',
+  description: `See ![shot](/reviews/media/${'a'.repeat(40)}.png "w=120")`,
   state: { id: 's', name: 'In Progress', type: 'started', color: '#fff' },
   team: { id: 'team-eng', key: 'ENG' },
   project: null,
@@ -106,7 +106,7 @@ function gate(): void {
 
 const view = (data: TicketData) =>
   render(
-    <MantineProvider>
+    <MantineProvider env="test">
       <Activity data={data} focusCommentId={null} />
     </MantineProvider>,
   )
@@ -184,7 +184,7 @@ describe('Activity', () => {
   it('deleting a root confirms with its replies disclosed, then commits once', async () => {
     gate()
     const data = dataOf()
-    view(data)
+    const { rerender } = view(data)
     await menuOf('mine')
     await userEvent.click(screen.getByTestId('comment-action-delete'))
     expect(await screen.findByText(/This also deletes its 2 replies/)).toBeTruthy()
@@ -196,13 +196,26 @@ describe('Activity', () => {
     await userEvent.click(screen.getByTestId('review-confirm-post'))
     await waitFor(() => expect(data.refresh).toHaveBeenCalled())
     expect(calls('tickets.commit')).toHaveLength(1)
+    expect(screen.getAllByTestId('ticket-thread').map((t) => t.dataset.rootId)).toEqual([
+      'mine',
+      'theirs',
+    ])
+    const incoming = {
+      ...detail,
+      comments: detail.comments.filter((c) => c.id !== 'mine' && c.parentId !== 'mine'),
+    }
+    rerender(
+      <MantineProvider>
+        <Activity data={{ ...data, detail: incoming }} focusCommentId={null} />
+      </MantineProvider>,
+    )
     expect(screen.getAllByTestId('ticket-thread').map((t) => t.dataset.rootId)).toEqual(['theirs'])
   })
 
   it('a comment shows the exact text to confirm, commits once and shows once', async () => {
     gate()
     const data = dataOf()
-    view(data)
+    const { rerender } = view(data)
     await userEvent.type(screen.getByTestId('ticket-composer'), 'Ship it')
     await userEvent.click(screen.getByTestId('ticket-composer-send'))
     expect((await screen.findByTestId('review-confirm-text')).textContent).toBe('Ship it')
@@ -214,6 +227,17 @@ describe('Activity', () => {
       approvalId: 'appr',
       mutation: { kind: 'comment', issueId: 'issue-1', body: 'Ship it' },
     })
+    expect(commentEl('posted-1')).toBeUndefined()
+    expect(screen.getByText(/Linear confirmed the post/)).toBeVisible()
+    const incoming = {
+      ...detail,
+      comments: [...detail.comments, comment('posted-1', 20, { body: 'Ship it', author: me })],
+    }
+    rerender(
+      <MantineProvider>
+        <Activity data={{ ...data, detail: incoming }} focusCommentId={null} />
+      </MantineProvider>,
+    )
     expect(commentEl('posted-1')).toBeTruthy()
     expect((screen.getByTestId('ticket-composer') as HTMLTextAreaElement).value).toBe('')
   })
@@ -288,6 +312,29 @@ describe('Activity', () => {
     expect(calls('tickets.prepare')).toHaveLength(0)
   })
 
+  it('a discussion-only host allows replies and opening the reaction picker, but not issue actions', async () => {
+    gate()
+    view(dataOf({ writeMode: 'none', discussionWriteMode: 'gate' }))
+    const root = within(commentEl('theirs'))
+    await userEvent.click(root.getByRole('button', { name: 'Reply' }))
+    await userEvent.type(await screen.findByTestId('ticket-reply-box'), 'Reply here')
+    await userEvent.click(screen.getByTestId('ticket-reply-box-send'))
+    await userEvent.click(await screen.findByTestId('review-confirm-post'))
+    await waitFor(() =>
+      expect(calls('tickets.commit')[0]?.[1]).toMatchObject({
+        mutation: { kind: 'comment', issueId: detail.id, parentId: 'theirs', body: 'Reply here' },
+      }),
+    )
+    await userEvent.click(root.getByTestId('comment-react-add'))
+    await userEvent.click(await screen.findByRole('button', { name: 'React 🚀' }))
+    await waitFor(() =>
+      expect(calls('tickets.commit')[1]?.[1]).toMatchObject({
+        mutation: { kind: 'react', commentId: 'theirs', emoji: 'rocket', on: true },
+      }),
+    )
+    expect(await menuOf('mine')).not.toContain('newIssue')
+  })
+
   it('#comment-<id> opens a resolved thread, scrolls to the comment and flashes it', async () => {
     gate()
     const scrolled: Element[] = []
@@ -311,7 +358,8 @@ describe('Activity', () => {
 
   it('editing Isaac’s comment saves inline without a confirm', async () => {
     gate()
-    view(dataOf())
+    const data = dataOf()
+    const { rerender } = view(data)
     await menuOf('mine')
     await userEvent.click(screen.getByTestId('comment-action-edit'))
     const box = await screen.findByTestId('comment-edit-box')
@@ -323,6 +371,18 @@ describe('Activity', () => {
       mutation: { kind: 'editComment', commentId: 'mine', body: 'Better words' },
     })
     expect(calls('tickets.prepare')).toHaveLength(0)
+    expect(within(commentEl('mine')).queryByText('Better words')).toBeNull()
+    const incoming = {
+      ...detail,
+      comments: detail.comments.map((c) =>
+        c.id === 'mine' ? { ...c, body: 'Better words', editedAt: 12 } : c,
+      ),
+    }
+    rerender(
+      <MantineProvider>
+        <Activity data={{ ...data, detail: incoming }} focusCommentId={null} />
+      </MantineProvider>,
+    )
     expect(await within(commentEl('mine')).findByText('Better words')).toBeTruthy()
   })
 

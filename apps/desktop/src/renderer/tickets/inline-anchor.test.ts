@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
+import { plainInlineQuote } from '@relay/protocol'
 import {
   contextAt,
   findAll,
   locate,
   placeQuote,
   placeThreads,
-  plainQuote,
   type AnchorContext,
   type Placement,
 } from './inline-anchor'
@@ -30,7 +30,9 @@ describe('inline anchors', () => {
     for (const q of ['Then save the draft', 'Then **save** the draft', 'save the draft again']) {
       expect(placeQuote(text, q, null)).toMatchObject({ kind: 'anchored', ambiguous: false })
     }
-    expect(plainQuote('see [the docs](https://x.test/a) and `code`')).toBe('seethedocsandcode')
+    expect(plainInlineQuote('see [the docs](https://x.test/a) and `code`')).toBe(
+      'seethedocsandcode',
+    )
     // Its start and end map back to the text nodes it spans.
     const hit = findAll(text, 'save the draft')[0]!
     const lengths = pieces.map((p) => p.length)

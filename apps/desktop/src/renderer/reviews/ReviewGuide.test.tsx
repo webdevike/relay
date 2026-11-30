@@ -28,6 +28,7 @@ const PR = {
   head: 'lock',
   headSha: 'head1',
   baseSha: 'base1',
+  body: '## Summary\nOnly change the edit policy.\n\n## Visual proof\n### After\nThe locked banner is shown.\n\n## Notes\nKeep this out of proof.',
   updatedAt: 1,
   files: fixture.input.files.map((f) => ({ ...f, change: 'MODIFIED' })),
   diff: fixture.input.diff,
@@ -73,6 +74,10 @@ describe('ReviewGuide', () => {
     expect(within(sections[0]!).getByText('Minutes, not milliseconds')).toBeTruthy()
     expect(within(sections[0]!).getAllByTestId('review-diff-annotation')).toHaveLength(2)
     expect(within(sections[0]!).getByText('What to check')).toBeTruthy()
+    const proof = screen.getByTestId('review-guide-proof')
+    expect(within(proof).getByRole('heading', { name: 'After' })).toBeTruthy()
+    expect(proof).toHaveTextContent('The locked banner is shown.')
+    expect(proof).not.toHaveTextContent('Keep this out of proof.')
     // The lockfile is not in any section; it is listed with View in Diff.
     expect(screen.queryByText('pnpm-lock.yaml', { selector: '[data-gfile] *' })).toBeNull()
     const notCovered = screen.getByTestId('review-guide-not-covered')

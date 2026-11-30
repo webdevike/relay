@@ -7,6 +7,7 @@
  * Everything else stays a picture.
  */
 import type { Drop } from "@relay/protocol";
+import { isHostRecordMedia } from "@relay/protocol/record-media";
 import { imageSrcKind } from "./markdown";
 
 export interface VideoEmbed {
@@ -20,6 +21,10 @@ export interface VideoEmbed {
 }
 
 const VIDEO_PATH = /\.(mp4|m4v|mov|webm)$/i;
+
+function servedPath(path: string): string {
+  return isHostRecordMedia(path) ? path.slice(0, path.lastIndexOf("/")) : path;
+}
 
 export function videoEmbedOf(src: string, drops: readonly Drop[]): VideoEmbed | null {
   switch (imageSrcKind(src)) {
@@ -37,7 +42,7 @@ export function videoEmbedOf(src: string, drops: readonly Drop[]): VideoEmbed | 
           return { ...rest, src, ...(poster !== undefined && { poster: `${url.origin}${poster}` }) };
         }
       }
-      return VIDEO_PATH.test(url.pathname) ? { src } : null;
+      return VIDEO_PATH.test(servedPath(url.pathname)) ? { src } : null;
     }
     case "drop":
       return dropVideo(src, drops);
@@ -64,14 +69,14 @@ export interface AudioEmbed {
   durationMs?: number;
 }
 
-const AUDIO_PATH = /\.(mp3|m4a|aac|wav|flac)$/i;
+const AUDIO_PATH = /\.(mp3|m4a|aac|wav|flac|ogg)$/i;
 
 export function audioEmbedOf(src: string, drops: readonly Drop[]): AudioEmbed | null {
   let path = src;
   if (imageSrcKind(src) === "remote") {
     try {
       const url = new URL(src);
-      if (imageSrcKind(url.pathname) !== "drop") return AUDIO_PATH.test(url.pathname) ? { src } : null;
+      if (imageSrcKind(url.pathname) !== "drop") return AUDIO_PATH.test(servedPath(url.pathname)) ? { src } : null;
       path = url.pathname;
     } catch {
       return null;

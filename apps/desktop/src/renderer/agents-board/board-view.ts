@@ -1,4 +1,5 @@
 import { AGENT_COLUMNS, type AgentBoard, type AgentCard, type AgentColumn } from '@evaos/contract'
+import type { HandledTarget } from '@relay/protocol'
 
 export const COLUMN_TITLE: Record<AgentColumn, string> = {
   queued: 'Queued',
@@ -11,6 +12,7 @@ export const COLUMN_TITLE: Record<AgentColumn, string> = {
 
 export type CardTicket = NonNullable<AgentCard['ticket']>
 export type CardWaiting = NonNullable<CardTicket['waiting']>
+export type CardNeeds = NonNullable<CardTicket['needsYou']>
 export type TicketsSource = AgentBoard['sources']['tickets']
 
 export interface BoardFilters {
@@ -30,38 +32,75 @@ export function parseHidden(raw: unknown): AgentColumn[] | null {
   return AGENT_COLUMNS.filter((c) => raw.includes(c))
 }
 
-/** Someone is waiting on Isaac: an unanswered mention or a Needs you reason. */
-export function needsIsaac(c: AgentCard): boolean {
-  const t = c.ticket
-  return t ? t.waiting !== null || t.needsYou !== null : false
+const NONE: ReadonlySet<string> = new Set()
+
+/** Someone is waiting: an unanswered mention or a Needs you reason that is still live. */
+export function needsIsaac(c: AgentCard, handled: ReadonlySet<string> = NONE): boolean {
+  return waitingOf(c, handled) !== null || needsOf(c, handled) !== null
 }
 
 /** The waiting mention a card shows, unless Isaac just marked it handled here. */
 export function waitingOf(c: AgentCard, handled: ReadonlySet<string>): CardWaiting | null {
   const w = c.ticket?.waiting ?? null
-  return w !== null && !handled.has(waitingId(w)) ? w : null
+  return w !== null && !handled.has(mentionId(w.provider, w.itemId, w.commentId)) ? w : null
 }
 
-/** One waiting mention, as far as Mark as handled goes (a newer comment is a new id). */
-export function waitingId(w: CardWaiting): string {
-  return `${w.provider}:${w.itemId}:${w.commentId}`
+export function mentionTarget(w: CardWaiting): HandledTarget {
+  return { kind: 'mention', provider: w.provider, itemId: w.itemId, throughCommentId: w.commentId }
+}
+
+export function needsTarget(key: string, needs: CardNeeds): HandledTarget {
+  return { kind: 'needs', itemId: key, reasonKind: needs.kind, evidence: needs.evidence }
+}
+
+const mentionId = (provider: string, itemId: string, commentId: string): string =>
+  `${provider}:${itemId}:${commentId}`
+const needsId = (itemId: string, kind: string, evidence: string): string =>
+  `needs:${itemId}:${kind}:${evidence}`
+
+/** A changed comment or reason is new attention even while a board refresh is pending. */
+export function handledId(target: HandledTarget): string {
+  return target.kind === 'mention'
+    ? mentionId(target.provider, target.itemId, target.throughCommentId)
+    : needsId(target.itemId, target.reasonKind, target.evidence)
+}
+
+export function needsOf(c: AgentCard, handled: ReadonlySet<string>): CardNeeds | null {
+  const needs = c.ticket?.needsYou ?? null
+  // The provider's Waiting reason mirrors this comment; handling it must hide both at once.
+  if (needs?.kind === 'waiting' && c.ticket?.waiting?.commentId === needs.evidence) return null
+  return needs !== null && c.key && !handled.has(needsId(c.key, needs.kind, needs.evidence))
+    ? needs
+    : null
 }
 
 function matches(c: AgentCard, words: readonly string[]): boolean {
   if (words.length === 0) return true
-  const text = [c.key, c.title, c.session, c.agent].filter(Boolean).join(' ').toLowerCase()
+  const text = [c.key, c.title, c.session, c.agent, c.ticket?.assignee?.name]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase()
   return words.every((w) => text.includes(w))
 }
 
-/** The cards on the board: never stale ones; then the words (key, title, session, agent) and the waiting toggle. */
-export function visibleCards(cards: readonly AgentCard[], f: BoardFilters): AgentCard[] {
+/** Never show stale cards; search key, title, session, agent and assignee, then filter attention. */
+export function visibleCards(
+  cards: readonly AgentCard[],
+  f: BoardFilters,
+  handled: ReadonlySet<string> = NONE,
+): AgentCard[] {
   const words = f.query.trim().toLowerCase().split(/\s+/).filter(Boolean)
-  return cards.filter((c) => !c.stale && (!f.waitingOnly || needsIsaac(c)) && matches(c, words))
+  return cards.filter(
+    (c) => !c.stale && (!f.waitingOnly || needsIsaac(c, handled)) && matches(c, words),
+  )
 }
 
 /** How many live cards the Waiting on you toggle would keep. */
-export function waitingCount(cards: readonly AgentCard[]): number {
-  return cards.filter((c) => !c.stale && needsIsaac(c)).length
+export function waitingCount(
+  cards: readonly AgentCard[],
+  handled: ReadonlySet<string> = NONE,
+): number {
+  return cards.filter((c) => !c.stale && needsIsaac(c, handled)).length
 }
 
 /** Cards per column, in column order; `columnOf` places a card mid-move where it is going. */

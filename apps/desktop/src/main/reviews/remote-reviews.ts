@@ -32,6 +32,11 @@ import {
   PrMutation,
   REVIEWS_ACTIONS_FEATURE,
   REVIEWS_ASSISTANTS_FEATURE,
+  REVIEWS_DISCUSSION_FEATURE,
+  REVIEWS_SUBMIT_FEATURE,
+  TICKETS_DISCUSSION_FEATURE,
+  TICKETS_WRITES_FEATURE,
+  prDiscussionMutation,
   ReviewsResult,
   type ReviewsOp,
 } from '@relay/protocol'
@@ -41,7 +46,7 @@ import { emit, handle } from '../ipc/handle'
 import { cmdFrame } from '../relay/commands'
 import type { RelayFeatures, RelayFrames } from '../relay/client'
 import { OLD_HOST, createHostReviews, type HostReviews } from '../relay/host-reviews'
-import { REVIEWS_MEDIA_DIR, UNAVAILABLE_MEDIA, localizeImages } from './review-media'
+import { hostMedia, REVIEWS_MEDIA_DIR, UNAVAILABLE_MEDIA } from './review-media'
 import { storeKey } from './astra-sessions'
 import { rowStatusOf } from './row-status'
 
@@ -106,7 +111,8 @@ const HostPr = z.object({
   draft: z.boolean(),
   /** Absent from older hosts. */
   reviewDecision: z.string().nullable().optional(),
-  author: z.object({ login: z.string() }),
+  author: z.object({ login: z.string(), name: z.string().optional() }),
+  mergeable: ReviewPrSchema.shape.mergeable.catch(undefined),
   createdAt: z.number(),
   updatedAt: z.number(),
   body: z.string(),
@@ -132,6 +138,7 @@ const HostPr = z.object({
       state: z.string().nullable(),
       at: z.number(),
       id: z.number().optional().catch(undefined),
+      nodeId: z.string().max(200).optional(),
       reactions: ReviewPrSchema.shape.bodyReactions.catch(undefined),
     }),
   ),
@@ -300,14 +307,6 @@ export function refOf(url: string, items: readonly Item[]): Ref | null {
   return null
 }
 
-/** Host-relative `/reviews/media/...` image links made absolute on the host's origin; the host's unavailable placeholder stays as it is. */
-export function absoluteMedia(md: string, origin: string): string {
-  return md.replace(
-    /(!\[[^\]\n]*\]\(\s*<?)(\/reviews\/media\/)(?!unavailable[\s)>])/g,
-    `$1${origin}$2`,
-  )
-}
-
 /** The host's PR as the page's PR: commits move out of the timeline, which keeps comments and reviews. */
 export function toPr(pr: z.infer<typeof HostPr>): ReviewPr {
   const timeline = pr.timeline.flatMap((t) =>
@@ -321,6 +320,7 @@ export function toPr(pr: z.infer<typeof HostPr>): ReviewPr {
             state: t.state,
             at: t.at,
             ...(t.id === undefined ? {} : { id: t.id }),
+            ...(t.nodeId ? { nodeId: t.nodeId } : {}),
             ...(t.reactions === undefined ? {} : { reactions: t.reactions }),
           },
         ],
@@ -337,8 +337,9 @@ export function toPr(pr: z.infer<typeof HostPr>): ReviewPr {
     url: pr.url,
     state: pr.state,
     ...(pr.reviewDecision === undefined ? {} : { reviewDecision: pr.reviewDecision }),
+    ...(pr.mergeable === undefined ? {} : { mergeable: pr.mergeable }),
     draft: pr.draft,
-    author: { login: pr.author.login, avatarUrl: null },
+    author: { ...pr.author, avatarUrl: null },
     createdAt: pr.createdAt,
     updatedAt: pr.updatedAt,
     body: pr.body,
@@ -414,18 +415,6 @@ export function hostLinearIssue(host: HostReviews) {
 // The PR read through the host: remote mode always, local mode when the host takes PR writes
 // ---------------------------------------------------------------------------------------------
 
-/** Markdown with the host's served images (`/reviews/media/<file>/<token>`) fetched once into `mediaDir`, served as `/reviews/media/<file>`. */
-export function hostMedia(mediaDir: string, origin: () => string | null) {
-  return async (md: string): Promise<string> => {
-    const at = origin()
-    if (at === null || !md.includes('/reviews/media/')) return md
-    const prefix = `${at}/reviews/media/`
-    return localizeImages(absoluteMedia(md, at), mediaDir, [
-      { match: (u) => u.startsWith(prefix), headers: () => Promise.resolve({}) },
-    ])
-  }
-}
-
 /**
  * The PR as the host read it: one snapshot (body, timeline, diff, actions facts and line comments at
  * one head), its images made local. From a host with REVIEWS_ACTIONS_FEATURE it is marked
@@ -441,16 +430,32 @@ export function hostPrRead(
     const { actions, ...rest } = toPr(
       HostPr.parse((await host.req({ kind: 'pr', repo, number })).pr),
     )
-    const pr = frames.hostHas(REVIEWS_ACTIONS_FEATURE)
-      ? { ...rest, writeGate: true as const, ...(actions ? { actions } : {}) }
-      : rest
+    const full = frames.hostHas(REVIEWS_ACTIONS_FEATURE)
+    const discussion = frames.hostHas(REVIEWS_DISCUSSION_FEATURE)
+    const pr =
+      full || discussion
+        ? {
+            ...rest,
+            writeGate: true as const,
+            ...(actions ? { actions } : {}),
+            ...(discussion ? { discussionGate: true as const } : {}),
+            ...(!full ? { discussionOnly: true as const } : {}),
+          }
+        : rest
     const [body, timeline, reviewComments] = await Promise.all([
       local(pr.body),
       Promise.all(pr.timeline.map(async (t) => ({ ...t, body: await local(t.body) }))),
       pr.reviewComments &&
         Promise.all(pr.reviewComments.map(async (c) => ({ ...c, body: await local(c.body) }))),
     ])
-    return { ...pr, body, timeline, ...(reviewComments ? { reviewComments } : {}) }
+    const reviewSubmitGate = full && frames.hostHas(REVIEWS_SUBMIT_FEATURE)
+    return {
+      ...pr,
+      body,
+      timeline,
+      reviewSubmitGate,
+      ...(reviewComments ? { reviewComments } : {}),
+    }
   }
 }
 
@@ -483,8 +488,25 @@ export interface PrActions {
  * host that lists REVIEWS_ACTIONS_FEATURE (an old host closes the socket on an unknown op).
  */
 export function prActions(frames: RelayFeatures, host: Pick<HostReviews, 'req'>): PrActions {
-  const ask = async (op: ReviewsOp): Promise<PrActionAnswer> => {
-    if (!frames.hostHas(REVIEWS_ACTIONS_FEATURE)) return { unavailable: PR_ACTIONS_UNAVAILABLE }
+  const ask = async (
+    op: Extract<ReviewsOp, { kind: 'prPrepare' | 'prCommit' }>,
+  ): Promise<PrActionAnswer> => {
+    const full = frames.hostHas(REVIEWS_ACTIONS_FEATURE)
+    const discussion = frames.hostHas(REVIEWS_DISCUSSION_FEATURE)
+    if (op.mutation.kind === 'submitReview' && (!full || !frames.hostHas(REVIEWS_SUBMIT_FEATURE)))
+      return { unavailable: 'This Relay Host cannot submit a review bound to its commit.' }
+    if (
+      op.mutation.kind === 'issueReply'
+        ? !discussion
+        : !full && !(discussion && prDiscussionMutation(op.mutation.kind))
+    ) {
+      return {
+        unavailable:
+          op.mutation.kind === 'issueReply' || discussion
+            ? 'This discussion action is not enabled on Relay Host.'
+            : PR_ACTIONS_UNAVAILABLE,
+      }
+    }
     const a = await host.req(op)
     return { source: 'host', ok: a.ok !== false, ...GateAnswer.parse(a) }
   }
@@ -657,16 +679,15 @@ export function registerRemoteReviews(ctx: MainContext, d: RemoteReviewsDeps): v
 
   handle(ctx, 'reviews.comment', async ({ repo, number, body }) => {
     // A capable host's comments go only through its gate (`reviews.prCommit`), never this way.
-    if (d.frames.hostHas(REVIEWS_ACTIONS_FEATURE)) throw fail('use-gate', LEGACY_COMMENT_REFUSED)
+    if (d.frames.hostHas(REVIEWS_ACTIONS_FEATURE) || d.frames.hostHas(REVIEWS_DISCUSSION_FEATURE))
+      throw fail('use-gate', LEGACY_COMMENT_REFUSED)
     if (!d.writes) throw fail('dry-run', 'Test instance: the comment was not posted')
     const a = await host.req({ kind: 'comment', repo, number, body })
     return { url: typeof a.url === 'string' ? a.url : '' }
   })
 
-  handle(ctx, 'reviews.review', async ({ repo, number, event, body }) => {
-    if (!d.writes) throw fail('dry-run', 'Test instance: the review was not submitted')
-    await host.req({ kind: 'review', repo, number, event, body })
-    return { ok: true as const }
+  handle(ctx, 'reviews.review', async () => {
+    throw fail('use-gate', 'Reviews on this pull request require the Relay Host review gate.')
   })
 
   handle(ctx, 'reviews.rowStatus', async ({ repo, number }) => {
@@ -697,6 +718,11 @@ export function registerRemoteReviews(ctx: MainContext, d: RemoteReviewsDeps): v
   })
 
   handle(ctx, 'reviews.linearComment', async ({ issueId, parentId, body }) => {
+    if (d.frames.hostHas(TICKETS_WRITES_FEATURE) || d.frames.hostHas(TICKETS_DISCUSSION_FEATURE))
+      throw fail(
+        'use-gate',
+        'Comments on this ticket go through the Relay Host gate. Reload it and try again.',
+      )
     if (!d.writes) throw fail('dry-run', 'Test instance: the comment was not posted to Linear')
     const a = await host.req({ kind: 'linearComment', issueId, parentId, body })
     return { url: typeof a.url === 'string' ? a.url : '' }

@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
+import { Button } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
-import type { ReviewPr, ReviewRow, SlackRow } from '@evaos/contract'
+import type { SlackRow } from '@evaos/contract'
 import type { Place } from '@evaos/shell-core'
 import { invoke } from '../ipc'
 import { useReplacePlace } from '../pages/place-host'
@@ -8,9 +9,10 @@ import { ticketPlace } from '../tickets/ticket-place'
 import { SlackDetail } from './SlackDetail'
 import { ReviewsList } from './ReviewsList'
 import { PrView } from './PrView'
-import { nextAfter, prKey, queueGroups } from './review-model'
+import { nextAfter, queueGroups } from './review-model'
 import { fail } from './review-ui'
 import { loadQueue, reviewsStore, useReviews, useReviewsSurface } from './reviews-store'
+import { useReviewPr } from './use-review-pr'
 import './reviews.css'
 
 /**
@@ -47,7 +49,7 @@ function useTicketAsk(): void {
   }, [ask, replace])
 }
 
-/** Reviews: the pull request or Slack thread picked in the sidebar queue (Guide, Diff, Comments). */
+/** Reviews: the pull request or Slack thread picked in the queue. */
 export function ReviewsPage(_: { place: Place }) {
   useReviewsSurface()
   useTicketAsk()
@@ -57,8 +59,7 @@ export function ReviewsPage(_: { place: Place }) {
   const selected = useReviews((s) => s.selected)
   const thread = useReviews((s) => s.thread)
   const slack = useReviews((s) => s.slack)
-  const [pr, setPr] = useState<{ key: string; pr: ReviewPr; at: number } | null>(null)
-  const [prError, setPrError] = useState<string | null>(null)
+  const { data: pr, error: prError, load: loadPr } = useReviewPr(selected)
   const [now, setNow] = useState(Date.now())
 
   useEffect(() => {
@@ -66,24 +67,11 @@ export function ReviewsPage(_: { place: Place }) {
     return () => clearInterval(t)
   }, [])
 
-  const loadPr = useCallback(async (row: ReviewRow): Promise<boolean> => {
-    setPrError(null)
-    const r = await invoke('reviews.pr', { repo: row.repo, number: row.number })
-    if (r.ok) setPr({ key: prKey(row), pr: r.value, at: Date.now() })
-    else setPrError(r.error.message)
-    return r.ok
-  }, [])
-
-  useEffect(() => {
-    if (selected && pr?.key !== prKey(selected)) void loadPr(selected)
-  }, [selected, pr, loadPr])
-
   const done = async (): Promise<void> => {
     if (!queue || !pr || !selected) return
     if (!(await markDone(pr.pr.url, Math.max(selected.updatedAt, pr.pr.updatedAt)))) return
     const next = nextAfter(queueGroups(reviewsStore.getState().queue ?? queue, view), pr.key)
     reviewsStore.setState({ selected: next })
-    if (!next) setPr(null)
     notifications.show({ message: `Done: ${pr.pr.title}`, color: 'green' })
   }
 
@@ -98,7 +86,6 @@ export function ReviewsPage(_: { place: Place }) {
     notifications.show({ message: `Done: ${row.channelName}`, color: 'green' })
   }
 
-  const shown = selected && pr?.key === prKey(selected) ? pr : null
   return (
     <div className="eva-rv" data-testid="reviews-page">
       {thread ? (
@@ -111,25 +98,35 @@ export function ReviewsPage(_: { place: Place }) {
         />
       ) : error ? (
         <div className="eva-rv-placeholder eva-rv-error">Couldn't read GitHub: {error}</div>
-      ) : shown ? (
+      ) : pr ? (
         <PrView
-          pr={shown.pr}
-          fetchedAt={shown.at}
+          key={pr.key}
+          pr={pr.pr}
+          fetchedAt={pr.at}
           now={now}
           onBack={() => {
             reviewsStore.setState({ selected: null })
-            setPr(null)
           }}
           onRefresh={() => {
-            if (selected) void loadPr(selected)
+            void loadPr()
             void loadQueue(true)
           }}
-          onReload={() => (selected ? loadPr(selected) : Promise.resolve(false))}
+          onReload={loadPr}
+          refreshError={prError}
           onDone={() => void done()}
         />
-      ) : selected || prError ? (
-        <div className="eva-rv-placeholder eva-rv-dim">
-          {prError ? `Couldn't load the pull request: ${prError}` : 'Loading the pull request...'}
+      ) : selected ? (
+        <div className="eva-rv-placeholder eva-rv-dim eva-rv-pr-loading" role="status">
+          {prError ? (
+            <>
+              <span>Couldn't load the pull request: {prError}</span>
+              <Button size="xs" variant="default" onClick={() => void loadPr()}>
+                Retry
+              </Button>
+            </>
+          ) : (
+            'Loading the pull request...'
+          )}
         </div>
       ) : (
         <ReviewsList variant="page" />

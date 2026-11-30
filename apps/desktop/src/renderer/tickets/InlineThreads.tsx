@@ -15,9 +15,11 @@ import {
 import { createPortal } from 'react-dom'
 import { ActionIcon, Badge, Button } from '@mantine/core'
 import { IconX } from '@tabler/icons-react'
-import { EvaPopover } from '../overlay'
+import { EvaMenu, EvaPopover } from '../overlay'
 import type { Thread } from './activity-model'
 import { contextAt, locate, placeThreads, type AnchorContext } from './inline-anchor'
+import { useLocalAnnotations, type LocalAnnotation } from './local-annotations'
+import { LocalAnnotationThread, LocalTextEditor } from './LocalAnnotationThread'
 import { SelectionToolbar, type Box } from './SelectionToolbar'
 
 /** The description's parts the inline threads draw into. */
@@ -28,6 +30,14 @@ export interface InlineHost {
   layer: HTMLElement
   /** Below it: the Resolved toggle and the threads on removed text. */
   foot: HTMLElement
+}
+
+function inlineHostOf(el: HTMLElement | null): InlineHost | null {
+  if (!el) return null
+  const body = el.querySelector<HTMLElement>('[data-inline-body]')
+  const layer = el.querySelector<HTMLElement>('[data-inline-layer]')
+  const foot = el.querySelector<HTMLElement>('[data-inline-foot]')
+  return body && layer && foot ? { body, layer, foot } : null
 }
 
 const hosts = new Map<string, InlineHost>()
@@ -41,11 +51,8 @@ const subscribe = (cb: () => void): (() => void) => {
 export function useInlineHostRef(key: string): (el: HTMLElement | null) => void {
   return useCallback(
     (el: HTMLElement | null) => {
-      const part = (name: string) => el?.querySelector<HTMLElement>(`[data-inline-${name}]`)
-      const body = part('body')
-      const layer = part('layer')
-      const foot = part('foot')
-      if (body && layer && foot) hosts.set(key, { body, layer, foot })
+      const host = inlineHostOf(el)
+      if (host) hosts.set(key, host)
       else hosts.delete(key)
       for (const cb of [...listeners]) cb()
     },
@@ -64,6 +71,9 @@ export interface InlineDraft {
   anchor: AnchorContext
   at: Box
 }
+
+type InlineItem = Thread | LocalAnnotation
+const BLOCKS = 'p,h1,h2,h3,h4,h5,h6,li,pre,blockquote,td,th'
 
 interface Placed {
   id: string
@@ -107,12 +117,12 @@ function boxesOf(r: Range, origin: DOMRect): Box[] {
 type Placement = { shown: Placed[]; removed: string[] }
 
 /** What placing depends on: each root's quote, saved context and resolved state. */
-const placingKey = (threads: readonly Thread[]): string =>
+const placingKey = (threads: readonly InlineItem[]): string =>
   JSON.stringify(
     threads.map((t) => [t.root.id, t.root.quotedText, t.root.anchor, t.root.resolvedAt]),
   )
 
-function measure(host: InlineHost, threads: readonly Thread[]): Placement {
+function measure(host: InlineHost, threads: readonly InlineItem[]): Placement {
   const nodes = textNodes(host.body)
   const joined = nodes.map((n) => n.data).join('')
   const roots = threads.map((t) => t.root)
@@ -128,7 +138,7 @@ function measure(host: InlineHost, threads: readonly Thread[]): Placement {
 }
 
 /** Each thread's highlight boxes, and the threads whose quote is gone; kept current on resize. */
-function usePlacement(host: InlineHost, text: string, threads: readonly Thread[]): Placement {
+function usePlacement(host: InlineHost, text: string, threads: readonly InlineItem[]): Placement {
   const [placed, setPlaced] = useState<Placement>({ shown: [], removed: [] })
   const latest = useRef(threads)
   latest.current = threads
@@ -149,24 +159,36 @@ function usePlacement(host: InlineHost, text: string, threads: readonly Thread[]
   return placed
 }
 
-/** The selection inside the description as a new comment's draft; null when there is none. */
-function selectedIn(host: InlineHost): InlineDraft | null {
-  const s = window.getSelection()
-  if (!s || s.rangeCount === 0 || s.isCollapsed) return null
-  const range = s.getRangeAt(0)
-  const quote = s.toString().trim()
-  if (!quote || !host.body.contains(range.commonAncestorContainer)) return null
-  // Rendered offsets: the text from the description's start to the selection's.
+function draftAt(
+  host: InlineHost,
+  range: Range,
+  quote = range.toString().trim(),
+): InlineDraft | null {
+  const raw = range.toString()
+  if (!quote || !raw.trim()) return null
   const before = document.createRange()
   before.setStart(host.body, 0)
   before.setEnd(range.startContainer, range.startOffset)
-  const start = before.toString().length
+  const offset = before.toString().length
   const joined = textNodes(host.body)
     .map((n) => n.data)
     .join('')
-  const span = { start, end: start + range.toString().length }
+  const span = {
+    start: offset + raw.length - raw.trimStart().length,
+    end: offset + raw.trimEnd().length,
+  }
   const [at] = boxesOf(range, host.layer.getBoundingClientRect())
   return at ? { quote, anchor: contextAt(joined, span), at } : null
+}
+
+/** The selection, only if wholly inside the description. */
+function selectedIn(host: InlineHost): InlineDraft | null {
+  const selection = window.getSelection()
+  if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return null
+  const range = selection.getRangeAt(0)
+  return host.body.contains(range.commonAncestorContainer)
+    ? draftAt(host, range, selection.toString().trim())
+    : null
 }
 
 /** The words selected in the description, where they sit and the box over them; null when none. */
@@ -204,9 +226,11 @@ function Highlights({
   shown,
   quoteOf,
   onOpen,
+  local,
 }: {
   shown: readonly Placed[]
   quoteOf: (id: string) => string
+  local: (id: string) => boolean
   onOpen: (id: string) => void
 }) {
   return shown.flatMap((p) =>
@@ -219,7 +243,12 @@ function Highlights({
         // One tab stop per thread; the rest of its lines are drawn only.
         tabIndex={i === 0 ? 0 : -1}
         aria-hidden={i === 0 ? undefined : true}
-        aria-label={i === 0 ? `Comment thread on “${quoteOf(p.id)}”` : undefined}
+        aria-label={
+          i === 0
+            ? `${local(p.id) ? 'Local note' : 'Comment thread'} on “${quoteOf(p.id)}”`
+            : undefined
+        }
+        data-local={local(p.id) || undefined}
         data-resolved={p.resolved || undefined}
         data-root-id={p.id}
         data-testid="inline-highlight"
@@ -233,6 +262,9 @@ export interface InlineThreadsProps {
   host: InlineHost
   /** The description's source: re-placed when it changes. */
   text: string
+  /** Stable record URL, separate from provider identity/approval. */
+  scope: string
+  localAuthor?: string | undefined
   /** The inline threads (roots on the description). */
   threads: readonly Thread[]
   canComment: boolean
@@ -242,7 +274,143 @@ export interface InlineThreadsProps {
   onDraft: (d: InlineDraft | null) => void
   renderThread: (t: Thread) => ReactNode
   renderDraft: (d: InlineDraft) => ReactNode
-  onQuote: (text: string) => void
+  onQuote?: (text: string) => void
+}
+
+function InlineList({
+  title,
+  items,
+  placed,
+  onOpen,
+  onRemove,
+  renderUnplaced,
+}: {
+  title: string
+  items: readonly InlineItem[]
+  placed: Placement
+  onOpen: (id: string) => void
+  onRemove?: (id: string) => void
+  renderUnplaced?: (item: LocalAnnotation) => ReactNode
+}) {
+  if (!items.length) return null
+  return (
+    <section
+      className="eva-tk-inline-list"
+      aria-label={title}
+      data-testid={onRemove ? 'local-annotations' : 'inline-comments'}
+    >
+      <strong>{title}</strong>
+      {items.map((item) => {
+        const { root } = item
+        const hit = placed.shown.find((entry) => entry.id === root.id)
+        const replies = item.replies.length
+        const local = 'local' in item
+        return (
+          <div
+            key={root.id}
+            className="eva-tk-inline-entry"
+            data-testid={local ? 'local-annotation' : 'inline-comment'}
+            data-resolved={root.resolvedAt !== null || undefined}
+          >
+            <blockquote className="eva-tk-quoted">{root.quotedText}</blockquote>
+            {local ? (
+              <div className="eva-tk-local-actions">
+                <strong>{item.root.author}</strong>
+                <span className="eva-rv-dim">On this device</span>
+                {root.resolvedAt === null ? null : (
+                  <Badge size="xs" color="gray" variant="light">
+                    Resolved
+                  </Badge>
+                )}
+              </div>
+            ) : null}
+            <div className="eva-tk-inline-preview">{root.body}</div>
+            {replies > 0 ? (
+              <span className="eva-rv-dim">{`${replies} ${replies === 1 ? 'reply' : 'replies'}`}</span>
+            ) : null}
+            {hit?.rects.length ? (
+              <Button size="compact-xs" variant="subtle" onClick={() => onOpen(root.id)}>
+                Jump to {local ? 'note' : 'thread'}
+              </Button>
+            ) : (
+              <>
+                <span className="eva-rv-dim">Original text unavailable</span>
+                {local ? (
+                  <Button size="compact-xs" variant="subtle" onClick={() => onOpen(root.id)}>
+                    Open local thread
+                  </Button>
+                ) : null}
+                {local ? renderUnplaced?.(item) : null}
+              </>
+            )}
+            {onRemove ? (
+              <Button
+                size="compact-xs"
+                color="gray"
+                variant="subtle"
+                onClick={() => onRemove(root.id)}
+              >
+                Delete local note
+              </Button>
+            ) : null}
+          </div>
+        )
+      })}
+    </section>
+  )
+}
+
+function BlockPicker({ host, onPick }: { host: InlineHost; onPick: (draft: InlineDraft) => void }) {
+  const [blocks, setBlocks] = useState<HTMLElement[]>([])
+  const [opened, setOpened] = useState(false)
+  return (
+    <div className="eva-tk-blockpicker" data-open={opened || undefined}>
+      <EvaMenu
+        opened={opened}
+        returnFocus={false}
+        onChange={(open) => {
+          setOpened(open)
+          if (!open) return
+          const leaves = [...host.body.querySelectorAll<HTMLElement>(BLOCKS)].filter(
+            (block) => block.textContent?.trim() && !block.querySelector(BLOCKS),
+          )
+          setBlocks(leaves.length > 0 ? leaves : host.body.textContent?.trim() ? [host.body] : [])
+        }}
+      >
+        <EvaMenu.Target>
+          <Button
+            variant="default"
+            size="compact-xs"
+            color="gray"
+            data-testid="selection-block-annotate"
+          >
+            Annotate block
+          </Button>
+        </EvaMenu.Target>
+        <EvaMenu.Dropdown>
+          <EvaMenu.Label>Save a local note on a block</EvaMenu.Label>
+          {blocks.map((block, i) => (
+            <EvaMenu.Item
+              key={i}
+              data-testid="selection-block-option"
+              onClick={() => {
+                block.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
+                requestAnimationFrame(() => {
+                  if (!block.isConnected) return
+                  const range = document.createRange()
+                  range.selectNodeContents(block)
+                  const draft = draftAt(host, range)
+                  if (draft) onPick(draft)
+                })
+              }}
+            >
+              {block.textContent?.trim().slice(0, 95)}
+            </EvaMenu.Item>
+          ))}
+        </EvaMenu.Dropdown>
+      </EvaMenu>
+    </div>
+  )
 }
 
 function Foot({
@@ -348,13 +516,23 @@ function popoverOf(
 
 export function InlineThreads(p: InlineThreadsProps) {
   const [showResolved, setShowResolved] = useState(false)
-  const placed = usePlacement(p.host, p.text, p.threads)
-  const shown = placed.shown.filter((x) => showResolved || !x.resolved)
+  const localWrites = useLocalAnnotations(p.scope, p.localAuthor ?? 'You')
+  const { notes, add, remove } = localWrites
+  const [localDraft, setLocalDraft] = useState<InlineDraft | null>(null)
+  const [localError, setLocalError] = useState<string | null>(null)
+  const all = [...p.threads, ...notes]
+  const placed = usePlacement(p.host, p.text, all)
+  const localIds = new Set(notes.map((note) => note.root.id))
+  const shown = placed.shown.filter(
+    (x) => !x.resolved || x.id === p.open || (showResolved && !localIds.has(x.id)),
+  )
   const selected = useSelected(p.host)
   const { onOpen, onDraft } = p
   const open = useCallback(
     (id: string) => {
       onDraft(null)
+      setLocalDraft(null)
+      setLocalError(null)
       onOpen(id)
     },
     [onOpen, onDraft],
@@ -362,44 +540,182 @@ export function InlineThreads(p: InlineThreadsProps) {
   useHitTest(p.host, shown, open)
   const byId = new Map(p.threads.map((t) => [t.root.id, t]))
   const close = (): void => {
+    setLocalDraft(null)
+    setLocalError(null)
     onDraft(null)
     onOpen(null)
   }
-  const pop = popoverOf(p, placed, byId)
+  const local = notes.find((note) => note.root.id === p.open)
+  const pop = localDraft
+    ? {
+        at: localDraft.at,
+        ambiguous: false,
+        body: (
+          <div className="eva-tk-inline-draft">
+            <blockquote className="eva-tk-quoted">{localDraft.quote}</blockquote>
+            <LocalTextEditor
+              label="Local annotation"
+              textareaId="inline-local-note"
+              saveLabel="Save local note"
+              saveId="inline-local-save"
+              onSave={(text) => {
+                try {
+                  add(localDraft, text)
+                  close()
+                  return true
+                } catch {
+                  setLocalError('Could not save the local note on this device.')
+                  return false
+                }
+              }}
+              autoFocus
+            />
+            {localError ? <div role="alert">{localError}</div> : null}
+          </div>
+        ),
+      }
+    : local
+      ? {
+          at: placed.shown.find((entry) => entry.id === p.open)?.rects[0] ?? null,
+          ambiguous: false,
+          body: <LocalAnnotationThread key={local.root.id} thread={local} writes={localWrites} />,
+        }
+      : popoverOf(p, placed, byId)
+  const startLocal = (draft: InlineDraft): void => {
+    window.getSelection()?.removeAllRanges()
+    setLocalError(null)
+    onDraft(null)
+    onOpen(null)
+    setLocalDraft(draft)
+  }
+  const jump = (id: string): void => {
+    open(id)
+    requestAnimationFrame(() => {
+      p.host.layer
+        .querySelector(`[data-root-id="${CSS.escape(id)}"]`)
+        ?.scrollIntoView({ block: 'center' })
+    })
+  }
   const layer = (
     <>
       <Highlights
         shown={shown}
-        quoteOf={(id) => byId.get(id)?.root.quotedText ?? ''}
+        quoteOf={(id) => all.find((t) => t.root.id === id)?.root.quotedText ?? ''}
+        local={(id) => localIds.has(id)}
         onOpen={open}
       />
-      {selected && !p.draft ? (
+      {selected && !p.draft && !localDraft ? (
         <SelectionToolbar
           at={{ ...selected.at, top: selected.at.top - 30 }}
           canComment={p.canComment}
           onComment={() => {
+            window.getSelection()?.removeAllRanges()
             onOpen(null)
             onDraft(selected)
           }}
-          onQuote={() => p.onQuote(selected.quote)}
+          {...(p.onQuote && {
+            onQuote: () => {
+              window.getSelection()?.removeAllRanges()
+              p.onQuote?.(selected.quote)
+            },
+          })}
+          onAnnotate={() => startLocal(selected)}
         />
       ) : null}
       <ThreadPopover at={pop.at} ambiguous={pop.ambiguous} body={pop.body} onClose={close} />
     </>
   )
   const foot = (
-    <Foot
-      removed={placed.removed.flatMap((id) => byId.get(id) ?? [])}
-      resolvedCount={p.threads.filter((t) => t.root.resolvedAt !== null).length}
-      showResolved={showResolved}
-      onToggle={() => setShowResolved((s) => !s)}
-      renderThread={p.renderThread}
-    />
+    <>
+      {p.text.trim() ? <BlockPicker host={p.host} onPick={startLocal} /> : null}
+      {localError && !localDraft ? <div role="alert">{localError}</div> : null}
+      <InlineList
+        title="Inline discussion"
+        items={p.threads.filter(
+          (t) => t.root.resolvedAt === null && !placed.removed.includes(t.root.id),
+        )}
+        placed={placed}
+        onOpen={jump}
+      />
+      <InlineList
+        title="Local annotations"
+        items={notes}
+        placed={placed}
+        onOpen={jump}
+        renderUnplaced={(item) =>
+          item.root.id === p.open ? (
+            <LocalAnnotationThread key={item.root.id} thread={item} writes={localWrites} />
+          ) : null
+        }
+        onRemove={(id) => {
+          try {
+            remove(id)
+            if (p.open === id) close()
+            setLocalError(null)
+          } catch {
+            setLocalError('Could not delete the local note on this device.')
+          }
+        }}
+      />
+      <Foot
+        removed={placed.removed.flatMap((id) => byId.get(id) ?? [])}
+        resolvedCount={p.threads.filter((t) => t.root.resolvedAt !== null).length}
+        showResolved={showResolved}
+        onToggle={() => setShowResolved((s) => !s)}
+        renderThread={p.renderThread}
+      />
+    </>
   )
   return (
     <>
       {createPortal(layer, p.host.layer)}
       {createPortal(foot, p.host.foot)}
     </>
+  )
+}
+
+/** Selectable Markdown block with a device-only discussion, usable outside the ticket description. */
+export function LocalAnnotationSurface({
+  scope,
+  text,
+  children,
+  onQuote,
+  testid,
+  localAuthor,
+}: {
+  scope: string
+  text: string
+  children: ReactNode
+  onQuote?: (text: string) => void
+  testid?: string
+  localAuthor?: string | undefined
+}) {
+  const [host, setHost] = useState<InlineHost | null>(null)
+  const ref = useCallback((el: HTMLElement | null) => setHost(inlineHostOf(el)), [])
+  const [open, setOpen] = useState<string | null>(null)
+  return (
+    <div ref={ref} className="eva-tk-inline" data-testid={testid}>
+      <div data-inline-body>{children}</div>
+      <div className="eva-tk-inline-layer" data-inline-layer />
+      <div className="eva-tk-inline-foot" data-inline-foot />
+      {host ? (
+        <InlineThreads
+          key={scope}
+          host={host}
+          scope={scope}
+          text={text}
+          localAuthor={localAuthor}
+          threads={[]}
+          open={open}
+          onOpen={setOpen}
+          canComment={false}
+          draft={null}
+          onDraft={() => undefined}
+          renderThread={() => null}
+          renderDraft={() => null}
+          {...(onQuote ? { onQuote } : {})}
+        />
+      ) : null}
+    </div>
   )
 }

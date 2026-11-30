@@ -66,6 +66,15 @@ describe('board view', () => {
     expect(keys({ ...DEFAULT_FILTERS, query: 'old thing' })).toEqual([])
   })
 
+  it('matches the synced assignee even when there is no agent', () => {
+    const assigned = cardOf({
+      ticket: ticketOf({ assignee: { name: 'Test Owner', avatarUrl: null } }),
+    })
+    expect(visibleCards([assigned], { ...DEFAULT_FILTERS, query: 'test owner' })).toEqual([
+      assigned,
+    ])
+  })
+
   it('Waiting on you keeps waiting mentions and Needs you cards, and counts them', () => {
     const waitingOnly = { ...DEFAULT_FILTERS, waitingOnly: true }
     expect(visibleCards(cards, waitingOnly).map((c) => c.key)).toEqual(['ENG-1', 'ENG-3'])
@@ -85,6 +94,30 @@ describe('board view', () => {
     expect(waitingOf(card, new Set(['linear:ENG-1:c-1']))).toBeNull()
     const newer = cardOf({ ticket: ticketOf({ waiting: waitingFrom('Chris Doe', 'c-2') }) })
     expect(waitingOf(newer, new Set(['linear:ENG-1:c-1']))).not.toBeNull()
+  })
+
+  it('keeps the filter and count aligned with handled attention while the board refreshes', () => {
+    const mention = cards[0]!.ticket!.waiting!
+    const mirrored = cardOf({
+      key: 'ENG-1',
+      ticket: ticketOf({
+        waiting: mention,
+        needsYou: {
+          kind: 'waiting',
+          text: 'Waiting for a reply',
+          action: { kind: 'reply', label: 'Reply', pr: null },
+          evidence: mention.commentId,
+        },
+      }),
+    })
+    const shown = [mirrored, cards[2]!]
+    const f = { ...DEFAULT_FILTERS, waitingOnly: true }
+    const handled = new Set(['linear:ENG-1:c-1'])
+    expect(visibleCards(shown, f, handled).map((c) => c.key)).toEqual(['ENG-3'])
+    expect(waitingCount(shown, handled)).toEqual(1)
+    handled.add('needs:ENG-3:merge:sha')
+    expect(visibleCards(shown, f, handled)).toEqual([])
+    expect(waitingCount(shown, handled)).toEqual(0)
   })
 
   it('counts cards per column, placing a card mid-move where it is going', () => {

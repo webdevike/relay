@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Text, UnstyledButton } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
-import { IconBox, IconCircleDashed, IconExternalLink } from '@tabler/icons-react'
+import { IconBox, IconCircleDashed, IconExternalLink, IconTag } from '@tabler/icons-react'
 import type { AgentCard, LinearTicket } from '@evaos/contract'
 import type { Place } from '@evaos/shell-core'
 import {
@@ -16,6 +16,9 @@ import { COLUMN_TITLE } from '../agents-board/board-view'
 import { PR_ICON, PersonAvatar } from '../agents-board/CardChips'
 import type { TicketPr } from '../agents-board/ticket-prs'
 import { ApprovalNote } from './ApprovalNote'
+import { useIssueActionsEnabled } from './IssueActions'
+import { EvaMenu } from '../overlay'
+import { MutationNotice } from './Composer'
 import {
   LinearStatus,
   PRIORITY_LABEL,
@@ -243,16 +246,52 @@ function Properties({ data, card, f }: { data: TicketData; card: AgentCard | nul
   )
 }
 
-function Labels({ f }: { f: SideFacts }) {
+function Labels({ f, data }: { f: SideFacts; data: TicketData }) {
+  const enabled = useIssueActionsEnabled() && data.writeMode === 'gate'
+  const [open, setOpen] = useState(false)
+  const w = useTicketMutation(data.me.linearViewerId, data.refresh)
+  const d = data.detail
+  const choices = d?.availableLabels?.filter(
+    (l) => !d.labels.some((current) => current.id === l.id),
+  )
   return (
     <Section title="Labels">
-      {f.labels.length === 0 ? <div className="eva-tk-prow eva-tk-dim">No labels</div> : null}
+      {!enabled && !f.labels.length ? (
+        <div className="eva-tk-prow eva-tk-dim">No labels</div>
+      ) : null}
       {f.labels.map((l) => (
         <div key={l.name} className="eva-tk-prow">
           <i className="eva-tk-dot" style={{ background: l.color }} aria-hidden />
           {l.name}
         </div>
       ))}
+      {enabled && d ? (
+        <EvaMenu opened={open} onChange={setOpen} position="bottom-start">
+          <EvaMenu.Target>
+            <UnstyledButton
+              className="eva-tk-prow eva-tk-dim"
+              disabled={w.view.kind === 'committing'}
+            >
+              <IconTag size={15} stroke={1.5} /> Add label
+            </UnstyledButton>
+          </EvaMenu.Target>
+          <EvaMenu.Dropdown style={{ maxHeight: 300, overflowY: 'auto' }}>
+            {choices?.length ? (
+              choices.map((l) => (
+                <EvaMenu.Item
+                  key={l.id}
+                  onClick={() => w.run({ kind: 'addLabel', issueId: d.id, labelId: l.id })}
+                >
+                  {l.name}
+                </EvaMenu.Item>
+              ))
+            ) : (
+              <EvaMenu.Label>No more team labels</EvaMenu.Label>
+            )}
+          </EvaMenu.Dropdown>
+        </EvaMenu>
+      ) : null}
+      <MutationNotice view={w.view} onRetry={w.retry} onDismiss={w.cancel} />
     </Section>
   )
 }
@@ -374,7 +413,7 @@ export function TicketSidebar({
   return (
     <aside className="eva-tk-side" data-testid="ticket-sidebar" aria-label="Properties">
       <Properties data={data} card={card} f={f} />
-      {at.kind === 'key' ? <Labels f={f} /> : null}
+      {at.kind === 'key' ? <Labels f={f} data={data} /> : null}
       {at.kind === 'key' ? <Project f={f} /> : null}
       <Prs at={at} prs={prs} go={go} />
       {data.legacy ? <Links ticket={data.legacy} /> : null}

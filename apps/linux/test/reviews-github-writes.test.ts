@@ -2,7 +2,7 @@ import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { PrMutation } from "@relay/protocol";
+import { prIssueReplyBody, type PrMutation } from "@relay/protocol";
 import type { ToolResult, ToolRun } from "../src/reviews/exec";
 import { GitHub, ghGraphql } from "../src/reviews/github";
 import { githubExecutor, StaleGithubCredential } from "../src/reviews/github-writes";
@@ -91,7 +91,7 @@ class FakeGh {
 
   /** Writes only (no reads). */
   writes(): string[][] {
-    return this.calls.filter((a) => a[0] === "pr" || a[0] === "run" || (a[0] === "api" && a[1] !== "graphql" && (a.includes("POST") || a.includes("PUT") || a.includes("DELETE") || a.includes("-F") || a.some((x) => x.endsWith("/replies")))));
+    return this.calls.filter((a) => a[0] === "pr" || a[0] === "run" || (a[0] === "api" && a[1] !== "graphql" && (a.includes("POST") || a.includes("PUT") || a.includes("DELETE") || a.includes("-F") || a.some((x) => x.endsWith("/replies") || x.startsWith("body=")))));
   }
 
   private graphql(): ToolResult {
@@ -222,8 +222,10 @@ class FakeGh {
     const field = (k: string): string => (a.find((x) => x.startsWith(`${k}=`)) ?? "").slice(k.length + 1);
     const id = this.nextId++;
     const reply = /comments\/(\d+)\/replies$/.exec(path);
-    this.reviewComments.push({ id, login: "webdevike", body: field("body"), created_at: new Date(T0).toISOString(), url: `https://github.com/r/${String(id)}`, path: reply === null ? field("path") : null, reply: reply === null ? null : Number(reply[1]) });
-    return this.lost(ok(JSON.stringify({ id, html_url: `https://github.com/r/${String(id)}` })));
+    const issue = path.includes("/issues/");
+    const url = issue ? `https://github.com/${REPO}/pull/${String(N)}#issuecomment-${String(id)}` : `https://github.com/r/${String(id)}`;
+    this.listed(path).push({ id, login: "webdevike", body: field("body"), created_at: new Date(T0).toISOString(), url, path: issue || reply !== null ? null : field("path"), reply: reply === null ? null : Number(reply[1]) });
+    return this.lost(ok(JSON.stringify({ id, html_url: url })));
   }
 }
 
@@ -308,6 +310,19 @@ describe("GitHub PR writes: argv per op", () => {
       ["api", `repos/${REPO}/pulls/42/comments`, "-f", "body=Why?", "-f", `commit_id=${H1}`, "-f", "path=src/a.ts", "-F", "line=12", "-f", "side=RIGHT"],
       ["api", `repos/${REPO}/pulls/42/comments/555/replies`, "-f", "body=Because"],
     ]);
+  });
+
+  it("posts a contextual conversation reply as one GitHub issue comment, never on a different PR", async () => {
+    const { gh, gate, write } = setup();
+    const reply = { kind: "issueReply", repo: REPO, number: N, commentId: 11, body: "Reply here" } as const;
+    const exact = prIssueReplyBody(reply);
+    expect((await gate.prepare(DEVICE, reply, ME)).approval).toMatchObject({ summary: expect.stringContaining("Reply to todd"), text: exact });
+    expect(gh.writes()).toEqual([]);
+    expect((await write(reply)).outcome).toMatchObject({ state: "done", result: { id: "100" } });
+    expect(gh.issueComments.map((comment) => comment.body)).toEqual([exact]);
+    gh.foreign.add(12);
+    expect((await gate.prepare(DEVICE, { ...reply, commentId: 12 }, ME)).refused?.code).toBe("invalid");
+    expect(gh.writes()).toEqual([["api", `repos/${REPO}/issues/42/comments`, "-f", `body=${exact}`]]);
   });
 
   it("sets reactions on the right endpoint as a desired state", async () => {
@@ -400,6 +415,23 @@ describe("GitHub PR writes: refusals", () => {
     expect(gh.writes()).toEqual([]);
   });
 
+  it("binds review submission to the exact summary, account, and head; a push invalidates the approval", async () => {
+    const { gh, gate } = setup();
+    const m = { kind: "submitReview", repo: REPO, number: N, event: "request-changes", body: "Add a boundary test.", commitId: H1 } as const;
+    expect((await gate.prepare(DEVICE, { ...m, body: "  " }, ME)).refused?.code).toBe("invalid");
+    expect((await gate.prepare(DEVICE, m, "other")).refused?.code).toBe("identity");
+    const approval = (await gate.prepare(DEVICE, m, ME)).approval;
+    expect(approval).toMatchObject({
+      summary: `Request changes on ${REPO}#42 (Ship the board) at ${H1.slice(0, 7)} as ${ME}`,
+      text: m.body,
+    });
+    expect((await gate.commit(DEVICE, { opId: opId(), mutation: { ...m, body: "A different review" }, approvalId: approval?.id ?? "" }, ME)).refused?.code).toBe("approval");
+    const next = (await gate.prepare(DEVICE, m, ME)).approval;
+    gh.pr.head = H2;
+    expect((await gate.commit(DEVICE, { opId: opId(), mutation: m, approvalId: next?.id ?? "" }, ME)).refused?.code).toBe("conflict");
+    expect(gh.writes()).toEqual([]);
+  });
+
   it("never offers auto-merge or a merge queue: a PR that can't merge now is refused with its reason", async () => {
     const { gh, gate } = setup();
     gh.pr.mergeStateStatus = "BLOCKED";
@@ -475,6 +507,17 @@ describe("GitHub PR writes: refusals", () => {
     onWrite(() => (account.credential = "token-2"));
     const stale = await gate.commit(DEVICE, { opId: opId(), mutation: merge(), approvalId: again.approval?.id ?? "" }, ME);
     expect(stale.refused).toMatchObject({ code: "identity", message: "The host's GitHub sign-in or account changed while checking. Reload and try again." });
+    expect(gh.writes()).toEqual([]);
+  });
+
+  it("refuses an old approval after a credential rotation for the same login, writing nothing", async () => {
+    const { gh, gate, account } = setup();
+    const mutation = merge();
+    const { approval } = await gate.prepare(DEVICE, mutation, ME);
+    expect(approval).toBeDefined();
+    account.credential = "token-2";
+    const answer = await gate.commit(DEVICE, { opId: opId(), mutation, approvalId: approval?.id ?? "" }, ME);
+    expect(answer).toMatchObject({ ok: false, refused: { code: "approval" } });
     expect(gh.writes()).toEqual([]);
   });
 
@@ -666,7 +709,7 @@ describe("PR read actions facts", () => {
     expect((await new GitHub(prRun(gh), "gh", undefined, null, ON).pr(REPO, N)).actions).toBeUndefined();
   });
 
-  it("with PR actions off makes exactly the view and diff reads, and adds the action, reaction and review-line reads only when on", async () => {
+  it("reads discussion in read-only mode; adds privileged action facts and run data only when on", async () => {
     const gh = new FakeGh();
     gh.runs.set(7, { head_sha: H1, conclusion: "failure", run_attempt: 2 });
     const off: string[][] = [];
@@ -674,11 +717,14 @@ describe("PR read actions facts", () => {
     expect(off.map((a) => a.slice(0, 2))).toEqual([
       ["pr", "view"],
       ["api", `repos/${REPO}/compare/${"c".repeat(40)}...${H1}`],
+      ["api", "graphql"],
+      ["api", "graphql"],
     ]);
-    expect([read.actions, read.reviewComments, read.bodyReactions]).toEqual([undefined, undefined, undefined]);
+    expect(read.actions).toBeUndefined();
+    expect(off.filter((a) => a.some((x) => x.includes("/actions/runs/")))).toHaveLength(0);
     const on: string[][] = [];
     await new GitHub(prRun(gh, on), "gh", undefined, null, ON).pr(REPO, N);
-    // + the actions facts, review comments and reactions (GraphQL), and the failed run's attempt.
+    // + the action facts and the failed run's attempt; discussion has the same two reads.
     expect(on.filter((a) => a[1] === "graphql")).toHaveLength(3);
     expect(on.filter((a) => a.some((x) => x.includes("/actions/runs/")))).toHaveLength(1);
     expect(on).toHaveLength(6);
@@ -704,7 +750,7 @@ describe("PR read actions facts", () => {
     expect(pr.actions?.checks.filter((c) => c.attempt !== null)).toHaveLength(6);
   });
 
-  it("reads PR extras only while the host's PR gate is open (REVIEWS_ACTIONS_FEATURE)", async () => {
+  it("never asks for action facts on a read-only host service", async () => {
     const gh = new FakeGh();
     const service = (gate: PrWritesGate | null, calls: string[][]) =>
       new ReviewsService({
@@ -730,6 +776,8 @@ describe("PR read actions facts", () => {
     expect(off.map((a) => a.slice(0, 2))).toEqual([
       ["pr", "view"],
       ["api", `repos/${REPO}/compare/${"c".repeat(40)}...${H1}`],
+      ["api", "graphql"],
+      ["api", "graphql"],
     ]);
     const gate: PrWritesGate = { preparePr: () => Promise.resolve({ ok: true }), commitPr: () => Promise.resolve({ ok: true }) };
     const on: string[][] = [];

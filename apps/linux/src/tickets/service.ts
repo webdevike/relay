@@ -9,15 +9,15 @@
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { MAX_TICKET_COMMENTS, TERMINAL_TICKET_STATE_TYPES, type Attention, type PrMutation, type ServerMessage, type TicketBoardFacts, type TicketComment, type TicketDetail, type TicketMutation, type TicketOutcome, type TicketPlanRow, type TicketsBoard, type TicketsOp, type TicketsResult, type TicketsStatus } from "@relay/protocol";
-import { ticketsFeatures, type HostConfig } from "../host-config";
+import { MAX_TICKET_COMMENTS, TERMINAL_TICKET_STATE_TYPES, prDiscussionMutation, ticketDiscussionMutation, type Attention, type PrMutation, type ServerMessage, type TicketBoardFacts, type TicketComment, type TicketDetail, type TicketMutation, type TicketOutcome, type TicketPlanRow, type TicketsBoard, type TicketsOp, type TicketsResult, type TicketsStatus } from "@relay/protocol";
+import { discussionWrites, ticketsFeatures, type HostConfig } from "../host-config";
 import { AstraSessions, type AstraSessionsDeps } from "../reviews/astra";
 import type { ToolRun } from "../reviews/exec";
 import { ghCall, ghGraphql, type GhGraphql } from "../reviews/github";
 import { githubExecutor, StaleGithubCredential } from "../reviews/github-writes";
 import { PrGate, type GithubPin, type PrCommitRequest } from "../reviews/pr-gate";
-import { linearGql, type Fetch, type LinearGql } from "../reviews/linear";
-import type { TicketsRelaying } from "../seams";
+import { linearGql, ReviewMedia, type Fetch, type LinearGql } from "../reviews/linear";
+import type { DropBlob, TicketsRelaying } from "../seams";
 import { ticketsSyncActor, type TicketsSyncActor, type TicketsSyncOptions } from "./actor";
 import { AnchorStore } from "./anchors";
 import { applyHandled, attentionOf, type AttentionMe } from "./attention";
@@ -25,8 +25,8 @@ import { providerBudgets, RateLimited, type Budgets } from "./budget";
 import { HostError, ProviderRejected, publicError, StaleCredential } from "./errors";
 import { MutationGate, type GatePin } from "./gate";
 import { GithubSync, prInputs } from "./github-sync";
-import { identityChanged, NO_IDENTITY, resolveIdentity, type HostIdentity } from "./identity";
-import { LinearSync, type LinearViewer } from "./linear-sync";
+import { identityChanged, linearViewer, NO_IDENTITY, resolveIdentity, type HostIdentity } from "./identity";
+import { LinearSync, readIssueDetail, type IssueMedia, type LinearViewer } from "./linear-sync";
 import { linearExecutor, startsSaveCheck } from "./linear-writes";
 import { planFreshness, PlanStore, START_MOVED, type LiveIssue, type StartRow } from "./plan";
 import { Replanner, timelineSeed } from "./replan";
@@ -50,6 +50,8 @@ export interface TicketsServiceDeps {
   readonly linearKey: () => string | null;
   /** Linear's GraphQL with exactly this key (identity and writes pin one key per op; interactive lane). */
   readonly keyedGql: (key: string) => LinearGql;
+  /** Downloader for media found on a fresh, authorized Linear detail read. */
+  readonly mediaFetch?: Fetch;
   /** GitHub's GraphQL through gh, through `budgets.github`. */
   readonly ghGraphql: GhGraphql;
   /** gh's login; null when gh is signed out. */
@@ -57,6 +59,9 @@ export interface TicketsServiceDeps {
   readonly budgets: Budgets;
   /** host.json features.ticketsWrites and no RELAY_REVIEWS_DRY_RUN. */
   readonly writes: boolean;
+  readonly discussionOnly?: boolean;
+  /** Omit for ordinary synced services. */
+  readonly syncs?: boolean;
   readonly now: () => number;
   readonly log: (line: string) => void;
   /** xstate clock and timing for the sync machine (tests). */
@@ -77,6 +82,7 @@ export interface GhWrites {
 }
 
 const PR_WRITES_OFF: Answer = { ok: false, refused: { code: "writesOff", message: "Writing to GitHub is off on this host" } };
+const DISCUSSION_ONLY: Answer = { ok: false, refused: { code: "writesOff", message: "Only discussion writes are enabled on this host" } };
 const NO_ATTENTION: Attention = { waiting: [], needsYou: null };
 const clip = (s: string | null): string | null => (s === null ? null : s.slice(0, 2000));
 const text = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -97,6 +103,11 @@ const GH_TOKEN_TIMEOUT_MS = 10_000;
 
 export class TicketsService implements TicketsRelaying {
   readonly writes: boolean;
+  readonly discussionOnly: boolean;
+  readonly syncs: boolean;
+  private discussionViewer: HostIdentity["linear"] = null;
+  private discussionKeyHash: string | null = null;
+  private discussionGeneration = 0;
   /** The server's sender to subscribed sockets; null drops pushes. */
   onPush: ((message: TicketsPush) => void) | null = null;
   private readonly store: TicketsStore;
@@ -113,6 +124,7 @@ export class TicketsService implements TicketsRelaying {
   private readonly prGate: PrGate | null;
   private readonly actor: TicketsSyncActor;
   private readonly summaries: SummaryCache | null;
+  private readonly media: ReviewMedia;
   private linearNames: readonly string[] = [];
   private errors: TicketsStatus["errors"] = { linear: null, github: null };
   /** The account changed (or was never confirmed this run): writes wait for a full cycle. */
@@ -129,6 +141,9 @@ export class TicketsService implements TicketsRelaying {
 
   constructor(private readonly deps: TicketsServiceDeps) {
     this.writes = deps.writes;
+    this.discussionOnly = deps.discussionOnly === true;
+    this.syncs = deps.syncs !== false;
+    this.media = new ReviewMedia(join(deps.dir, "media"));
     this.store = new TicketsStore(deps.dir, deps.now);
     this.handled = new HandledStore(deps.dir);
     this.summaries = deps.summaryWriter === undefined ? null : new SummaryCache(deps.dir, deps.summaryWriter, deps.now);
@@ -141,7 +156,7 @@ export class TicketsService implements TicketsRelaying {
       deps.gate ??
       new MutationGate({
         dir: deps.dir,
-        writesEnabled: () => deps.writes,
+        writesEnabled: () => this.writes || this.discussionOnly,
         pin: () => this.pin(),
         current: (pin) => this.current(pin),
         now: deps.now,
@@ -150,7 +165,7 @@ export class TicketsService implements TicketsRelaying {
     this.prGate =
       deps.ghWrites === undefined
         ? null
-        : new PrGate({ dir: deps.dir, writesEnabled: () => deps.writes, pin: () => this.ghPin(), current: (pin) => this.ghCurrent(pin), now: deps.now, log: deps.log });
+        : new PrGate({ dir: deps.dir, writesEnabled: () => this.writes || this.discussionOnly, pin: () => this.ghPin(), current: (pin) => this.ghCurrent(pin), now: deps.now, log: deps.log });
     this.actor = ticketsSyncActor({
       steps: {
         identify: () => this.identify(),
@@ -165,11 +180,11 @@ export class TicketsService implements TicketsRelaying {
       this.onTransition();
     });
     // What devices get first: the stored cards as the next rev (later reads answer it as is).
-    this.publish();
+    if (this.syncs) this.publish();
   }
 
   start(): void {
-    this.actor.start();
+    if (this.syncs) this.actor.start();
   }
 
   stop(): void {
@@ -180,6 +195,13 @@ export class TicketsService implements TicketsRelaying {
   /** Never rejects: a failure is `{ ok: false, error }`. */
   async handle(deviceId: string, op: TicketsOp): Promise<Answer> {
     try {
+      if (this.discussionOnly) {
+        if (op.kind === "ticket") return await this.discussionDetail(op.key);
+        if (op.kind === "prepare" || op.kind === "commit") {
+          if (!ticketDiscussionMutation(op.mutation.kind)) return DISCUSSION_ONLY;
+          await this.discussionCredential();
+        } else if (!this.syncs) return DISCUSSION_ONLY;
+      }
       return await this.run(deviceId, op);
     } catch (error) {
       return { ok: false, error: publicError(error).slice(0, 2000) };
@@ -213,7 +235,12 @@ export class TicketsService implements TicketsRelaying {
     const snap = this.actor.getSnapshot();
     return {
       identity: this.store.sync.identity ?? NO_IDENTITY,
-      features: { tickets: true, writes: this.writes },
+      features: {
+        tickets: true,
+        writes: this.writes,
+        issueActions: this.writes,
+        replanInstructions: this.deps.replanner !== undefined,
+      },
       freshness: { lastSyncAt: this.store.sync.lastSyncAt, lastError: clip(snap.context.lastError ?? this.errors.linear), state: this.stateName() },
       errors: { linear: clip(this.errors.linear), github: clip(this.errors.github) },
       budget: { linear: this.deps.budgets.linear.facts(), github: this.deps.budgets.github.facts() },
@@ -249,10 +276,63 @@ export class TicketsService implements TicketsRelaying {
     return entry && { entry, prs: prInputs(this.store, entry.ticket.prs).map((p) => p.facts) };
   }
 
+  /** Direct reads and prepares verify the current key without starting board sync. */
+  private async discussionCredential(): Promise<string | null> {
+    const key = this.deps.linearKey();
+    const viewer = key === null ? null : (await linearViewer(this.deps.keyedGql(key))).id;
+    if (key !== this.deps.linearKey()) throw new StaleCredential();
+    const hash = key === null ? null : sha256(key);
+    if (hash !== this.discussionKeyHash || viewer?.viewerId !== this.discussionViewer?.viewerId) {
+      this.discussionGeneration += 1;
+      this.gate.invalidate("the host's Linear key or account changed");
+    }
+    this.discussionKeyHash = hash;
+    this.discussionViewer = viewer;
+    return viewer === null ? null : key;
+  }
+
+  openMedia(name: string, token: string): DropBlob | null {
+    return this.media.open(name, token);
+  }
+
+  private issueMedia(credential: string | null): IssueMedia | undefined {
+    if (credential === null || this.deps.mediaFetch === undefined) return undefined;
+    let githubHeader: Promise<Record<string, string>> | undefined;
+    return {
+      cache: this.media,
+      fetch: this.deps.mediaFetch,
+      identity: sha256(credential),
+      linearKey: () => this.deps.linearKey() === credential ? credential : null,
+      github: () => githubHeader ??= (async (): Promise<Record<string, string>> => {
+        const gh = this.deps.ghWrites;
+        const token = gh === undefined ? null : await this.ghToken(gh).catch(() => null);
+        return token === null ? {} : { authorization: `token ${token}` };
+      })(),
+    };
+  }
+
+  private async discussionDetail(key: string): Promise<Answer> {
+    const credential = await this.discussionCredential();
+    if (credential === null || this.discussionViewer === null) return { ok: false, error: "The host could not confirm its Linear account" };
+    const viewer = this.discussionViewer;
+    const entry = await readIssueDetail(this.deps.keyedGql(credential), key, viewer.viewerId, this.issueMedia(credential));
+    if (credential !== this.deps.linearKey()) throw new StaleCredential();
+    if (entry === null) return { ok: false, error: `${key} is not in Linear or this account can't see it` };
+    const ticket = this.detailFrame(entry, this.syncs ? this.facts(entry) : {
+      ...entry.ticket,
+      prFacts: [],
+      attention: attentionOf({ key, closed: TERMINAL_TICKET_STATE_TYPES[entry.ticket.state.type], comments: entry.comments, notices: [], prs: [], me: { linearViewerId: viewer.viewerId, linearNames: [viewer.name], ghLogin: null }, handled: this.handled.state }),
+    });
+    const status: TicketsStatus = { ...this.status(), identity: { linear: viewer, github: null }, features: { tickets: this.syncs, writes: false } };
+    return { ok: true, ticket, status };
+  }
+
   private async detail(key: string): Promise<Answer> {
     let entry: IssueEntry | null;
+    const credential = this.deps.linearKey();
+    const media = this.issueMedia(credential);
     try {
-      entry = await this.linear.detail(key, this.store.sync.identity?.linear?.viewerId ?? null);
+      entry = await this.linear.detail(key, this.store.sync.identity?.linear?.viewerId ?? null, media === undefined || credential === null ? undefined : this.deps.keyedGql(credential), media);
     } catch (error) {
       // Linear answered no (a refused key, no permission, not found): evicted below, never the stale copy.
       if (error instanceof ProviderRejected) entry = null;
@@ -262,6 +342,7 @@ export class TicketsService implements TicketsRelaying {
         if (entry === null) throw error;
       }
     }
+    if (media !== undefined && credential !== this.deps.linearKey()) throw new StaleCredential();
     if (entry === null) {
       if (this.store.issue(key) !== undefined) this.store.tombstone(key, true);
       this.publish();
@@ -276,14 +357,13 @@ export class TicketsService implements TicketsRelaying {
    * waiting mentions halved to an eighth, lists and description halved to half, then the newest
    * comments that fit the rest; `clipped` says what was left out.
    */
-  private detailFrame(entry: IssueEntry): TicketDetail {
+  private detailFrame(entry: IssueEntry, facts = this.facts(entry)): TicketDetail {
     const description = clipBytes(entry.ticket.description, MAX_DETAIL_DESCRIPTION_BYTES);
     // Inline comments made in Relay carry where their quote sat (anchors.json), counted in the bounds.
     const bounded = this.anchors.attach(boundComments(entry.comments.slice(-MAX_TICKET_COMMENTS), MAX_DETAIL_COMMENT_BYTES, MAX_DETAIL_COMMENTS_BYTES).comments);
-    const facts = this.facts(entry);
     let waiting = facts.attention.waiting;
     while (waiting.length > 0 && jsonBytes(waiting) > MAX_DETAIL_FRAME_BYTES / 8) waiting = waiting.slice(0, Math.floor(waiting.length / 2));
-    const page = fitLists({ ...facts, attention: { ...facts.attention, waiting }, description, comments: [] as TicketComment[] }, MAX_DETAIL_FRAME_BYTES / 2);
+    const page = fitLists({ ...facts, ...entry.properties, attention: { ...facts.attention, waiting }, description, comments: [] as TicketComment[], ...(entry.resources === undefined ? {} : { resources: entry.resources }) }, MAX_DETAIL_FRAME_BYTES / 2);
     const comments = newestFitting(bounded, jsonBytes({ ...DETAIL_ENVELOPE, ticket: { ...page, clipped: WORST_CLIPPED } }), MAX_DETAIL_FRAME_BYTES);
     const clipped = { description: page.description.length < entry.ticket.description.length || entry.clipped?.description === true, comments: entry.comments.length - comments.length + (entry.clipped?.comments ?? 0) };
     const detail = { ...page, comments };
@@ -335,7 +415,7 @@ export class TicketsService implements TicketsRelaying {
   private async gateCommit(deviceId: string, op: Op<"commit">): Promise<Answer> {
     const answer = await this.gate.commit({ deviceId }, { opId: op.opId, mutation: op.mutation, ...(op.approvalId === undefined ? {} : { approvalId: op.approvalId }) }, op.viewerId);
     // The board shows the write once Linear has it (any plan row of it): one coalesced cycle.
-    if (answer.outcome?.result?.rows?.some((r) => r.state === "done") ?? answer.outcome?.state === "done") this.actor.send({ type: "sync.now" });
+    if (this.syncs && (answer.outcome?.result?.rows?.some((r) => r.state === "done") ?? answer.outcome?.state === "done")) this.actor.send({ type: "sync.now" });
     return answer;
   }
 
@@ -465,14 +545,16 @@ export class TicketsService implements TicketsRelaying {
 
   /** A confirmed PR write's approval (reviews `prPrepare`); `login`: the GitHub account the device showed. */
   preparePr(deviceId: string, mutation: PrMutation, login: string): Promise<Answer> {
+    if (this.discussionOnly && !prDiscussionMutation(mutation.kind)) return Promise.resolve(DISCUSSION_ONLY);
     return this.prGate === null ? Promise.resolve(PR_WRITES_OFF) : this.prGate.prepare(deviceId, mutation, login);
   }
 
   /** A PR write (reviews `prCommit`); the board's PR facts follow in one coalesced cycle. */
   async commitPr(deviceId: string, req: PrCommitRequest, login: string): Promise<Answer> {
+    if (this.discussionOnly && !prDiscussionMutation(req.mutation.kind)) return DISCUSSION_ONLY;
     if (this.prGate === null) return PR_WRITES_OFF;
     const answer = await this.prGate.commit(deviceId, req, login);
-    if (answer.outcome?.state === "done") this.actor.send({ type: "sync.now" });
+    if (this.syncs && answer.outcome?.state === "done") this.actor.send({ type: "sync.now" });
     return answer;
   }
 
@@ -538,27 +620,35 @@ export class TicketsService implements TicketsRelaying {
 
   /** The verified account with the key it was verified with, for one write; null when there is none. */
   private pin(): GatePin | null {
-    const viewerId = this.verified ? (this.store.sync.identity?.linear?.viewerId ?? null) : null;
+    const viewerId = this.linearViewerId();
     const key = this.deps.linearKey();
     if (viewerId === null || key === null) return null;
-    if (sha256(key) !== this.keyHash) {
+    const fingerprint = this.discussionOnly ? this.discussionKeyHash : this.keyHash;
+    if (sha256(key) !== fingerprint) {
       // The key changed since the account was confirmed: confirm it again before anything is written.
-      this.actor.send({ type: "sync.now" });
+      if (!this.discussionOnly) this.actor.send({ type: "sync.now" });
       return null;
     }
     // The guard runs right before each mutation request: a key or account change after any read stops it.
     const guard = (): void => {
       if (!this.current(pin)) throw new StaleCredential();
     };
-    const pin: GatePin = { viewerId, generation: this.generation, credential: sha256(`relay tickets credential ${key}`).slice(0, 16), linear: linearExecutor(this.deps.keyedGql(key), () => viewerId, guard) };
+    const generation = this.discussionOnly ? this.discussionGeneration : this.generation;
+    const pin: GatePin = { viewerId, generation, credential: sha256(`relay tickets credential ${key}`).slice(0, 16), linear: linearExecutor(this.deps.keyedGql(key), () => viewerId, guard) };
     return pin;
+  }
+
+  private linearViewerId(): string | null {
+    return this.discussionOnly ? this.discussionViewer?.viewerId ?? null : this.verified ? this.store.sync.identity?.linear?.viewerId ?? null : null;
   }
 
   /** Whether a pinned write may still go out: same generation, account still verified, same key on disk. */
   private current(pin: GatePin): boolean {
     const key = this.deps.linearKey();
-    const viewerId = this.verified ? (this.store.sync.identity?.linear?.viewerId ?? null) : null;
-    return pin.generation === this.generation && pin.viewerId === viewerId && key !== null && sha256(key) === this.keyHash;
+    const viewerId = this.linearViewerId();
+    const generation = this.discussionOnly ? this.discussionGeneration : this.generation;
+    const fingerprint = this.discussionOnly ? this.discussionKeyHash : this.keyHash;
+    return pin.generation === generation && pin.viewerId === viewerId && key !== null && sha256(key) === fingerprint;
   }
 
   /** gh's credential now (`gh auth token`, no network); null when gh is signed out. */
@@ -575,13 +665,15 @@ export class TicketsService implements TicketsRelaying {
    */
   private async ghPin(): Promise<GithubPin | null> {
     const w = this.deps.ghWrites;
-    const login = this.verified ? (this.store.sync.identity?.github?.login ?? null) : null;
-    if (w === undefined || login === null) return null;
+    const verified = this.verified ? (this.store.sync.identity?.github?.login ?? null) : null;
+    if (w === undefined || (!this.discussionOnly && verified === null)) return null;
     const token = await this.ghToken(w);
     if (token === null) return null;
     const run: ToolRun = (argv, options) => w.run(argv, { ...options, env: { ...options.env, GH_TOKEN: token } });
     const budget = this.deps.budgets.github;
     const live = (await ghCall(run, w.gh, budget, ["api", "user", "--jq", ".login"])).trim();
+    const login = this.discussionOnly ? live : verified;
+    if (login === null || login === "") return null;
     if (live.toLowerCase() !== login.toLowerCase()) {
       // gh now signs in as another account: confirm it again before anything is written.
       this.actor.send({ type: "sync.now" });
@@ -592,7 +684,7 @@ export class TicketsService implements TicketsRelaying {
       if (!(await this.ghCurrent(pin))) throw new StaleGithubCredential();
     };
     const github = githubExecutor({ run, gh: w.gh, graphql: ghGraphql(run, w.gh, budget), budget, login: () => login, guard });
-    const pin: GithubPin = { login, generation: this.generation, credential: sha256(token), github };
+    const pin: GithubPin = { login, generation: this.discussionOnly ? 0 : this.generation, credential: sha256(token), github };
     return pin;
   }
 
@@ -600,7 +692,7 @@ export class TicketsService implements TicketsRelaying {
   private async ghCurrent(pin: GithubPin): Promise<boolean> {
     const w = this.deps.ghWrites;
     const login = this.verified ? (this.store.sync.identity?.github?.login ?? null) : null;
-    if (w === undefined || pin.generation !== this.generation || login !== pin.login) return false;
+    if (w === undefined || (!this.discussionOnly && (pin.generation !== this.generation || login !== pin.login))) return false;
     const token = await this.ghToken(w);
     return token !== null && sha256(token) === pin.credential;
   }
@@ -691,6 +783,8 @@ export interface HostTicketsOptions {
   readonly fetch: Fetch;
   readonly budgets: Budgets;
   readonly writes: boolean;
+  readonly discussionOnly?: boolean;
+  readonly syncs?: boolean;
   readonly log: (line: string) => void;
   /** `claudeWriter` for ticket summaries. */
   readonly summaryWriter: SummaryWriter;
@@ -728,6 +822,7 @@ export function hostTicketsService(o: HostTicketsOptions): TicketsService {
     gql: linearGql(o.linearKey, o.fetch, linear),
     linearKey: o.linearKey,
     keyedGql: (key) => linearGql(() => key, o.fetch, o.budgets.linear),
+    mediaFetch: o.fetch,
     ghGraphql: ghGraphql(o.run, o.gh, github),
     ghLogin: async () => {
       try {
@@ -739,6 +834,8 @@ export function hostTicketsService(o: HostTicketsOptions): TicketsService {
     },
     budgets: o.budgets,
     writes: o.writes,
+    ...(o.discussionOnly && { discussionOnly: true }),
+    ...(o.syncs === false && { syncs: false }),
     ghWrites: { run: o.run, gh: o.gh },
     summaryWriter: o.summaryWriter,
     now: () => Date.now(),
@@ -748,7 +845,7 @@ export function hostTicketsService(o: HostTicketsOptions): TicketsService {
 }
 
 export interface HostTickets {
-  /** Null unless host.json has `features.tickets: true`. */
+  /** Null unless board sync or direct discussion is explicitly enabled. */
   readonly tickets: TicketsService | null;
   /**
    * The budgets Reviews' clients share with the sync (interactive lane, with a reserve the sync
@@ -758,9 +855,10 @@ export interface HostTickets {
 }
 
 /** What `serve` builds for tickets from host.json and the environment (the only construction path). */
-export function hostTickets(config: HostConfig | null, env: Readonly<Record<string, string | undefined>>, o: Omit<HostTicketsOptions, "budgets" | "writes">): HostTickets {
+export function hostTickets(config: HostConfig | null, env: Readonly<Record<string, string | undefined>>, o: Omit<HostTicketsOptions, "budgets" | "writes" | "discussionOnly" | "syncs">): HostTickets {
   const on = ticketsFeatures(config, env);
-  if (!on.sync) return { tickets: null, reviewsBudgets: null };
+  const discussionOnly = !on.writes && discussionWrites(config, env);
+  if (!on.sync && !discussionOnly) return { tickets: null, reviewsBudgets: null };
   const budgets = providerBudgets(() => Date.now());
-  return { tickets: hostTicketsService({ ...o, budgets, writes: on.writes }), reviewsBudgets: budgets };
+  return { tickets: hostTicketsService({ ...o, budgets, writes: on.writes, discussionOnly, syncs: on.sync }), reviewsBudgets: on.sync ? budgets : null };
 }

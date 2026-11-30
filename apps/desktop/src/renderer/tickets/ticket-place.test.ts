@@ -82,7 +82,7 @@ describe('ticket places', () => {
         pr: { repo: 'acme/app', number: 4 },
       },
     }
-    expect(waitingPlace(ticket, onPr)?.page).toBe('ticket:ENG-1/pr/acme/app/4')
+    expect(waitingPlace(ticket, onPr)?.page).toBe('ticket:ENG-1/pr/acme/app/4#comment-c-9')
     expect(cardOfRef([run, item, ticket], parseTicketPlace('ticket:item/relay-demo')!)).toBe(item)
     expect(cardOfRef([run, item, ticket], parseTicketPlace('ticket:ENG-1')!)).toBe(ticket)
   })

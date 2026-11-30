@@ -1,7 +1,7 @@
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { Tooltip } from '@mantine/core'
 import { IconLoader2 } from '@tabler/icons-react'
-import { PointerSensor, useDraggable, useSensor, useSensors } from '@dnd-kit/core'
+import { MouseSensor, TouchSensor, useDraggable, useSensor, useSensors } from '@dnd-kit/core'
 import type { AgentCard } from '@evaos/contract'
 import type { Place } from '@evaos/shell-core'
 import { openPlace } from '../navigation/navigate'
@@ -10,17 +10,20 @@ import { cardPlace, waitingPlace } from '../tickets/ticket-place'
 import { CardChips, CardKeyRow, PILL_TONE, StatusCircle } from './CardChips'
 import { WaitChip } from './WaitChip'
 import { useAgentsBoard } from './agents-store'
-import { footLabel, waitingOf } from './board-view'
+import { footLabel, needsOf, waitingOf } from './board-view'
 
 /** The drag sensor's start distance: a press that moves less is a click. */
 const DRAG_DISTANCE = 5
 
 /**
- * The board's drag sensor: a card is picked up once the pressed pointer moves DRAG_DISTANCE. Once a
- * drag has started, dnd-kit swallows the click its release fires, so a drop never opens the card.
+ * A mouse press must move before a card is picked up. Touch scrolls normally until a short hold,
+ * and dnd-kit swallows the click after either drag so it never opens the card.
  */
 export function useCardSensors() {
-  return useSensors(useSensor(PointerSensor, { activationConstraint: { distance: DRAG_DISTANCE } }))
+  return useSensors(
+    useSensor(MouseSensor, { activationConstraint: { distance: DRAG_DISTANCE } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 240, tolerance: 6 } }),
+  )
 }
 
 /**
@@ -61,11 +64,12 @@ export function CardFace({
 }) {
   const handled = useAgentsBoard((s) => s.handled)
   const waiting = waitingOf(card, handled)
+  const needs = waiting ? null : needsOf(card, handled)
   const foot = footLabel(card, now)
   const openAt = (place: Place | null): void => (place ? openPlace(place) : onOpen())
   return (
     <>
-      <CardKeyRow card={card} />
+      <CardKeyRow card={card} now={now} />
       <div className="eva-ab-r2">
         <StatusCircle card={card} />
         <span className="eva-ab-cardtitle">{card.title}</span>
@@ -73,15 +77,35 @@ export function CardFace({
       {waiting ? (
         <div className="eva-ab-chips">
           <WaitChip
-            waiting={waiting}
-            now={now}
+            attention={{ waiting, now }}
             onOpen={() => openAt(waitingPlace(card, waiting))}
+          />
+        </div>
+      ) : needs && card.key ? (
+        <div className="eva-ab-chips">
+          <WaitChip
+            attention={{ needs, ticketKey: card.key }}
+            onOpen={() => openAt(cardPlace(card, { pr: needs.action.pr }))}
           />
         </div>
       ) : null}
       <CardChips
         card={card}
-        lead={card.kind === 'ticket' ? null : <StagePill card={card} />}
+        lead={
+          <>
+            {card.kind === 'ticket' ? null : <StagePill card={card} />}
+            {card.ticket ? (
+              <span className="eva-ab-chip eva-ab-narrow-status">
+                <i
+                  className="eva-ab-dot"
+                  style={{ background: card.ticket.state.color }}
+                  aria-hidden
+                />
+                <span className="eva-ab-chip-t">{card.ticket.state.name}</span>
+              </span>
+            ) : null}
+          </>
+        }
         onOpenPr={(pr) => openAt(cardPlace(card, { pr }))}
       />
       {foot ? <div className="eva-ab-foot">{foot}</div> : null}
@@ -110,6 +134,7 @@ export function AgentCardView({
   // A press that moves on a card that can't move: say why, until the pointer leaves.
   const [why, setWhy] = useState(false)
   const press = useRef<{ x: number; y: number } | null>(null)
+  const blockedDrag = useRef(false)
   const onKey = (e: KeyboardEvent<HTMLDivElement>): void => {
     if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return
     e.preventDefault()
@@ -118,7 +143,10 @@ export function AgentCardView({
   const onMove = (e: PointerEvent): void => {
     const p = press.current
     if (!blocked || p === null) return
-    if (Math.hypot(e.clientX - p.x, e.clientY - p.y) >= DRAG_DISTANCE) setWhy(true)
+    if (Math.hypot(e.clientX - p.x, e.clientY - p.y) >= DRAG_DISTANCE) {
+      blockedDrag.current = true
+      setWhy(true)
+    }
   }
   return (
     <Tooltip label={card.dragBlock ?? ''} opened={why && blocked} multiline maw={280}>
@@ -135,11 +163,21 @@ export function AgentCardView({
         data-dragging={drag.isDragging || undefined}
         data-drag-block={blocked || undefined}
         data-testid={`agents-card-${card.key ?? card.id}`}
-        onClick={() => onOpen()}
+        onClick={(event) => {
+          if (event.detail === 0 || !blockedDrag.current) onOpen()
+        }}
         onKeyDown={onKey}
+        onMouseDown={(event) => {
+          if (!(event.target as Element).closest('button, a')) drag.listeners?.onMouseDown?.(event)
+        }}
+        onTouchStart={(event) => {
+          if (!(event.target as Element).closest('button, a')) drag.listeners?.onTouchStart?.(event)
+        }}
         onPointerDown={(e) => {
+          if ((e.target as Element).closest('button, a')) return
+          blockedDrag.current = false
+          setWhy(false)
           press.current = { x: e.clientX, y: e.clientY }
-          drag.listeners?.onPointerDown?.(e)
         }}
         onPointerMove={onMove}
         onPointerUp={() => {

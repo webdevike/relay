@@ -40,6 +40,10 @@ export const TicketMutationInputSchema = z.looseObject({
     'react',
     'subscribe',
     'createIssue',
+    'newIssue',
+    'attachLink',
+    'issueReact',
+    'addLabel',
     'applyPlan',
   ]),
 })
@@ -66,7 +70,10 @@ export const ticketsInvoke = {
   /** One ticket's page (protocol TicketDetail). */
   'tickets.ticket': {
     input: z.object({ key: TicketKey }).strict(),
-    output: fromHost({ ticket: z.looseObject({ key: z.string() }) }),
+    output: fromHost({
+      ticket: z.looseObject({ key: z.string() }),
+      discussion: z.object({ viewerId: z.string(), name: z.string() }).optional(),
+    }),
   },
   /** Keeps these keys synced although they aren't Isaac's (agent cards). */
   'tickets.watch': {
@@ -121,6 +128,7 @@ export const ticketsInvoke = {
       .object({
         projectId: z.string().min(1).max(200),
         milestoneId: z.string().min(1).max(200).optional(),
+        instruction: z.string().trim().min(1).max(1000).optional(),
       })
       .strict(),
     output: fromHost({ proposal: z.looseObject({}).optional(), refused: RefusedSchema.optional() }),

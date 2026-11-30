@@ -255,8 +255,10 @@ const test = base.extend<{ hostMode: HostMode }>({
     host.serveReviews(PR_FIXTURES)
     host.reviews.set('pr', { pr: proofPr() })
     for (const t of tickets) host.reviews.set(`linear:${t.key}`, { ticket: linearRead(t) })
-    for (const drop of ['/drops/ticket-desc/tok', '/drops/ticket-comment/tok'])
-      host.serveFile(drop, PNG, 'image/png')
+    const media = AFTER
+      ? host.useTicketDiscussionFixture()
+      : ['/drops/ticket-desc/tok', '/drops/ticket-comment/tok']
+    for (const route of media) host.serveFile(route, PNG, 'image/png')
     // Remote mode, already paired: this app's config names the host, the host knows its secret.
     const authority = new URL(host.origin).host
     const secretHex = randomBytes(32).toString('hex')
@@ -519,7 +521,7 @@ test.describe('the Timeline', () => {
     const timeline = shell.locator(sel('timeline'))
     await expect(timeline).toBeVisible()
     await expect(shell.locator('.wx-bar[data-id=":ENG-9001"]')).toBeVisible({ timeout: 30_000 })
-    await expect(shell.locator(sel('timeline-nodate'))).toContainText('ENG-9004')
+    await expect(timeline.locator('.wx-bar[data-id=":ENG-9004"] [data-projected]')).toBeVisible()
     // Today's label sits on the time scale, never over a bar's text.
     await expect(shell.locator('.wx-scale [data-line-label="today"]')).toHaveText('Today')
     await shot(shell, 'timeline')

@@ -9,10 +9,11 @@
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { TICKETS_FEATURE, TICKETS_WRITES_FEATURE } from '@relay/protocol'
+import { TICKETS_FEATURE, TICKETS_WRITES_FEATURE, TicketDetail } from '@relay/protocol'
 import { test as base, expect } from './fixtures'
 import { FakeRelayHost } from './helpers/fake-relay-host'
 import { makeEvaFixture } from './helpers/eva-fixture'
+import { APP_DIR } from './helpers/paths'
 
 let host: FakeRelayHost
 let ompLog = ''
@@ -45,8 +46,7 @@ const test = base.extend({
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
       'base64',
     )
-    for (const drop of ['/drops/ticket-desc/tok', '/drops/ticket-comment/tok'])
-      host.serveFile(drop, png, 'image/png')
+    for (const media of host.useTicketDiscussionFixture()) host.serveFile(media, png, 'image/png')
     await use({
       ...fx.env,
       EVAOS_RELAY_DIR: relayDir,
@@ -170,4 +170,85 @@ test('inline comment: select, confirm, one commit, anchored; @Astra in it stays 
   expect(host.mutations.length).toBe(before)
   await expect(shell.locator(sel('review-confirm-text'))).toHaveCount(0)
   await shell.screenshot({ path: path.join(SHOTS, 'private-ask.png') })
+})
+
+test('local discussion on an off-screen block stays anchored after reopen without posting', async ({
+  shell,
+}) => {
+  const key = 'ENG-9101'
+  const original = TicketDetail.parse(
+    JSON.parse(fs.readFileSync(path.join(APP_DIR, `e2e/fixtures/tickets/${key}.json`), 'utf8')),
+  )
+  const lines = Array.from({ length: 100 }, () => 'A line in a very tall block.  ').join('\n')
+  const ticket = {
+    ...original,
+    description: `First bounded block.\n\n${lines}\n\nBottom block proof.`,
+  }
+  host.ticketReads.set(`ticket:${key}`, { ticket })
+  const open = (key: string) =>
+    shell.evaluate(
+      (key) => (window as unknown as Shell).__evaosShell.openPlace(`ticket:${key}`),
+      key,
+    )
+  await open(key)
+  const description = shell.getByTestId('ticket-description')
+  const top = description.getByText('First bounded block.', { exact: true })
+  const target = description.getByText('Bottom block proof.', { exact: true })
+  await top.hover()
+  await expect(target).not.toBeInViewport()
+  await description.getByTestId('selection-block-annotate').click()
+  await shell.getByRole('menuitem', { name: 'Bottom block proof.' }).click()
+  const note = shell.getByTestId('inline-local-note')
+  await expect(target).toBeInViewport()
+  await expect(note).toBeVisible()
+  await expect(note).toBeFocused()
+  await note.fill('Only on this device')
+  await shell.getByTestId('inline-local-save').click()
+  await expect(note).toHaveCount(0)
+  const list = description.getByTestId('local-annotations')
+  const row = list.getByTestId('local-annotation')
+  const thread = shell.getByTestId('local-annotation-thread')
+  const anchor = description.getByRole('button', { name: 'Local note on “Bottom block proof.”' })
+  await expect(row).toContainText('Only on this device')
+  await row.getByRole('button', { name: 'Jump to note' }).click()
+  await expect(thread).toContainText('Only on this device. Nothing is posted.')
+  await expect(thread.getByTestId('local-annotation-comment').first()).toContainText('Test Owner')
+  await thread.getByTestId('inline-local-reply').fill('Follow up locally')
+  await thread.getByTestId('inline-local-save-reply').click()
+  await expect(row).toContainText('1 reply')
+  const reply = thread.getByTestId('local-annotation-comment').last()
+  await expect(reply).toContainText('Follow up locally')
+  await reply.getByTestId('comment-react-add').click()
+  await shell.getByRole('button', { name: 'React 🚀' }).click()
+  await expect(reply.getByRole('button', { name: '🚀 1' })).toHaveAttribute('aria-pressed', 'true')
+  await reply.getByRole('button', { name: 'Edit local reply' }).click()
+  await reply.getByTestId('inline-local-edit').fill('Edited local reply')
+  await reply.getByTestId('inline-local-save-edit').click()
+  await expect(reply).toContainText('Edited local reply')
+  await thread.getByRole('button', { name: 'Resolve local thread' }).click()
+  await expect(row).toHaveAttribute('data-resolved', 'true')
+  await expect(thread.getByTestId('inline-local-reply')).toHaveCount(0)
+  expect(host.mutations).toHaveLength(0)
+
+  await open('ENG-9001')
+  await expect(top).toHaveCount(0)
+  await open(key)
+  await expect(row).toHaveAttribute('data-resolved', 'true')
+  await expect(row).toContainText('1 reply')
+  await expect(anchor).toHaveCount(0)
+  await row.getByRole('button', { name: 'Jump to note' }).click()
+  await expect(reply).toContainText('Edited local reply')
+  await expect(reply.getByRole('button', { name: '🚀 1' })).toHaveAttribute('aria-pressed', 'true')
+  await thread.getByRole('button', { name: 'Reopen local thread' }).click()
+  await expect(row).not.toHaveAttribute('data-resolved', 'true')
+  await expect(anchor).toBeInViewport()
+  await shell
+    .getByTestId('inline-thread-popover')
+    .getByRole('button', { name: 'Close', exact: true })
+    .click()
+  await anchor.focus()
+  await shell.keyboard.press('Enter')
+  await expect(thread).toContainText('Bottom block proof.')
+  await expect(thread.getByTestId('inline-local-reply')).toBeVisible()
+  expect(host.mutations).toHaveLength(0)
 })

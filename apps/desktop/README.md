@@ -73,6 +73,35 @@ component, `bindPref` for a zustand slice. A new choice uses one of those; do no
 `useState`, a module variable or a new `localStorage` key for it. `e2e/ui-persistence.spec.ts`
 changes theme, sidebar order and widths, quits, and relaunches from a copy of the build.
 
+## Board navigation
+
+Open a card to read its ticket. The arrows step through accessible tickets in column order,
+even if a search or the Waiting on you filter selected the starting card.
+On the ticket, `]` folds or opens Properties; in a comment it types a bracket. The More
+menu beside the title includes Refresh, Copy ID and, for linked issues, Open in Linear.
+Open a linked pull request from the summary, PR list, properties or resources. Its ticket
+breadcrumb or Escape returns to the ticket; the Board breadcrumb returns to the board.
+
+**Discussion and attachments.** On a writable ticket, send from Activity to post in Linear.
+Reply from the thread to keep its parent. On a PR, Comments posts to GitHub; a diff-line
+comment is tied to the displayed commit and side. Confirm the target and text before sending.
+Provider rejection keeps the draft. A local annotation on a selected quote or block stays on
+this device; it is not a provider comment. Private media is localized when the permitted
+parent record is read, then opened in Relay's viewer, not fetched from a renderer-supplied URL.
+
+**Host compatibility.** `features.tickets` enables sync, not writes. A matching host can
+enable `features.discussionWrites` for comments/replies/reactions without enabling issue
+management or merge. `features.ticketsWrites` with sync on enables the broader gate.
+`RELAY_REVIEWS_DRY_RUN=1` overrides both. New actions negotiate support; changing a desktop
+build does not change host policy. Older authorized Reviews paths remain available where
+supported. New issue, sub-issue and web resource creation show the exact change for approval.
+
+**Review.** Board-linked PRs open on Guide; Diff includes the file tree, line threads,
+split/unified and wrap controls. Comments includes discussion and provider activity.
+Review submission is separate from a conversation comment. On a capable host it binds
+the decision to the SHA and account shown before confirmation; a changed head must be reviewed
+again. Relay does not arm auto-merge. In narrow Board panes, Properties opens in a sheet.
+
 ## Assistant portraits
 
 An agent's portrait moves calmly with its thread through `@relay/portrait-motion` (linked from the

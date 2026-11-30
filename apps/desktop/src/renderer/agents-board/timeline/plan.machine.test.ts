@@ -285,6 +285,26 @@ describe('timelinePlanMachine', () => {
     expect(actor.getSnapshot().value).toBe('reviewingProposal')
   })
 
+  it('confirms and writes only the selected proposal rows', async () => {
+    const rows = [row('ENG-1', 1), row('ENG-2', 2)]
+    const { actor, applied, settle } = start({
+      replan: async () => ({ rows, summary: 'Scoped plan' }),
+    })
+    actor.send({ type: 'plan.replan', scope: SCOPE })
+    await settle('reviewingProposal')
+    expect(actor.getSnapshot().can({ type: 'plan.apply', keys: [] })).toBe(false)
+    expect(actor.getSnapshot().can({ type: 'plan.apply', keys: ['ENG-404'] })).toBe(false)
+    actor.send({ type: 'plan.apply', keys: ['ENG-1'] })
+    expect(actor.getSnapshot().context.confirmRows).toEqual([rows[0]])
+    actor.send({ type: 'plan.back' })
+    expect(actor.getSnapshot().context.rows).toEqual(rows)
+    expect(applied).toEqual([])
+    actor.send({ type: 'plan.apply', keys: ['ENG-2'] })
+    actor.send({ type: 'plan.confirm' })
+    await settle('applied')
+    expect(applied.map((x) => x.rows)).toEqual([[rows[1]]])
+  })
+
   it('a refusal (writes off) keeps the draft with the reason', async () => {
     const { actor, settle, confirm } = start({
       apply: async () => ({ kind: 'refused', message: 'Writes are off on the host' }),

@@ -24,6 +24,7 @@ export type PlanTicket = Pick<
   | 'state'
   | 'priority'
   | 'prioritySortOrder'
+  | 'estimate'
   | 'dueDate'
   | 'plannedStart'
   | 'startedAt'

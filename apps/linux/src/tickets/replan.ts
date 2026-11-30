@@ -63,8 +63,9 @@ export function ticketList(label: string, tickets: readonly TicketBoardFacts[]):
 }
 
 /** What Isaac asks, with the answer's exact shape. */
-export function replanQuestion(label: string): string {
-  return `Re-plan ${label}: propose due dates, priorities and the order within each priority for the tickets listed above, so the milestone lands by its target date. Answer with a short reason per change and end with exactly one fenced \`\`\`json block:
+export function replanQuestion(label: string, instruction?: string): string {
+  const goal = instruction === undefined ? "" : ` Isaac's requested goal: ${JSON.stringify(instruction)}.`;
+  return `Re-plan ${label}: propose due dates, priorities and the order within each priority for the tickets listed above, so the milestone lands by its target date.${goal} Answer with a short reason per change and end with exactly one fenced \`\`\`json block:
 {"summary": "one line", "changes": [{"key": "ENG-1", "dueDate": "YYYY-MM-DD", "start": "YYYY-MM-DD", "priority": 2, "prioritySortOrder": 10.5, "reason": "why"}]}
 Only keys from the list; leave out a field you keep as it is. Priority: 1 Urgent, 2 High, 3 Medium, 4 Low, 0 None. Nothing is written: Isaac reviews your proposal in Relay and applies what he wants.`;
 }
@@ -144,7 +145,7 @@ export class Replanner {
     const label = labelOf(op, first);
     const at = Object.fromEntries(scope.map((t) => [t.key, baselineOf(t)]));
     const list = ticketList(label, scope);
-    const question = replanQuestion(label);
+    const question = replanQuestion(label, op.instruction);
     const title = `${this.deps.sessions.agentName(REPLAN_AGENT)} · ${label}`;
     const answer = await this.answer(url, () => this.deps.sessions.ask(url, title, label, () => Promise.resolve(list), question, `${list}${ASK_MARK}${question}`, REPLAN_AGENT));
     const live = await ctx.live(scope.map((t) => t.id)).catch(() => null);
