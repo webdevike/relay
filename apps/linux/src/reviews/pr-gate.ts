@@ -5,7 +5,8 @@
 // store (a repeated opId answers its stored outcome, only to the login and device that started it;
 // one left unknown is only read back from GitHub, never sent again); the executor's live check; for
 // a confirmed kind a single-use approval bound to the device, the login, the account generation,
-// the kind, the payload hash and the revision check() saw at prepare (head and base for a merge);
+// the credential fingerprint, the kind, the payload hash and the revision check() saw at prepare
+// (head and base for a merge);
 // and right before the side effect, the pin is checked again, then once more by the executor
 // immediately before each gh write it sends (after any read it made first).
 //
@@ -72,6 +73,8 @@ const STALE_PIN = "The host's GitHub sign-in or account changed while checking. 
 /** Op-store and approval kind (`merge` -> `github.merge`). */
 const kindOf = (m: PrMutation): string => `github.${m.kind}`;
 const prHash = (m: PrMutation): string => createHash("sha256").update(canonicalJson(m)).digest("hex");
+/** The identity used only for pending approvals; op retries still use the login and device. */
+const approvalIdentity = (pin: GithubPin): string => `${pin.credential}:${pin.login}`;
 
 function answerOf(opId: string, rec: OpRecord): GateAnswer {
   const state = rec.state === "running" ? "unknown" : rec.state;
@@ -101,7 +104,7 @@ export class PrGate {
     const { ok: _ok, revision: _revision, toStateType: _type, ...shown } = checked;
     const confirm = TicketConfirm.safeParse(shown);
     if (!confirm.success) return refuse("invalid", "This change is too large to show in full for confirming; nothing was written");
-    const binding = { deviceId, identity: pin.login, generation: pin.generation, kind: kindOf(mutation), hash: prHash(mutation), revision: checked.revision };
+    const binding = { deviceId, identity: approvalIdentity(pin), generation: pin.generation, kind: kindOf(mutation), hash: prHash(mutation), revision: checked.revision };
     return { ok: true, approval: this.approvals.create(binding, confirm.data) };
   }
 
@@ -175,7 +178,7 @@ export class PrGate {
     const taken = this.approvals.take(req.approvalId);
     if (!taken.ok) return refuse("approval", taken.message);
     const b = taken.binding;
-    const same = b.deviceId === deviceId && b.identity === live.pin.login && b.generation === live.pin.generation && b.kind === kindOf(req.mutation) && b.hash === live.hash;
+    const same = b.deviceId === deviceId && b.identity === approvalIdentity(live.pin) && b.generation === live.pin.generation && b.kind === kindOf(req.mutation) && b.hash === live.hash;
     if (!same) return refuse("approval", "This confirm was for a different change. Confirm again.");
     return b.revision === live.revision ? null : refuse("conflict", "Changed on GitHub since you confirmed. Check it and confirm again.");
   }

@@ -159,6 +159,10 @@ const mutations: TicketMutation[] = [
   { kind: "resolve", rootId: "c1", on: true },
   { kind: "react", commentId: "c1", emoji: "+1", on: false },
   { kind: "subscribe", issueId: "issue-1", on: false },
+  { kind: "issueReact", issueId: "issue-1", emoji: "+1", on: true },
+  { kind: "addLabel", issueId: "issue-1", labelId: "label-2" },
+  { kind: "newIssue", teamId: "t1", stateId: "todo", parentId: "issue-1", title: "Child", description: "" },
+  { kind: "attachLink", issueId: "issue-1", title: "Design", url: "https://example.org/design" },
   {
     kind: "createIssue",
     teamId: "t1",
@@ -435,9 +439,11 @@ describe("tickets rules", () => {
   it("classifies confirmed and unconfirmed mutations", () => {
     expect([...CONFIRMED_TICKET_MUTATIONS].sort()).toEqual([
       "applyPlan",
+      "attachLink",
       "comment",
       "createIssue",
       "deleteComment",
+      "newIssue",
     ]);
     const move = mutations[0]!;
     expect(ticketMutationConfirmed(move, "completed")).toBe(true);

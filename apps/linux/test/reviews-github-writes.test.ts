@@ -510,6 +510,17 @@ describe("GitHub PR writes: refusals", () => {
     expect(gh.writes()).toEqual([]);
   });
 
+  it("refuses an old approval after a credential rotation for the same login, writing nothing", async () => {
+    const { gh, gate, account } = setup();
+    const mutation = merge();
+    const { approval } = await gate.prepare(DEVICE, mutation, ME);
+    expect(approval).toBeDefined();
+    account.credential = "token-2";
+    const answer = await gate.commit(DEVICE, { opId: opId(), mutation, approvalId: approval?.id ?? "" }, ME);
+    expect(answer).toMatchObject({ ok: false, refused: { code: "approval" } });
+    expect(gh.writes()).toEqual([]);
+  });
+
   it("answers a GitHub refusal in the host's words, never gh's stderr", async () => {
     const { gh, exec, write } = setup();
     gh.pr.head = H2;
