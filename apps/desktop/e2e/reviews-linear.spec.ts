@@ -131,9 +131,8 @@ const test = base.extend<{ hostTickets: boolean; local: boolean }>({
     host.reviews.set('linear', { ticket: LINEAR_TICKET })
     host.reviews.set('done', { done: { [URL]: Date.now() } })
     host.reviews.set('astra', { astra: null })
-    // The host ticket's images (e2e/fixtures/tickets/ENG-9101.json), as the host serves drops.
-    for (const drop of ['/drops/ticket-desc/tok', '/drops/ticket-comment/tok'])
-      host.serveFile(drop, PNG, 'image/png')
+    if (hostTickets)
+      for (const route of host.useTicketDiscussionFixture()) host.serveFile(route, PNG, 'image/png')
     // Remote mode, already paired: this app's config names the host, the host knows its secret.
     const authority = new globalThis.URL(host.origin).host
     const secretHex = randomBytes(32).toString('hex')
