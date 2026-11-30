@@ -32,7 +32,11 @@ const MACHINES: readonly { file: string; title: string; machine: AnyStateMachine
   },
   { file: 'design-mode', title: 'Design Mode in a page tab (desktop)', machine: designModeMachine },
   { file: 'media-slot', title: 'Chat media load order (desktop)', machine: mediaSlotMachine },
-  { file: 'review-submit', title: 'Drafting a pull request review (desktop)', machine: reviewSubmitMachine },
+  {
+    file: 'review-submit',
+    title: 'Drafting a pull request review (desktop)',
+    machine: reviewSubmitMachine,
+  },
   {
     file: 'chat-model-viewer',
     title: 'Chat 3D model, poster until clicked (desktop)',

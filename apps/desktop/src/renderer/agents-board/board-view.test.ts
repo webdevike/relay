@@ -70,7 +70,9 @@ describe('board view', () => {
     const assigned = cardOf({
       ticket: ticketOf({ assignee: { name: 'Test Owner', avatarUrl: null } }),
     })
-    expect(visibleCards([assigned], { ...DEFAULT_FILTERS, query: 'test owner' })).toEqual([assigned])
+    expect(visibleCards([assigned], { ...DEFAULT_FILTERS, query: 'test owner' })).toEqual([
+      assigned,
+    ])
   })
 
   it('Waiting on you keeps waiting mentions and Needs you cards, and counts them', () => {

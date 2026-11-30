@@ -47,19 +47,23 @@ const test = base.extend<{ actions: boolean }>({
         error: null,
         version: 2,
         overview: 'Batch refunds once a day.',
-        sections: [{
-          title: 'Daily batch',
-          why: 'Set the batch flag.',
-          files: ['src/refunds.ts'],
-          hunks: [{
-            id: 'src/refunds.ts#1,1',
-            path: 'src/refunds.ts',
-            side: 'new',
-            start: 1,
-            end: 1,
-            callouts: [{ side: 'new', line: 1, note: 'Only one batch per day.' }],
-          }],
-        }],
+        sections: [
+          {
+            title: 'Daily batch',
+            why: 'Set the batch flag.',
+            files: ['src/refunds.ts'],
+            hunks: [
+              {
+                id: 'src/refunds.ts#1,1',
+                path: 'src/refunds.ts',
+                side: 'new',
+                start: 1,
+                end: 1,
+                callouts: [{ side: 'new', line: 1, note: 'Only one batch per day.' }],
+              },
+            ],
+          },
+        ],
       },
     })
     host.reviews.set('queue', {
@@ -277,12 +281,29 @@ test('linked PR guide, activity, compact files and gated review draft', async ({
   await draft.locator(sel('review-submit')).click()
   const confirm = shell.getByRole('dialog', { name: 'Submit review on GitHub?' })
   await expect(confirm.locator(sel('review-confirm-text'))).toHaveText('Add a batch boundary test.')
-  expect(writes().slice(writesBefore).map((w) => w.kind)).toEqual(['prPrepare'])
+  expect(
+    writes()
+      .slice(writesBefore)
+      .map((w) => w.kind),
+  ).toEqual(['prPrepare'])
   await confirm.locator(sel('review-confirm-post')).click()
-  await expect.poll(() => writes().slice(writesBefore).map((w) => w.kind)).toEqual(['prPrepare', 'prCommit'])
+  await expect
+    .poll(() =>
+      writes()
+        .slice(writesBefore)
+        .map((w) => w.kind),
+    )
+    .toEqual(['prPrepare', 'prCommit'])
   expect(writes().at(-1)).toMatchObject({
     kind: 'prCommit',
-    mutation: { kind: 'submitReview', repo: PR.repo, number: PR.number, commitId: PR.headSha, event: 'request-changes', body: 'Add a batch boundary test.' },
+    mutation: {
+      kind: 'submitReview',
+      repo: PR.repo,
+      number: PR.number,
+      commitId: PR.headSha,
+      event: 'request-changes',
+      body: 'Add a batch boundary test.',
+    },
   })
   expect(host.reviewOps.some((op) => op.kind === 'review')).toBe(false)
 
@@ -298,9 +319,13 @@ test('linked PR guide, activity, compact files and gated review draft', async ({
   const reply = shell.getByRole('dialog', { name: 'Reply on GitHub' })
   await expect(reply.locator(sel('review-confirm-text'))).toHaveText('At the daily cutoff.')
   await reply.locator(sel('review-confirm-post')).click()
-  await expect.poll(() => writes().at(-1)?.mutation).toMatchObject({
-    kind: 'reviewReply', commentId: 201, body: 'At the daily cutoff.',
-  })
+  await expect
+    .poll(() => writes().at(-1)?.mutation)
+    .toMatchObject({
+      kind: 'reviewReply',
+      commentId: 201,
+      body: 'At the daily cutoff.',
+    })
 
   // The same route is responsive. The fixture only changes its own window constraints.
   await app.evaluate(({ BaseWindow }) => {

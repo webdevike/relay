@@ -22,7 +22,8 @@ vi.mock('./astra-sessions', () => ({ registerAstraSessions: () => {} }))
 
 const HEAD = 'a'.repeat(40)
 const BASE = 'c'.repeat(40)
-const PARENTHETICAL_UPLOAD = 'https://private-user-images.githubusercontent.com/1/a(b).png?jwt=SECRETJWT'
+const PARENTHETICAL_UPLOAD =
+  'https://private-user-images.githubusercontent.com/1/a(b).png?jwt=SECRETJWT'
 const externalImage = 'https://example.com/a.png'
 const privateDestinations: Partial<Record<string, string>> = {
   'signed URL as its own link text': signedImages.signed,
@@ -30,11 +31,18 @@ const privateDestinations: Partial<Record<string, string>> = {
   'signed URL with parentheses as the text and destination of a link': PARENTHETICAL_UPLOAD,
 }
 const cases = [
-  ...Object.entries(signedImages.forms).map(([name, body]) => ({ name, body, source: signedImages.signed, review: true })),
+  ...Object.entries(signedImages.forms).map(([name, body]) => ({
+    name,
+    body,
+    source: signedImages.signed,
+    review: true,
+  })),
   ...Object.entries(signedImages.links).map(([name, body]) => ({
     name,
     body,
-    source: privateDestinations[name] ?? (name === "signed URL in a public image's title" ? externalImage : null),
+    source:
+      privateDestinations[name] ??
+      (name === "signed URL in a public image's title" ? externalImage : null),
     review: false,
   })),
 ]
@@ -61,12 +69,18 @@ const raw = {
   files: [],
   reviewRequests: [],
   latestReviews: [],
-  reviews: cases.flatMap(({ body, review }, i) => review ? [{
-    author: { login: `review-${i}` },
-    state: 'COMMENTED',
-    body,
-    submittedAt: '2026-11-01T00:00:00Z',
-  }] : []),
+  reviews: cases.flatMap(({ body, review }, i) =>
+    review
+      ? [
+          {
+            author: { login: `review-${i}` },
+            state: 'COMMENTED',
+            body,
+            submittedAt: '2026-11-01T00:00:00Z',
+          },
+        ]
+      : [],
+  ),
   comments: cases.map(({ body }, i) => ({
     author: { login: `comment-${i}` },
     body,
@@ -113,8 +127,13 @@ describe('reviews.pr answers no signed image URL', () => {
       vi.stubGlobal('fetch', fetch)
       const pr = (await handlers.get('reviews.pr')!({ repo: 'o/r', number: 7 })) as ReviewPr
       for (const secret of signedImages.secrets) expect(JSON.stringify(pr)).not.toContain(secret)
-      const sections = new Map([...pr.body.matchAll(/^### Fixture (\d+)\n+([\s\S]*?)(?=^### Fixture \d+\n|$(?![\s\S]))/gm)]
-        .map((section) => [Number(section[1]), section[2]]))
+      const sections = new Map(
+        [
+          ...pr.body.matchAll(
+            /^### Fixture (\d+)\n+([\s\S]*?)(?=^### Fixture \d+\n|$(?![\s\S]))/gm,
+          ),
+        ].map((section) => [Number(section[1]), section[2]]),
+      )
       const check = (name: string, body: string, expected: string | null): void => {
         const sources = imageSources(body)
         if (expected === null || expected === externalImage) {
@@ -125,7 +144,9 @@ describe('reviews.pr answers no signed image URL', () => {
           expect(sources, name).toEqual(['/reviews/media/unavailable'])
           return
         }
-        expect(sources, name).toEqual([expect.stringMatching(/^\/reviews\/media\/[0-9a-f]{40}\.png$/)])
+        expect(sources, name).toEqual([
+          expect.stringMatching(/^\/reviews\/media\/[0-9a-f]{40}\.png$/),
+        ])
         const file = reviewsMediaFile(path.join(dir, REVIEWS_MEDIA_DIR), sources[0]!)
         expect(file, name).not.toBeNull()
         expect([...fs.readFileSync(file!)], name).toEqual([...providerBytes(expected)])
@@ -133,16 +154,22 @@ describe('reviews.pr answers no signed image URL', () => {
       for (const [i, { name, source, review }] of cases.entries()) {
         expect(sections.has(i), `description: ${name}`).toBe(true)
         check(`description: ${name}`, sections.get(i)!, source)
-        const comment = pr.timeline.find((row) => row.kind === 'comment' && row.author === `comment-${i}`)
+        const comment = pr.timeline.find(
+          (row) => row.kind === 'comment' && row.author === `comment-${i}`,
+        )
         expect(comment, `comment: ${name}`).toBeDefined()
         check(`comment: ${name}`, comment!.body, source)
         if (review) {
-          const reviewRow = pr.timeline.find((row) => row.kind === 'review' && row.author === `review-${i}`)
+          const reviewRow = pr.timeline.find(
+            (row) => row.kind === 'review' && row.author === `review-${i}`,
+          )
           expect(reviewRow, `review: ${name}`).toBeDefined()
           check(`review: ${name}`, reviewRow!.body, source)
         }
       }
-      expect(new Set(fetch.mock.calls.map(([url]) => url))).toEqual(new Set([signedImages.signed, PARENTHETICAL_UPLOAD]))
+      expect(new Set(fetch.mock.calls.map(([url]) => url))).toEqual(
+        new Set([signedImages.signed, PARENTHETICAL_UPLOAD]),
+      )
       for (const [, init] of fetch.mock.calls) {
         expect(new Headers(init?.headers).get('authorization')).toBeNull()
       }

@@ -96,7 +96,11 @@ export function CardFace({
             {card.kind === 'ticket' ? null : <StagePill card={card} />}
             {card.ticket ? (
               <span className="eva-ab-chip eva-ab-narrow-status">
-                <i className="eva-ab-dot" style={{ background: card.ticket.state.color }} aria-hidden />
+                <i
+                  className="eva-ab-dot"
+                  style={{ background: card.ticket.state.color }}
+                  aria-hidden
+                />
                 <span className="eva-ab-chip-t">{card.ticket.state.name}</span>
               </span>
             ) : null}

@@ -159,15 +159,24 @@ function usePlacement(host: InlineHost, text: string, threads: readonly InlineIt
   return placed
 }
 
-function draftAt(host: InlineHost, range: Range, quote = range.toString().trim()): InlineDraft | null {
+function draftAt(
+  host: InlineHost,
+  range: Range,
+  quote = range.toString().trim(),
+): InlineDraft | null {
   const raw = range.toString()
   if (!quote || !raw.trim()) return null
   const before = document.createRange()
   before.setStart(host.body, 0)
   before.setEnd(range.startContainer, range.startOffset)
   const offset = before.toString().length
-  const joined = textNodes(host.body).map((n) => n.data).join('')
-  const span = { start: offset + raw.length - raw.trimStart().length, end: offset + raw.trimEnd().length }
+  const joined = textNodes(host.body)
+    .map((n) => n.data)
+    .join('')
+  const span = {
+    start: offset + raw.length - raw.trimStart().length,
+    end: offset + raw.trimEnd().length,
+  }
   const [at] = boxesOf(range, host.layer.getBoundingClientRect())
   return at ? { quote, anchor: contextAt(joined, span), at } : null
 }
@@ -177,7 +186,9 @@ function selectedIn(host: InlineHost): InlineDraft | null {
   const selection = window.getSelection()
   if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return null
   const range = selection.getRangeAt(0)
-  return host.body.contains(range.commonAncestorContainer) ? draftAt(host, range, selection.toString().trim()) : null
+  return host.body.contains(range.commonAncestorContainer)
+    ? draftAt(host, range, selection.toString().trim())
+    : null
 }
 
 /** The words selected in the description, where they sit and the box over them; null when none. */
@@ -232,7 +243,11 @@ function Highlights({
         // One tab stop per thread; the rest of its lines are drawn only.
         tabIndex={i === 0 ? 0 : -1}
         aria-hidden={i === 0 ? undefined : true}
-        aria-label={i === 0 ? `${local(p.id) ? 'Local note' : 'Comment thread'} on “${quoteOf(p.id)}”` : undefined}
+        aria-label={
+          i === 0
+            ? `${local(p.id) ? 'Local note' : 'Comment thread'} on “${quoteOf(p.id)}”`
+            : undefined
+        }
         data-local={local(p.id) || undefined}
         data-resolved={p.resolved || undefined}
         data-root-id={p.id}
@@ -262,7 +277,14 @@ export interface InlineThreadsProps {
   onQuote?: (text: string) => void
 }
 
-function InlineList({ title, items, placed, onOpen, onRemove, renderUnplaced }: {
+function InlineList({
+  title,
+  items,
+  placed,
+  onOpen,
+  onRemove,
+  renderUnplaced,
+}: {
   title: string
   items: readonly InlineItem[]
   placed: Placement
@@ -272,7 +294,11 @@ function InlineList({ title, items, placed, onOpen, onRemove, renderUnplaced }: 
 }) {
   if (!items.length) return null
   return (
-    <section className="eva-tk-inline-list" aria-label={title} data-testid={onRemove ? 'local-annotations' : 'inline-comments'}>
+    <section
+      className="eva-tk-inline-list"
+      aria-label={title}
+      data-testid={onRemove ? 'local-annotations' : 'inline-comments'}
+    >
       <strong>{title}</strong>
       {items.map((item) => {
         const { root } = item
@@ -280,27 +306,53 @@ function InlineList({ title, items, placed, onOpen, onRemove, renderUnplaced }: 
         const replies = item.replies.length
         const local = 'local' in item
         return (
-          <div key={root.id} className="eva-tk-inline-entry" data-testid={local ? 'local-annotation' : 'inline-comment'} data-resolved={root.resolvedAt !== null || undefined}>
+          <div
+            key={root.id}
+            className="eva-tk-inline-entry"
+            data-testid={local ? 'local-annotation' : 'inline-comment'}
+            data-resolved={root.resolvedAt !== null || undefined}
+          >
             <blockquote className="eva-tk-quoted">{root.quotedText}</blockquote>
             {local ? (
               <div className="eva-tk-local-actions">
                 <strong>{item.root.author}</strong>
                 <span className="eva-rv-dim">On this device</span>
-                {root.resolvedAt === null ? null : <Badge size="xs" color="gray" variant="light">Resolved</Badge>}
+                {root.resolvedAt === null ? null : (
+                  <Badge size="xs" color="gray" variant="light">
+                    Resolved
+                  </Badge>
+                )}
               </div>
             ) : null}
             <div className="eva-tk-inline-preview">{root.body}</div>
-            {replies > 0 ? <span className="eva-rv-dim">{`${replies} ${replies === 1 ? 'reply' : 'replies'}`}</span> : null}
+            {replies > 0 ? (
+              <span className="eva-rv-dim">{`${replies} ${replies === 1 ? 'reply' : 'replies'}`}</span>
+            ) : null}
             {hit?.rects.length ? (
-              <Button size="compact-xs" variant="subtle" onClick={() => onOpen(root.id)}>Jump to {local ? 'note' : 'thread'}</Button>
+              <Button size="compact-xs" variant="subtle" onClick={() => onOpen(root.id)}>
+                Jump to {local ? 'note' : 'thread'}
+              </Button>
             ) : (
               <>
                 <span className="eva-rv-dim">Original text unavailable</span>
-                {local ? <Button size="compact-xs" variant="subtle" onClick={() => onOpen(root.id)}>Open local thread</Button> : null}
+                {local ? (
+                  <Button size="compact-xs" variant="subtle" onClick={() => onOpen(root.id)}>
+                    Open local thread
+                  </Button>
+                ) : null}
                 {local ? renderUnplaced?.(item) : null}
               </>
             )}
-            {onRemove ? <Button size="compact-xs" color="gray" variant="subtle" onClick={() => onRemove(root.id)}>Delete local note</Button> : null}
+            {onRemove ? (
+              <Button
+                size="compact-xs"
+                color="gray"
+                variant="subtle"
+                onClick={() => onRemove(root.id)}
+              >
+                Delete local note
+              </Button>
+            ) : null}
           </div>
         )
       })}
@@ -313,30 +365,47 @@ function BlockPicker({ host, onPick }: { host: InlineHost; onPick: (draft: Inlin
   const [opened, setOpened] = useState(false)
   return (
     <div className="eva-tk-blockpicker" data-open={opened || undefined}>
-      <EvaMenu opened={opened} returnFocus={false} onChange={(open) => {
-        setOpened(open)
-        if (!open) return
-        const leaves = [...host.body.querySelectorAll<HTMLElement>(BLOCKS)].filter(
-          (block) => block.textContent?.trim() && !block.querySelector(BLOCKS),
-        )
-        setBlocks(leaves.length > 0 ? leaves : host.body.textContent?.trim() ? [host.body] : [])
-      }}>
+      <EvaMenu
+        opened={opened}
+        returnFocus={false}
+        onChange={(open) => {
+          setOpened(open)
+          if (!open) return
+          const leaves = [...host.body.querySelectorAll<HTMLElement>(BLOCKS)].filter(
+            (block) => block.textContent?.trim() && !block.querySelector(BLOCKS),
+          )
+          setBlocks(leaves.length > 0 ? leaves : host.body.textContent?.trim() ? [host.body] : [])
+        }}
+      >
         <EvaMenu.Target>
-          <Button variant="default" size="compact-xs" color="gray" data-testid="selection-block-annotate">Annotate block</Button>
+          <Button
+            variant="default"
+            size="compact-xs"
+            color="gray"
+            data-testid="selection-block-annotate"
+          >
+            Annotate block
+          </Button>
         </EvaMenu.Target>
         <EvaMenu.Dropdown>
           <EvaMenu.Label>Save a local note on a block</EvaMenu.Label>
           {blocks.map((block, i) => (
-            <EvaMenu.Item key={i} data-testid="selection-block-option" onClick={() => {
-              block.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
-              requestAnimationFrame(() => {
-                if (!block.isConnected) return
-                const range = document.createRange()
-                range.selectNodeContents(block)
-                const draft = draftAt(host, range)
-                if (draft) onPick(draft)
-              })
-            }}>{block.textContent?.trim().slice(0, 95)}</EvaMenu.Item>
+            <EvaMenu.Item
+              key={i}
+              data-testid="selection-block-option"
+              onClick={() => {
+                block.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
+                requestAnimationFrame(() => {
+                  if (!block.isConnected) return
+                  const range = document.createRange()
+                  range.selectNodeContents(block)
+                  const draft = draftAt(host, range)
+                  if (draft) onPick(draft)
+                })
+              }}
+            >
+              {block.textContent?.trim().slice(0, 95)}
+            </EvaMenu.Item>
           ))}
         </EvaMenu.Dropdown>
       </EvaMenu>
@@ -454,7 +523,9 @@ export function InlineThreads(p: InlineThreadsProps) {
   const all = [...p.threads, ...notes]
   const placed = usePlacement(p.host, p.text, all)
   const localIds = new Set(notes.map((note) => note.root.id))
-  const shown = placed.shown.filter((x) => !x.resolved || x.id === p.open || (showResolved && !localIds.has(x.id)))
+  const shown = placed.shown.filter(
+    (x) => !x.resolved || x.id === p.open || (showResolved && !localIds.has(x.id)),
+  )
   const selected = useSelected(p.host)
   const { onOpen, onDraft } = p
   const open = useCallback(
@@ -475,35 +546,41 @@ export function InlineThreads(p: InlineThreadsProps) {
     onOpen(null)
   }
   const local = notes.find((note) => note.root.id === p.open)
-  const pop = localDraft ? {
-    at: localDraft.at,
-    ambiguous: false,
-    body: <div className="eva-tk-inline-draft">
-      <blockquote className="eva-tk-quoted">{localDraft.quote}</blockquote>
-      <LocalTextEditor
-        label="Local annotation"
-        textareaId="inline-local-note"
-        saveLabel="Save local note"
-        saveId="inline-local-save"
-        onSave={(text) => {
-          try {
-            add(localDraft, text)
-            close()
-            return true
-          } catch {
-            setLocalError('Could not save the local note on this device.')
-            return false
-          }
-        }}
-        autoFocus
-      />
-      {localError ? <div role="alert">{localError}</div> : null}
-    </div>,
-  } : local ? {
-    at: placed.shown.find((entry) => entry.id === p.open)?.rects[0] ?? null,
-    ambiguous: false,
-    body: <LocalAnnotationThread key={local.root.id} thread={local} writes={localWrites} />,
-  } : popoverOf(p, placed, byId)
+  const pop = localDraft
+    ? {
+        at: localDraft.at,
+        ambiguous: false,
+        body: (
+          <div className="eva-tk-inline-draft">
+            <blockquote className="eva-tk-quoted">{localDraft.quote}</blockquote>
+            <LocalTextEditor
+              label="Local annotation"
+              textareaId="inline-local-note"
+              saveLabel="Save local note"
+              saveId="inline-local-save"
+              onSave={(text) => {
+                try {
+                  add(localDraft, text)
+                  close()
+                  return true
+                } catch {
+                  setLocalError('Could not save the local note on this device.')
+                  return false
+                }
+              }}
+              autoFocus
+            />
+            {localError ? <div role="alert">{localError}</div> : null}
+          </div>
+        ),
+      }
+    : local
+      ? {
+          at: placed.shown.find((entry) => entry.id === p.open)?.rects[0] ?? null,
+          ambiguous: false,
+          body: <LocalAnnotationThread key={local.root.id} thread={local} writes={localWrites} />,
+        }
+      : popoverOf(p, placed, byId)
   const startLocal = (draft: InlineDraft): void => {
     window.getSelection()?.removeAllRanges()
     setLocalError(null)
@@ -514,7 +591,9 @@ export function InlineThreads(p: InlineThreadsProps) {
   const jump = (id: string): void => {
     open(id)
     requestAnimationFrame(() => {
-      p.host.layer.querySelector(`[data-root-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'center' })
+      p.host.layer
+        .querySelector(`[data-root-id="${CSS.escape(id)}"]`)
+        ?.scrollIntoView({ block: 'center' })
     })
   }
   const layer = (
@@ -534,10 +613,12 @@ export function InlineThreads(p: InlineThreadsProps) {
             onOpen(null)
             onDraft(selected)
           }}
-          {...(p.onQuote && { onQuote: () => {
-            window.getSelection()?.removeAllRanges()
-            p.onQuote?.(selected.quote)
-          } })}
+          {...(p.onQuote && {
+            onQuote: () => {
+              window.getSelection()?.removeAllRanges()
+              p.onQuote?.(selected.quote)
+            },
+          })}
           onAnnotate={() => startLocal(selected)}
         />
       ) : null}
@@ -548,15 +629,24 @@ export function InlineThreads(p: InlineThreadsProps) {
     <>
       {p.text.trim() ? <BlockPicker host={p.host} onPick={startLocal} /> : null}
       {localError && !localDraft ? <div role="alert">{localError}</div> : null}
-      <InlineList title="Inline discussion" items={p.threads.filter((t) => t.root.resolvedAt === null && !placed.removed.includes(t.root.id))} placed={placed} onOpen={jump} />
+      <InlineList
+        title="Inline discussion"
+        items={p.threads.filter(
+          (t) => t.root.resolvedAt === null && !placed.removed.includes(t.root.id),
+        )}
+        placed={placed}
+        onOpen={jump}
+      />
       <InlineList
         title="Local annotations"
         items={notes}
         placed={placed}
         onOpen={jump}
-        renderUnplaced={(item) => item.root.id === p.open ? (
-          <LocalAnnotationThread key={item.root.id} thread={item} writes={localWrites} />
-        ) : null}
+        renderUnplaced={(item) =>
+          item.root.id === p.open ? (
+            <LocalAnnotationThread key={item.root.id} thread={item} writes={localWrites} />
+          ) : null
+        }
         onRemove={(id) => {
           try {
             remove(id)
@@ -585,7 +675,14 @@ export function InlineThreads(p: InlineThreadsProps) {
 }
 
 /** Selectable Markdown block with a device-only discussion, usable outside the ticket description. */
-export function LocalAnnotationSurface({ scope, text, children, onQuote, testid, localAuthor }: {
+export function LocalAnnotationSurface({
+  scope,
+  text,
+  children,
+  onQuote,
+  testid,
+  localAuthor,
+}: {
   scope: string
   text: string
   children: ReactNode
@@ -601,7 +698,24 @@ export function LocalAnnotationSurface({ scope, text, children, onQuote, testid,
       <div data-inline-body>{children}</div>
       <div className="eva-tk-inline-layer" data-inline-layer />
       <div className="eva-tk-inline-foot" data-inline-foot />
-      {host ? <InlineThreads key={scope} host={host} scope={scope} text={text} localAuthor={localAuthor} threads={[]} open={open} onOpen={setOpen} canComment={false} draft={null} onDraft={() => undefined} renderThread={() => null} renderDraft={() => null} {...(onQuote ? { onQuote } : {})} /> : null}
+      {host ? (
+        <InlineThreads
+          key={scope}
+          host={host}
+          scope={scope}
+          text={text}
+          localAuthor={localAuthor}
+          threads={[]}
+          open={open}
+          onOpen={setOpen}
+          canComment={false}
+          draft={null}
+          onDraft={() => undefined}
+          renderThread={() => null}
+          renderDraft={() => null}
+          {...(onQuote ? { onQuote } : {})}
+        />
+      ) : null}
     </div>
   )
 }

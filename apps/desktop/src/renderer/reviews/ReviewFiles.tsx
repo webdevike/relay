@@ -65,7 +65,12 @@ function FileCard({
         >
           {open ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
         </button>
-        <button className="eva-rv-path eva-rv-file-title" type="button" aria-expanded={open} onClick={onToggle}>
+        <button
+          className="eva-rv-path eva-rv-file-title"
+          type="button"
+          aria-expanded={open}
+          onClick={onToggle}
+        >
           <IconFile size={14} className="eva-rv-dim" aria-hidden />
           {name} <span className="eva-rv-dim">{dir}</span>
         </button>
@@ -151,7 +156,7 @@ export function ReviewFiles({
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<FileFilter>('all')
   const [savedMode, setMode] = usePref<DiffMode | null>('reviews.diffMode', null, parseDiffMode)
-  const mode: DiffMode = compact ? 'unified' : savedMode ?? 'unified'
+  const mode: DiffMode = compact ? 'unified' : (savedMode ?? 'unified')
   const [wrap, setWrap] = usePref<boolean>('reviews.diffWrap', true, parseBool)
   const large = useMemo(() => {
     const paths = new Set<string>()
@@ -171,7 +176,13 @@ export function ReviewFiles({
   )
   const nodes = useMemo(() => buildFileTree(shown, viewed), [shown, viewed])
   const filteredTree = useMemo(
-    () => query ? buildFileTree(visibleFiles(shown, { query, filter: 'all', viewed, reveal: focus }), viewed) : nodes,
+    () =>
+      query
+        ? buildFileTree(
+            visibleFiles(shown, { query, filter: 'all', viewed, reveal: focus }),
+            viewed,
+          )
+        : nodes,
     [nodes, query, shown, viewed, focus],
   )
   const files = useMemo(() => {
@@ -200,8 +211,11 @@ export function ReviewFiles({
     const scrolled = e.currentTarget
     if (scrolled.clientHeight === 0) return
     const top = scrolled.getBoundingClientRect().top
-    const current = Array.from(scrolled.children).find((child) =>
-      child instanceof HTMLElement && child.dataset.file && child.getBoundingClientRect().bottom > top + 4,
+    const current = Array.from(scrolled.children).find(
+      (child) =>
+        child instanceof HTMLElement &&
+        child.dataset.file &&
+        child.getBoundingClientRect().bottom > top + 4,
     )
     if (current instanceof HTMLElement && current.dataset.file) setActive(current.dataset.file)
   }
@@ -240,7 +254,14 @@ export function ReviewFiles({
               <div className="eva-rv-ftree-tools">
                 <div className="eva-rv-ftree-title">
                   <span>Files · {pr.files.length}</span>
-                  <button type="button" className="eva-rv-iconbtn" aria-label="Hide files" aria-pressed="true" onClick={() => rail.setOpen(false)} data-testid="review-rail-toggle">
+                  <button
+                    type="button"
+                    className="eva-rv-iconbtn"
+                    aria-label="Hide files"
+                    aria-pressed="true"
+                    onClick={() => rail.setOpen(false)}
+                    data-testid="review-rail-toggle"
+                  >
                     <IconLayoutSidebarLeftCollapse size={15} />
                   </button>
                 </div>
@@ -260,18 +281,54 @@ export function ReviewFiles({
         <div className="eva-rv-file-main">
           {compact ? (
             <div className="eva-rv-files-bar eva-rv-file-picker-bar">
-              <button type="button" className="eva-rv-file-picker" aria-label="Choose a changed file" disabled={!selected} onClick={() => setPicker(true)} data-testid="review-file-picker">
+              <button
+                type="button"
+                className="eva-rv-file-picker"
+                aria-label="Choose a changed file"
+                disabled={!selected}
+                onClick={() => setPicker(true)}
+                data-testid="review-file-picker"
+              >
                 <IconFile size={15} aria-hidden />
-                <span className="eva-rv-ellipsis">{selected ? splitPath(selected.path).name : 'No changed files'}</span>
-                {selected ? <span className="eva-rv-dim">{index + 1}/{files.length}</span> : null}
+                <span className="eva-rv-ellipsis">
+                  {selected ? splitPath(selected.path).name : 'No changed files'}
+                </span>
+                {selected ? (
+                  <span className="eva-rv-dim">
+                    {index + 1}/{files.length}
+                  </span>
+                ) : null}
               </button>
-              <button type="button" className="eva-rv-iconbtn" aria-label="Previous file" disabled={!previous} onClick={() => previous && jump(previous.path)}><IconChevronLeft size={16} /></button>
-              <button type="button" className="eva-rv-iconbtn" aria-label="Next file" disabled={!next} onClick={() => next && jump(next.path)}><IconChevronRight size={16} /></button>
+              <button
+                type="button"
+                className="eva-rv-iconbtn"
+                aria-label="Previous file"
+                disabled={!previous}
+                onClick={() => previous && jump(previous.path)}
+              >
+                <IconChevronLeft size={16} />
+              </button>
+              <button
+                type="button"
+                className="eva-rv-iconbtn"
+                aria-label="Next file"
+                disabled={!next}
+                onClick={() => next && jump(next.path)}
+              >
+                <IconChevronRight size={16} />
+              </button>
             </div>
           ) : (
             <div className="eva-rv-files-bar">
               {layout === 'wide' && !rail.open ? (
-                <button type="button" className="eva-rv-iconbtn" aria-label="Show files" aria-pressed="false" onClick={() => rail.setOpen(true)} data-testid="review-rail-toggle">
+                <button
+                  type="button"
+                  className="eva-rv-iconbtn"
+                  aria-label="Show files"
+                  aria-pressed="false"
+                  onClick={() => rail.setOpen(true)}
+                  data-testid="review-rail-toggle"
+                >
                   <IconLayoutSidebarLeftExpand size={15} />
                 </button>
               ) : null}
@@ -279,62 +336,128 @@ export function ReviewFiles({
                 size="xs"
                 value={mode}
                 onChange={(v) => setMode(v as DiffMode)}
-                data={[{ value: 'unified', label: 'Unified' }, { value: 'split', label: 'Split' }]}
+                data={[
+                  { value: 'unified', label: 'Unified' },
+                  { value: 'split', label: 'Split' },
+                ]}
                 data-testid="review-diff-mode"
               />
-              <Checkbox size="xs" label="Wrap lines" checked={wrap} onChange={(e) => setWrap(e.currentTarget.checked)} data-testid="review-diff-wrap" />
+              <Checkbox
+                size="xs"
+                label="Wrap lines"
+                checked={wrap}
+                onChange={(e) => setWrap(e.currentTarget.checked)}
+                data-testid="review-diff-wrap"
+              />
               <span className="eva-rv-spacer" />
-              <button type="button" className="eva-rv-iconbtn" aria-label="Previous file" title="Previous file (k)" disabled={!previous} onClick={() => previous && jump(previous.path)}><IconChevronUp size={14} /></button>
-              <button type="button" className="eva-rv-iconbtn" aria-label="Next file" title="Next file (j)" disabled={!next} onClick={() => next && jump(next.path)}><IconChevronDown size={14} /></button>
+              <button
+                type="button"
+                className="eva-rv-iconbtn"
+                aria-label="Previous file"
+                title="Previous file (k)"
+                disabled={!previous}
+                onClick={() => previous && jump(previous.path)}
+              >
+                <IconChevronUp size={14} />
+              </button>
+              <button
+                type="button"
+                className="eva-rv-iconbtn"
+                aria-label="Next file"
+                title="Next file (j)"
+                disabled={!next}
+                onClick={() => next && jump(next.path)}
+              >
+                <IconChevronDown size={14} />
+              </button>
               <EvaMenu opened={filterMenu} onChange={setFilterMenu} position="bottom-end">
                 <EvaMenu.Target>
-                  <button type="button" className="eva-rv-iconbtn" aria-label="File display options">
+                  <button
+                    type="button"
+                    className="eva-rv-iconbtn"
+                    aria-label="File display options"
+                  >
                     <IconDots size={14} />
                   </button>
                 </EvaMenu.Target>
                 <EvaMenu.Dropdown>
-                  <EvaMenu.Label>{pr.files.filter((f) => viewed.has(f.path)).length} of {pr.files.length} viewed</EvaMenu.Label>
-                  <EvaMenu.Item leftSection={filter === 'all' ? '✓' : null} onClick={() => setFilter('all')}>All files</EvaMenu.Item>
-                  <EvaMenu.Item leftSection={filter === 'unviewed' ? '✓' : null} onClick={() => setFilter('unviewed')}>Unviewed files</EvaMenu.Item>
-                  <EvaMenu.Item leftSection={filter === 'viewed' ? '✓' : null} onClick={() => setFilter('viewed')}>Viewed files</EvaMenu.Item>
+                  <EvaMenu.Label>
+                    {pr.files.filter((f) => viewed.has(f.path)).length} of {pr.files.length} viewed
+                  </EvaMenu.Label>
+                  <EvaMenu.Item
+                    leftSection={filter === 'all' ? '✓' : null}
+                    onClick={() => setFilter('all')}
+                  >
+                    All files
+                  </EvaMenu.Item>
+                  <EvaMenu.Item
+                    leftSection={filter === 'unviewed' ? '✓' : null}
+                    onClick={() => setFilter('unviewed')}
+                  >
+                    Unviewed files
+                  </EvaMenu.Item>
+                  <EvaMenu.Item
+                    leftSection={filter === 'viewed' ? '✓' : null}
+                    onClick={() => setFilter('viewed')}
+                  >
+                    Viewed files
+                  </EvaMenu.Item>
                 </EvaMenu.Dropdown>
               </EvaMenu>
             </div>
           )}
           <div className="eva-rv-filediffs" ref={scroller} onScroll={track}>
-          {files.length === 0 ? <div className="eva-rv-empty">{pr.files.length === 0 ? 'No changed files' : 'No files match this filter'}</div> : null}
-          {displayed.map((f) => {
-            const open = expansion.get(f.path) ?? (!large.has(f.path) && !viewed.has(f.path))
-            return (
-              <FileCard
-                key={f.path}
-                f={f}
-                d={diffs.get(f.path)}
-                mode={mode}
-                viewed={viewed.has(f.path)}
-                onViewed={(path, on) => {
-                  onViewed(path, on)
-                  setExpansion((current) => new Map(current).set(path, !on))
-                }}
-                open={open}
-                onToggle={() => setExpansion((current) => new Map(current).set(f.path, !open))}
-                threads={threads}
-              />
-            )
-          })}
-        </div>
+            {files.length === 0 ? (
+              <div className="eva-rv-empty">
+                {pr.files.length === 0 ? 'No changed files' : 'No files match this filter'}
+              </div>
+            ) : null}
+            {displayed.map((f) => {
+              const open = expansion.get(f.path) ?? (!large.has(f.path) && !viewed.has(f.path))
+              return (
+                <FileCard
+                  key={f.path}
+                  f={f}
+                  d={diffs.get(f.path)}
+                  mode={mode}
+                  viewed={viewed.has(f.path)}
+                  onViewed={(path, on) => {
+                    onViewed(path, on)
+                    setExpansion((current) => new Map(current).set(path, !on))
+                  }}
+                  open={open}
+                  onToggle={() => setExpansion((current) => new Map(current).set(f.path, !open))}
+                  threads={threads}
+                />
+              )
+            })}
+          </div>
         </div>
       </div>
       {compact ? (
-        <EvaDrawer opened={picker} onClose={() => setPicker(false)} position="bottom" size="78%" title={`Files · ${files.length}`} testid="review-file-picker-sheet">
+        <EvaDrawer
+          opened={picker}
+          onClose={() => setPicker(false)}
+          position="bottom"
+          size="78%"
+          title={`Files · ${files.length}`}
+          testid="review-file-picker-sheet"
+        >
           <div className="eva-rv-picker-files">
             {files.map((f) => {
               const { name, dir } = splitPath(f.path)
               return (
-                <button key={f.path} type="button" className="eva-rv-picker-file" data-testid="review-file-picker-row" aria-current={f.path === selected?.path || undefined} onClick={() => {
-                  jump(f.path)
-                  setPicker(false)
-                }}>
+                <button
+                  key={f.path}
+                  type="button"
+                  className="eva-rv-picker-file"
+                  data-testid="review-file-picker-row"
+                  aria-current={f.path === selected?.path || undefined}
+                  onClick={() => {
+                    jump(f.path)
+                    setPicker(false)
+                  }}
+                >
                   <span className="eva-rv-ellipsis">{name}</span>
                   <span className="eva-rv-dim eva-rv-ellipsis">{dir}</span>
                   <span className="eva-rv-add">+{f.additions}</span>

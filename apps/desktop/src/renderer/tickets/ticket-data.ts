@@ -175,7 +175,15 @@ export async function loadTicket(key: string): Promise<LoadedTicket> {
     const detail = r.value.ticket as unknown as TicketDetail
     if (r.value.discussion) {
       const { viewerId, name } = r.value.discussion
-      return { detail, source: 'host', unavailable: null, me: { linearViewerId: viewerId, name }, legacy: null, hostFailed: false, discussionOnly: true }
+      return {
+        detail,
+        source: 'host',
+        unavailable: null,
+        me: { linearViewerId: viewerId, name },
+        legacy: null,
+        hostFailed: false,
+        discussionOnly: true,
+      }
     }
     const me = await hostMe()
     return { detail, source: 'host', unavailable: null, me, legacy: null, hostFailed: false }
@@ -248,7 +256,10 @@ export function useTicketData(key: string | null): TicketData {
     unavailable: loaded.unavailable,
     me: loaded.me,
     legacy: loaded.legacy,
-    writeMode: key === null || loaded.discussionOnly ? 'none' : writeModeOf(loaded.source, hostWrites, loaded.hostFailed),
+    writeMode:
+      key === null || loaded.discussionOnly
+        ? 'none'
+        : writeModeOf(loaded.source, hostWrites, loaded.hostFailed),
     ...(loaded.discussionOnly && { discussionWriteMode: 'gate' as const }),
     refresh,
   }

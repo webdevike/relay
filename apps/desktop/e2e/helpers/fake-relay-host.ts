@@ -914,21 +914,22 @@ export class FakeRelayHost {
             const ticket = this.ticketDiscussions.get(mutation.issueId)
             if (ticket) {
               const url = `${ticket.url}#comment-${opId}`
-              if (!ticket.comments.some((comment) => comment.id === opId)) ticket.comments.push({
-                id: opId,
-                parentId: mutation.parentId ?? null,
-                documentContentId: mutation.documentContentId ?? null,
-                quotedText: mutation.quotedText ?? null,
-                ...(mutation.anchor && { anchor: mutation.anchor }),
-                author: ticket.assignee,
-                body: mutation.body,
-                at: Date.now(),
-                editedAt: null,
-                resolvedAt: null,
-                resolvingUser: null,
-                reactions: [],
-                url,
-              })
+              if (!ticket.comments.some((comment) => comment.id === opId))
+                ticket.comments.push({
+                  id: opId,
+                  parentId: mutation.parentId ?? null,
+                  documentContentId: mutation.documentContentId ?? null,
+                  quotedText: mutation.quotedText ?? null,
+                  ...(mutation.anchor && { anchor: mutation.anchor }),
+                  author: ticket.assignee,
+                  body: mutation.body,
+                  at: Date.now(),
+                  editedAt: null,
+                  resolvedAt: null,
+                  resolvingUser: null,
+                  reactions: [],
+                  url,
+                })
               return { ok: true, outcome: { opId, state: 'done', result: { id: opId, url } } }
             }
           }

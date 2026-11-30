@@ -698,7 +698,11 @@ describe('PrView', () => {
     expect(screen.getAllByTestId('pr-reaction')[0]).toHaveTextContent('🎉1')
     await waitFor(() => expect(onRefresh).toHaveBeenCalled())
     const incoming = { ...pr, bodyReactions: [{ emoji: '🎉', users: ['noah', 'webdevike'] }] }
-    rerender(<MantineProvider><PrView pr={incoming} fetchedAt={Date.now()} now={Date.now()} onRefresh={onRefresh} /></MantineProvider>)
+    rerender(
+      <MantineProvider>
+        <PrView pr={incoming} fetchedAt={Date.now()} now={Date.now()} onRefresh={onRefresh} />
+      </MantineProvider>,
+    )
     expect(screen.getAllByTestId('pr-reaction')[0]).toHaveTextContent('🎉2')
   })
 
@@ -709,9 +713,20 @@ describe('PrView', () => {
     const { rerender } = showPr(pr, onRefresh)
     const body = `In reply to [this comment](${pr.url}#issuecomment-101).\n\nReply here`
     handlers['reviews.prPrepare'] = () => ({
-      ok: true, value: { source: 'host', ok: true, approval: { id: 'approval', expiresAt: Date.now() + 60_000, summary: 'Reply to noah', text: body } },
+      ok: true,
+      value: {
+        source: 'host',
+        ok: true,
+        approval: {
+          id: 'approval',
+          expiresAt: Date.now() + 60_000,
+          summary: 'Reply to noah',
+          text: body,
+        },
+      },
     })
-    const parent = () => screen.getByText('Looks right').closest<HTMLElement>('[data-testid="pr-comment"]')!
+    const parent = () =>
+      screen.getByText('Looks right').closest<HTMLElement>('[data-testid="pr-comment"]')!
     fireEvent.click(within(parent()).getByTestId('pr-reply'))
     fireEvent.change(screen.getByTestId('pr-reply-box'), { target: { value: 'Reply here' } })
     fireEvent.click(screen.getByTestId('pr-reply-box-send'))
@@ -719,14 +734,32 @@ describe('PrView', () => {
     expect(calls('reviews.prCommit')).toHaveLength(0)
     fireEvent.click(screen.getByTestId('review-confirm-post'))
     await waitFor(() => expect(onRefresh).toHaveBeenCalled())
-    expect(calls('reviews.prCommit')).toEqual([expect.objectContaining({
-      approvalId: 'approval',
-      login: 'webdevike',
-      mutation: { kind: 'issueReply', repo: pr.repo, number: pr.number, commentId: 101, body: 'Reply here' },
-    })])
+    expect(calls('reviews.prCommit')).toEqual([
+      expect.objectContaining({
+        approvalId: 'approval',
+        login: 'webdevike',
+        mutation: {
+          kind: 'issueReply',
+          repo: pr.repo,
+          number: pr.number,
+          commentId: 101,
+          body: 'Reply here',
+        },
+      }),
+    ])
     expect(within(parent()).queryByText('Reply here')).not.toBeInTheDocument()
-    const incoming: ReviewPr = { ...pr, timeline: [...pr.timeline, { kind: 'comment', id: 102, author: 'webdevike', state: null, at: Date.now(), body }] }
-    rerender(<MantineProvider><PrView pr={incoming} fetchedAt={Date.now()} now={Date.now()} onRefresh={onRefresh} /></MantineProvider>)
+    const incoming: ReviewPr = {
+      ...pr,
+      timeline: [
+        ...pr.timeline,
+        { kind: 'comment', id: 102, author: 'webdevike', state: null, at: Date.now(), body },
+      ],
+    }
+    rerender(
+      <MantineProvider>
+        <PrView pr={incoming} fetchedAt={Date.now()} now={Date.now()} onRefresh={onRefresh} />
+      </MantineProvider>,
+    )
     expect(within(parent()).getByText('Reply here')).toBeVisible()
     expect(screen.queryByTestId('pr-check-rerun')).not.toBeInTheDocument()
   })
@@ -734,16 +767,46 @@ describe('PrView', () => {
   it('focuses only the exact discussion from provider readback, including a later missing row', () => {
     const onChanged = vi.fn()
     const wrong = prOf()
-    const renderComments = (pr: ReviewPr, id: string) =>
-      <MantineProvider><PrComments pr={pr} now={Date.now()} onChanged={onChanged} focusCommentId={id} /></MantineProvider>
+    const renderComments = (pr: ReviewPr, id: string) => (
+      <MantineProvider>
+        <PrComments pr={pr} now={Date.now()} onChanged={onChanged} focusCommentId={id} />
+      </MantineProvider>
+    )
     const { rerender } = render(renderComments(wrong, 'line-303'))
     expect(document.querySelector('[data-flash]')).toBeNull()
     const pr: ReviewPr = {
       ...wrong,
-      timeline: [...wrong.timeline, { kind: 'review', nodeId: 'review-node', body: 'Review body', author: 'todd', state: 'COMMENTED', at: Date.now() }],
-      reviewComments: [{ id: 303, inReplyTo: null, path: 'src/a.ts', line: 5, originalLine: 5, side: 'RIGHT', outdated: false, author: 'todd', body: 'Line body', at: Date.now() }],
+      timeline: [
+        ...wrong.timeline,
+        {
+          kind: 'review',
+          nodeId: 'review-node',
+          body: 'Review body',
+          author: 'todd',
+          state: 'COMMENTED',
+          at: Date.now(),
+        },
+      ],
+      reviewComments: [
+        {
+          id: 303,
+          inReplyTo: null,
+          path: 'src/a.ts',
+          line: 5,
+          originalLine: 5,
+          side: 'RIGHT',
+          outdated: false,
+          author: 'todd',
+          body: 'Line body',
+          at: Date.now(),
+        },
+      ],
     }
-    for (const [id, body] of [['line-303', 'Line body'], ['issue-101', 'Looks right'], ['review-review-node', 'Review body']] as const) {
+    for (const [id, body] of [
+      ['line-303', 'Line body'],
+      ['issue-101', 'Looks right'],
+      ['review-review-node', 'Review body'],
+    ] as const) {
       rerender(renderComments(pr, id))
       expect(document.activeElement).toHaveAttribute('data-discussion-id', id)
       expect(document.activeElement).toHaveAttribute('data-flash', 'true')

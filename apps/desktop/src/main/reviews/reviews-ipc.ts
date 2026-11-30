@@ -8,7 +8,13 @@
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { z } from 'zod'
-import type { ReviewApprove, ReviewComment, ReviewPr, ReviewQueue, ReviewRow } from '@evaos/contract'
+import type {
+  ReviewApprove,
+  ReviewComment,
+  ReviewPr,
+  ReviewQueue,
+  ReviewRow,
+} from '@evaos/contract'
 import type { MainContext } from '../context'
 import type { ToolRun } from '../context-popover/pr-source'
 import { handle } from '../ipc/handle'
@@ -25,7 +31,12 @@ import {
   sendLine,
   workOf,
 } from './approve'
-import { REVIEWS_ACTIONS_FEATURE, REVIEWS_DISCUSSION_FEATURE, TICKETS_DISCUSSION_FEATURE, TICKETS_WRITES_FEATURE } from '@relay/protocol'
+import {
+  REVIEWS_ACTIONS_FEATURE,
+  REVIEWS_DISCUSSION_FEATURE,
+  TICKETS_DISCUSSION_FEATURE,
+  TICKETS_WRITES_FEATURE,
+} from '@relay/protocol'
 import {
   LEGACY_COMMENT_REFUSED,
   hostPrRead,
@@ -37,7 +48,13 @@ import type { RelayFeatures, RelayFrames } from '../relay/client'
 import { createHostReviews, type HostReviews } from '../relay/host-reviews'
 import { checkState, rowStatusOf, type RawCheck } from './row-status'
 import { registerAstraSessions } from './astra-sessions'
-import { hostMedia, REVIEWS_MEDIA_DIR, isGithubUpload, isLinearUpload, localizeProviderRecord } from './review-media'
+import {
+  hostMedia,
+  REVIEWS_MEDIA_DIR,
+  isGithubUpload,
+  isLinearUpload,
+  localizeProviderRecord,
+} from './review-media'
 import { apiKey } from '../linear/linear-ipc'
 
 /** What the Guide is written from. */
@@ -173,20 +190,24 @@ const RawReviewComment = z.object({
 })
 
 function lineCommentsOf(output: string): ReviewComment[] {
-  return z.array(z.array(RawReviewComment)).parse(JSON.parse(output)).flatMap((page) =>
-    page.map((row) => ({
-      id: row.id,
-      inReplyTo: row.in_reply_to_id ?? null,
-      path: row.path,
-      line: row.line ?? null,
-      originalLine: row.original_line ?? null,
-      side: row.side ?? 'RIGHT',
-      outdated: row.line == null,
-      author: row.user?.login ?? 'ghost',
-      body: row.body,
-      at: ms(row.created_at),
-    })),
-  ).sort((a, b) => a.at - b.at)
+  return z
+    .array(z.array(RawReviewComment))
+    .parse(JSON.parse(output))
+    .flatMap((page) =>
+      page.map((row) => ({
+        id: row.id,
+        inReplyTo: row.in_reply_to_id ?? null,
+        path: row.path,
+        line: row.line ?? null,
+        originalLine: row.original_line ?? null,
+        side: row.side ?? 'RIGHT',
+        outdated: row.line == null,
+        author: row.user?.login ?? 'ghost',
+        body: row.body,
+        at: ms(row.created_at),
+      })),
+    )
+    .sort((a, b) => a.at - b.at)
 }
 
 /** `gh pr view --json PR_JSON_FIELDS` plus its diff at `baseRefOid...headRefOid` as the page's PR. */
@@ -230,7 +251,11 @@ export function toPr(repo: string, raw: Raw, diff: string): ReviewPr {
     draft: raw.isDraft,
     reviewDecision: raw.reviewDecision || null,
     ...(raw.mergeable === undefined ? {} : { mergeable: raw.mergeable }),
-    author: { login: login(raw.author), ...(raw.author?.name ? { name: raw.author.name } : {}), avatarUrl: null },
+    author: {
+      login: login(raw.author),
+      ...(raw.author?.name ? { name: raw.author.name } : {}),
+      avatarUrl: null,
+    },
     createdAt: ms(raw.createdAt),
     updatedAt: ms(raw.updatedAt),
     body: raw.body,
@@ -301,7 +326,11 @@ function routedPrRead(
 ): PrRead {
   const fromHost = frames && host ? hostPrRead(host, frames, media) : null
   return async (repo, number) => {
-    if (!fromHost || !(frames?.hostHas(REVIEWS_ACTIONS_FEATURE) || frames?.hostHas(REVIEWS_DISCUSSION_FEATURE))) return fromGh(repo, number)
+    if (
+      !fromHost ||
+      !(frames?.hostHas(REVIEWS_ACTIONS_FEATURE) || frames?.hostHas(REVIEWS_DISCUSSION_FEATURE))
+    )
+      return fromGh(repo, number)
     try {
       return await fromHost(repo, number)
     } catch {
@@ -426,9 +455,10 @@ export function registerReviewsIpc(
     const sources = [
       {
         match: isGithubUpload,
-        headers: (url: string) => new URL(url).hostname === 'github.com'
-          ? (authorization ??= githubAuth())
-          : Promise.resolve({}),
+        headers: (url: string) =>
+          new URL(url).hostname === 'github.com'
+            ? (authorization ??= githubAuth())
+            : Promise.resolve({}),
       },
       // PR bodies carry Linear proof screenshots too.
       {
@@ -448,12 +478,20 @@ export function registerReviewsIpc(
           body: await localizeProviderRecord(t.body, media, scope, sources),
         })),
       ),
-      reviewComments && Promise.all(reviewComments.map(async (c) => ({
-        ...c,
-        body: await localizeProviderRecord(c.body, media, scope, sources),
-      }))),
+      reviewComments &&
+        Promise.all(
+          reviewComments.map(async (c) => ({
+            ...c,
+            body: await localizeProviderRecord(c.body, media, scope, sources),
+          })),
+        ),
     ])
-    return { ...pr, body, timeline, ...(localizedComments ? { reviewComments: localizedComments } : {}) }
+    return {
+      ...pr,
+      body,
+      timeline,
+      ...(localizedComments ? { reviewComments: localizedComments } : {}),
+    }
   }
   const media = hostMedia(path.join(ctx.config.dir, REVIEWS_MEDIA_DIR), () => origin?.() ?? null)
   const readPr = routedPrRead(frames, host, media, fromGh)
@@ -619,7 +657,9 @@ export function registerReviewsIpc(
   registerLinearInbox(ctx, {
     reads: readsGitHub,
     writes,
-    discussionGate: () => frames?.hostHas(TICKETS_WRITES_FEATURE) === true || frames?.hostHas(TICKETS_DISCUSSION_FEATURE) === true,
+    discussionGate: () =>
+      frames?.hostHas(TICKETS_WRITES_FEATURE) === true ||
+      frames?.hostHas(TICKETS_DISCUSSION_FEATURE) === true,
   })
   registerSlackInbox(ctx, { reads: readsGitHub, tellAstra })
   registerAstraSessions(ctx)

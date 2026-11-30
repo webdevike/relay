@@ -196,9 +196,19 @@ describe('Activity', () => {
     await userEvent.click(screen.getByTestId('review-confirm-post'))
     await waitFor(() => expect(data.refresh).toHaveBeenCalled())
     expect(calls('tickets.commit')).toHaveLength(1)
-    expect(screen.getAllByTestId('ticket-thread').map((t) => t.dataset.rootId)).toEqual(['mine', 'theirs'])
-    const incoming = { ...detail, comments: detail.comments.filter((c) => c.id !== 'mine' && c.parentId !== 'mine') }
-    rerender(<MantineProvider><Activity data={{ ...data, detail: incoming }} focusCommentId={null} /></MantineProvider>)
+    expect(screen.getAllByTestId('ticket-thread').map((t) => t.dataset.rootId)).toEqual([
+      'mine',
+      'theirs',
+    ])
+    const incoming = {
+      ...detail,
+      comments: detail.comments.filter((c) => c.id !== 'mine' && c.parentId !== 'mine'),
+    }
+    rerender(
+      <MantineProvider>
+        <Activity data={{ ...data, detail: incoming }} focusCommentId={null} />
+      </MantineProvider>,
+    )
     expect(screen.getAllByTestId('ticket-thread').map((t) => t.dataset.rootId)).toEqual(['theirs'])
   })
 
@@ -219,8 +229,15 @@ describe('Activity', () => {
     })
     expect(commentEl('posted-1')).toBeUndefined()
     expect(screen.getByText(/Linear confirmed the post/)).toBeVisible()
-    const incoming = { ...detail, comments: [...detail.comments, comment('posted-1', 20, { body: 'Ship it', author: me })] }
-    rerender(<MantineProvider><Activity data={{ ...data, detail: incoming }} focusCommentId={null} /></MantineProvider>)
+    const incoming = {
+      ...detail,
+      comments: [...detail.comments, comment('posted-1', 20, { body: 'Ship it', author: me })],
+    }
+    rerender(
+      <MantineProvider>
+        <Activity data={{ ...data, detail: incoming }} focusCommentId={null} />
+      </MantineProvider>,
+    )
     expect(commentEl('posted-1')).toBeTruthy()
     expect((screen.getByTestId('ticket-composer') as HTMLTextAreaElement).value).toBe('')
   })
@@ -303,14 +320,18 @@ describe('Activity', () => {
     await userEvent.type(await screen.findByTestId('ticket-reply-box'), 'Reply here')
     await userEvent.click(screen.getByTestId('ticket-reply-box-send'))
     await userEvent.click(await screen.findByTestId('review-confirm-post'))
-    await waitFor(() => expect(calls('tickets.commit')[0]?.[1]).toMatchObject({
-      mutation: { kind: 'comment', issueId: detail.id, parentId: 'theirs', body: 'Reply here' },
-    }))
+    await waitFor(() =>
+      expect(calls('tickets.commit')[0]?.[1]).toMatchObject({
+        mutation: { kind: 'comment', issueId: detail.id, parentId: 'theirs', body: 'Reply here' },
+      }),
+    )
     await userEvent.click(root.getByTestId('comment-react-add'))
     await userEvent.click(await screen.findByRole('button', { name: 'React 🚀' }))
-    await waitFor(() => expect(calls('tickets.commit')[1]?.[1]).toMatchObject({
-      mutation: { kind: 'react', commentId: 'theirs', emoji: 'rocket', on: true },
-    }))
+    await waitFor(() =>
+      expect(calls('tickets.commit')[1]?.[1]).toMatchObject({
+        mutation: { kind: 'react', commentId: 'theirs', emoji: 'rocket', on: true },
+      }),
+    )
     expect(await menuOf('mine')).not.toContain('newIssue')
   })
 
@@ -351,8 +372,17 @@ describe('Activity', () => {
     })
     expect(calls('tickets.prepare')).toHaveLength(0)
     expect(within(commentEl('mine')).queryByText('Better words')).toBeNull()
-    const incoming = { ...detail, comments: detail.comments.map((c) => c.id === 'mine' ? { ...c, body: 'Better words', editedAt: 12 } : c) }
-    rerender(<MantineProvider><Activity data={{ ...data, detail: incoming }} focusCommentId={null} /></MantineProvider>)
+    const incoming = {
+      ...detail,
+      comments: detail.comments.map((c) =>
+        c.id === 'mine' ? { ...c, body: 'Better words', editedAt: 12 } : c,
+      ),
+    }
+    rerender(
+      <MantineProvider>
+        <Activity data={{ ...data, detail: incoming }} focusCommentId={null} />
+      </MantineProvider>,
+    )
     expect(await within(commentEl('mine')).findByText('Better words')).toBeTruthy()
   })
 

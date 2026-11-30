@@ -1,7 +1,15 @@
 // The Diff tab's file rail: the PR's files as a folder tree (Mantine Tree), type icons, +/- in fixed
 // columns, Viewed boxes, click or Enter to jump to a file's diff, arrow keys to move. The rail's
 // width (200-480 px, pointer or arrow keys on its edge) and whether it shows are saved prefs.
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent,
+  type ReactNode,
+} from 'react'
 import { Checkbox, Tree, useTree, type RenderTreeNodePayload } from '@mantine/core'
 import {
   IconBrandPython,
@@ -145,7 +153,13 @@ function Row({
       title={facts.path}
       data-testid="review-tree-row"
     >
-      {file ? <span /> : expanded ? <IconChevronDown size={12} aria-hidden /> : <IconChevronRight size={12} aria-hidden />}
+      {file ? (
+        <span />
+      ) : expanded ? (
+        <IconChevronDown size={12} aria-hidden />
+      ) : (
+        <IconChevronRight size={12} aria-hidden />
+      )}
       <Glyph size={14} className="eva-rv-tree-icon" aria-hidden />
       <span className="eva-rv-tree-label">{String(node.label)}</span>
       <span className="eva-rv-tree-add">{file ? `+${facts.additions}` : null}</span>

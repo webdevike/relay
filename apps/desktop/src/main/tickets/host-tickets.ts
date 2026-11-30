@@ -146,9 +146,11 @@ export function createHostTickets(
   }
 
   async function req(op: TicketsOp): Promise<TicketsAnswer> {
-    if ((op.kind === 'prepare' || op.kind === 'commit') &&
-        ['newIssue', 'attachLink', 'issueReact', 'addLabel'].includes(op.mutation.kind) &&
-        view?.status.features.issueActions !== true)
+    if (
+      (op.kind === 'prepare' || op.kind === 'commit') &&
+      ['newIssue', 'attachLink', 'issueReact', 'addLabel'].includes(op.mutation.kind) &&
+      view?.status.features.issueActions !== true
+    )
       throw new Error('This host does not support adding Board issues or resources.')
     if (frames.hostHas(TICKETS_FEATURE)) return send(TicketsOp.parse(op))
     const direct =

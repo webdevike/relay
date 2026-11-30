@@ -120,9 +120,13 @@ export function ReviewsPage(_: { place: Place }) {
           {prError ? (
             <>
               <span>Couldn't load the pull request: {prError}</span>
-              <Button size="xs" variant="default" onClick={() => void loadPr()}>Retry</Button>
+              <Button size="xs" variant="default" onClick={() => void loadPr()}>
+                Retry
+              </Button>
             </>
-          ) : 'Loading the pull request...'}
+          ) : (
+            'Loading the pull request...'
+          )}
         </div>
       ) : (
         <ReviewsList variant="page" />

@@ -8,7 +8,11 @@ const Comment = z.object({
   author: z.string().min(1).catch('You').default('You'),
   at: z.number().finite().nullable().catch(null).default(null),
   editedAt: z.number().finite().nullable().catch(null).default(null),
-  reactions: z.array(z.string().min(1)).refine((emojis) => emojis.every((emoji, i) => emojis.indexOf(emoji) === i)).catch([]).default([]),
+  reactions: z
+    .array(z.string().min(1))
+    .refine((emojis) => emojis.every((emoji, i) => emojis.indexOf(emoji) === i))
+    .catch([])
+    .default([]),
 })
 const StoredThread = z.object({
   local: z.literal(true),
@@ -100,40 +104,63 @@ export function useLocalAnnotations(scope: string, author: string): LocalAnnotat
     rootId: string,
     id: string,
     change: (comment: LocalAnnotationComment) => LocalAnnotationComment,
-  ): void => update(rootId, (thread) => {
-    if (thread.root.id === id) return { ...thread, root: { ...thread.root, ...change(thread.root) } }
-    const i = thread.replies.findIndex((reply) => reply.id === id)
-    const reply = thread.replies[i]
-    if (!reply) throw new Error('This local reply no longer exists.')
-    thread.replies[i] = change(reply)
-    return thread
-  })
+  ): void =>
+    update(rootId, (thread) => {
+      if (thread.root.id === id)
+        return { ...thread, root: { ...thread.root, ...change(thread.root) } }
+      const i = thread.replies.findIndex((reply) => reply.id === id)
+      const reply = thread.replies[i]
+      if (!reply) throw new Error('This local reply no longer exists.')
+      thread.replies[i] = change(reply)
+      return thread
+    })
   return {
     notes,
-    add: (selection: InlineDraft, body: string) => save((previous) => [...previous, {
-      local: true,
-      root: { ...newComment(body), quotedText: selection.quote, anchor: selection.anchor, resolvedAt: null },
-      replies: [],
-    }]),
-    reply: (rootId: string, body: string) => update(rootId, (thread) => {
-      if (thread.root.resolvedAt !== null) throw new Error('Reopen this local thread to reply.')
-      return { ...thread, replies: [...thread.replies, newComment(body)] }
-    }),
-    edit: (rootId: string, id: string, body: string) => updateComment(rootId, id, (comment) => ({
-      ...comment, body, editedAt: Date.now(),
-    })),
-    react: (rootId: string, id: string, emoji: string, on: boolean) => updateComment(rootId, id, (comment) => ({
-      ...comment,
-      reactions: on
-        ? comment.reactions.includes(emoji) ? comment.reactions : [...comment.reactions, emoji]
-        : comment.reactions.filter((reaction) => reaction !== emoji),
-    })),
-    resolve: (rootId: string, on: boolean) => update(rootId, (thread) => ({
-      ...thread, root: { ...thread.root, resolvedAt: on ? Date.now() : null },
-    })),
-    remove: (rootId: string) => save((previous) => previous.filter((thread) => thread.root.id !== rootId)),
-    removeReply: (rootId: string, id: string) => update(rootId, (thread) => ({
-      ...thread, replies: thread.replies.filter((reply) => reply.id !== id),
-    })),
+    add: (selection: InlineDraft, body: string) =>
+      save((previous) => [
+        ...previous,
+        {
+          local: true,
+          root: {
+            ...newComment(body),
+            quotedText: selection.quote,
+            anchor: selection.anchor,
+            resolvedAt: null,
+          },
+          replies: [],
+        },
+      ]),
+    reply: (rootId: string, body: string) =>
+      update(rootId, (thread) => {
+        if (thread.root.resolvedAt !== null) throw new Error('Reopen this local thread to reply.')
+        return { ...thread, replies: [...thread.replies, newComment(body)] }
+      }),
+    edit: (rootId: string, id: string, body: string) =>
+      updateComment(rootId, id, (comment) => ({
+        ...comment,
+        body,
+        editedAt: Date.now(),
+      })),
+    react: (rootId: string, id: string, emoji: string, on: boolean) =>
+      updateComment(rootId, id, (comment) => ({
+        ...comment,
+        reactions: on
+          ? comment.reactions.includes(emoji)
+            ? comment.reactions
+            : [...comment.reactions, emoji]
+          : comment.reactions.filter((reaction) => reaction !== emoji),
+      })),
+    resolve: (rootId: string, on: boolean) =>
+      update(rootId, (thread) => ({
+        ...thread,
+        root: { ...thread.root, resolvedAt: on ? Date.now() : null },
+      })),
+    remove: (rootId: string) =>
+      save((previous) => previous.filter((thread) => thread.root.id !== rootId)),
+    removeReply: (rootId: string, id: string) =>
+      update(rootId, (thread) => ({
+        ...thread,
+        replies: thread.replies.filter((reply) => reply.id !== id),
+      })),
   }
 }

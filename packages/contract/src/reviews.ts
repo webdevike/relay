@@ -27,7 +27,11 @@ export const ReviewQueueSchema = z.object({
 })
 export type ReviewQueue = z.infer<typeof ReviewQueueSchema>
 
-const Person = z.object({ login: z.string(), name: z.string().optional(), avatarUrl: z.string().nullable() })
+const Person = z.object({
+  login: z.string(),
+  name: z.string().optional(),
+  avatarUrl: z.string().nullable(),
+})
 
 export const ReviewCheckSchema = z.object({
   name: z.string(),

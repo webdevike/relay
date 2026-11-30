@@ -432,15 +432,16 @@ export function hostPrRead(
     )
     const full = frames.hostHas(REVIEWS_ACTIONS_FEATURE)
     const discussion = frames.hostHas(REVIEWS_DISCUSSION_FEATURE)
-    const pr = full || discussion
-      ? {
-          ...rest,
-          writeGate: true as const,
-          ...(actions ? { actions } : {}),
-          ...(discussion ? { discussionGate: true as const } : {}),
-          ...(!full ? { discussionOnly: true as const } : {}),
-        }
-      : rest
+    const pr =
+      full || discussion
+        ? {
+            ...rest,
+            writeGate: true as const,
+            ...(actions ? { actions } : {}),
+            ...(discussion ? { discussionGate: true as const } : {}),
+            ...(!full ? { discussionOnly: true as const } : {}),
+          }
+        : rest
     const [body, timeline, reviewComments] = await Promise.all([
       local(pr.body),
       Promise.all(pr.timeline.map(async (t) => ({ ...t, body: await local(t.body) }))),
@@ -448,7 +449,13 @@ export function hostPrRead(
         Promise.all(pr.reviewComments.map(async (c) => ({ ...c, body: await local(c.body) }))),
     ])
     const reviewSubmitGate = full && frames.hostHas(REVIEWS_SUBMIT_FEATURE)
-    return { ...pr, body, timeline, reviewSubmitGate, ...(reviewComments ? { reviewComments } : {}) }
+    return {
+      ...pr,
+      body,
+      timeline,
+      reviewSubmitGate,
+      ...(reviewComments ? { reviewComments } : {}),
+    }
   }
 }
 
@@ -481,13 +488,24 @@ export interface PrActions {
  * host that lists REVIEWS_ACTIONS_FEATURE (an old host closes the socket on an unknown op).
  */
 export function prActions(frames: RelayFeatures, host: Pick<HostReviews, 'req'>): PrActions {
-  const ask = async (op: Extract<ReviewsOp, { kind: 'prPrepare' | 'prCommit' }>): Promise<PrActionAnswer> => {
+  const ask = async (
+    op: Extract<ReviewsOp, { kind: 'prPrepare' | 'prCommit' }>,
+  ): Promise<PrActionAnswer> => {
     const full = frames.hostHas(REVIEWS_ACTIONS_FEATURE)
     const discussion = frames.hostHas(REVIEWS_DISCUSSION_FEATURE)
     if (op.mutation.kind === 'submitReview' && (!full || !frames.hostHas(REVIEWS_SUBMIT_FEATURE)))
       return { unavailable: 'This Relay Host cannot submit a review bound to its commit.' }
-    if (op.mutation.kind === 'issueReply' ? !discussion : !full && !(discussion && prDiscussionMutation(op.mutation.kind))) {
-      return { unavailable: op.mutation.kind === 'issueReply' || discussion ? 'This discussion action is not enabled on Relay Host.' : PR_ACTIONS_UNAVAILABLE }
+    if (
+      op.mutation.kind === 'issueReply'
+        ? !discussion
+        : !full && !(discussion && prDiscussionMutation(op.mutation.kind))
+    ) {
+      return {
+        unavailable:
+          op.mutation.kind === 'issueReply' || discussion
+            ? 'This discussion action is not enabled on Relay Host.'
+            : PR_ACTIONS_UNAVAILABLE,
+      }
     }
     const a = await host.req(op)
     return { source: 'host', ok: a.ok !== false, ...GateAnswer.parse(a) }
@@ -701,7 +719,10 @@ export function registerRemoteReviews(ctx: MainContext, d: RemoteReviewsDeps): v
 
   handle(ctx, 'reviews.linearComment', async ({ issueId, parentId, body }) => {
     if (d.frames.hostHas(TICKETS_WRITES_FEATURE) || d.frames.hostHas(TICKETS_DISCUSSION_FEATURE))
-      throw fail('use-gate', 'Comments on this ticket go through the Relay Host gate. Reload it and try again.')
+      throw fail(
+        'use-gate',
+        'Comments on this ticket go through the Relay Host gate. Reload it and try again.',
+      )
     if (!d.writes) throw fail('dry-run', 'Test instance: the comment was not posted to Linear')
     const a = await host.req({ kind: 'linearComment', issueId, parentId, body })
     return { url: typeof a.url === 'string' ? a.url : '' }

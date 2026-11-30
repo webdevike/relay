@@ -48,24 +48,39 @@ export function RecordAttachment({ title, url }: { title: string; url: string })
     return <MarkdownMedia key={url} src={url} alt={title} />
   }
   const link = recordWebLink(url)
-  return link === null ? <AttachmentUnavailable title={title} /> : <WebLink url={link}>{title}</WebLink>
+  return link === null ? (
+    <AttachmentUnavailable title={title} />
+  ) : (
+    <WebLink url={link}>{title}</WebLink>
+  )
 }
 
 const components: Components = {
   a: ({ href, children, node }) => {
     if (href?.startsWith(MENTION_SCHEME)) {
-      return <span className="eva-md-mention" data-color={href.slice(MENTION_SCHEME.length)}>{children}</span>
+      return (
+        <span className="eva-md-mention" data-color={href.slice(MENTION_SCHEME.length)}>
+          {children}
+        </span>
+      )
     }
     // A linked screenshot opens the viewer. Never put a media button inside an anchor.
-    if (node?.children.some((child) => child.type === 'element' && child.tagName === 'img')) return <>{children}</>
+    if (node?.children.some((child) => child.type === 'element' && child.tagName === 'img'))
+      return <>{children}</>
     const url = href ? recordWebLink(href) : null
     return url === null ? <span>{children}</span> : <WebLink url={url}>{children}</WebLink>
   },
   img: ({ src, alt, title }) =>
     typeof src === 'string' && isLocalRecordMedia(src) ? (
       <MarkdownMedia key={src} src={src} alt={alt ?? ''} title={title} />
-    ) : <AttachmentUnavailable title={alt ?? ''} />,
-  table: ({ children }) => <div className="eva-md-table"><table>{children}</table></div>,
+    ) : (
+      <AttachmentUnavailable title={alt ?? ''} />
+    ),
+  table: ({ children }) => (
+    <div className="eva-md-table">
+      <table>{children}</table>
+    </div>
+  ),
 }
 
 /** Provider-authored Markdown is read-only: no HTML, code widgets, local file links or remote embeds. */
@@ -75,7 +90,7 @@ export const RecordMarkdown = memo(function RecordMarkdown({ text }: { text: str
       <ReactMarkdown
         remarkPlugins={PLUGINS}
         components={components}
-        urlTransform={(url) => url.startsWith(MENTION_SCHEME) ? url : defaultUrlTransform(url)}
+        urlTransform={(url) => (url.startsWith(MENTION_SCHEME) ? url : defaultUrlTransform(url))}
         skipHtml
       >
         {text}

@@ -44,7 +44,10 @@ export function proofOf(body: string): string {
     if (!heading) continue
     const rank = heading[1]!.length
     if (from >= 0 && rank <= level) return lines.slice(from, i).join('\n').trim()
-    if (from < 0 && /^(?:(?:before\s*(?:\/|&|and)\s*after|visual|ui)\s+)?proof(?: of work)?$/i.test(heading[2]!)) {
+    if (
+      from < 0 &&
+      /^(?:(?:before\s*(?:\/|&|and)\s*after|visual|ui)\s+)?proof(?: of work)?$/i.test(heading[2]!)
+    ) {
       from = i + 1
       level = rank
     }
@@ -58,7 +61,9 @@ function GuideProof({ body }: { body: string }) {
   return (
     <section className="eva-rv-gblock eva-rv-guide-proof" data-testid="review-guide-proof">
       <h2 className="eva-rv-lsec-title">Proof from the pull request</h2>
-      <div className="eva-rv-gblock-body"><RecordMarkdown text={proof} /></div>
+      <div className="eva-rv-gblock-body">
+        <RecordMarkdown text={proof} />
+      </div>
     </section>
   )
 }
@@ -435,7 +440,9 @@ function GuideV2({ pr, guide, onViewInDiff }: GuideProps & { guide: Guide }) {
               onReviewed={(on) => setReviewed(i, on)}
               files={code[i]!.files}
               onFile={(path) => {
-                const card = refs.current[i]?.querySelector<HTMLElement>(`[data-gfile="${CSS.escape(path)}"]`)
+                const card = refs.current[i]?.querySelector<HTMLElement>(
+                  `[data-gfile="${CSS.escape(path)}"]`,
+                )
                 const details = card?.querySelector('details')
                 if (details) details.open = true
                 card?.scrollIntoView({ block: 'nearest' })
@@ -584,7 +591,13 @@ function SectionText({
       {files.length > 0 ? (
         <div className="eva-rv-lsec-files" aria-label="Files in this step">
           {files.map((file) => (
-            <button type="button" key={file.path} className="eva-rv-lsec-file" title={file.path} onClick={() => onFile(file.path)}>
+            <button
+              type="button"
+              key={file.path}
+              className="eva-rv-lsec-file"
+              title={file.path}
+              onClick={() => onFile(file.path)}
+            >
               <IconFile size={13} className="eva-rv-dim" aria-hidden />
               <span className="eva-rv-ellipsis">{splitPath(file.path).name}</span>
             </button>

@@ -62,7 +62,13 @@ function CommentView({ c, ctx }: { c: ReviewComment; ctx: Ctx }) {
         <span className="eva-rv-dim">{c.id < 0 ? 'just now' : agoPhrase(c.at, ctx.now)}</span>
       </div>
       {c.body.trim() ? <RecordMarkdown text={c.body} /> : null}
-      {c.id > 0 ? <ReactionChips ctx={ctx.reactions} reactions={c.reactions} target={{ kind: 'reviewComment', id: c.id }} /> : null}
+      {c.id > 0 ? (
+        <ReactionChips
+          ctx={ctx.reactions}
+          reactions={c.reactions}
+          target={{ kind: 'reviewComment', id: c.id }}
+        />
+      ) : null}
     </div>
   )
 }
@@ -98,23 +104,35 @@ function DraftBox({ ctx, placeholder }: { ctx: Ctx; placeholder: string }) {
   )
 }
 
-
 function ThreadMenu({ url, id }: { url: string; id: number }) {
   const [open, setOpen] = useState(false)
   const link = `${url}#discussion_r${id}`
   return (
     <EvaMenu opened={open} onChange={setOpen} position="bottom-end">
       <EvaMenu.Target>
-        <button type="button" className="eva-rv-iconbtn" aria-label="Review thread actions" data-testid="review-inline-actions">
+        <button
+          type="button"
+          className="eva-rv-iconbtn"
+          aria-label="Review thread actions"
+          data-testid="review-inline-actions"
+        >
           <IconDots size={14} />
         </button>
       </EvaMenu.Target>
       <EvaMenu.Dropdown>
-        <EvaMenu.Item onClick={() => openLink(link, { reviews: false })}>Open thread on GitHub</EvaMenu.Item>
-        <EvaMenu.Item onClick={() => void navigator.clipboard.writeText(link).then(
-          () => notifications.show({ message: 'Thread link copied.' }),
-          () => fail("Couldn't copy the thread link", link),
-        )}>Copy thread link</EvaMenu.Item>
+        <EvaMenu.Item onClick={() => openLink(link, { reviews: false })}>
+          Open thread on GitHub
+        </EvaMenu.Item>
+        <EvaMenu.Item
+          onClick={() =>
+            void navigator.clipboard.writeText(link).then(
+              () => notifications.show({ message: 'Thread link copied.' }),
+              () => fail("Couldn't copy the thread link", link),
+            )
+          }
+        >
+          Copy thread link
+        </EvaMenu.Item>
       </EvaMenu.Dropdown>
     </EvaMenu>
   )
@@ -131,23 +149,28 @@ function ThreadView({ t, ctx }: { t: ReviewThread; ctx: Ctx }) {
       data-thread={t.root.id}
     >
       <div className="eva-rv-ithread-toolbar">
-      {t.outdated ? (
-        <Badge size="xs" variant="light" color="gray" data-testid="review-inline-outdated">
-          Outdated
-        </Badge>
-      ) : null}
-      {t.replies.length > 0 ? (
-        <button type="button" className="eva-rv-thread-toggle" aria-expanded={showReplies} onClick={() => setExpanded(!expanded)} disabled={replying}>
-          {showReplies ? 'Hide' : 'Show'} {t.replies.length} {t.replies.length === 1 ? 'reply' : 'replies'}
-        </button>
-      ) : null}
-      <span className="eva-rv-spacer" />
-      {t.root.id > 0 ? <ThreadMenu url={ctx.url} id={t.root.id} /> : null}
+        {t.outdated ? (
+          <Badge size="xs" variant="light" color="gray" data-testid="review-inline-outdated">
+            Outdated
+          </Badge>
+        ) : null}
+        {t.replies.length > 0 ? (
+          <button
+            type="button"
+            className="eva-rv-thread-toggle"
+            aria-expanded={showReplies}
+            onClick={() => setExpanded(!expanded)}
+            disabled={replying}
+          >
+            {showReplies ? 'Hide' : 'Show'} {t.replies.length}{' '}
+            {t.replies.length === 1 ? 'reply' : 'replies'}
+          </button>
+        ) : null}
+        <span className="eva-rv-spacer" />
+        {t.root.id > 0 ? <ThreadMenu url={ctx.url} id={t.root.id} /> : null}
       </div>
       <CommentView c={t.root} ctx={ctx} />
-      {showReplies ? t.replies.map((r) => (
-        <CommentView key={r.id} c={r} ctx={ctx} />
-      )) : null}
+      {showReplies ? t.replies.map((r) => <CommentView key={r.id} c={r} ctx={ctx} />) : null}
       {replying ? <DraftBox ctx={ctx} placeholder="Reply on GitHub, or @Astra privately" /> : null}
       {ctx.writes && t.root.id > 0 && !replying ? (
         <Button
@@ -250,12 +273,19 @@ export function useInlineThreads(pr: ReviewPr, onChanged?: () => void): InlineTh
   const threads = useMemo(() => {
     const remote = pr.reviewComments ?? []
     const viewer = prLoginOf(pr)?.toLowerCase()
-    const pending = posted.filter((local) => !remote.some((comment) =>
-      comment.author.toLowerCase() === viewer && comment.path === local.path &&
-      comment.inReplyTo === local.inReplyTo && comment.line === local.line &&
-      comment.side === local.side && comment.body === local.body &&
-      comment.at >= local.at - 60_000,
-    ))
+    const pending = posted.filter(
+      (local) =>
+        !remote.some(
+          (comment) =>
+            comment.author.toLowerCase() === viewer &&
+            comment.path === local.path &&
+            comment.inReplyTo === local.inReplyTo &&
+            comment.line === local.line &&
+            comment.side === local.side &&
+            comment.body === local.body &&
+            comment.at >= local.at - 60_000,
+        ),
+    )
     return threadsOf([...remote, ...pending])
   }, [pr, posted])
   const index = useMemo(() => threadIndex(threads), [threads])
@@ -352,7 +382,11 @@ export function useInlineThreads(pr: ReviewPr, onChanged?: () => void): InlineTh
       <DraftConfirm write={write} draft={draft} />
       <div className="eva-rv-ithreads-notice">
         <MutationNotice view={write.view} onRetry={write.retry} onDismiss={write.cancel} />
-        <MutationNotice view={reactions.write.view} onRetry={reactions.write.retry} onDismiss={reactions.write.cancel} />
+        <MutationNotice
+          view={reactions.write.view}
+          onRetry={reactions.write.retry}
+          onDismiss={reactions.write.cancel}
+        />
         <AskNotices sessions={sessions} />
       </div>
       {slots}

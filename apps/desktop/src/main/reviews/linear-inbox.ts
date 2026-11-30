@@ -342,7 +342,10 @@ export function registerLinearInbox(
 
   handle(ctx, 'reviews.linearComment', async ({ issueId, parentId, body }) => {
     if (opts.discussionGate?.())
-      throw fail('use-gate', 'Comments on this ticket go through the Relay Host gate. Reload it and try again.')
+      throw fail(
+        'use-gate',
+        'Comments on this ticket go through the Relay Host gate. Reload it and try again.',
+      )
     if (!opts.writes) throw fail('dry-run', 'Test instance: the comment was not posted to Linear')
     const data = CommentMade.parse(
       await gql(

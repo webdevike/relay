@@ -113,8 +113,12 @@ function ReplanPrompt({
             />
           ) : null}
           <Group justify="flex-end" gap="xs">
-            <Button variant="default" onClick={onClose}>Cancel</Button>
-            <Button type="submit" disabled={!target}>Plan</Button>
+            <Button variant="default" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={!target}>
+              Plan
+            </Button>
           </Group>
         </Stack>
       </form>
@@ -432,7 +436,11 @@ function PlanConfirm({ plan, canWrite }: { plan: PlanHandle; canWrite: boolean }
         <Button variant="subtle" color="gray" onClick={close}>
           Cancel
         </Button>
-        <Button disabled={!canWrite} onClick={() => send({ type: 'plan.confirm' })} data-testid="plan-confirm-apply">
+        <Button
+          disabled={!canWrite}
+          onClick={() => send({ type: 'plan.confirm' })}
+          data-testid="plan-confirm-apply"
+        >
           Apply {changes.length} {changes.length === 1 ? 'change' : 'changes'}
         </Button>
       </Group>

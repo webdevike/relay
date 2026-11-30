@@ -255,8 +255,10 @@ const test = base.extend<{ hostMode: HostMode }>({
     host.serveReviews(PR_FIXTURES)
     host.reviews.set('pr', { pr: proofPr() })
     for (const t of tickets) host.reviews.set(`linear:${t.key}`, { ticket: linearRead(t) })
-    for (const drop of ['/drops/ticket-desc/tok', '/drops/ticket-comment/tok'])
-      host.serveFile(drop, PNG, 'image/png')
+    const media = AFTER
+      ? host.useTicketDiscussionFixture()
+      : ['/drops/ticket-desc/tok', '/drops/ticket-comment/tok']
+    for (const route of media) host.serveFile(route, PNG, 'image/png')
     // Remote mode, already paired: this app's config names the host, the host knows its secret.
     const authority = new URL(host.origin).host
     const secretHex = randomBytes(32).toString('hex')

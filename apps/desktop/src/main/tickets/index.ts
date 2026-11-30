@@ -18,7 +18,12 @@ import {
 import type { MainContext } from '../context'
 import { emit, handle } from '../ipc/handle'
 import type { RelayFeatures, RelayFrames, RelaySource } from '../relay/client'
-import { copyHostMedia, hostMedia, REVIEWS_MEDIA_DIR, UNAVAILABLE_MEDIA } from '../reviews/review-media'
+import {
+  copyHostMedia,
+  hostMedia,
+  REVIEWS_MEDIA_DIR,
+  UNAVAILABLE_MEDIA,
+} from '../reviews/review-media'
 import {
   ask,
   createHostTickets,
@@ -54,21 +59,32 @@ export function ticketsWatch(keys: readonly string[]): void {
   void bridge.req(op).catch(() => undefined)
 }
 
-async function renderableTicket(ticket: TicketDetail, dir: string, origin: string | null): Promise<TicketDetail> {
+async function renderableTicket(
+  ticket: TicketDetail,
+  dir: string,
+  origin: string | null,
+): Promise<TicketDetail> {
   const local = hostMedia(dir, () => origin)
   const [description, comments, resources] = await Promise.all([
     local(ticket.description),
-    Promise.all(ticket.comments.map(async (comment) => {
-      const [body, quotedText] = await Promise.all([
-        local(comment.body),
-        comment.quotedText === null ? null : local(comment.quotedText),
-      ])
-      return { ...comment, body, quotedText }
-    })),
-    ticket.resources && Promise.all(ticket.resources.map(async (resource) => ({
-      ...resource,
-      url: isHostRecordMedia(resource.url) ? await copyHostMedia(resource.url, dir, origin) : recordWebLink(resource.url) ?? UNAVAILABLE_MEDIA,
-    }))),
+    Promise.all(
+      ticket.comments.map(async (comment) => {
+        const [body, quotedText] = await Promise.all([
+          local(comment.body),
+          comment.quotedText === null ? null : local(comment.quotedText),
+        ])
+        return { ...comment, body, quotedText }
+      }),
+    ),
+    ticket.resources &&
+      Promise.all(
+        ticket.resources.map(async (resource) => ({
+          ...resource,
+          url: isHostRecordMedia(resource.url)
+            ? await copyHostMedia(resource.url, dir, origin)
+            : (recordWebLink(resource.url) ?? UNAVAILABLE_MEDIA),
+        })),
+      ),
   ])
   return { ...ticket, description, comments, ...(resources === undefined ? {} : { resources }) }
 }
@@ -132,15 +148,26 @@ export function registerTicketsIpc(
   )
   const write = (op: Extract<TicketsOp, { kind: 'prepare' | 'commit' }>) => {
     if (frames.hostHas(TICKETS_DISCUSSION_FEATURE) && !ticketDiscussionMutation(op.mutation.kind)) {
-      return { source: 'host' as const, refused: { code: 'writesOff', message: 'Only discussion writes are enabled on this host.' } }
+      return {
+        source: 'host' as const,
+        refused: { code: 'writesOff', message: 'Only discussion writes are enabled on this host.' },
+      }
     }
-    return ask(host, op, (res) => res.refused ? { refused: res.refused } : { approval: res.approval, outcome: res.outcome })
+    return ask(host, op, (res) =>
+      res.refused ? { refused: res.refused } : { approval: res.approval, outcome: res.outcome },
+    )
   }
   handle(ctx, 'tickets.prepare', ({ viewerId, mutation }) =>
     write({ kind: 'prepare', viewerId, mutation: TicketMutation.parse(mutation) }),
   )
   handle(ctx, 'tickets.commit', ({ viewerId, approvalId, opId, mutation }) =>
-    write({ kind: 'commit', viewerId, opId, mutation: TicketMutation.parse(mutation), ...(approvalId === undefined ? {} : { approvalId }) }),
+    write({
+      kind: 'commit',
+      viewerId,
+      opId,
+      mutation: TicketMutation.parse(mutation),
+      ...(approvalId === undefined ? {} : { approvalId }),
+    }),
   )
   handle(ctx, 'tickets.summary', ({ key }) =>
     ask(host, { kind: 'summary', key }, (res) => {

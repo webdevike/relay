@@ -97,9 +97,18 @@ describe('buildTimeline', () => {
   it('projects a priority-ordered milestone with real estimates, starts, and pinned due dates', () => {
     const start = Date.UTC(2026, 10, 23, 12)
     const tickets = [
-      t('ENG-17', { dueDate: null, priority: 1, estimate: 2, startedAt: start, state: {
-        id: 'started', type: 'started', name: 'In Progress', color: '#a90',
-      } }),
+      t('ENG-17', {
+        dueDate: null,
+        priority: 1,
+        estimate: 2,
+        startedAt: start,
+        state: {
+          id: 'started',
+          type: 'started',
+          name: 'In Progress',
+          color: '#a90',
+        },
+      }),
       t('ENG-18', { dueDate: null, priority: 2, estimate: 4, plannedStart: '2026-12-01' }),
       t('ENG-19', { dueDate: null, priority: 3 }),
       t('ENG-20', { dueDate: '2026-12-04', priority: 4 }),
@@ -111,8 +120,11 @@ describe('buildTimeline', () => {
       'ENG-19': { start: '2026-12-07', end: '2026-12-11' },
       'ENG-20': { start: TODAY, end: '2026-12-04' },
     })
-    expect(projected.tasks.filter((row) => row.projected).map((row) => row.id))
-      .toEqual(['ENG-17', 'ENG-18', 'ENG-19'])
+    expect(projected.tasks.filter((row) => row.projected).map((row) => row.id)).toEqual([
+      'ENG-17',
+      'ENG-18',
+      'ENG-19',
+    ])
     expect(projected.noDate.map((row) => row.key)).toEqual(['ENG-17', 'ENG-18', 'ENG-19'])
     expect(tickets[1]!.dueDate).toBeNull()
     expect(buildTimeline(tickets, TODAY, [], false).bars).toEqual({

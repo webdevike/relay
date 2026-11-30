@@ -251,10 +251,14 @@ function Labels({ f, data }: { f: SideFacts; data: TicketData }) {
   const [open, setOpen] = useState(false)
   const w = useTicketMutation(data.me.linearViewerId, data.refresh)
   const d = data.detail
-  const choices = d?.availableLabels?.filter((l) => !d.labels.some((current) => current.id === l.id))
+  const choices = d?.availableLabels?.filter(
+    (l) => !d.labels.some((current) => current.id === l.id),
+  )
   return (
     <Section title="Labels">
-      {!enabled && !f.labels.length ? <div className="eva-tk-prow eva-tk-dim">No labels</div> : null}
+      {!enabled && !f.labels.length ? (
+        <div className="eva-tk-prow eva-tk-dim">No labels</div>
+      ) : null}
       {f.labels.map((l) => (
         <div key={l.name} className="eva-tk-prow">
           <i className="eva-tk-dot" style={{ background: l.color }} aria-hidden />
@@ -264,16 +268,26 @@ function Labels({ f, data }: { f: SideFacts; data: TicketData }) {
       {enabled && d ? (
         <EvaMenu opened={open} onChange={setOpen} position="bottom-start">
           <EvaMenu.Target>
-            <UnstyledButton className="eva-tk-prow eva-tk-dim" disabled={w.view.kind === 'committing'}>
+            <UnstyledButton
+              className="eva-tk-prow eva-tk-dim"
+              disabled={w.view.kind === 'committing'}
+            >
               <IconTag size={15} stroke={1.5} /> Add label
             </UnstyledButton>
           </EvaMenu.Target>
           <EvaMenu.Dropdown style={{ maxHeight: 300, overflowY: 'auto' }}>
-            {choices?.length ? choices.map((l) => (
-              <EvaMenu.Item key={l.id} onClick={() => w.run({ kind: 'addLabel', issueId: d.id, labelId: l.id })}>
-                {l.name}
-              </EvaMenu.Item>
-            )) : <EvaMenu.Label>No more team labels</EvaMenu.Label>}
+            {choices?.length ? (
+              choices.map((l) => (
+                <EvaMenu.Item
+                  key={l.id}
+                  onClick={() => w.run({ kind: 'addLabel', issueId: d.id, labelId: l.id })}
+                >
+                  {l.name}
+                </EvaMenu.Item>
+              ))
+            ) : (
+              <EvaMenu.Label>No more team labels</EvaMenu.Label>
+            )}
           </EvaMenu.Dropdown>
         </EvaMenu>
       ) : null}

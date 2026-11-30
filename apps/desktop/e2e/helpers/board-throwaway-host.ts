@@ -40,7 +40,10 @@ export interface BoardThrowawayHost {
 }
 
 /** No inherited environment except PATH and TMPDIR, and specifically no provider credentials. */
-export async function startBoardThrowawayHost(configDir: string, permission: 'full' | 'discussion' = 'full'): Promise<BoardThrowawayHost> {
+export async function startBoardThrowawayHost(
+  configDir: string,
+  permission: 'full' | 'discussion' = 'full',
+): Promise<BoardThrowawayHost> {
   const temp = fs.realpathSync(os.tmpdir())
   const root = fs.mkdtempSync(path.join(temp, 'relay-board-proof-'))
   const relayDir = path.join(root, 'relay')
@@ -50,7 +53,13 @@ export async function startBoardThrowawayHost(configDir: string, permission: 'fu
   const runtimeHome = fs.mkdtempSync(path.join(configDir, 'host-runtime-'))
   const child = spawn('bun', ['--no-env-file', 'test/board-throwaway-host.ts', root], {
     cwd: path.join(REPO_ROOT, 'apps/linux'),
-    env: { PATH: process.env.PATH, TMPDIR: temp, HOME: runtimeHome, XDG_CONFIG_HOME: runtimeHome, BOARD_PROOF_PERMISSION: permission },
+    env: {
+      PATH: process.env.PATH,
+      TMPDIR: temp,
+      HOME: runtimeHome,
+      XDG_CONFIG_HOME: runtimeHome,
+      BOARD_PROOF_PERMISSION: permission,
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   const ready = Promise.withResolvers<number>()
@@ -86,22 +95,40 @@ export async function startBoardThrowawayHost(configDir: string, permission: 'fu
     // Thin-client routing keeps Guide, discussion and PR actions on the same disposable host.
     // Pre-pair only the ephemeral profile; the real Relay authentication still runs on connect.
     const secretHex = randomBytes(32).toString('hex')
-    fs.writeFileSync(path.join(configDir, 'relay-remote.json'), JSON.stringify({
-      host: authority, paired: { id: authority, secretHex },
-    }), { mode: 0o600 })
-    fs.writeFileSync(path.join(relayDir, 'devices.json'), JSON.stringify({
-      [`relay-desktop-${os.hostname()}`]: { secretHex, name: 'Board proof', pairedAt: Date.now() },
-    }), { mode: 0o600 })
+    fs.writeFileSync(
+      path.join(configDir, 'relay-remote.json'),
+      JSON.stringify({
+        host: authority,
+        paired: { id: authority, secretHex },
+      }),
+      { mode: 0o600 },
+    )
+    fs.writeFileSync(
+      path.join(relayDir, 'devices.json'),
+      JSON.stringify({
+        [`relay-desktop-${os.hostname()}`]: {
+          secretHex,
+          name: 'Board proof',
+          pairedAt: Date.now(),
+        },
+      }),
+      { mode: 0o600 },
+    )
   } catch (error) {
     await stop()
     throw error
   }
   return {
     env: {
-      HOME: home, XDG_CONFIG_HOME: home, ELECTRON_RENDERER_URL: '',
-      LINEAR_API_KEY: '', GH_TOKEN: '', GITHUB_TOKEN: '',
+      HOME: home,
+      XDG_CONFIG_HOME: home,
+      ELECTRON_RENDERER_URL: '',
+      LINEAR_API_KEY: '',
+      GH_TOKEN: '',
+      GITHUB_TOKEN: '',
     },
-    readProvider: (): ProviderState => JSON.parse(fs.readFileSync(path.join(root, 'provider.json'), 'utf8')),
+    readProvider: (): ProviderState =>
+      JSON.parse(fs.readFileSync(path.join(root, 'provider.json'), 'utf8')),
     stop,
   }
 }

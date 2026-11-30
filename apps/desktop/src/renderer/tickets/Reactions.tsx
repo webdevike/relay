@@ -51,17 +51,17 @@ export function Reactions({
       {canReact ? (
         <EvaPopover opened={picking} onChange={setPicking} position="bottom-start">
           <EvaPopover.Target>
-              <ActionIcon
-                variant="subtle"
-                color="gray"
-                size={22}
-                aria-label="Add reaction"
-                disabled={busy}
-                onClick={() => setPicking((open) => !open)}
-                data-testid="comment-react-add"
-              >
-                <IconMoodPlus size={14} stroke={1.5} />
-              </ActionIcon>
+            <ActionIcon
+              variant="subtle"
+              color="gray"
+              size={22}
+              aria-label="Add reaction"
+              disabled={busy}
+              onClick={() => setPicking((open) => !open)}
+              data-testid="comment-react-add"
+            >
+              <IconMoodPlus size={14} stroke={1.5} />
+            </ActionIcon>
           </EvaPopover.Target>
           <EvaPopover.Dropdown>
             <div className="eva-tk-picker">

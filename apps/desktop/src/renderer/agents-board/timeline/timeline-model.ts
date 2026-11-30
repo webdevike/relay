@@ -183,8 +183,7 @@ interface Build {
 function projectBar(t: PlanTicket, cursor: Day, today: Day): Bar {
   // Bound the planning horizon per ticket, even if a team's estimate scale is very large.
   const days = Math.min(365, Math.max(2, Math.round((t.estimate ?? 3) * 1.5)))
-  const started =
-    t.state.type === 'started' && t.startedAt !== null ? dayOfMs(t.startedAt) : null
+  const started = t.state.type === 'started' && t.startedAt !== null ? dayOfMs(t.startedAt) : null
   const start = t.plannedStart ?? started ?? cursor
   const expected = addDays(start, days - 1)
   const through = started && expected <= today ? addDays(today, 1) : expected

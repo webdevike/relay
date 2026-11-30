@@ -118,18 +118,18 @@ export function CommentBlock(p: CommentBlockProps) {
         <span className="eva-rv-spacer" />
         <span className="eva-rv-lcomment-actions">
           {p.onQuote ? (
-          <Tooltip label="Quote the selected text (or the whole comment)" openDelay={300}>
-            <ActionIcon
-              variant="subtle"
-              color="gray"
-              size={22}
-              aria-label="Quote"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => p.onQuote?.(selectionIn(body.current) ?? c.body)}
-            >
-              <IconQuote size={14} />
-            </ActionIcon>
-          </Tooltip>
+            <Tooltip label="Quote the selected text (or the whole comment)" openDelay={300}>
+              <ActionIcon
+                variant="subtle"
+                color="gray"
+                size={22}
+                aria-label="Quote"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => p.onQuote?.(selectionIn(body.current) ?? c.body)}
+              >
+                <IconQuote size={14} />
+              </ActionIcon>
+            </Tooltip>
           ) : null}
           {p.onReply ? (
             <Tooltip label="Reply in this thread" openDelay={300}>
@@ -161,7 +161,13 @@ export function CommentBlock(p: CommentBlockProps) {
         </div>
       )}
       <div className="eva-rv-lcomment-body">
-        <Reactions reactions={c.reactions} meId={p.meId} canReact={p.canReact} busy={p.reactBusy === true} onSet={p.onReact} />
+        <Reactions
+          reactions={c.reactions}
+          meId={p.meId}
+          canReact={p.canReact}
+          busy={p.reactBusy === true}
+          onSet={p.onReact}
+        />
       </div>
     </div>
   )

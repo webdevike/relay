@@ -128,7 +128,9 @@ export const timelinePlanMachine = setup({
     hasSelectedRows: ({ context, event }) => {
       if (event.type !== 'plan.apply') return false
       const { keys } = event
-      return keys === undefined ? context.rows.length > 0 : context.rows.some((r) => keys.includes(r.key))
+      return keys === undefined
+        ? context.rows.length > 0
+        : context.rows.some((r) => keys.includes(r.key))
     },
     fromAstra: ({ context }) => context.source === 'astra',
     /** Astra's answer wasn't a plan. */
@@ -169,7 +171,9 @@ export const timelinePlanMachine = setup({
     })),
     selectRows: assign(({ context, event }) => {
       const keys = event.type === 'plan.apply' ? event.keys : undefined
-      return { confirmRows: keys === undefined ? null : context.rows.filter((r) => keys.includes(r.key)) }
+      return {
+        confirmRows: keys === undefined ? null : context.rows.filter((r) => keys.includes(r.key)),
+      }
     }),
     clearSelection: assign({ confirmRows: null }),
     mintBatch: assign(({ context }) => {

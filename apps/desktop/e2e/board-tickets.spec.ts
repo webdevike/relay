@@ -264,25 +264,32 @@ test('the board shows synced tickets beside agent work; hide, filter, handle, mo
   await expect(shell.locator(sel('ticket-page'))).toHaveCount(0)
 })
 
-test('the narrow board switches columns and handles an actual Needs you reason', async ({ app, shell }) => {
+test('the narrow board switches columns and handles an actual Needs you reason', async ({
+  app,
+  shell,
+}) => {
   await app.evaluate(({ BaseWindow }) => {
     const win = BaseWindow.getAllWindows()[0]!
     win.setMinimumSize(440, 640)
     win.setSize(620, 820)
   })
   const second = host.tickets.board.tickets.find((t) => t.key === 'ENG-9002')!
-  host.pushDelta({ upserts: [{
-    ...second,
-    attention: {
-      waiting: [],
-      needsYou: {
-        kind: 'review',
-        text: 'Review the linked work',
-        action: { kind: 'open', label: 'Open' },
-        evidence: 'review-request',
+  host.pushDelta({
+    upserts: [
+      {
+        ...second,
+        attention: {
+          waiting: [],
+          needsYou: {
+            kind: 'review',
+            text: 'Review the linked work',
+            action: { kind: 'open', label: 'Open' },
+            evidence: 'review-request',
+          },
+        },
       },
-    },
-  }] })
+    ],
+  })
   await shell.waitForFunction(() => '__evaosShell' in window)
   await shell.evaluate(() => (window as unknown as Shell).__evaosShell.openPlace('board'))
   const page = shell.locator(sel('page-board'))
@@ -296,9 +303,20 @@ test('the narrow board switches columns and handles an actual Needs you reason',
   await eng2.getByRole('button', { name: 'Mark as handled' }).click()
   await expect(eng2).toHaveCount(0)
   await expect(count).toHaveText('1')
-  await expect.poll(() => handledOps()).toEqual([
-    { kind: 'handled', target: { kind: 'needs', itemId: 'ENG-9002', reasonKind: 'review', evidence: 'review-request' }, undo: false },
-  ])
+  await expect
+    .poll(() => handledOps())
+    .toEqual([
+      {
+        kind: 'handled',
+        target: {
+          kind: 'needs',
+          itemId: 'ENG-9002',
+          reasonKind: 'review',
+          evidence: 'review-request',
+        },
+        undo: false,
+      },
+    ])
   await shell.locator(sel('agents-handled-undo')).click()
   await expect(eng2).toBeVisible()
   expect(host.mutations).toEqual([])
@@ -325,9 +343,9 @@ test('the narrow board switches columns and handles an actual Needs you reason',
   await queued.click()
   await working.scrollIntoViewIfNeeded()
   await drag(shell, eng2, working)
-  await expect.poll(() => mutations().map((m) => [m.kind, m.mutation?.kind])).toEqual([
-    ['commit', 'setState'],
-  ])
+  await expect
+    .poll(() => mutations().map((m) => [m.kind, m.mutation?.kind]))
+    .toEqual([['commit', 'setState']])
   await working.click()
   await expect(col(shell, 'working').locator(sel('agents-card-ENG-9002'))).toBeVisible()
   await expect(shell.locator(sel('ticket-page'))).toHaveCount(0)

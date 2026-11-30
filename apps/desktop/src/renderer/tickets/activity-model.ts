@@ -61,7 +61,6 @@ export function isEmojiOnly(text: string): boolean {
   return EMOJI_ONLY.test(emojify(text).replace(/\s+/g, ''))
 }
 
-
 export type CommentAction =
   'edit' | 'resolve' | 'unresolve' | 'copyLink' | 'copyMarkdown' | 'newIssue' | 'delete'
 

@@ -111,8 +111,10 @@ function StatusSection({ pr }: { pr: ReviewPr }) {
 }
 
 function conflictFact(pr: ReviewPr): string | null {
-  if (pr.mergeable === 'CONFLICTING' || pr.actions?.mergeStateStatus === 'DIRTY') return `Conflicts with ${pr.base}`
-  if (pr.mergeable === 'MERGEABLE' || pr.actions?.mergeable === 'MERGEABLE') return `No conflicts with ${pr.base}`
+  if (pr.mergeable === 'CONFLICTING' || pr.actions?.mergeStateStatus === 'DIRTY')
+    return `Conflicts with ${pr.base}`
+  if (pr.mergeable === 'MERGEABLE' || pr.actions?.mergeable === 'MERGEABLE')
+    return `No conflicts with ${pr.base}`
   return null
 }
 
@@ -132,9 +134,13 @@ function ConflictsSection({ pr }: { pr: ReviewPr }) {
           <IconExternalLink size={12} className="eva-rv-dim" />
         </UnstyledButton>
       ) : fact ? (
-        <div className="eva-rv-strip-line" data-tone="ok" data-testid="pr-no-conflicts">{fact}</div>
+        <div className="eva-rv-strip-line" data-tone="ok" data-testid="pr-no-conflicts">
+          {fact}
+        </div>
       ) : (
-        <div className="eva-rv-dim">{pr.state === 'MERGED' ? 'No pending merge' : 'Not reported by GitHub'}</div>
+        <div className="eva-rv-dim">
+          {pr.state === 'MERGED' ? 'No pending merge' : 'Not reported by GitHub'}
+        </div>
       )}
     </RailSection>
   )
@@ -249,7 +255,8 @@ function sidebarReviewers(pr: ReviewPr): ReviewPr['reviewers'] {
     else seen(r.login, r.state, 0)
   }
   for (const row of pr.timeline)
-    if (row.kind === 'review' && row.state && row.state !== 'PENDING') seen(row.author, row.state, row.at)
+    if (row.kind === 'review' && row.state && row.state !== 'PENDING')
+      seen(row.author, row.state, row.at)
   for (const review of pr.actions?.reviews ?? [])
     if (review.state !== 'PENDING') seen(review.login, review.state, review.at)
   return [...latest.values(), ...requested.values()]
@@ -259,17 +266,23 @@ function ReviewersSection({ pr, onChanged }: { pr: ReviewPr; onChanged: () => vo
   const reviewers = useMemo(() => sidebarReviewers(pr), [pr])
   return (
     <RailSection title="Reviewers">
-      {reviewers.length === 0 ? (
-        <div className="eva-rv-prow eva-rv-dim">No reviewers</div>
-      ) : null}
+      {reviewers.length === 0 ? <div className="eva-rv-prow eva-rv-dim">No reviewers</div> : null}
       {reviewers.map((r) => {
         const s = reviewStateOf(r.state)
-        const Glyph = r.state === 'APPROVED' ? IconCircleCheckFilled : r.state === 'CHANGES_REQUESTED'
-          ? IconCircleXFilled : r.state === 'PENDING' ? IconCircleDashed : IconMessageCircle
+        const Glyph =
+          r.state === 'APPROVED'
+            ? IconCircleCheckFilled
+            : r.state === 'CHANGES_REQUESTED'
+              ? IconCircleXFilled
+              : r.state === 'PENDING'
+                ? IconCircleDashed
+                : IconMessageCircle
         return (
           <div key={`${r.login}:${r.state}`} className="eva-rv-prow" data-testid="pr-reviewer">
             <Avatar login={r.login} />
-            <span className="eva-rv-ellipsis" title={r.login}>{r.login}</span>
+            <span className="eva-rv-ellipsis" title={r.login}>
+              {r.login}
+            </span>
             <span className="eva-rv-spacer" />
             <span className="eva-rv-reviewer-mark" data-tone={s.tone} title={s.label}>
               <Glyph size={14} role="img" aria-label={s.label} />
@@ -379,52 +392,64 @@ function ChecksSection({ pr, onChanged }: { pr: ReviewPr; onChanged: () => void 
         {rows.map((r) => (
           <div key={r.key}>
             <div className="eva-rv-check" data-testid="pr-check" data-state={r.state}>
-            <CheckIcon state={r.state} />
-            {r.state === 'fail' ? (
-              <UnstyledButton
-                className="eva-rv-check-disclosure eva-rv-ellipsis"
-                onClick={() => setExpanded(expanded === r.key ? null : r.key)}
-                aria-expanded={expanded === r.key}
-                title={r.name}
-              >
-                {r.name}
-                {expanded === r.key ? <IconChevronDown size={13} /> : <IconChevronRight size={13} />}
-              </UnstyledButton>
-            ) : (
-              <UnstyledButton
-                className="eva-rv-ellipsis"
-                disabled={!r.url}
-                onClick={() => r.url && openLink(r.url)}
-                title={r.name}
-              >
-                {r.name}
-              </UnstyledButton>
-            )}
-            <span className="eva-rv-spacer" />
-            {r.rerun && prWritesOn(pr) ? (
-              <Button
-                size="compact-xs"
-                variant="subtle"
-                leftSection={<IconRefresh size={12} />}
-                loading={busy && running === r.name}
-                onClick={() => {
-                  setRunning(r.name)
-                  write.run({ kind: 'rerun', repo: pr.repo, number: pr.number, ...r.rerun! })
-                }}
-                data-testid="pr-check-rerun"
-              >
-                Re-run failed
-              </Button>
-            ) : (
-              <span className="eva-rv-dim eva-rv-nowrap" data-testid="pr-check-time">
-                {r.ms !== null ? durationWords(r.ms) : r.state === 'pending' ? 'running' : r.state}
-              </span>
-            )}
+              <CheckIcon state={r.state} />
+              {r.state === 'fail' ? (
+                <UnstyledButton
+                  className="eva-rv-check-disclosure eva-rv-ellipsis"
+                  onClick={() => setExpanded(expanded === r.key ? null : r.key)}
+                  aria-expanded={expanded === r.key}
+                  title={r.name}
+                >
+                  {r.name}
+                  {expanded === r.key ? (
+                    <IconChevronDown size={13} />
+                  ) : (
+                    <IconChevronRight size={13} />
+                  )}
+                </UnstyledButton>
+              ) : (
+                <UnstyledButton
+                  className="eva-rv-ellipsis"
+                  disabled={!r.url}
+                  onClick={() => r.url && openLink(r.url)}
+                  title={r.name}
+                >
+                  {r.name}
+                </UnstyledButton>
+              )}
+              <span className="eva-rv-spacer" />
+              {r.rerun && prWritesOn(pr) ? (
+                <Button
+                  size="compact-xs"
+                  variant="subtle"
+                  leftSection={<IconRefresh size={12} />}
+                  loading={busy && running === r.name}
+                  onClick={() => {
+                    setRunning(r.name)
+                    write.run({ kind: 'rerun', repo: pr.repo, number: pr.number, ...r.rerun! })
+                  }}
+                  data-testid="pr-check-rerun"
+                >
+                  Re-run failed
+                </Button>
+              ) : (
+                <span className="eva-rv-dim eva-rv-nowrap" data-testid="pr-check-time">
+                  {r.ms !== null
+                    ? durationWords(r.ms)
+                    : r.state === 'pending'
+                      ? 'running'
+                      : r.state}
+                </span>
+              )}
             </div>
             {expanded === r.key ? (
               <div className="eva-rv-check-detail">
                 <span className="eva-rv-dim">Check failed.</span>
-                {r.url ? <Button size="compact-xs" variant="subtle" onClick={() => openLink(r.url!)}>View logs</Button> : null}
+                {r.url ? (
+                  <Button size="compact-xs" variant="subtle" onClick={() => openLink(r.url!)}>
+                    View logs
+                  </Button>
+                ) : null}
               </div>
             ) : null}
           </div>
@@ -450,8 +475,12 @@ function MergeSection({ pr, onChanged }: { pr: ReviewPr; onChanged: () => void }
         </span>
       </div>
       {offer.kind === 'hidden' ? (
-        <div className="eva-rv-dim">{pr.state === 'MERGED' ? 'Merged' : 'Closed without merging'}</div>
-      ) : <MergeBox pr={pr} onChanged={onChanged} />}
+        <div className="eva-rv-dim">
+          {pr.state === 'MERGED' ? 'Merged' : 'Closed without merging'}
+        </div>
+      ) : (
+        <MergeBox pr={pr} onChanged={onChanged} />
+      )}
     </RailSection>
   )
 }
@@ -481,14 +510,22 @@ export interface LinkedPr {
   onOpen: () => void
 }
 
-function LinkedSection({ pr, ticket, relatedPrs, onTicket }: {
+function LinkedSection({
+  pr,
+  ticket,
+  relatedPrs,
+  onTicket,
+}: {
   pr: ReviewPr
   ticket: LinkedTicket | null
   relatedPrs?: readonly LinkedPr[] | undefined
   onTicket?: (() => void) | undefined
 }) {
   const keys = ticket ? [ticket.key] : linkedTicketsOf(pr)
-  const related = relatedPrs?.filter((other) => other.number !== pr.number || other.repo.toLowerCase() !== pr.repo.toLowerCase()) ?? []
+  const related =
+    relatedPrs?.filter(
+      (other) => other.number !== pr.number || other.repo.toLowerCase() !== pr.repo.toLowerCase(),
+    ) ?? []
   if (keys.length === 0 && related.length === 0) return null
   return (
     <RailSection title="Linked">
@@ -508,8 +545,14 @@ function LinkedSection({ pr, ticket, relatedPrs, onTicket }: {
         </UnstyledButton>
       ))}
       {related.map((p) => {
-        const Glyph = p.state === 'MERGED' ? IconGitMerge : p.state === 'DRAFT' ? IconGitPullRequestDraft
-          : p.state === 'CLOSED' ? IconGitPullRequestClosed : IconGitPullRequest
+        const Glyph =
+          p.state === 'MERGED'
+            ? IconGitMerge
+            : p.state === 'DRAFT'
+              ? IconGitPullRequestDraft
+              : p.state === 'CLOSED'
+                ? IconGitPullRequestClosed
+                : IconGitPullRequest
         return (
           <UnstyledButton
             key={`${p.repo}#${p.number}`}
@@ -555,18 +598,42 @@ function Details({ pr, now }: { pr: ReviewPr; now: number }) {
         <span className="eva-rv-add">+{pr.additions}</span>
         <span className="eva-rv-del">-{pr.deletions}</span>
       </div>
-      {pr.milestone ? <div className="eva-rv-prow"><span className="eva-rv-dim">Milestone</span><span className="eva-rv-spacer" />{pr.milestone}</div> : null}
-      {pr.projects.length > 0 ? <div className="eva-rv-prow"><span className="eva-rv-dim">Projects</span><span className="eva-rv-spacer" />{pr.projects.join(', ')}</div> : null}
+      {pr.milestone ? (
+        <div className="eva-rv-prow">
+          <span className="eva-rv-dim">Milestone</span>
+          <span className="eva-rv-spacer" />
+          {pr.milestone}
+        </div>
+      ) : null}
+      {pr.projects.length > 0 ? (
+        <div className="eva-rv-prow">
+          <span className="eva-rv-dim">Projects</span>
+          <span className="eva-rv-spacer" />
+          {pr.projects.join(', ')}
+        </div>
+      ) : null}
       {pr.createdAt > 0 ? (
         <div className="eva-rv-prow">
-          <span className="eva-rv-dim">Created</span><span className="eva-rv-spacer" />
-          <time dateTime={new Date(pr.createdAt).toISOString()}>{new Date(pr.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</time>
+          <span className="eva-rv-dim">Created</span>
+          <span className="eva-rv-spacer" />
+          <time dateTime={new Date(pr.createdAt).toISOString()}>
+            {new Date(pr.createdAt).toLocaleDateString(undefined, {
+              month: 'short',
+              day: 'numeric',
+            })}
+          </time>
         </div>
       ) : null}
       {pr.updatedAt > 0 ? (
         <div className="eva-rv-prow">
-          <span className="eva-rv-dim">Updated</span><span className="eva-rv-spacer" />
-          <time dateTime={new Date(pr.updatedAt).toISOString()} title={new Date(pr.updatedAt).toLocaleString()}>{agoPhrase(pr.updatedAt, now)}</time>
+          <span className="eva-rv-dim">Updated</span>
+          <span className="eva-rv-spacer" />
+          <time
+            dateTime={new Date(pr.updatedAt).toISOString()}
+            title={new Date(pr.updatedAt).toLocaleString()}
+          >
+            {agoPhrase(pr.updatedAt, now)}
+          </time>
         </div>
       ) : null}
     </RailSection>

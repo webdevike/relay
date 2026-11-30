@@ -129,7 +129,13 @@ async function markHandled(
 
 function HandledButton({ onClick, testId }: { onClick: () => void; testId: string }) {
   return (
-    <Button size="compact-xs" variant="default" leftSection={<IconCheck size={13} />} data-testid={testId} onClick={onClick}>
+    <Button
+      size="compact-xs"
+      variant="default"
+      leftSection={<IconCheck size={13} />}
+      data-testid={testId}
+      onClick={onClick}
+    >
       Mark as handled
     </Button>
   )
@@ -149,7 +155,8 @@ function WaitingRow({
   if (gone) return null
   const first = waiting.author.name.trim().split(/\s+/)[0]
   const open = (): void => {
-    if (waiting.pr) openPlace(ticketPlace(ticketKey, { pr: waiting.pr, comment: waiting.commentId }))
+    if (waiting.pr)
+      openPlace(ticketPlace(ticketKey, { pr: waiting.pr, comment: waiting.commentId }))
     else replace(ticketPlace(ticketKey, { comment: waiting.commentId }))
   }
   const target: HandledTarget = {
@@ -172,7 +179,9 @@ function WaitingRow({
         onClick={() => void markHandled(target, (on) => setGone(!on), refresh)}
         testId="ticket-summary-waiting-handled"
       />
-      <Button size="compact-xs" onClick={open}>Reply</Button>
+      <Button size="compact-xs" onClick={open}>
+        Reply
+      </Button>
     </div>
   )
 }
@@ -265,9 +274,9 @@ function SummaryBody({ view, scope }: { view: SummaryView; scope: string }) {
   }
   return (
     <LocalAnnotationSurface scope={scope} text={view.text}>
-    <p className="eva-tk-sum-text" data-testid="ticket-summary-text">
-      {view.text}
-    </p>
+      <p className="eva-tk-sum-text" data-testid="ticket-summary-text">
+        {view.text}
+      </p>
     </LocalAnnotationSurface>
   )
 }
@@ -303,7 +312,10 @@ export function SummaryCard({
           Summary
         </div>
       )}
-      <SummaryBody view={view} scope={`${data.detail?.url ?? data.key}:${data.me.linearViewerId ?? 'local'}#summary`} />
+      <SummaryBody
+        view={view}
+        scope={`${data.detail?.url ?? data.key}:${data.me.linearViewerId ?? 'local'}#summary`}
+      />
       <SummaryFooter data={data} card={card} />
       {needs ? (
         <NeedsRow

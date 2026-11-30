@@ -148,7 +148,7 @@
 .eva-tk-body {
   display: flex;
   align-items: flex-start;
-  gap: 54px;
+  gap: calc(var(--mantine-spacing-sm) * 4.5);
   width: 100%;
   max-width: 1180px;
   margin: 0 auto;
@@ -201,7 +201,7 @@
 .eva-tk-addsub {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: calc(var(--mantine-spacing-xs) * 0.6);
   min-height: 28px;
   color: var(--eva-c-muted-foreground);
   font-size: var(--eva-fz-body);
@@ -223,7 +223,7 @@
 .eva-tk-desc-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: calc(var(--mantine-spacing-xs) * 0.4);
   margin-top: var(--mantine-spacing-xs);
 }
 .eva-tk-desc-actions .eva-tk-reactions {
@@ -231,7 +231,7 @@
   padding: 0;
 }
 .eva-tk-desc-actions + .eva-tk-subs {
-  margin-top: 4px;
+  margin-top: calc(var(--mantine-spacing-xs) * 0.4);
 }
 .eva-tk-subrow,
 .eva-tk-resrow {
@@ -505,7 +505,8 @@ button.eva-tk-prow:hover {
   min-height: 0;
 }
 
-.eva-tk-compactbar, .eva-tk-dock {
+.eva-tk-compactbar,
+.eva-tk-dock {
   display: flex;
   align-items: center;
   gap: var(--mantine-spacing-xs);
@@ -539,20 +540,20 @@ button.eva-tk-prow:hover {
 @container eva-tk (max-width: 599px) {
   .eva-tk-title {
     font-size: 21px;
-    margin: 6px 0 14px;
+    margin: calc(var(--mantine-spacing-xs) * 0.6) 0 calc(var(--mantine-spacing-xs) * 1.4);
   }
   .eva-tk-mobile-prs {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
-    margin-bottom: 14px;
+    gap: calc(var(--mantine-spacing-xs) * 0.6);
+    margin-bottom: calc(var(--mantine-spacing-xs) * 1.4);
   }
   .eva-tk-mobile-pr {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: calc(var(--mantine-spacing-xs) * 0.5);
     min-height: 30px;
-    padding: 0 10px;
+    padding: 0 var(--mantine-spacing-xs);
     border: 1px solid var(--eva-border);
     border-radius: 15px;
     background: var(--eva-surface);

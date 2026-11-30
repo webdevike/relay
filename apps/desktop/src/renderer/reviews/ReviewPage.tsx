@@ -134,14 +134,25 @@ export function ReviewPage({ place }: { place: Place }) {
     )
   } else {
     body = (
-      <div className="eva-rv-placeholder eva-rv-dim eva-rv-pr-loading" data-testid="review-place-loading" role="status">
-        {prError
-          ? <><span>Couldn't load the pull request: {prError}</span><Button size="xs" variant="default" onClick={() => void loadPr()}>Retry</Button></>
-          : ref.kind === 'slack' && slackLoaded && item === null
-            ? 'This Slack thread is no longer in your queue.'
-            : ref.kind === 'slack' || queueLoaded
-              ? 'Loading...'
-              : 'Loading your reviews...'}
+      <div
+        className="eva-rv-placeholder eva-rv-dim eva-rv-pr-loading"
+        data-testid="review-place-loading"
+        role="status"
+      >
+        {prError ? (
+          <>
+            <span>Couldn't load the pull request: {prError}</span>
+            <Button size="xs" variant="default" onClick={() => void loadPr()}>
+              Retry
+            </Button>
+          </>
+        ) : ref.kind === 'slack' && slackLoaded && item === null ? (
+          'This Slack thread is no longer in your queue.'
+        ) : ref.kind === 'slack' || queueLoaded ? (
+          'Loading...'
+        ) : (
+          'Loading your reviews...'
+        )}
       </div>
     )
   }

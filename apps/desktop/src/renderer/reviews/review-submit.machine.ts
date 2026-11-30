@@ -29,15 +29,25 @@ export function canSubmitReview({ event, body }: ReviewSubmission): boolean {
 
 export const reviewSubmitMachine = setup({
   types: { context: {} as Context, events: {} as ReviewFormEvent },
-  actors: { submit: fromPromise<void, ReviewSubmission>(() => Promise.reject(new Error('Review submission is not configured.'))) },
+  actors: {
+    submit: fromPromise<void, ReviewSubmission>(() =>
+      Promise.reject(new Error('Review submission is not configured.')),
+    ),
+  },
   guards: { hasSummary: ({ context }) => canSubmitReview(context) },
   actions: {
     posted: () => {},
-    pin: assign(({ event }) => event.type === 'review.open' ? { headSha: event.headSha, login: event.login } : {}),
+    pin: assign(({ event }) =>
+      event.type === 'review.open' ? { headSha: event.headSha, login: event.login } : {},
+    ),
     clear: assign(() => EMPTY),
     clearError: assign({ error: null }),
-    choose: assign(({ event }) => event.type === 'review.choose' ? { event: event.event, error: null } : {}),
-    edit: assign(({ event }) => event.type === 'review.edit' ? { body: event.body, error: null } : {}),
+    choose: assign(({ event }) =>
+      event.type === 'review.choose' ? { event: event.event, error: null } : {},
+    ),
+    edit: assign(({ event }) =>
+      event.type === 'review.edit' ? { body: event.body, error: null } : {},
+    ),
   },
 }).createMachine({
   id: 'reviewSubmit',
@@ -56,12 +66,16 @@ export const reviewSubmitMachine = setup({
     },
     submitting: {
       invoke: {
-        id: 'submit', src: 'submit',
+        id: 'submit',
+        src: 'submit',
         input: ({ context }) => ({ event: context.event, body: context.body.trim() }),
         onDone: { target: 'idle', actions: ['clear', 'posted'] },
         onError: {
           target: 'editing',
-          actions: assign({ error: ({ event }) => event.error instanceof Error ? event.error.message : String(event.error) }),
+          actions: assign({
+            error: ({ event }) =>
+              event.error instanceof Error ? event.error.message : String(event.error),
+          }),
         },
       },
     },

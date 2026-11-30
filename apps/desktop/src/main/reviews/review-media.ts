@@ -63,7 +63,9 @@ export async function localizeImages(
     await Promise.all(
       imageSources(md).flatMap((url) => {
         const source = sources.find((s) => s.match(url))
-        return source ? [download(url, dir, source, limits, scope).then((to) => [url, to] as const)] : []
+        return source
+          ? [download(url, dir, source, limits, scope).then((to) => [url, to] as const)]
+          : []
       }),
     ),
   )
@@ -84,8 +86,10 @@ export async function localizeProviderRecord(
     url.startsWith(RECORD_MEDIA_PREFIX) ? UNAVAILABLE_MEDIA : undefined,
   )
   const localized = await localizeImages(clean, dir, sources, MEDIA_LIMITS, scope)
-  return rewriteImages(localized, (url) =>
-    isPrivateRecordUrl(url) ? UNAVAILABLE_MEDIA : undefined, isPrivateRecordUrl,
+  return rewriteImages(
+    localized,
+    (url) => (isPrivateRecordUrl(url) ? UNAVAILABLE_MEDIA : undefined),
+    isPrivateRecordUrl,
   )
 }
 
@@ -97,7 +101,9 @@ const HOST_SOURCE = {
 /** Copy only a capability minted by our connected host. Never send provider credentials. */
 export function copyHostMedia(src: string, dir: string, origin: string | null): Promise<string> {
   const url = hostRecordMediaUrl(src, origin)
-  return url === null ? Promise.resolve(UNAVAILABLE_MEDIA) : download(url, dir, HOST_SOURCE, MEDIA_LIMITS)
+  return url === null
+    ? Promise.resolve(UNAVAILABLE_MEDIA)
+    : download(url, dir, HOST_SOURCE, MEDIA_LIMITS)
 }
 
 /** Copy only the current host's signed asset paths in a read snapshot, never a URL in its prose. */
@@ -105,11 +111,15 @@ export function hostMedia(mediaDir: string, origin: () => string | null) {
   return async (md: string): Promise<string> => {
     if (!md.includes(RECORD_MEDIA_PREFIX)) return md
     const at = origin()
-    const assets = new Map(await Promise.all(imageSources(md).filter(isHostRecordMedia).map(async (src) =>
-      [src, await copyHostMedia(src, mediaDir, at)] as const,
-    )))
+    const assets = new Map(
+      await Promise.all(
+        imageSources(md)
+          .filter(isHostRecordMedia)
+          .map(async (src) => [src, await copyHostMedia(src, mediaDir, at)] as const),
+      ),
+    )
     return rewriteImages(md, (src) =>
-      src.startsWith(RECORD_MEDIA_PREFIX) ? assets.get(src) ?? UNAVAILABLE_MEDIA : undefined,
+      src.startsWith(RECORD_MEDIA_PREFIX) ? (assets.get(src) ?? UNAVAILABLE_MEDIA) : undefined,
     )
   }
 }
@@ -258,7 +268,9 @@ function download(
   limits: MediaLimits,
   scope?: string,
 ): Promise<string> {
-  const hash = createHash('sha1').update(scope === undefined ? url : `${scope}\0${url}`).digest('hex')
+  const hash = createHash('sha1')
+    .update(scope === undefined ? url : `${scope}\0${url}`)
+    .digest('hex')
   const inflightKey = `${dir}\0${hash}`
   const have = fs.existsSync(dir)
     ? fs.readdirSync(dir).find((f) => f.startsWith(`${hash}.`) && NAME.test(f))
@@ -268,7 +280,11 @@ function download(
   if (running) return running
   const job = (async (): Promise<string> => {
     try {
-      const { ext, bytes } = await fetchMedia(url, await source.headers(url), source.sameRequestOnly)
+      const { ext, bytes } = await fetchMedia(
+        url,
+        await source.headers(url),
+        source.sameRequestOnly,
+      )
       fs.mkdirSync(dir, { recursive: true })
       const name = `${hash}${ext}`
       const part = path.join(dir, `.${name}.${process.pid}.part`)

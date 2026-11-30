@@ -46,8 +46,7 @@ const test = base.extend({
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
       'base64',
     )
-    for (const media of host.useTicketDiscussionFixture())
-      host.serveFile(media, png, 'image/png')
+    for (const media of host.useTicketDiscussionFixture()) host.serveFile(media, png, 'image/png')
     await use({
       ...fx.env,
       EVAOS_RELAY_DIR: relayDir,
@@ -173,13 +172,24 @@ test('inline comment: select, confirm, one commit, anchored; @Astra in it stays 
   await shell.screenshot({ path: path.join(SHOTS, 'private-ask.png') })
 })
 
-test('local discussion on an off-screen block stays anchored after reopen without posting', async ({ shell }) => {
+test('local discussion on an off-screen block stays anchored after reopen without posting', async ({
+  shell,
+}) => {
   const key = 'ENG-9101'
-  const original = TicketDetail.parse(JSON.parse(fs.readFileSync(path.join(APP_DIR, `e2e/fixtures/tickets/${key}.json`), 'utf8')))
+  const original = TicketDetail.parse(
+    JSON.parse(fs.readFileSync(path.join(APP_DIR, `e2e/fixtures/tickets/${key}.json`), 'utf8')),
+  )
   const lines = Array.from({ length: 100 }, () => 'A line in a very tall block.  ').join('\n')
-  const ticket = { ...original, description: `First bounded block.\n\n${lines}\n\nBottom block proof.` }
+  const ticket = {
+    ...original,
+    description: `First bounded block.\n\n${lines}\n\nBottom block proof.`,
+  }
   host.ticketReads.set(`ticket:${key}`, { ticket })
-  const open = (key: string) => shell.evaluate((key) => (window as unknown as Shell).__evaosShell.openPlace(`ticket:${key}`), key)
+  const open = (key: string) =>
+    shell.evaluate(
+      (key) => (window as unknown as Shell).__evaosShell.openPlace(`ticket:${key}`),
+      key,
+    )
   await open(key)
   const description = shell.getByTestId('ticket-description')
   const top = description.getByText('First bounded block.', { exact: true })
@@ -232,7 +242,10 @@ test('local discussion on an off-screen block stays anchored after reopen withou
   await thread.getByRole('button', { name: 'Reopen local thread' }).click()
   await expect(row).not.toHaveAttribute('data-resolved', 'true')
   await expect(anchor).toBeInViewport()
-  await shell.getByTestId('inline-thread-popover').getByRole('button', { name: 'Close', exact: true }).click()
+  await shell
+    .getByTestId('inline-thread-popover')
+    .getByRole('button', { name: 'Close', exact: true })
+    .click()
   await anchor.focus()
   await shell.keyboard.press('Enter')
   await expect(thread).toContainText('Bottom block proof.')

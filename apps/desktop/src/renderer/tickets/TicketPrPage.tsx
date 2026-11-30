@@ -25,13 +25,25 @@ export function TicketPrPage({
   const { repo, number } = pr
   if (!current)
     return (
-      <div className="eva-tk-dim eva-tk-loading eva-rv-pr-loading" data-testid="ticket-pr-loading" role="status">
+      <div
+        className="eva-tk-dim eva-tk-loading eva-rv-pr-loading"
+        data-testid="ticket-pr-loading"
+        role="status"
+      >
         {problem ? (
           <>
-            <span>Couldn't load {repo}#{number}: {problem}</span>
-            <Button size="xs" variant="default" onClick={() => void load()}>Retry</Button>
+            <span>
+              Couldn't load {repo}#{number}: {problem}
+            </span>
+            <Button size="xs" variant="default" onClick={() => void load()}>
+              Retry
+            </Button>
           </>
-        ) : <><Loader size={14} /> Loading the pull request...</>}
+        ) : (
+          <>
+            <Loader size={14} /> Loading the pull request...
+          </>
+        )}
       </div>
     )
   return (

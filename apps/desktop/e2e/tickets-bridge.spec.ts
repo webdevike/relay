@@ -8,7 +8,13 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import type { Page } from '@playwright/test'
 import type { InvokeChannel, InvokeInput } from '@evaos/contract'
-import { TICKETS_DISCUSSION_FEATURE, TICKETS_FEATURE, TICKETS_WRITES_FEATURE, TicketDetail, TicketsOp } from '@relay/protocol'
+import {
+  TICKETS_DISCUSSION_FEATURE,
+  TICKETS_FEATURE,
+  TICKETS_WRITES_FEATURE,
+  TicketDetail,
+  TicketsOp,
+} from '@relay/protocol'
 import { test as base, expect } from './fixtures'
 import { FakeRelayHost } from './helpers/fake-relay-host'
 import { APP_DIR } from './helpers/paths'
@@ -39,11 +45,17 @@ function board(shell: Page): Promise<Answer> {
 }
 
 function invokeOnPage<K extends InvokeChannel>(shell: Page, channel: K, input: InvokeInput<K>) {
-  type Reply = { ok: true; value: { source: string; discussion?: { viewerId: string } } } | { ok: false }
-  return shell.evaluate(({ channel, input }) => {
-    const { eva } = window as unknown as { eva: { invoke(channel: string, input: unknown): Promise<Reply> } }
-    return eva.invoke(channel, input)
-  }, { channel, input })
+  type Reply =
+    { ok: true; value: { source: string; discussion?: { viewerId: string } } } | { ok: false }
+  return shell.evaluate(
+    ({ channel, input }) => {
+      const { eva } = window as unknown as {
+        eva: { invoke(channel: string, input: unknown): Promise<Reply> }
+      }
+      return eva.invoke(channel, input)
+    },
+    { channel, input },
+  )
 }
 
 test.describe('a host with tickets', () => {
@@ -78,21 +90,31 @@ for (const synced of [false, true]) {
     test.use({ hostFeatures: [TICKETS_DISCUSSION_FEATURE, ...(synced ? [TICKETS_FEATURE] : [])] })
 
     test('loads the verified viewer and sends only discussion mutations', async ({ shell }) => {
-      const ticket = TicketDetail.parse(JSON.parse(fs.readFileSync(path.join(APP_DIR, 'e2e/fixtures/tickets/ENG-9001.json'), 'utf8')))
+      const ticket = TicketDetail.parse(
+        JSON.parse(
+          fs.readFileSync(path.join(APP_DIR, 'e2e/fixtures/tickets/ENG-9001.json'), 'utf8'),
+        ),
+      )
       host.ticketReads.set('ticket:ENG-9001', { ticket, status: host.tickets.status })
       const ticketRead = () => invokeOnPage(shell, 'tickets.ticket', { key: 'ENG-9001' })
-      await expect.poll(async () => {
-        const result = await ticketRead()
-        return result.ok && result.value.source
-      }).toBe('host')
+      await expect
+        .poll(async () => {
+          const result = await ticketRead()
+          return result.ok && result.value.source
+        })
+        .toBe('host')
       const result = await ticketRead()
-      if (!result.ok || result.value.source !== 'host' || !result.value.discussion) throw new Error('No discussion viewer')
+      if (!result.ok || result.value.source !== 'host' || !result.value.discussion)
+        throw new Error('No discussion viewer')
       const viewerId = result.value.discussion.viewerId
       const reply = await invokeOnPage(shell, 'tickets.prepare', {
         viewerId,
         mutation: { kind: 'comment', issueId: ticket.id, body: 'Fixture discussion only' },
       })
-      expect(reply).toMatchObject({ ok: true, value: { approval: { text: 'Fixture discussion only' } } })
+      expect(reply).toMatchObject({
+        ok: true,
+        value: { approval: { text: 'Fixture discussion only' } },
+      })
       const blocked = await invokeOnPage(shell, 'tickets.commit', {
         viewerId,
         opId: '6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b',

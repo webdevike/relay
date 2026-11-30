@@ -189,13 +189,15 @@ describe('provider record Markdown', () => {
     const second = `/reviews/media/${'b'.repeat(40)}.png`
     render(
       <MantineProvider>
-        <RecordMarkdown text={[
-          `![Description screenshot](${first} "w=320")`,
-          '![Remote tracking pixel](https://example.com/t.png)',
-          '![Local file](/tmp/private.png)',
-          '[Privileged action](relay://open/settings)',
-          '```html-widget\n<p>Inert example</p>\n```',
-        ].join('\n\n')} />
+        <RecordMarkdown
+          text={[
+            `![Description screenshot](${first} "w=320")`,
+            '![Remote tracking pixel](https://example.com/t.png)',
+            '![Local file](/tmp/private.png)',
+            '[Privileged action](relay://open/settings)',
+            '```html-widget\n<p>Inert example</p>\n```',
+          ].join('\n\n')}
+        />
         <RecordMarkdown text={`[![Comment screenshot](${second})](https://example.com/comment)`} />
       </MantineProvider>,
     )

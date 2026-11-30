@@ -106,7 +106,9 @@ function restoreBoardScroll(el: HTMLElement): void {
   if (boardScroll === null) return
   el.scrollLeft = boardScroll.left
   for (const [column, top] of Object.entries(boardScroll.cols)) {
-    const cards = el.querySelector<HTMLElement>(`section[data-column="${column}"] .eva-ab-colviewport`)
+    const cards = el.querySelector<HTMLElement>(
+      `section[data-column="${column}"] .eva-ab-colviewport`,
+    )
     if (cards) cards.scrollTop = top
   }
 }

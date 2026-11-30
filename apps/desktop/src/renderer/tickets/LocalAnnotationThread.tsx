@@ -3,13 +3,24 @@ import { ActionIcon, Badge, Button, Textarea } from '@mantine/core'
 import { IconPencil, IconTrash } from '@tabler/icons-react'
 import { agoPhrase } from '../reviews/review-model'
 import { Reactions } from './Reactions'
-import type { LocalAnnotation, LocalAnnotationComment, LocalAnnotationWrites } from './local-annotations'
+import type {
+  LocalAnnotation,
+  LocalAnnotationComment,
+  LocalAnnotationWrites,
+} from './local-annotations'
 
 const DEVICE_ACTOR = { id: 'this-device', name: 'You on this device', avatarUrl: null }
 const DEVICE_ONLY = 'Only on this device. Nothing is posted.'
 
 export function LocalTextEditor({
-  label, initial = '', textareaId, saveLabel, saveId, onSave, onCancel, autoFocus,
+  label,
+  initial = '',
+  textareaId,
+  saveLabel,
+  saveId,
+  onSave,
+  onCancel,
+  autoFocus,
 }: {
   label: string
   initial?: string
@@ -23,10 +34,13 @@ export function LocalTextEditor({
   const [body, setBody] = useState(initial)
   const text = body.trim()
   return (
-    <form className="eva-tk-inline-draft" onSubmit={(event) => {
-      event.preventDefault()
-      if (text && text !== initial && onSave(text)) setBody(initial)
-    }}>
+    <form
+      className="eva-tk-inline-draft"
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (text && text !== initial && onSave(text)) setBody(initial)
+      }}
+    >
       <Textarea
         value={body}
         onChange={(event) => setBody(event.currentTarget.value)}
@@ -37,16 +51,32 @@ export function LocalTextEditor({
         autosize
       />
       <div className="eva-tk-local-actions">
-        <Button type="submit" size="compact-sm" disabled={!text || text === initial} data-testid={saveId}>
+        <Button
+          type="submit"
+          size="compact-sm"
+          disabled={!text || text === initial}
+          data-testid={saveId}
+        >
           {saveLabel}
         </Button>
-        {onCancel ? <Button type="button" variant="subtle" size="compact-sm" onClick={onCancel}>Cancel</Button> : null}
+        {onCancel ? (
+          <Button type="button" variant="subtle" size="compact-sm" onClick={onCancel}>
+            Cancel
+          </Button>
+        ) : null}
       </div>
     </form>
   )
 }
 
-function LocalComment({ comment, isRoot, now, onReact, onEdit, onDelete }: {
+function LocalComment({
+  comment,
+  isRoot,
+  now,
+  onReact,
+  onEdit,
+  onDelete,
+}: {
   comment: LocalAnnotationComment
   isRoot: boolean
   now: number
@@ -59,14 +89,28 @@ function LocalComment({ comment, isRoot, now, onReact, onEdit, onDelete }: {
     <article className="eva-tk-local-comment" data-testid="local-annotation-comment">
       <div className="eva-tk-local-actions">
         <strong>{comment.author}</strong>
-        {comment.at !== null ? <span className="eva-rv-dim">{agoPhrase(comment.at, now)}</span> : null}
+        {comment.at !== null ? (
+          <span className="eva-rv-dim">{agoPhrase(comment.at, now)}</span>
+        ) : null}
         {comment.editedAt !== null ? <span className="eva-rv-dim">(edited)</span> : null}
         <span className="eva-rv-spacer" />
-        <ActionIcon type="button" size="sm" variant="subtle" aria-label={isRoot ? 'Edit local annotation' : 'Edit local reply'} onClick={() => setEditing(true)}>
+        <ActionIcon
+          type="button"
+          size="sm"
+          variant="subtle"
+          aria-label={isRoot ? 'Edit local annotation' : 'Edit local reply'}
+          onClick={() => setEditing(true)}
+        >
           <IconPencil size={14} />
         </ActionIcon>
         {!isRoot ? (
-          <ActionIcon type="button" size="sm" variant="subtle" aria-label="Delete local reply" onClick={onDelete}>
+          <ActionIcon
+            type="button"
+            size="sm"
+            variant="subtle"
+            aria-label="Delete local reply"
+            onClick={onDelete}
+          >
             <IconTrash size={14} />
           </ActionIcon>
         ) : null}
@@ -86,7 +130,9 @@ function LocalComment({ comment, isRoot, now, onReact, onEdit, onDelete }: {
           }}
           autoFocus
         />
-      ) : <div className="eva-tk-inline-preview">{comment.body}</div>}
+      ) : (
+        <div className="eva-tk-inline-preview">{comment.body}</div>
+      )}
       <Reactions
         reactions={comment.reactions.map((emoji) => ({ emoji, users: [DEVICE_ACTOR] }))}
         meId={DEVICE_ACTOR.id}
@@ -97,7 +143,13 @@ function LocalComment({ comment, isRoot, now, onReact, onEdit, onDelete }: {
   )
 }
 
-export function LocalAnnotationThread({ thread, writes }: { thread: LocalAnnotation; writes: LocalAnnotationWrites }) {
+export function LocalAnnotationThread({
+  thread,
+  writes,
+}: {
+  thread: LocalAnnotation
+  writes: LocalAnnotationWrites
+}) {
   const [error, setError] = useState<string | null>(null)
   const { root } = thread
   const resolved = root.resolvedAt !== null
@@ -113,12 +165,25 @@ export function LocalAnnotationThread({ thread, writes }: { thread: LocalAnnotat
     }
   }
   return (
-    <section className="eva-tk-inline-draft" data-testid="local-annotation-thread" aria-label="Local annotation thread">
+    <section
+      className="eva-tk-inline-draft"
+      data-testid="local-annotation-thread"
+      aria-label="Local annotation thread"
+    >
       <div className="eva-tk-local-actions">
         <strong>Local annotation</strong>
-        {resolved ? <Badge size="xs" color="gray" variant="light">Resolved</Badge> : null}
+        {resolved ? (
+          <Badge size="xs" color="gray" variant="light">
+            Resolved
+          </Badge>
+        ) : null}
         <span className="eva-rv-spacer" />
-        <Button type="button" size="compact-xs" variant="subtle" onClick={() => save(() => writes.resolve(root.id, !resolved))}>
+        <Button
+          type="button"
+          size="compact-xs"
+          variant="subtle"
+          onClick={() => save(() => writes.resolve(root.id, !resolved))}
+        >
           {resolved ? 'Reopen local thread' : 'Resolve local thread'}
         </Button>
       </div>
@@ -130,9 +195,13 @@ export function LocalAnnotationThread({ thread, writes }: { thread: LocalAnnotat
           comment={comment}
           isRoot={comment.id === root.id}
           now={now}
-          onReact={(emoji, on) => { save(() => writes.react(root.id, comment.id, emoji, on)) }}
+          onReact={(emoji, on) => {
+            save(() => writes.react(root.id, comment.id, emoji, on))
+          }}
           onEdit={(body) => save(() => writes.edit(root.id, comment.id, body))}
-          onDelete={() => { save(() => writes.removeReply(root.id, comment.id)) }}
+          onDelete={() => {
+            save(() => writes.removeReply(root.id, comment.id))
+          }}
         />
       ))}
       {!resolved ? (

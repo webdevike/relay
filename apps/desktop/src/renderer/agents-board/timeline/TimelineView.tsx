@@ -156,7 +156,12 @@ function TimelineCell({ row }: { row: TimelineTask }) {
 
 function TimelineBar({ data }: { data: ITask }) {
   const task = data as unknown as TimelineTask
-  if (!task.state) return <span className="rb-timeline-summary-bar" title={task.text}>{task.text}</span>
+  if (!task.state)
+    return (
+      <span className="rb-timeline-summary-bar" title={task.text}>
+        {task.text}
+      </span>
+    )
   const style = { '--rb-task-color': task.state.color } as CSSProperties
   return (
     <span
@@ -279,7 +284,7 @@ function wire(a: IApi, ref: MutableRefObject<Live>): void {
   a.on('select-task', (ev) => onSelect(a, ref.current, ev.id, ev.toggle === false))
   a.on('open-task', (ev) => {
     const id = String(ev.id)
-    ref.current.setExpanded(id, ev.mode ?? (a.getTask(ev.id)?.open === true))
+    ref.current.setExpanded(id, ev.mode ?? a.getTask(ev.id)?.open === true)
     ref.current.setScope(scopeOf(ref.current.scopes, id, undefined))
   })
 }
@@ -412,7 +417,10 @@ export function TimelineView({
   const init = useCallback(
     (a: IApi) => {
       wire(a, live)
-      const first = live.current.model.tasks.reduce((ms, t) => Math.min(ms, t.start.getTime()), dateOfDay(today).getTime())
+      const first = live.current.model.tasks.reduce(
+        (ms, t) => Math.min(ms, t.start.getTime()),
+        dateOfDay(today).getTime(),
+      )
       const from = dateOfDay(addDays(dayOfMs(first), -7))
       requestAnimationFrame(() => void a.exec('scroll-chart', { date: from }))
       setApi(a)
@@ -481,8 +489,7 @@ export function TimelineView({
           />
         ) : null}
         <Text size="xs" c="dimmed" className="rb-timeline-hint">
-          {canWrite ? 'Drag bars or rows to draft changes. ' : ''}
-          W / M / Q or - / = to zoom
+          {canWrite ? 'Drag bars or rows to draft changes. ' : ''}W / M / Q or - / = to zoom
         </Text>
         {readOnly ? null : (
           <ReplanButton

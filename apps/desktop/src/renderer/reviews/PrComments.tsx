@@ -64,7 +64,6 @@ interface DiscussionCtx extends ReactCtx {
   focusId: string | null
 }
 
-
 export function ReactionChips({
   reactions,
   target,
@@ -79,7 +78,11 @@ export function ReactionChips({
   if (shown.length === 0 && !ctx.canReact) return null
   const waiting = ctx.write.view.kind === 'committing' || ctx.write.view.kind === 'unknown'
   const mine = (emoji: string): boolean =>
-    ctx.me !== null && (shown.find((r) => r.emoji === emoji)?.users.some((user) => user.toLowerCase() === ctx.me?.toLowerCase()) ?? false)
+    ctx.me !== null &&
+    (shown
+      .find((r) => r.emoji === emoji)
+      ?.users.some((user) => user.toLowerCase() === ctx.me?.toLowerCase()) ??
+      false)
   return (
     <div className="eva-rv-reactions" data-testid="pr-reactions">
       {shown.map((r) => (
@@ -176,12 +179,22 @@ function CommentCard({
         </span>
         {extra}
         {onQuote ? (
-          <ActionIcon variant="subtle" color="gray" aria-label="Quote comment" onMouseDown={(event) => event.preventDefault()} onClick={() => onQuote(selectionIn(content.current) ?? body)}>
+          <ActionIcon
+            variant="subtle"
+            color="gray"
+            aria-label="Quote comment"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => onQuote(selectionIn(content.current) ?? body)}
+          >
             <IconQuote size={14} />
           </ActionIcon>
         ) : null}
       </div>
-      {body.trim() ? <div ref={content}><RecordMarkdown text={body} /></div> : null}
+      {body.trim() ? (
+        <div ref={content}>
+          <RecordMarkdown text={body} />
+        </div>
+      ) : null}
       {children}
     </div>
   )
@@ -198,7 +211,12 @@ function ReviewThread({
   ctx: DiscussionCtx
 }) {
   const root = thread[0]!
-  const target: ReplyTarget = { kind: 'reviewReply', id: root.id, author: root.author, body: root.body }
+  const target: ReplyTarget = {
+    kind: 'reviewReply',
+    id: root.id,
+    author: root.author,
+    body: root.body,
+  }
   const canReply = root.inReplyTo === null && ctx.canReply(target.kind)
   const line = root.line ?? root.originalLine
   return (
@@ -284,16 +302,23 @@ function itemsOf(pr: ReviewPr, now: number, ctx: DiscussionCtx): Item[] {
     return false
   })
   function card(row: ReviewPr['timeline'][number]): ReactNode {
-    const target: ReplyTarget | null = row.kind === 'comment' && row.id !== undefined
-      ? { kind: 'issueReply', id: row.id, author: row.author, body: row.body }
-      : null
+    const target: ReplyTarget | null =
+      row.kind === 'comment' && row.id !== undefined
+        ? { kind: 'issueReply', id: row.id, author: row.author, body: row.body }
+        : null
     const canReply = target !== null && ctx.canReply(target.kind)
     const replies = target && childReplies.get(target.id)
-    const id = target ? `issue-${target.id}` : row.kind === 'review' && row.nodeId ? `review-${row.nodeId}` : undefined
+    const id = target
+      ? `issue-${target.id}`
+      : row.kind === 'review' && row.nodeId
+        ? `review-${row.nodeId}`
+        : undefined
     return (
       <CommentCard
         author={row.author}
-        verb={row.kind === 'review' ? reviewStateOf(row.state ?? '').label.toLowerCase() : 'commented'}
+        verb={
+          row.kind === 'review' ? reviewStateOf(row.state ?? '').label.toLowerCase() : 'commented'
+        }
         at={row.at}
         now={now}
         body={row.body}
@@ -301,13 +326,29 @@ function itemsOf(pr: ReviewPr, now: number, ctx: DiscussionCtx): Item[] {
         focused={ctx.focusId === id}
         {...(canReply && { onQuote: (text: string) => ctx.replyTo(target, text) })}
       >
-        {target ? <ReactionChips reactions={row.reactions} target={{ kind: 'issueComment', id: target.id }} ctx={ctx} /> : null}
+        {target ? (
+          <ReactionChips
+            reactions={row.reactions}
+            target={{ kind: 'issueComment', id: target.id }}
+            ctx={ctx}
+          />
+        ) : null}
         {canReply ? ctx.replyBox(target) : null}
-        {replies?.length ? <div className="eva-rv-lreplies">{replies.map((reply) => <div key={reply.id}>{card(reply)}</div>)}</div> : null}
+        {replies?.length ? (
+          <div className="eva-rv-lreplies">
+            {replies.map((reply) => (
+              <div key={reply.id}>{card(reply)}</div>
+            ))}
+          </div>
+        ) : null}
       </CommentCard>
     )
   }
-  const said = roots.map((row, i) => ({ at: row.at, key: `${row.kind}-${row.id ?? row.nodeId ?? i}`, node: card(row) }))
+  const said = roots.map((row, i) => ({
+    at: row.at,
+    key: `${row.kind}-${row.id ?? row.nodeId ?? i}`,
+    node: card(row),
+  }))
   return [...pushes, ...said].sort((a, b) => a.at - b.at)
 }
 
@@ -357,8 +398,13 @@ function usePost(pr: ReviewPr, onPosted: (target: ReplyTarget | null) => void) {
   const [pending, setPending] = useState<{ body: string; target: ReplyTarget | null } | null>(null)
   const [readback, setReadback] = useState<{ id: number; review: boolean } | null>(null)
   const gate = usePrWrite(prLoginOf(pr), (outcome, mutation) => {
-    const id = Number(outcome.result?.id ?? /#(?:issuecomment-|discussion_r)(\d+)$/.exec(outcome.result?.url ?? '')?.[1])
-    setReadback(Number.isSafeInteger(id) && id > 0 ? { id, review: mutation.kind === 'reviewReply' } : null)
+    const id = Number(
+      outcome.result?.id ??
+        /#(?:issuecomment-|discussion_r)(\d+)$/.exec(outcome.result?.url ?? '')?.[1],
+    )
+    setReadback(
+      Number.isSafeInteger(id) && id > 0 ? { id, review: mutation.kind === 'reviewReply' } : null,
+    )
     notifications.show({ message: 'GitHub confirmed the post.', color: 'green' })
     onPosted(pending?.target ?? null)
     setPending(null)
@@ -372,7 +418,9 @@ function usePost(pr: ReviewPr, onPosted: (target: ReplyTarget | null) => void) {
       if (target?.kind === 'issueReply' && !pr.discussionGate) return
       setPending({ body, target })
       const ref = { repo: pr.repo, number: pr.number, body }
-      gate.run(target ? { ...ref, kind: target.kind, commentId: target.id } : { ...ref, kind: 'comment' })
+      gate.run(
+        target ? { ...ref, kind: target.kind, commentId: target.id } : { ...ref, kind: 'comment' },
+      )
     } else if (path === 'legacy' && target === null) {
       setLegacyError(null)
       setLegacy({ body, busy: false })
@@ -394,7 +442,19 @@ function usePost(pr: ReviewPr, onPosted: (target: ReplyTarget | null) => void) {
     notifications.show({ message: 'GitHub confirmed the post.', color: 'green' })
     onPosted(null)
   }
-  return { gate, legacy, legacyError, setLegacyError, setLegacy, post, postLegacy, stale, setStale, pending, readback }
+  return {
+    gate,
+    legacy,
+    legacyError,
+    setLegacyError,
+    setLegacy,
+    post,
+    postLegacy,
+    stale,
+    setStale,
+    pending,
+    readback,
+  }
 }
 
 type Posting = ReturnType<typeof usePost>
@@ -408,7 +468,11 @@ function CommentConfirm({ pr, posting }: { pr: ReviewPr; posting: Posting }) {
     <ConfirmPost
       opened={v.kind === 'confirming' || legacy !== null}
       title={reply ? 'Post this reply on GitHub?' : 'Post this comment on GitHub?'}
-      text={v.kind === 'confirming' ? (v.approval.text ?? posting.pending?.body ?? '') : legacy?.body ?? ''}
+      text={
+        v.kind === 'confirming'
+          ? (v.approval.text ?? posting.pending?.body ?? '')
+          : (legacy?.body ?? '')
+      }
       note={
         v.kind === 'confirming' ? (
           <ApprovalNote approval={v.approval} />
@@ -445,8 +509,9 @@ export function PrComments({
       lastFocus.current = null
       return
     }
-    const row = [...(conversation.current?.querySelectorAll<HTMLElement>('[data-discussion-id]') ?? [])]
-      .find((element) => element.dataset.discussionId === focusCommentId)
+    const row = [
+      ...(conversation.current?.querySelectorAll<HTMLElement>('[data-discussion-id]') ?? []),
+    ].find((element) => element.dataset.discussionId === focusCommentId)
     if (!row || row === lastFocus.current) return
     lastFocus.current = row
     row.scrollIntoView({ block: 'center' })
@@ -469,7 +534,12 @@ export function PrComments({
   const sessionOf = new Map(sessions.flatMap((s) => s.threads.map((t) => [t, s] as const)))
   const v = posting.gate.view
 
-  const writeBusy = v.kind === 'preparing' || v.kind === 'confirming' || v.kind === 'committing' || v.kind === 'unknown' || posting.legacy !== null
+  const writeBusy =
+    v.kind === 'preparing' ||
+    v.kind === 'confirming' ||
+    v.kind === 'committing' ||
+    v.kind === 'unknown' ||
+    posting.legacy !== null
   const busy = writeBusy || sessions.some((session) => session.sending)
   const send = (draftText: string, target: ReplyTarget | null): void => {
     const text = draftText.trim()
@@ -495,12 +565,21 @@ export function PrComments({
   const ctx: DiscussionCtx = {
     ...reactions,
     focusId: focusCommentId,
-    canReply: (kind) => prDiscussionWritesOn(pr) && (kind === 'reviewReply' || pr.discussionGate === true),
+    canReply: (kind) =>
+      prDiscussionWritesOn(pr) && (kind === 'reviewReply' || pr.discussionGate === true),
     replyTo,
     replyBox: (target) => {
-      if (!reply || !sameTarget(reply.target, target)) return (
-        <UnstyledButton className="eva-tk-replyopen" onClick={() => replyTo(target)} disabled={busy} data-testid="pr-reply">Leave a reply...</UnstyledButton>
-      )
+      if (!reply || !sameTarget(reply.target, target))
+        return (
+          <UnstyledButton
+            className="eva-tk-replyopen"
+            onClick={() => replyTo(target)}
+            disabled={busy}
+            data-testid="pr-reply"
+          >
+            Leave a reply...
+          </UnstyledButton>
+        )
       return (
         <div className="eva-rv-lreplies">
           <Composer
@@ -508,11 +587,17 @@ export function PrComments({
             onChange={(text) => setReply({ target, text })}
             people={people}
             placeholder={`Reply to ${target.author}. Type @Astra to ask privately.`}
-            target={target.kind === 'issueReply' ? `posts on ${label} with a link to this comment` : `replies to this GitHub review thread on ${label}`}
+            target={
+              target.kind === 'issueReply'
+                ? `posts on ${label} with a link to this comment`
+                : `replies to this GitHub review thread on ${label}`
+            }
             busy={busy}
             autoFocus
             onSend={() => send(reply.text, target)}
-            onCancel={() => { if (!writeBusy) setReply(null) }}
+            onCancel={() => {
+              if (!writeBusy) setReply(null)
+            }}
             testid="pr-reply-box"
           />
           {posting.pending?.target && sameTarget(posting.pending.target, target) ? (
@@ -523,12 +608,20 @@ export function PrComments({
     },
   }
   const pendingTarget = posting.pending?.target
-  const replyHasNotice = pendingTarget && reply && sameTarget(reply.target, pendingTarget) &&
-    ctx.canReply(pendingTarget.kind) && (pendingTarget.kind === 'issueReply'
+  const replyHasNotice =
+    pendingTarget &&
+    reply &&
+    sameTarget(reply.target, pendingTarget) &&
+    ctx.canReply(pendingTarget.kind) &&
+    (pendingTarget.kind === 'issueReply'
       ? pr.timeline.some((comment) => comment.kind === 'comment' && comment.id === pendingTarget.id)
-      : pr.reviewComments?.some((comment) => comment.inReplyTo === null && comment.id === pendingTarget.id))
+      : pr.reviewComments?.some(
+          (comment) => comment.inReplyTo === null && comment.id === pendingTarget.id,
+        ))
   const readback = posting.readback
-  const awaitingReadback = readback && !(readback.review ? pr.reviewComments : pr.timeline)?.some((c) => c.id === readback.id)
+  const awaitingReadback =
+    readback &&
+    !(readback.review ? pr.reviewComments : pr.timeline)?.some((c) => c.id === readback.id)
 
   return (
     <>
@@ -555,7 +648,11 @@ export function PrComments({
               }}
             >
               <div className="eva-rv-body">
-                {pr.body.trim() ? <RecordMarkdown text={pr.body} /> : <span className="eva-rv-dim">No description.</span>}
+                {pr.body.trim() ? (
+                  <RecordMarkdown text={pr.body} />
+                ) : (
+                  <span className="eva-rv-dim">No description.</span>
+                )}
               </div>
             </LocalAnnotationSurface>
             <ReactionChips reactions={pr.bodyReactions} target={{ kind: 'prBody' }} ctx={ctx} />
@@ -585,17 +682,35 @@ export function PrComments({
           onChange={setDraft}
           people={people}
           placeholder="Leave a comment. Type @Astra to ask Astra privately."
-          target={prWritePath(pr) === 'unavailable' ? 'posting needs a fresh read from Relay Host' : `posts on ${label} as you`}
+          target={
+            prWritePath(pr) === 'unavailable'
+              ? 'posting needs a fresh read from Relay Host'
+              : `posts on ${label} as you`
+          }
           busy={busy}
           onSend={() => send(draft, null)}
           testid="review-composer"
           author={{ name: pr.actions?.viewerLogin ?? 'You', avatarUrl: null }}
         />
-        {prWritePath(pr) === 'unavailable' ? <p className="eva-rv-dim">Posting to GitHub needs a fresh pull request read from Relay Host.</p> : null}
-        {!replyHasNotice ? <MutationNotice view={v} onRetry={posting.gate.retry} onDismiss={posting.gate.cancel} /> : null}
-        <MutationNotice view={reactions.write.view} onRetry={reactions.write.retry} onDismiss={reactions.write.cancel} />
+        {prWritePath(pr) === 'unavailable' ? (
+          <p className="eva-rv-dim">
+            Posting to GitHub needs a fresh pull request read from Relay Host.
+          </p>
+        ) : null}
+        {!replyHasNotice ? (
+          <MutationNotice view={v} onRetry={posting.gate.retry} onDismiss={posting.gate.cancel} />
+        ) : null}
+        <MutationNotice
+          view={reactions.write.view}
+          onRetry={reactions.write.retry}
+          onDismiss={reactions.write.cancel}
+        />
         {posting.legacyError ? (
-          <MutationNotice view={{ kind: 'failed', message: posting.legacyError }} onRetry={() => posting.post(draft.trim(), null)} onDismiss={() => posting.setLegacyError(null)} />
+          <MutationNotice
+            view={{ kind: 'failed', message: posting.legacyError }}
+            onRetry={() => posting.post(draft.trim(), null)}
+            onDismiss={() => posting.setLegacyError(null)}
+          />
         ) : null}
         {awaitingReadback ? (
           <div role="status" className="eva-tk-notice">

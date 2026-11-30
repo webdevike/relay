@@ -1,4 +1,13 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react'
 import { Button, Loader, SegmentedControl, Textarea, Tooltip } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
 import {
@@ -27,7 +36,11 @@ import { prLoginOf, usePrWrite } from './pr-write'
 import { PrTimeline } from './PrTimeline'
 import { ReviewFiles } from './ReviewFiles'
 import { ReviewGuide } from './ReviewGuide'
-import { canSubmitReview, type ReviewFormEvent, type ReviewSubmission } from './review-submit.machine'
+import {
+  canSubmitReview,
+  type ReviewFormEvent,
+  type ReviewSubmission,
+} from './review-submit.machine'
 import { useReviewSubmission } from './review-submit'
 import { agoPhrase } from './review-model'
 import { Avatar, useLocal } from './review-ui'
@@ -50,7 +63,9 @@ function useViewport(ref: RefObject<HTMLElement | null>): PrViewport {
     if (!el) return
     const measure = (): void => {
       const width = el.clientWidth
-      setViewport(width === 0 || width >= NARROW_PX ? 'wide' : width < COMPACT_PX ? 'compact' : 'narrow')
+      setViewport(
+        width === 0 || width >= NARROW_PX ? 'wide' : width < COMPACT_PX ? 'compact' : 'narrow',
+      )
     }
     measure()
     if (typeof ResizeObserver === 'undefined') return
@@ -212,7 +227,11 @@ function ReviewModal({
         onChange={(e) => send({ type: 'review.edit', body: e.currentTarget.value })}
         data-testid="review-body"
       />
-      {error ? <div className="eva-rv-pr-load-error" role="alert" data-testid="review-submit-error">{error}</div> : null}
+      {error ? (
+        <div className="eva-rv-pr-load-error" role="alert" data-testid="review-submit-error">
+          {error}
+        </div>
+      ) : null}
       {note}
       <div className="eva-rv-modal-actions">
         <Button variant="default" onClick={close} disabled={busy}>
@@ -285,7 +304,17 @@ function Head({ pr, folded }: { pr: ReviewPr; folded: boolean }) {
   )
 }
 
-function Tabs({ pr, tab, onTab, id }: { pr: ReviewPr; tab: Tab; onTab: (t: Tab) => void; id: string }) {
+function Tabs({
+  pr,
+  tab,
+  onTab,
+  id,
+}: {
+  pr: ReviewPr
+  tab: Tab
+  onTab: (t: Tab) => void
+  id: string
+}) {
   const tabs: Array<{ id: Tab; label: string; count?: number }> = [
     { id: 'guide', label: 'Guide' },
     { id: 'diff', label: 'Diff', count: pr.files.length },
@@ -293,9 +322,16 @@ function Tabs({ pr, tab, onTab, id }: { pr: ReviewPr; tab: Tab; onTab: (t: Tab) 
   ]
   const move = (e: KeyboardEvent<HTMLButtonElement>, i: number): void => {
     const count = tabs.length
-    const next = e.key === 'Home' ? 0 : e.key === 'End' ? count - 1
-      : e.key === 'ArrowLeft' ? (i - 1 + count) % count
-      : e.key === 'ArrowRight' ? (i + 1) % count : null
+    const next =
+      e.key === 'Home'
+        ? 0
+        : e.key === 'End'
+          ? count - 1
+          : e.key === 'ArrowLeft'
+            ? (i - 1 + count) % count
+            : e.key === 'ArrowRight'
+              ? (i + 1) % count
+              : null
     if (next === null) return
     e.preventDefault()
     onTab(tabs[next]!.id)
@@ -318,7 +354,9 @@ function Tabs({ pr, tab, onTab, id }: { pr: ReviewPr; tab: Tab; onTab: (t: Tab) 
           onClick={() => onTab(t.id)}
         >
           {t.label}
-          {t.count !== undefined && (t.id === 'diff' || t.count > 0) ? <span className="eva-rv-tabn">{t.count}</span> : null}
+          {t.count !== undefined && (t.id === 'diff' || t.count > 0) ? (
+            <span className="eva-rv-tabn">{t.count}</span>
+          ) : null}
         </button>
       ))}
     </nav>
@@ -358,19 +396,32 @@ function TabBody({
   const [timelineFor, setTimelineFor] = useState<{ target: string | null } | null>(null)
   const timeline = timelineFor !== null && timelineFor.target === focusCommentId
   const viewed = useViewed(pr.url)
-  if (tab === 'comments') return (
-    <>
-      <div className="eva-rv-comments-tools">
-        <Button size="compact-xs" variant={timeline ? 'light' : 'subtle'} leftSection={<IconTimeline size={14} />} aria-pressed={timeline} data-testid="review-comments-timeline" onClick={() => setTimelineFor(timeline ? null : { target: focusCommentId })}>
-          {timeline ? 'Back to conversation' : 'Timeline'}
-        </Button>
-      </div>
-      <div className="eva-rv-comments-stack" hidden={timeline}>
-        <PrComments pr={pr} now={now} onChanged={onRefresh} focusCommentId={timeline ? null : focusCommentId} />
-      </div>
-      {timeline ? <PrTimeline pr={pr} now={now} /> : null}
-    </>
-  )
+  if (tab === 'comments')
+    return (
+      <>
+        <div className="eva-rv-comments-tools">
+          <Button
+            size="compact-xs"
+            variant={timeline ? 'light' : 'subtle'}
+            leftSection={<IconTimeline size={14} />}
+            aria-pressed={timeline}
+            data-testid="review-comments-timeline"
+            onClick={() => setTimelineFor(timeline ? null : { target: focusCommentId })}
+          >
+            {timeline ? 'Back to conversation' : 'Timeline'}
+          </Button>
+        </div>
+        <div className="eva-rv-comments-stack" hidden={timeline}>
+          <PrComments
+            pr={pr}
+            now={now}
+            onChanged={onRefresh}
+            focusCommentId={timeline ? null : focusCommentId}
+          />
+        </div>
+        {timeline ? <PrTimeline pr={pr} now={now} /> : null}
+      </>
+    )
   return (
     <div className="eva-rv-scroll">
       {tab === 'diff' ? (
@@ -507,20 +558,25 @@ export function PrView(props: PrViewProps) {
     target: focusCommentId,
   })
   const tab = inTicket
-    ? focusCommentId && linkedView.target !== focusCommentId ? 'comments' : linkedView.tab
+    ? focusCommentId && linkedView.target !== focusCommentId
+      ? 'comments'
+      : linkedView.tab
     : reviewTab
   const setTab = (tab: Tab): void => {
     if (inTicket) setLinkedView({ tab, target: focusCommentId })
     else setReviewTab(tab)
   }
   const [review, sendReview] = useReviewSubmission(pr, onRefresh)
-  const openReview = (): void => sendReview({ type: 'review.open', headSha: pr.headSha ?? null, login: prLoginOf(pr) })
+  const openReview = (): void =>
+    sendReview({ type: 'review.open', headSha: pr.headSha ?? null, login: prLoginOf(pr) })
   const writeReview = usePrWrite(review.context.login, () => sendReview({ type: 'review.posted' }))
   const gate = writeReview.view
   const { headSha, login } = review.context
-  const gateMissing = pr.reviewSubmitGate === false || (pr.reviewSubmitGate === true && (!headSha || !login))
+  const gateMissing =
+    pr.reviewSubmitGate === false || (pr.reviewSubmitGate === true && (!headSha || !login))
   const confirming = gate.kind === 'confirming' || gate.kind === 'committing'
-  const writing = review.matches('submitting') || gate.kind === 'preparing' || gate.kind === 'committing'
+  const writing =
+    review.matches('submitting') || gate.kind === 'preparing' || gate.kind === 'committing'
   const decided = (event: ReviewFormEvent): void => {
     if (writing) return
     if (event.type === 'review.choose' || event.type === 'review.edit') {
@@ -530,7 +586,8 @@ export function PrView(props: PrViewProps) {
     sendReview(event)
   }
   const submitReview = (): void => {
-    if (gateMissing || writing || gate.kind === 'unknown' || !canSubmitReview(review.context)) return
+    if (gateMissing || writing || gate.kind === 'unknown' || !canSubmitReview(review.context))
+      return
     if (pr.reviewSubmitGate !== true) {
       sendReview({ type: 'review.submit' })
       return
@@ -555,7 +612,14 @@ export function PrView(props: PrViewProps) {
     />
   )
   const sidebar = side.open ? (
-    <PrSidebar pr={pr} ticket={ticket ?? null} relatedPrs={relatedPrs} onTicket={onTicket} now={now} onChanged={onRefresh} />
+    <PrSidebar
+      pr={pr}
+      ticket={ticket ?? null}
+      relatedPrs={relatedPrs}
+      onTicket={onTicket}
+      now={now}
+      onChanged={onRefresh}
+    />
   ) : null
   return (
     <section
@@ -568,7 +632,12 @@ export function PrView(props: PrViewProps) {
       tabIndex={0}
       onKeyDown={(e) => {
         if (e.defaultPrevented || e.key !== ']' || e.altKey || e.ctrlKey || e.metaKey) return
-        if ((e.target as HTMLElement).closest('input, textarea, select, [contenteditable], [role="dialog"]')) return
+        if (
+          (e.target as HTMLElement).closest(
+            'input, textarea, select, [contenteditable], [role="dialog"]',
+          )
+        )
+          return
         e.preventDefault()
         side.toggle()
       }}
@@ -584,7 +653,11 @@ export function PrView(props: PrViewProps) {
           {actions}
         </header>
       )}
-      {props.refreshError ? <div className="eva-rv-pr-load-error" role="alert">Couldn't refresh the pull request: {props.refreshError}</div> : null}
+      {props.refreshError ? (
+        <div className="eva-rv-pr-load-error" role="alert">
+          Couldn't refresh the pull request: {props.refreshError}
+        </div>
+      ) : null}
       <div className="eva-rv-main eva-rv-pr-main">
         <div className="eva-rv-content">
           <Head pr={pr} folded={compact || !side.open} />
@@ -592,7 +665,13 @@ export function PrView(props: PrViewProps) {
             <Tabs pr={pr} tab={tab} onTab={setTab} id={tabsId} />
             {inTicket ? <div className="eva-rv-tabacts">{actions}</div> : null}
           </div>
-          <div className="eva-rv-tabpanel" id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${tab}`} tabIndex={0}>
+          <div
+            className="eva-rv-tabpanel"
+            id={`${tabsId}-panel`}
+            role="tabpanel"
+            aria-labelledby={`${tabsId}-${tab}`}
+            tabIndex={0}
+          >
             <TabBody
               key={pr.url}
               pr={pr}
@@ -609,7 +688,14 @@ export function PrView(props: PrViewProps) {
         {compact ? null : sidebar}
       </div>
       {compact ? (
-        <EvaDrawer opened={side.open} onClose={side.toggle} position="bottom" size="82%" title="Details" testid="review-details-sheet">
+        <EvaDrawer
+          opened={side.open}
+          onClose={side.toggle}
+          position="bottom"
+          size="82%"
+          title="Details"
+          testid="review-details-sheet"
+        >
           <div className="eva-rv eva-rv-mobile-properties">{sidebar}</div>
         </EvaDrawer>
       ) : null}
@@ -617,13 +703,27 @@ export function PrView(props: PrViewProps) {
         opened={!review.matches('idle') && !confirming}
         busy={writing}
         form={review.context}
-        error={gateMissing ? 'Relay Host cannot confirm this review against the viewed commit and account. Refresh the PR or update Relay Host.' : review.context.error}
-        note={gate.kind === 'unknown' ? (
-          <div className="eva-tk-notice" role="status">
-            <span>{gate.message}</span>
-            <Button size="compact-xs" variant="subtle" onClick={writeReview.retry}>Check again</Button>
-          </div>
-        ) : <MutationNotice view={gate} onRetry={writeReview.retry} onDismiss={writeReview.cancel} />}
+        error={
+          gateMissing
+            ? 'Relay Host cannot confirm this review against the viewed commit and account. Refresh the PR or update Relay Host.'
+            : review.context.error
+        }
+        note={
+          gate.kind === 'unknown' ? (
+            <div className="eva-tk-notice" role="status">
+              <span>{gate.message}</span>
+              <Button size="compact-xs" variant="subtle" onClick={writeReview.retry}>
+                Check again
+              </Button>
+            </div>
+          ) : (
+            <MutationNotice
+              view={gate}
+              onRetry={writeReview.retry}
+              onDismiss={writeReview.cancel}
+            />
+          )
+        }
         disabled={gateMissing || gate.kind === 'unknown'}
         locked={gate.kind === 'unknown'}
         send={decided}

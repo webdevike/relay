@@ -5,7 +5,13 @@ import { IconAlertCircle, IconAt, IconCheck } from '@tabler/icons-react'
 import { PersonAvatar, stopKeys } from './CardChips'
 import type { HandledTarget } from '@relay/protocol'
 import { setAttentionHandled } from './agents-store'
-import { agoLabel, mentionTarget, needsTarget, type CardNeeds, type CardWaiting } from './board-view'
+import {
+  agoLabel,
+  mentionTarget,
+  needsTarget,
+  type CardNeeds,
+  type CardWaiting,
+} from './board-view'
 
 const TOAST_ID = 'agents-handled'
 const TOAST_MS = 6000
@@ -58,12 +64,7 @@ export function WaitChip({ attention, onOpen }: { attention: Attention; onOpen: 
       : attention.needs.text
   return (
     <span className="eva-ab-wait" data-testid={waiting ? 'agents-wait' : 'agents-needs'}>
-      <Tooltip
-        label={label}
-        openDelay={300}
-        multiline
-        maw={320}
-      >
+      <Tooltip label={label} openDelay={300} multiline maw={320}>
         <UnstyledButton
           className="eva-ab-wait-open"
           onKeyDown={stopKeys}

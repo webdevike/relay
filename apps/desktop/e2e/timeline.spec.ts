@@ -220,7 +220,9 @@ test('the Timeline: switch, zoom, open a ticket, re-plan with Astra, apply and d
   await labelsClearOfScale(shell)
   await zoomBar.getByText('Week', { exact: true }).click()
   await expect(timeline).toHaveAttribute('data-zoom', 'week')
-  await expect(timeline.getByRole('list', { name: 'Timeline statuses' })).toContainText('In Progress')
+  await expect(timeline.getByRole('list', { name: 'Timeline statuses' })).toContainText(
+    'In Progress',
+  )
   const grid = timeline.locator('.wx-grid')
   const project = grid.getByRole('button', { name: /^(Collapse|Expand) Sample board/ })
   const beta = grid.getByRole('button', { name: /^(Collapse|Expand) Beta/ })
@@ -280,7 +282,12 @@ test('the Timeline: switch, zoom, open a ticket, re-plan with Astra, apply and d
   await expect(panel.locator('[data-plan-row="ENG-9001"]')).toContainText('2027-01-08')
   await expect(panel.locator('[data-plan-row="ENG-9002"]')).toContainText('Blocks the Beta release')
   expect(ops('replan')).toEqual([
-    { kind: 'replan', projectId: 'project-board', milestoneId: 'ms-beta', instruction: instructions },
+    {
+      kind: 'replan',
+      projectId: 'project-board',
+      milestoneId: 'ms-beta',
+      instruction: instructions,
+    },
   ])
   expect(host.mutations).toEqual([])
   await shell.screenshot({ path: path.join(SHOTS, 'proposal.png') })
@@ -326,7 +333,11 @@ test('the Timeline: switch, zoom, open a ticket, re-plan with Astra, apply and d
   await panel.getByRole('button', { name: 'Apply selected (1)', exact: true }).click()
   await shell.locator(sel('plan-confirm-apply')).click()
   await expect(panel).toHaveAttribute('data-plan', 'applied')
-  expect(mutations().slice(2).map((m) => [m.kind, m.mutation?.rows?.map((r) => r.key)])).toEqual([
+  expect(
+    mutations()
+      .slice(2)
+      .map((m) => [m.kind, m.mutation?.rows?.map((r) => r.key)]),
+  ).toEqual([
     ['prepare', ['ENG-9001']],
     ['commit', ['ENG-9001']],
   ])
@@ -340,7 +351,10 @@ test('the Timeline: switch, zoom, open a ticket, re-plan with Astra, apply and d
   expect(host.mutations).toHaveLength(4)
 })
 
-test('the narrow Timeline keeps nested rows, ticket details and chart controls reachable', async ({ app, shell }) => {
+test('the narrow Timeline keeps nested rows, ticket details and chart controls reachable', async ({
+  app,
+  shell,
+}) => {
   await app.evaluate(({ BaseWindow }) => {
     const win = BaseWindow.getAllWindows()[0]!
     win.setMinimumSize(440, 640)

@@ -95,7 +95,14 @@ export function prWords(pr: ChipPr): string {
 export const stopKeys = (e: KeyboardEvent): void => e.stopPropagation()
 
 const AVATAR_COLORS = [
-  '#386cdc', '#127a75', '#754dcc', '#a8476f', '#b35b24', '#527938', '#514cc4', '#5e6677',
+  '#386cdc',
+  '#127a75',
+  '#754dcc',
+  '#a8476f',
+  '#b35b24',
+  '#527938',
+  '#514cc4',
+  '#5e6677',
 ] as const
 
 /** Initials use only the synced name; viewing the board never loads a third-party avatar URL. */
@@ -108,7 +115,11 @@ export function PersonAvatar({
 }) {
   const name = person.name.trim()
   const words = name.split(/\s+/, 2)
-  const initials = words.map((word) => Array.from(word)[0] ?? '').join('').toUpperCase() || '?'
+  const initials =
+    words
+      .map((word) => Array.from(word)[0] ?? '')
+      .join('')
+      .toUpperCase() || '?'
   let color = 0
   for (let i = 0; i < name.length; i++) color = (Math.imul(color, 31) + name.charCodeAt(i)) >>> 0
   return (

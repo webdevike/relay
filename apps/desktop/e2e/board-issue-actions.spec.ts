@@ -5,13 +5,21 @@ const test = base.extend<{ host: BoardThrowawayHost; permission: 'discussion' | 
   permission: ['full', { option: true }],
   host: async ({ configDir, permission }, use) => {
     const host = await startBoardThrowawayHost(configDir, permission)
-    try { await use(host) } finally { await host.stop() }
+    try {
+      await use(host)
+    } finally {
+      await host.stop()
+    }
   },
   launchEnv: async ({ host }, use) => use(host.env),
 })
 test.use({ startOnChat: false, toolPanes: false })
 
-test('add a sub-issue, resource, label and reaction; reopen with provider data', async ({ app, shell, host }) => {
+test('add a sub-issue, resource, label and reaction; reopen with provider data', async ({
+  app,
+  shell,
+  host,
+}) => {
   await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]!.setContentSize(1440, 900))
   const card = shell.getByTestId('agents-card-ENG-7752')
   await shell.getByTestId('nav-board').click()
@@ -39,20 +47,31 @@ test('add a sub-issue, resource, label and reaction; reopen with provider data',
   await expect(ticket.getByTestId('ticket-sidebar')).toContainText('Reporting UX')
   const react = ticket.locator('.eva-tk-desc-actions')
   await react.getByRole('button', { name: 'Add reaction' }).click()
-  await shell.getByRole('button', { name: /^React / }).first().click()
-  await expect(react.getByTestId('comment-reaction')).toHaveAttribute('aria-pressed','true')
+  await shell
+    .getByRole('button', { name: /^React / })
+    .first()
+    .click()
+  await expect(react.getByTestId('comment-reaction')).toHaveAttribute('aria-pressed', 'true')
   await ticket.getByTestId('ticket-crumb-board').click()
   await card.click()
   await expect(linked).toBeVisible()
   await expect(ticket.getByTestId('ticket-subs')).toContainText('ENG-8000')
   await expect(ticket.getByTestId('ticket-sidebar')).toContainText('Reporting UX')
-  await expect(react.getByTestId('comment-reaction')).toHaveAttribute('aria-pressed','true')
-  expect(host.readProvider().events.filter(e => e.result === 'committed').map(e => e.operation)).toEqual(['issueCreate','attachmentCreate','issueAddLabel','reactionCreate'])
+  await expect(react.getByTestId('comment-reaction')).toHaveAttribute('aria-pressed', 'true')
+  expect(
+    host
+      .readProvider()
+      .events.filter((e) => e.result === 'committed')
+      .map((e) => e.operation),
+  ).toEqual(['issueCreate', 'attachmentCreate', 'issueAddLabel', 'reactionCreate'])
 })
 
 test.describe('synced host with only discussion writes', () => {
   test.use({ permission: 'discussion' })
-  test('posts to the provider without granting creation, label or check permissions', async ({ shell, host }) => {
+  test('posts to the provider without granting creation, label or check permissions', async ({
+    shell,
+    host,
+  }) => {
     await shell.getByTestId('nav-board').click()
     await shell.getByTestId('agents-card-ENG-7752').click({ timeout: 30000 })
     const ticket = shell.getByTestId('ticket-page')
@@ -64,7 +83,7 @@ test.describe('synced host with only discussion writes', () => {
     await ticket.getByTestId('ticket-composer-send').click()
     await shell.getByTestId('review-confirm-post').click()
     await expect(ticket.getByTestId('ticket-comment-body').getByText(body)).toBeVisible()
-    expect(host.readProvider().linear.map(c => c.body)).toEqual([body])
+    expect(host.readProvider().linear.map((c) => c.body)).toEqual([body])
     await ticket.getByTestId('ticket-prlist-board-fixture-268').click()
     await shell.getByTestId('review-tab-comments').click()
     await expect(shell.getByTestId('review-composer')).toBeVisible()

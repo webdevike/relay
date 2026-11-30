@@ -129,7 +129,14 @@ function usePrHits(key: string | null): ReviewPrHit[] {
 function useBoardOrder(): AgentCard[] {
   const board = useAgentsBoard((s) => s.board)
   // Search and attention filters select a starting card, not the scope of the issue stepper.
-  return useMemo(() => boardOrder((board?.cards ?? []).filter((c) => !c.stale), []), [board])
+  return useMemo(
+    () =>
+      boardOrder(
+        (board?.cards ?? []).filter((c) => !c.stale),
+        [],
+      ),
+    [board],
+  )
 }
 
 function Crumbs({
@@ -155,7 +162,9 @@ function Crumbs({
       {card && at.pr ? (
         <>
           <IconChevronRight size={13} stroke={1.75} className="eva-tk-dim" aria-hidden />
-          <UnstyledButton className="eva-tk-crumb" onClick={() => backTo(ticketHome(at), go)}>{COLUMN_TITLE[card.column]}</UnstyledButton>
+          <UnstyledButton className="eva-tk-crumb" onClick={() => backTo(ticketHome(at), go)}>
+            {COLUMN_TITLE[card.column]}
+          </UnstyledButton>
         </>
       ) : null}
       <IconChevronRight size={13} stroke={1.75} className="eva-tk-dim" aria-hidden />
@@ -203,56 +212,65 @@ function MoreMenu({
   const [sending, setSending] = useState(false)
   return (
     <>
-    <EvaMenu opened={open} onChange={setOpen} position="bottom-start" width={220}>
-      <EvaMenu.Target>
-        <ActionIcon
-          variant="subtle"
-          color="gray"
-          size={26}
-          aria-label="More"
-          data-testid="ticket-more"
-        >
-          <IconDots size={15} stroke={1.5} />
-        </ActionIcon>
-      </EvaMenu.Target>
-      <EvaMenu.Dropdown>
-        <EvaMenu.Item
-          leftSection={<IconRefresh size={15} stroke={1.5} />}
-          onClick={onRefresh}
-          data-testid="ticket-refresh"
-        >
-          Refresh
-        </EvaMenu.Item>
-        {sendTitle && linearUrl ? (
-          <EvaMenu.Item onClick={() => setSending(true)} data-testid="ticket-send">Send to Astra</EvaMenu.Item>
-        ) : null}
-        {linearUrl ? (
-          <EvaMenu.Item
-            leftSection={<IconLink size={15} stroke={1.5} />}
-            onClick={() => copyText(linearUrl, 'the issue link')}
-            data-testid="ticket-copy-link"
+      <EvaMenu opened={open} onChange={setOpen} position="bottom-start" width={220}>
+        <EvaMenu.Target>
+          <ActionIcon
+            variant="subtle"
+            color="gray"
+            size={26}
+            aria-label="More"
+            data-testid="ticket-more"
           >
-            Copy issue link
-          </EvaMenu.Item>
-        ) : null}
-        <EvaMenu.Item
-          leftSection={<IconCopy size={15} stroke={1.5} />}
-          onClick={() => copyText(id, id)}
-          data-testid="ticket-copy-id"
-        >
-          Copy ID
-        </EvaMenu.Item>
-        {linearUrl ? (
+            <IconDots size={15} stroke={1.5} />
+          </ActionIcon>
+        </EvaMenu.Target>
+        <EvaMenu.Dropdown>
           <EvaMenu.Item
-            leftSection={<IconExternalLink size={15} stroke={1.5} />}
-            onClick={() => openLink(linearUrl, { reviews: false })}
+            leftSection={<IconRefresh size={15} stroke={1.5} />}
+            onClick={onRefresh}
+            data-testid="ticket-refresh"
           >
-            Open in Linear
+            Refresh
           </EvaMenu.Item>
-        ) : null}
-      </EvaMenu.Dropdown>
-    </EvaMenu>
-    {sending && sendTitle && linearUrl ? <SendTicketDialog ticketKey={id} title={sendTitle} url={linearUrl} onClose={() => setSending(false)} /> : null}
+          {sendTitle && linearUrl ? (
+            <EvaMenu.Item onClick={() => setSending(true)} data-testid="ticket-send">
+              Send to Astra
+            </EvaMenu.Item>
+          ) : null}
+          {linearUrl ? (
+            <EvaMenu.Item
+              leftSection={<IconLink size={15} stroke={1.5} />}
+              onClick={() => copyText(linearUrl, 'the issue link')}
+              data-testid="ticket-copy-link"
+            >
+              Copy issue link
+            </EvaMenu.Item>
+          ) : null}
+          <EvaMenu.Item
+            leftSection={<IconCopy size={15} stroke={1.5} />}
+            onClick={() => copyText(id, id)}
+            data-testid="ticket-copy-id"
+          >
+            Copy ID
+          </EvaMenu.Item>
+          {linearUrl ? (
+            <EvaMenu.Item
+              leftSection={<IconExternalLink size={15} stroke={1.5} />}
+              onClick={() => openLink(linearUrl, { reviews: false })}
+            >
+              Open in Linear
+            </EvaMenu.Item>
+          ) : null}
+        </EvaMenu.Dropdown>
+      </EvaMenu>
+      {sending && sendTitle && linearUrl ? (
+        <SendTicketDialog
+          ticketKey={id}
+          title={sendTitle}
+          url={linearUrl}
+          onClose={() => setSending(false)}
+        />
+      ) : null}
     </>
   )
 }
@@ -386,7 +404,12 @@ function TopBar({
     <header className="eva-tk-top">
       <Crumbs at={at} card={card} title={title} go={go} leave={leave} />
       {at.kind === 'key' && !at.pr ? (
-        <MoreMenu id={at.id} linearUrl={linearUrl} sendTitle={card?.kind === 'ticket' ? title : null} onRefresh={onRefresh} />
+        <MoreMenu
+          id={at.id}
+          linearUrl={linearUrl}
+          sendTitle={card?.kind === 'ticket' ? title : null}
+          onRefresh={onRefresh}
+        />
       ) : null}
       {at.kind === 'key' && !at.pr ? <InboxDone ticketKey={at.id} title={title} /> : null}
       <span className="eva-tk-spacer" />
@@ -428,12 +451,22 @@ function SubIssues({ data, go }: { data: TicketData; go: (p: Place) => void }) {
       {enabled && data.detail ? (
         <>
           <UnstyledButton className="eva-tk-addsub" onClick={() => setCreating(true)}>
-            <IconPlus size={14} stroke={1.75} aria-hidden />Add sub-issues
+            <IconPlus size={14} stroke={1.75} aria-hidden />
+            Add sub-issues
           </UnstyledButton>
-          <NewIssueDialog opened={creating} onClose={() => setCreating(false)} parent={data.detail} onCreated={data.refresh} />
+          <NewIssueDialog
+            opened={creating}
+            onClose={() => setCreating(false)}
+            parent={data.detail}
+            onCreated={data.refresh}
+          />
         </>
       ) : null}
-      {children.length ? <h3 className="eva-tk-h3">Sub-issues <span className="eva-tk-dim">{`${done}/${children.length}`}</span></h3> : null}
+      {children.length ? (
+        <h3 className="eva-tk-h3">
+          Sub-issues <span className="eva-tk-dim">{`${done}/${children.length}`}</span>
+        </h3>
+      ) : null}
       {children.map((c) => (
         <UnstyledButton
           key={c.key}
@@ -486,13 +519,33 @@ function DescriptionActions({ data }: { data: TicketData }) {
   return (
     <>
       <div className="eva-tk-desc-actions">
-        <Reactions reactions={d.reactions ?? []} meId={data.me.linearViewerId}
+        <Reactions
+          reactions={d.reactions ?? []}
+          meId={data.me.linearViewerId}
           canReact={enabled && w.view.kind !== 'committing'}
-          onSet={(emoji, on) => w.run({ kind: 'issueReact', issueId: d.id, emoji, on })} />
-        {enabled ? <ActionIcon variant="subtle" color="gray" size={24} aria-label="Attach link" onClick={() => setAdding(true)}><IconPaperclip size={15} /></ActionIcon> : null}
+          onSet={(emoji, on) => w.run({ kind: 'issueReact', issueId: d.id, emoji, on })}
+        />
+        {enabled ? (
+          <ActionIcon
+            variant="subtle"
+            color="gray"
+            size={24}
+            aria-label="Attach link"
+            onClick={() => setAdding(true)}
+          >
+            <IconPaperclip size={15} />
+          </ActionIcon>
+        ) : null}
       </div>
       <MutationNotice view={w.view} onDismiss={w.cancel} onRetry={w.retry} />
-      {adding ? <ResourceDialog ticket={d} viewerId={data.me.linearViewerId} onClose={() => setAdding(false)} onAdded={data.refresh} /> : null}
+      {adding ? (
+        <ResourceDialog
+          ticket={d}
+          viewerId={data.me.linearViewerId}
+          onClose={() => setAdding(false)}
+          onAdded={data.refresh}
+        />
+      ) : null}
     </>
   )
 }
@@ -512,44 +565,58 @@ function TicketMain({
   const main = useRef<HTMLElement>(null)
   const linear = at.kind === 'key'
   return (
-    <RecordLinkContext.Provider value={(url) => {
-      const pr = m.prs.find((p) => p.url.toLowerCase() === url.toLowerCase())
-      return pr ? ticketPlace(at.id, { item: at.kind === 'item', pr }) : null
-    }}>
-    <main className="eva-tk-main" ref={main}>
-      <h1 className="eva-tk-title" data-page-title>
-        {m.title}
-      </h1>
-      {m.prs.length ? <div className="eva-tk-mobile-prs" aria-label="Linked pull requests">
-        {m.prs.map((pr) => {
-          const Glyph = PR_ICON[pr.state ?? 'open']
-          return <UnstyledButton key={prId(pr)} className="eva-tk-mobile-pr" data-pr={pr.state} onClick={() => go(ticketPlace(at.id, { item: at.kind === 'item', pr }))}>
-            <Glyph className="eva-tk-prglyph" size={14} />#{pr.number}{pr.state ? ` · ${pr.state}` : ''}
-          </UnstyledButton>
-        })}
-      </div> : null}
-      {linear ? <SummaryCard data={data} card={card} onReply={() => focusComposer(main.current)} /> : null}
-      <PrList at={at} prs={m.prs} data={data} card={card} go={go} />
-      {linear ? <LinearMain at={at} data={data} /> : null}
-      {linear ? <DescriptionActions data={data} /> : null}
-      <SubIssues data={data} go={go} />
-      <Resources
-        at={at}
-        data={data}
-        card={card}
-        prs={m.prs}
-        facts={data.detail?.prFacts ?? []}
-        linearUrl={m.linearUrl}
-        now={now}
-        go={go}
-      />
-      {linear && data.detail ? (
-        <>
-          <hr className="eva-tk-hr" />
-          <Activity data={data} focusCommentId={at.comment} />
-        </>
-      ) : null}
-    </main>
+    <RecordLinkContext.Provider
+      value={(url) => {
+        const pr = m.prs.find((p) => p.url.toLowerCase() === url.toLowerCase())
+        return pr ? ticketPlace(at.id, { item: at.kind === 'item', pr }) : null
+      }}
+    >
+      <main className="eva-tk-main" ref={main}>
+        <h1 className="eva-tk-title" data-page-title>
+          {m.title}
+        </h1>
+        {m.prs.length ? (
+          <div className="eva-tk-mobile-prs" aria-label="Linked pull requests">
+            {m.prs.map((pr) => {
+              const Glyph = PR_ICON[pr.state ?? 'open']
+              return (
+                <UnstyledButton
+                  key={prId(pr)}
+                  className="eva-tk-mobile-pr"
+                  data-pr={pr.state}
+                  onClick={() => go(ticketPlace(at.id, { item: at.kind === 'item', pr }))}
+                >
+                  <Glyph className="eva-tk-prglyph" size={14} />#{pr.number}
+                  {pr.state ? ` · ${pr.state}` : ''}
+                </UnstyledButton>
+              )
+            })}
+          </div>
+        ) : null}
+        {linear ? (
+          <SummaryCard data={data} card={card} onReply={() => focusComposer(main.current)} />
+        ) : null}
+        <PrList at={at} prs={m.prs} data={data} card={card} go={go} />
+        {linear ? <LinearMain at={at} data={data} /> : null}
+        {linear ? <DescriptionActions data={data} /> : null}
+        <SubIssues data={data} go={go} />
+        <Resources
+          at={at}
+          data={data}
+          card={card}
+          prs={m.prs}
+          facts={data.detail?.prFacts ?? []}
+          linearUrl={m.linearUrl}
+          now={now}
+          go={go}
+        />
+        {linear && data.detail ? (
+          <>
+            <hr className="eva-tk-hr" />
+            <Activity data={data} focusCommentId={at.comment} />
+          </>
+        ) : null}
+      </main>
     </RecordLinkContext.Provider>
   )
 }
@@ -593,7 +660,17 @@ function useTicketPage(at: TicketRef): TicketPageModel {
   return { card, data, prs, title: known.title ?? at.id, linearUrl: known.linearUrl }
 }
 
-function TicketBody({ at, m, now, sidebar }: { at: TicketRef; m: TicketPageModel; now: number; sidebar: boolean }) {
+function TicketBody({
+  at,
+  m,
+  now,
+  sidebar,
+}: {
+  at: TicketRef
+  m: TicketPageModel
+  now: number
+  sidebar: boolean
+}) {
   return (
     <div className="eva-tk-scroll">
       <div className="eva-tk-body" data-side={sidebar ? 'on' : 'off'}>
@@ -655,22 +732,39 @@ function TicketView({ at }: { at: TicketRef }) {
     >
       {compact ? (
         <header className="eva-tk-compactbar">
-          <ActionIcon aria-label="Back" variant="default" radius="xl" size={34} onClick={() => leaveTicket(replace)}><IconChevronLeft size={16} /></ActionIcon>
+          <ActionIcon
+            aria-label="Back"
+            variant="default"
+            radius="xl"
+            size={34}
+            onClick={() => leaveTicket(replace)}
+          >
+            <IconChevronLeft size={16} />
+          </ActionIcon>
           <strong>{at.id}</strong>
           <span className="eva-tk-spacer" />
-          <ActionIcon aria-label="Properties" variant="default" radius="xl" size={34} onClick={() => setSheet(true)} data-testid="ticket-compact-properties"><IconDots size={16} /></ActionIcon>
+          <ActionIcon
+            aria-label="Properties"
+            variant="default"
+            radius="xl"
+            size={34}
+            onClick={() => setSheet(true)}
+            data-testid="ticket-compact-properties"
+          >
+            <IconDots size={16} />
+          </ActionIcon>
         </header>
       ) : (
-      <TopBar
-        at={at}
-        card={m.card}
-        title={m.title}
-        linearUrl={m.linearUrl}
-        prs={m.prs}
-        go={replace}
-        leave={leave}
-        onRefresh={m.data.refresh}
-      />
+        <TopBar
+          at={at}
+          card={m.card}
+          title={m.title}
+          linearUrl={m.linearUrl}
+          prs={m.prs}
+          go={replace}
+          leave={leave}
+          onRefresh={m.data.refresh}
+        />
       )}
       {at.pr ? (
         <TicketPrPage
@@ -680,11 +774,15 @@ function TicketView({ at }: { at: TicketRef }) {
           ticket={at.kind === 'key' ? { key: at.id, title: m.title } : null}
           now={now}
           onTicket={() => backTo(ticketHome(at), replace)}
-          relatedPrs={m.prs.filter((p) => prId(p) !== prId(at.pr!)).map((p) => ({
-            repo: p.repo, number: p.number, title: p.title ?? p.repo,
-            ...(p.state ? { state: p.state } : {}),
-            onOpen: () => replace(ticketPlace(at.id, { item: at.kind === 'item', pr: p })),
-          }))}
+          relatedPrs={m.prs
+            .filter((p) => prId(p) !== prId(at.pr!))
+            .map((p) => ({
+              repo: p.repo,
+              number: p.number,
+              title: p.title ?? p.repo,
+              ...(p.state ? { state: p.state } : {}),
+              onOpen: () => replace(ticketPlace(at.id, { item: at.kind === 'item', pr: p })),
+            }))}
         />
       ) : (
         <>
@@ -694,14 +792,30 @@ function TicketView({ at }: { at: TicketRef }) {
           <TicketBody at={at} m={m} now={now} sidebar={sidebar && !compact} />
           {compact ? (
             <>
-              <EvaDrawer opened={sheet} onClose={() => setSheet(false)} title="Properties" size="78%" position="bottom">
+              <EvaDrawer
+                opened={sheet}
+                onClose={() => setSheet(false)}
+                title="Properties"
+                size="78%"
+                position="bottom"
+              >
                 <div className="eva-tk-sheet">
-                  <TicketSidebar at={at} data={m.data} card={m.card} prs={m.prs} go={(p) => { setSheet(false); openPlace(p) }} />
+                  <TicketSidebar
+                    at={at}
+                    data={m.data}
+                    card={m.card}
+                    prs={m.prs}
+                    go={(p) => {
+                      setSheet(false)
+                      openPlace(p)
+                    }}
+                  />
                 </div>
               </EvaDrawer>
               {m.data.detail && (m.data.discussionWriteMode ?? m.data.writeMode) !== 'none' ? (
                 <UnstyledButton className="eva-tk-dock" onClick={() => focusComposer(page.current)}>
-                  <IconMessageCircle size={16} />Leave a comment…
+                  <IconMessageCircle size={16} />
+                  Leave a comment…
                 </UnstyledButton>
               ) : null}
             </>

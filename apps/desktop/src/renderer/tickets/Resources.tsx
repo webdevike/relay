@@ -40,8 +40,16 @@ const VIA_WORDS: Record<TicketPr['via'], string> = {
 }
 
 /** Hands the ticket to Astra after Isaac confirms, with an optional note. */
-export function SendTicketDialog({ ticketKey, title, url, onClose }: {
-  ticketKey: string; title: string; url: string; onClose(): void
+export function SendTicketDialog({
+  ticketKey,
+  title,
+  url,
+  onClose,
+}: {
+  ticketKey: string
+  title: string
+  url: string
+  onClose(): void
 }) {
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
@@ -63,34 +71,36 @@ export function SendTicketDialog({ ticketKey, title, url, onClose }: {
     )
   }
   return (
-      <EvaModal
-        opened
-        onClose={() => { if (!busy) onClose() }}
-        title={`Send ${ticketKey} to Astra?`}
-        size={480}
-        testid="ticket-send-modal"
-      >
-        <div className="eva-tk-dim">
-          Astra starts work on it, or hands it to its auto-work session when one is live.
-        </div>
-        <Textarea
-          mt="sm"
-          autosize
-          minRows={2}
-          placeholder="Anything she should know (optional)"
-          value={note}
-          onChange={(e) => setNote(e.currentTarget.value)}
-          data-testid="ticket-send-note"
-        />
-        <Group justify="flex-end" gap="xs" mt="md">
-          <Button variant="default" disabled={busy} onClick={onClose}>
-            Cancel
-          </Button>
-          <Button loading={busy} onClick={() => void send()} data-testid="ticket-send-confirm">
-            Send
-          </Button>
-        </Group>
-      </EvaModal>
+    <EvaModal
+      opened
+      onClose={() => {
+        if (!busy) onClose()
+      }}
+      title={`Send ${ticketKey} to Astra?`}
+      size={480}
+      testid="ticket-send-modal"
+    >
+      <div className="eva-tk-dim">
+        Astra starts work on it, or hands it to its auto-work session when one is live.
+      </div>
+      <Textarea
+        mt="sm"
+        autosize
+        minRows={2}
+        placeholder="Anything she should know (optional)"
+        value={note}
+        onChange={(e) => setNote(e.currentTarget.value)}
+        data-testid="ticket-send-note"
+      />
+      <Group justify="flex-end" gap="xs" mt="md">
+        <Button variant="default" disabled={busy} onClick={onClose}>
+          Cancel
+        </Button>
+        <Button loading={busy} onClick={() => void send()} data-testid="ticket-send-confirm">
+          Send
+        </Button>
+      </Group>
+    </EvaModal>
   )
 }
 
@@ -111,8 +121,23 @@ function AgentRow({ card, linearUrl }: { card: AgentCard; linearUrl: string | nu
         <span className="eva-tk-spacer" />
         {key !== null && linearUrl !== null ? (
           <>
-            <Button size="xs" variant="default" leftSection={<IconSend size={14} />} onClick={() => setSending(true)} data-testid="ticket-send">Send to Astra</Button>
-            {sending ? <SendTicketDialog ticketKey={key} title={card.title} url={linearUrl} onClose={() => setSending(false)} /> : null}
+            <Button
+              size="xs"
+              variant="default"
+              leftSection={<IconSend size={14} />}
+              onClick={() => setSending(true)}
+              data-testid="ticket-send"
+            >
+              Send to Astra
+            </Button>
+            {sending ? (
+              <SendTicketDialog
+                ticketKey={key}
+                title={card.title}
+                url={linearUrl}
+                onClose={() => setSending(false)}
+              />
+            ) : null}
           </>
         ) : null}
       </div>
@@ -253,26 +278,47 @@ export function Resources({
   const [open, setOpen] = useState(true)
   const [adding, setAdding] = useState(false)
   const canAdd = useIssueActionsEnabled() && data.writeMode === 'gate'
-  const resources = data.detail?.resources?.filter((r) => !prs.some((pr) => pr.url.toLowerCase() === r.url.toLowerCase())) ?? []
+  const resources =
+    data.detail?.resources?.filter(
+      (r) => !prs.some((pr) => pr.url.toLowerCase() === r.url.toLowerCase()),
+    ) ?? []
   const Toggle = open ? IconChevronDown : IconChevronRight
   return (
     <section className="eva-tk-res" data-testid="ticket-resources">
       <div className="eva-tk-resbar">
-      <UnstyledButton
-        className="eva-tk-reshead"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        data-testid="ticket-resources-toggle"
-      >
-        <Toggle size={14} stroke={1.75} aria-hidden />
-        Resources
-      </UnstyledButton>
-      {canAdd && data.detail ? (
-        <>
-          <ActionIcon variant="default" radius="xl" size={24} aria-label="Add resource" onClick={() => setAdding(true)}><IconPlus size={14} /></ActionIcon>
-          {adding ? <ResourceDialog ticket={data.detail} viewerId={data.me.linearViewerId} onClose={() => setAdding(false)} onAdded={() => { setOpen(true); data.refresh() }} /> : null}
-        </>
-      ) : null}
+        <UnstyledButton
+          className="eva-tk-reshead"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+          data-testid="ticket-resources-toggle"
+        >
+          <Toggle size={14} stroke={1.75} aria-hidden />
+          Resources
+        </UnstyledButton>
+        {canAdd && data.detail ? (
+          <>
+            <ActionIcon
+              variant="default"
+              radius="xl"
+              size={24}
+              aria-label="Add resource"
+              onClick={() => setAdding(true)}
+            >
+              <IconPlus size={14} />
+            </ActionIcon>
+            {adding ? (
+              <ResourceDialog
+                ticket={data.detail}
+                viewerId={data.me.linearViewerId}
+                onClose={() => setAdding(false)}
+                onAdded={() => {
+                  setOpen(true)
+                  data.refresh()
+                }}
+              />
+            ) : null}
+          </>
+        ) : null}
       </div>
       {open ? (
         <div className="eva-tk-resrows">
@@ -287,7 +333,9 @@ export function Resources({
               go={go}
             />
           ))}
-          {resources.map((r, i) => <RecordAttachment key={`${r.url}:${i}`} title={r.title} url={r.url} />)}
+          {resources.map((r, i) => (
+            <RecordAttachment key={`${r.url}:${i}`} title={r.title} url={r.url} />
+          ))}
           {card ? (
             <CardRows card={card} linearUrl={at.kind === 'key' ? linearUrl : null} now={now} />
           ) : null}
