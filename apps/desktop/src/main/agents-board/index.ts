@@ -185,7 +185,8 @@ function syncAs(view: TicketsView): string | null {
 function syncedOf(view: TicketsView | TicketsFallback, host: RelayFeatures): SyncedTickets | null {
   if ('source' in view) return null
   const writes = view.status.features.writes && host.hostHas(TICKETS_WRITES_FEATURE)
-  return { tickets: view.board.tickets, writes }
+  const viewerId = view.status.identity.linear?.viewerId ?? null
+  return { tickets: view.board.tickets, writes, viewerId }
 }
 
 function ticketsSource(
@@ -207,7 +208,7 @@ function ticketsSource(
   const { lastSyncAt, lastError } = view.status.freshness
   const message = lastError?.slice(0, 400) ?? null
   const writes = synced?.writes === true
-  const viewerId = view.status.identity.linear?.viewerId ?? null
+  const viewerId = synced?.viewerId ?? null
   return {
     source: 'host',
     reason: null,
