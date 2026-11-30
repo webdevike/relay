@@ -99,6 +99,10 @@ async function expectNoSideScroll(files: Locator, mode: 'split' | 'unified'): Pr
     .locator(sel('review-diff-mode'))
     .getByText(mode === 'split' ? 'Split' : 'Unified')
     .click()
+  await expectWrapped(files, mode)
+}
+
+async function expectWrapped(files: Locator, mode: 'split' | 'unified'): Promise<void> {
   const card = files.locator(`[data-file="${LONG}"]`)
   await expect(card.locator(`table[data-mode="${mode}"]`)).toBeVisible()
   const all = await widths(files)
@@ -196,12 +200,20 @@ test('PR Diff: file tree, resize, rail hide, wrapped lines and an inline review 
   await files.locator(`[data-file="${LONG}"]`).scrollIntoViewIfNeeded()
   await shell.screenshot({ path: test.info().outputPath('long-line-split.png') })
   await expectNoSideScroll(files, 'unified')
-  await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]!.setSize(760, 900))
-  await expect.poll(() => shell.evaluate(() => window.innerWidth)).toBe(760)
+  const detail = shell.getByTestId('review-detail')
+  const narrow = await detail.evaluate((el) => window.innerWidth - el.clientWidth + 680)
+  await app.evaluate(({ BaseWindow }, w) => BaseWindow.getAllWindows()[0]!.setSize(w, 900), narrow)
+  await expect(detail).toHaveAttribute('data-narrow', 'true')
   await expectNoSideScroll(files, 'split')
   await expectNoSideScroll(files, 'unified')
   await files.locator(`[data-file="${LONG}"]`).scrollIntoViewIfNeeded()
   await shell.screenshot({ path: test.info().outputPath('long-line-narrow.png') })
+  // At 760px the app chrome leaves a compact PR pane: one file, unified and wrapped.
+  await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]!.setSize(760, 900))
+  await expect(detail).toHaveAttribute('data-compact', 'true')
+  await files.getByTestId('review-file-picker').click()
+  await shell.getByTestId('review-file-picker-row').filter({ hasText: 'longline.ts' }).click()
+  await expectWrapped(files, 'unified')
   await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]!.setSize(1440, 900))
   await expect.poll(() => shell.evaluate(() => window.innerWidth)).toBe(1440)
 
