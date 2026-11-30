@@ -78,6 +78,11 @@ export type AgentStatus = z.infer<typeof AgentStatus>;
  */
 export const AssistantAgentId = z.string().regex(/^[a-z][a-z0-9-]*$/);
 export type AssistantAgentId = z.infer<typeof AssistantAgentId>;
+// Desired subscription routes, not a catalog or evidence of a usable account.
+export const ASSISTANT_PRIMARY = "claude-code/claude-opus-5-5";
+export const ASSISTANT_FALLBACK = "openai-codex/gpt-6.2-astra";
+export const ROUTED_ASSISTANTS: readonly string[] = ["astra", "nova", "polaris", "penny", "iris"];
+const RouteSelector = z.string().trim().min(1).max(120).regex(/^\S+$/);
 
 /** The omp profile a session runs on and the email it is signed in with. */
 export const AgentAccount = z.object({
@@ -867,7 +872,10 @@ export const AssistantAgent = z.object({
   background: z.number().int().min(0).optional(),
   /** The newest reply of the agent worth showing (never the silence marker), one clipped line. */
   lastReply: z.object({ text: z.string(), at: ms }).optional(),
-  /** The model the registry starts the agent's session on (`provider/id`, optionally `:thinking`); absent when the registry names none and from older hosts. */
+  fallback: RouteSelector.nullable().optional(),
+  external: z.literal(true).optional(),
+  effectiveModel: z.string().optional(),
+  /** Desired primary (`provider/id[:thinking]`), not a report from the running owner. */
   model: z.string().optional(),
   /** The omp profile the agent runs under; absent for omp's default profile and from older hosts. */
   profile: OmpProfileName.optional().catch(undefined),
@@ -1880,16 +1888,15 @@ export const Command = z.discriminatedUnion("kind", [
     start: z.boolean().optional(),
   }),
   /**
-   * Set assistant `agent`'s model in the host's registry (`model`: omp's `provider/id`, optionally
-   * `:thinking`, e.g. `anthropic/claude-opus-5-5:high`). It applies when the assistant's session next
-   * starts; every client gets the new `assistant.agents` list. An unknown agent or an invalid model
-   * nacks `invalid_command`.
+   * Saves the registry model (legacy string) or an assistant's desired pair. An omitted fallback
+   * preserves its previous setting; null disables it. An ack confirms persistence, not application.
    */
   z.object({
     kind: z.literal("assistant.configure"),
     agent: AssistantAgentId,
-    model: z.string().trim().min(1).max(120),
-  }),
+    // Older hosts require a string and must reject a pair rather than apply just its primary.
+    model: z.union([RouteSelector, z.object({ primary: RouteSelector, fallback: RouteSelector.nullable().optional() }).strict()]),
+  }).strict(),
 ]);
 export type Command = z.infer<typeof Command>;
 

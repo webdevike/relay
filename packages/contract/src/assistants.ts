@@ -87,8 +87,11 @@ export const AssistantSchema = z.object({
   scope: z.string(),
   /** Its portrait: the registry's designed one, else notionists from its seed, else from the id. */
   avatar: AssistantPortraitSchema,
-  /** The omp model the registry starts it on (`provider/id`, maybe `:thinking`), when it names one. */
+  /** Saved primary (`provider/id[:thinking]`); the owner reports its actual model separately. */
   model: z.string().optional(),
+  fallback: z.string().nullable().optional(),
+  external: z.boolean().optional(),
+  effectiveModel: z.string().optional(),
   status: AssistantStatusSchema,
   /**
    * Work it owns that runs now besides its own turn (sessions it started, its thread's helpers),
@@ -149,12 +152,11 @@ export const assistantsInvoke = {
     output: z.object({ id: z.string().min(1) }),
   },
   /**
-   * Sets the agent's registry model through Relay (`assistant.configure`): `provider/id`, optionally
-   * `:thinking`. It applies when the agent's session next starts; `assistants.changed` follows.
+   * Saves desired routing in the registry without applying it to a session.
    */
   'assistants.configure': {
     input: z
-      .object({ agent: z.string().min(1).max(128), model: z.string().trim().min(1).max(120) })
+      .object({ agent: z.string().min(1).max(128), model: z.string().trim().min(1).max(120), fallback: z.string().trim().min(1).max(120).nullable().optional() })
       .strict(),
     output: z.object({ set: z.literal(true) }),
   },

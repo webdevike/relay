@@ -25,8 +25,9 @@ export interface AssistantAgentConfig {
   readonly scope?: string;
   /** The omp profile (account) the agent's session runs under; absent means omp's default. */
   readonly profile?: "personal" | "work";
-  /** The omp model the agent's session starts on (`omp --model`); absent means the profile's default. */
+  /** Desired primary, including any thinking suffix. A subscription route is not a launch binding. */
   readonly model?: string;
+  readonly fallback?: string | null;
   /** The pocket-tts voice calls with the agent speak in (a catalog name such as "alba"); absent means the host's default. */
   readonly voice?: string;
   /** The GPT-Live voice live calls with the agent speak in (e.g. "marin"); absent means $RELAY_LIVE_VOICE, then "marin". */
@@ -54,6 +55,7 @@ export const Registry = z
           scope: z.string().optional(),
           profile: z.enum(["personal", "work"]).optional(),
           model: z.string().trim().min(1).optional(),
+          fallback: z.string().trim().max(120).regex(/^\S+$/).nullable().optional(),
           voice: z.string().trim().min(1).optional(),
           liveVoice: z.string().trim().min(1).optional(),
           avatar: z.union([z.string().trim().min(1), AssistantPortrait]).optional(),
@@ -83,7 +85,7 @@ export function loadRegistry(agentHome: string): readonly AssistantAgentConfig[]
   if (!parsed.success) {
     throw new Error(`invalid ${path}: ${parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ")}`);
   }
-  return parsed.data.agents.map(({ id, title, scope, profile, model, voice, liveVoice, avatar, external }) => {
+  return parsed.data.agents.map(({ id, title, scope, profile, model, fallback, voice, liveVoice, avatar, external }) => {
     const trimmed = scope?.trim();
     return {
       id,
@@ -91,6 +93,7 @@ export function loadRegistry(agentHome: string): readonly AssistantAgentConfig[]
       ...(trimmed === undefined || trimmed === "" ? {} : { scope: trimmed }),
       ...(profile === undefined ? {} : { profile }),
       ...(model === undefined ? {} : { model }),
+      ...(fallback === undefined ? {} : { fallback }),
       ...(voice === undefined ? {} : { voice }),
       ...(liveVoice === undefined ? {} : { liveVoice }),
       ...(avatar === undefined ? {} : typeof avatar === "string" ? { avatar } : { avatar: avatar.seed, portrait: avatar }),

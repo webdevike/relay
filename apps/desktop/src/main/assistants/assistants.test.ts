@@ -464,7 +464,7 @@ describe('registry', () => {
     const micah = { style: 'micah', seed: 'vega-3' }
     const hosted = parseHostAgents([
       { id: 'astra', title: 'Astra', scope: 'eCard', avatar: 'astra-2', status: 'idle' },
-      { id: 'vega', title: 'Vega', avatar: 'old', portrait: micah },
+      { id: 'vega', title: 'Vega', avatar: 'old', portrait: micah, model: 'legacy/model:xhigh', fallback: null },
       { title: 'No id' },
     ])
     expect(hosted).toEqual([
@@ -474,7 +474,7 @@ describe('registry', () => {
         scope: 'eCard',
         avatar: { style: 'notionists', seed: 'astra-2' },
       },
-      { id: 'vega', title: 'Vega', scope: '', avatar: micah },
+      { id: 'vega', title: 'Vega', scope: '', avatar: micah, model: 'legacy/model:xhigh', fallback: null },
     ])
     expect(parseHostAgents({})).toBeNull()
     const s = setup()

@@ -23,16 +23,17 @@ const MODELS = [
   model('claude-sonnet-5-5', 'Claude Sonnet 5.5', ['off', 'low', 'medium', 'high']),
 ]
 
-function seed(registryModel: string | undefined) {
+function seed(registryModel: string | undefined, id = 'vega', fallback?: string | null) {
   assistantsStore.setState({
     data: {
       agents: [
         {
-          id: 'nova',
+          id,
           title: 'Nova',
           scope: '',
           avatar: { style: 'notionists', seed: 'nova' },
           ...(registryModel === undefined ? {} : { model: registryModel }),
+          ...(fallback !== undefined && { fallback }),
           status: 'idle',
           background: 0,
           turn: false,
@@ -63,10 +64,10 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function show() {
-  render(
+function show(id = 'vega') {
+  return render(
     <MantineProvider>
-      <AgentModelSettings id="nova" />
+      <AgentModelSettings id={id} />
     </MantineProvider>,
   )
 }
@@ -82,6 +83,24 @@ describe('splitModel', () => {
 })
 
 describe('the avatar menu model settings', () => {
+  it('shows desired defaults without an ambient catalog lookup and can disable fallback', async () => {
+    seed(undefined, 'nova')
+    const menu = show('nova')
+    expect(screen.getByRole('combobox', { name: 'Primary' })).toHaveValue('claude-code/claude-opus-5-5')
+    expect(screen.getByRole('combobox', { name: 'Fallback' })).toHaveValue('openai-codex/gpt-6.2-astra')
+    expect(screen.getByText(/Effective: not reported/)).toBeVisible()
+    expect(invoke).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('combobox', { name: 'Fallback' }))
+    fireEvent.click(await screen.findByText('Disabled'))
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('assistants.configure', {
+      agent: 'nova', model: 'claude-code/claude-opus-5-5', fallback: null,
+    }))
+    menu.unmount()
+    seed('claude-code/claude-opus-5-5', 'nova', null)
+    show('nova')
+    expect(screen.getByRole('combobox', { name: 'Fallback' })).toHaveValue('Disabled')
+  })
+
   it('shows the registry model and level, and a picked level writes the registry model with it', async () => {
     seed('anthropic/claude-opus-5-5:medium')
     show()
@@ -91,7 +110,7 @@ describe('the avatar menu model settings', () => {
     fireEvent.click(await screen.findByText('High'))
     await waitFor(() =>
       expect(invoke).toHaveBeenCalledWith('assistants.configure', {
-        agent: 'nova',
+        agent: 'vega',
         model: 'anthropic/claude-opus-5-5:high',
       }),
     )
@@ -104,7 +123,7 @@ describe('the avatar menu model settings', () => {
     fireEvent.click(await screen.findByText('Claude Sonnet 5.5'))
     await waitFor(() =>
       expect(invoke).toHaveBeenCalledWith('assistants.configure', {
-        agent: 'nova',
+        agent: 'vega',
         model: 'anthropic/claude-sonnet-5-5:high',
       }),
     )

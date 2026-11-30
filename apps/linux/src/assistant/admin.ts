@@ -10,7 +10,7 @@
 
 import { existsSync, mkdirSync, readFileSync, renameSync, watch, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { AssistantAgentId, AssistantPortrait } from "@relay/protocol";
+import { ASSISTANT_FALLBACK, ROUTED_ASSISTANTS, AssistantAgentId, AssistantPortrait } from "@relay/protocol";
 import { z } from "zod";
 import { firstRunPrime, LIVE_VOICES } from "./onboarding";
 import { avatarSeed, loadRegistry, Registry, REGISTRY_FILE, RegistryError, type AssistantAgentConfig } from "./registry";
@@ -68,6 +68,7 @@ export const AssistantPatch = z
     scope: z.string().trim().max(MAX_SCOPE).nullable(),
     profile: Profile.nullable(),
     model: z.string().trim().min(1).nullable(),
+    fallback: z.string().trim().max(120).regex(/^\S+$/).nullable(),
     voice: z.string().trim().min(1).nullable(),
     liveVoice: z.string().trim().min(1).nullable(),
     avatar: Avatar.nullable(),
@@ -181,11 +182,19 @@ export class AssistantRegistry {
     const index = registry.agents.findIndex((agent) => agent.id === id);
     const before = registry.agents[index];
     if (before === undefined) throw new RegistryError(`no assistant ${id}`);
-    // A null or empty value clears its field; the others replace in place, new ones go last.
-    const cleared = new Set(Object.entries(patch).flatMap(([field, value]) => (value === null || value === "" ? [field] : [])));
+    if (before["external"] === true && ("model" in patch || "fallback" in patch))
+      throw new RegistryError("external assistants manage their own routing");
+    if ("fallback" in patch && !ROUTED_ASSISTANTS.includes(id))
+      throw new RegistryError("this assistant does not use subscription routing");
+    // Null disables fallback; for other optional fields it clears the override.
+    const cleared = new Set(Object.entries(patch).flatMap(([field, value]) => (field !== "fallback" && (value === null || value === "") ? [field] : [])));
     const next: Record<string, unknown> = Object.fromEntries(
       [...Object.entries(before), ...Object.entries(patch)].filter(([field]) => !cleared.has(field)),
     );
+    // Materialize the implied fallback on a model-only save so a new choice cannot be launched
+    // as an untouched legacy row. An explicit fallback (including null) always survives.
+    if (ROUTED_ASSISTANTS.includes(id) && typeof patch.model === "string" && next["fallback"] === undefined)
+      next["fallback"] = ASSISTANT_FALLBACK;
     const entry = next as RawEntry;
     const agents = registry.agents.map((agent, at) => (at === index ? entry : agent));
     check(agents, entry);

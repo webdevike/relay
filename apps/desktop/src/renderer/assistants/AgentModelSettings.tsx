@@ -1,9 +1,11 @@
 import { useState } from 'react'
 import { Select } from '@mantine/core'
 import { OMP_THINKING_LEVELS, fitThinking, levelsFor, type OmpThinking } from '@evaos/contract'
+import { ASSISTANT_PRIMARY, ASSISTANT_FALLBACK, ROUTED_ASSISTANTS } from '@relay/protocol'
+import type { ModelInfo } from '@evaos/chat-core/launch'
+import { specOf, useModelCatalog } from '../rooms/model-catalog'
 import { invoke } from '../ipc'
 import { thinkingLabel } from '../chat/composer/ModelPicker'
-import { familiesOf, specOf, useModelCatalog } from '../rooms/model-catalog'
 import { agentOf, useAssistants } from './assistants-store'
 import './assistants.css'
 
@@ -17,34 +19,47 @@ export function splitModel(model: string): { spec: string; level: OmpThinking | 
   return isLevel(level) ? { spec: model.slice(0, colon), level } : { spec: model, level: null }
 }
 
-/**
- * The model and thinking level an assistant starts on, in its avatar menu. Both write the host's
- * registry (`assistants.configure`) and apply when its session next starts; the registry watch
- * brings the new value back through the assistants store.
- */
+/** Both selectors are desired registry settings, never a report of runtime eligibility. */
 export function AgentModelSettings({ id }: { id: string }) {
-  const registry = useAssistants((s) => agentOf(s, id)?.model ?? null)
-  const { models } = useModelCatalog()
-  const [error, setError] = useState<string | null>(null)
-  const { spec, level } = registry === null ? { spec: null, level: null } : splitModel(registry)
-  const current = models?.find((m) => specOf(m) === spec)
-  const levels = levelsFor(current)
-  const shown = level === null ? null : fitThinking(level, levels)
+  if (id === 'dot') return null
+  return ROUTED_ASSISTANTS.includes(id) ? <Settings id={id} /> : <LegacySettings id={id} />
+}
 
-  const write = (model: string): void => {
+// Never fetch the desktop's ambient catalog for a subscription-routed assistant.
+function LegacySettings({ id }: { id: string }) {
+  const { models } = useModelCatalog()
+  return <Settings id={id} models={models} />
+}
+
+function Settings({ id, models }: { id: string; models?: readonly ModelInfo[] | null }) {
+  const agent = useAssistants((s) => agentOf(s, id))
+  const [error, setError] = useState<string | null>(null)
+  if (!agent || agent.external) return null
+  const routed = models === undefined
+  const primary = agent.model ?? (routed ? ASSISTANT_PRIMARY : '')
+  const fallback = agent.fallback === undefined ? ASSISTANT_FALLBACK : agent.fallback
+  const { spec, level } = splitModel(primary)
+  const current = models?.find((entry) => specOf(entry) === spec)
+  const levels = routed ? OMP_THINKING_LEVELS : levelsFor(current)
+  const shown = !level || routed ? level : fitThinking(level, levels)
+  const options = routed
+    ? [...new Set([ASSISTANT_PRIMARY, ASSISTANT_FALLBACK, spec, ...(fallback ? [fallback] : [])])]
+    : (models ?? []).map((entry) => ({ value: specOf(entry), label: entry.name }))
+
+  const write = (model: string, nextFallback = fallback): void => {
     setError(null)
-    void invoke('assistants.configure', { agent: id, model }).then((r) => {
+    void invoke('assistants.configure', { agent: id, model, ...(routed && { fallback: nextFallback }) }).then((r) => {
       if (!r.ok) setError(r.error.message)
     })
   }
   const chooseModel = (next: string | null): void => {
-    const picked = models?.find((m) => specOf(m) === next)
-    if (!picked || next === spec) return
-    const fit = fitThinking(shown ?? 'medium', levelsFor(picked))
-    write(`${next}:${fit}`)
+    if (!next || next === spec) return
+    const picked = models?.find((entry) => specOf(entry) === next)
+    const nextLevel = picked ? fitThinking(shown ?? 'medium', levelsFor(picked)) : level
+    write(nextLevel ? `${next}:${nextLevel}` : next)
   }
   const chooseLevel = (next: string | null): void => {
-    if (spec === null || next === null || !isLevel(next) || next === shown) return
+    if (next === null || !isLevel(next) || next === level) return
     write(`${spec}:${next}`)
   }
 
@@ -59,34 +74,34 @@ export function AgentModelSettings({ id }: { id: string }) {
     >
       <Select
         size="xs"
-        label="Model"
+        label={routed ? 'Primary' : 'Model'}
         searchable
         allowDeselect={false}
         value={spec}
-        placeholder={models === null ? 'Loading' : 'Not set'}
         disabled={models === null}
+        data={options}
         comboboxProps={{ withinPortal: false }}
-        data={familiesOf(models ?? []).map((g) => ({
-          group: g.family,
-          items: g.models.map((m) => ({ value: specOf(m), label: m.name })),
-        }))}
         onChange={chooseModel}
         data-testid="agent-model-select"
       />
+      {routed && <Select size="xs" label="Fallback" allowDeselect={false} value={fallback ?? ' '}
+        data={[{ value: ' ', label: 'Disabled' }, ...options]}
+        comboboxProps={{ withinPortal: false }}
+        onChange={(next) => { if (next) write(primary, next === ' ' ? null : next) }} />}
       <Select
         size="xs"
         label="Thinking"
         allowDeselect={false}
         value={shown}
+        disabled={!routed && (!current || levels.length < 2)}
         placeholder="Not set"
-        disabled={current === undefined || levels.length < 2}
         comboboxProps={{ withinPortal: false }}
         data={levels.map((l) => ({ value: l, label: thinkingLabel(l) }))}
         onChange={chooseLevel}
         data-testid="agent-thinking-select"
       />
       <p className="eva-as-model-note" role={error === null ? undefined : 'alert'}>
-        {error ?? 'Applies the next time it starts.'}
+        {error ?? (routed ? `Desired only. Profile binding unverified; not applied. Effective: ${agent.effectiveModel ?? 'not reported'}.` : 'Applies the next time it starts.')}
       </p>
     </div>
   )

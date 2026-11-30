@@ -22,6 +22,7 @@ import {
   ROOMS_RESUME_FEATURE,
   ROOMS_CHAT_FEATURE,
   ROOMS_DECIDE_FEATURE,
+  ROUTED_ASSISTANTS,
   ASSISTANT_GUESTS_FEATURE,
   ASSISTANT_WORK_FEATURE,
   WORKSPACE_FEATURE,
@@ -1270,13 +1271,18 @@ export class ClientSession {
       }
       case "agent.start":
         return this.startAgent(id, cmd);
-      case "agent.configure":
-        return this.agents().configure({
+      case "agent.configure": {
+        const provider = this.agents();
+        const owner = provider.sessions.find((session) => session.id === cmd.sessionId)?.assistant;
+        if (owner && ROUTED_ASSISTANTS.includes(owner) && (cmd.model !== undefined || cmd.thinkingLevel !== undefined))
+          throw new AckFailure({ code: "invalid_command", message: "Use Assistant settings; the desired route has no verified live binding." });
+        return provider.configure({
           sessionId: cmd.sessionId,
           ...(cmd.title === undefined ? {} : { title: cmd.title }),
           ...(cmd.model === undefined ? {} : { model: cmd.model }),
           ...(cmd.thinkingLevel === undefined ? {} : { thinkingLevel: cmd.thinkingLevel }),
         });
+      }
       case "agent.abort":
         return this.agents().abort(cmd.sessionId);
       case "agent.end":
@@ -1401,7 +1407,11 @@ export class ClientSession {
             }),
           );
         }
-        return assistant.configure(cmd.agent, cmd.model);
+        if (typeof cmd.model !== "string" && !ROUTED_ASSISTANTS.includes(cmd.agent))
+          throw new AckFailure({ code: "invalid_command", message: "This assistant does not use subscription routing." });
+        return typeof cmd.model === "string"
+          ? assistant.configure(cmd.agent, cmd.model)
+          : assistant.configure(cmd.agent, cmd.model.primary, cmd.model.fallback);
       }
     }
   }

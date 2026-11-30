@@ -1,6 +1,8 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import {
+  ASSISTANT_PRIMARY,
+  ASSISTANT_FALLBACK,
   defaultTabs,
   RENDER_REPORT_FEATURE,
   type RenderFailure,
@@ -23,7 +25,12 @@ import {
 } from "@relay/protocol";
 import { AgentsDeltaTracker } from "../src/agents/delta-tracker";
 import type { SessionFiles } from "../src/agents/session-files";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { AssistantService, AssistantThreads } from "../src/assistant/service";
+import { AssistantRegistry } from "../src/assistant/admin";
+import { REGISTRY_FILE, loadRegistry, type AssistantAgentConfig } from "../src/assistant/registry";
+import { FileAssistantStore } from "../src/assistant/store";
+import { AskStore } from "../src/assistant/ask-store";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FileBoardStore } from "../src/boards/store";
@@ -1968,6 +1975,81 @@ describe("assistant threads", () => {
       id: "s1",
       error: { code: "agent_launch_failed" },
     });
+  });
+
+  it("saves and reopens subscription routes through the host, never applying an unverified pair", async () => {
+    const home = mkdtempSync(join(tmpdir(), "assistant-route-"));
+    try {
+      const file = join(home, REGISTRY_FILE);
+      mkdirSync(join(home, ".omp", "assistant"), { recursive: true });
+      const untouched = [
+        { id: "astra", title: "Astra", profile: "work", model: "legacy/explicit" },
+        { id: "iris", title: "Iris", profile: "work", model: "legacy/explicit" },
+        { id: "vega", title: "Vega" },
+        { id: "dot", title: "Dot", external: true },
+      ];
+      const original = JSON.stringify({ agents: [{ id: "nova", title: "Nova", profile: "personal" }, ...untouched] });
+      writeFileSync(file, original);
+      const deps = { agentHome: home, userName: () => "Fixture", cli: "", log: vi.fn() };
+      const registry = new AssistantRegistry(deps);
+      const clock = new FakeClock();
+      const provider = new FakeProvider();
+      const forbidden = vi.fn((): never => { throw new Error("unexpected runtime operation"); });
+      const launch = vi.fn((): never => { throw new Error("launch intercepted"); });
+      const create = (agent: AssistantAgentConfig) => new AssistantService({
+        ...deps, agent, agents: provider, clock, launch, close: forbidden, spawn: forbidden,
+        holder: () => null, reconnected: forbidden, sessionFile: () => null,
+        store: new FileAssistantStore(join(home, `${agent.id}.json`)), asks: new AskStore(null),
+        tokens: { tokens: () => new Map(), unregister: forbidden }, sender: { send: forbidden },
+        broadcast: vi.fn(), isViewing: () => false,
+      });
+      const threads = new AssistantThreads([], { clock, create, log: deps.log, broadcast: vi.fn(), update: (id, p) => registry.update(id, p) });
+      registry.onChange = (rows) => threads.reload(rows);
+      registry.reload();
+      const h = harness({ assistant: threads, agents: provider });
+      pair(h);
+      const exchange = async (frame: object) => {
+        const count = h.sink.sent.length;
+        h.session.receiveRaw(JSON.stringify(frame));
+        await h.sink.sentCount(count + 1);
+        return h.sink.last();
+      };
+      const list = () => exchange({ t: "assistant.agents" });
+      let seq = 0;
+      const save = (model: unknown, agent = "nova") => exchange({ t: "cmd", id: `m${++seq}`, cmd: { kind: "assistant.configure", agent, model } });
+      expect(await list()).toMatchObject({ t: "assistant.agents", agents: [{ id: "nova" }, ...untouched] });
+      expect(readFileSync(file, "utf8")).toBe(original);
+      await expect(threads.thread("nova")!.turn("fixture")).rejects.toThrow("profile binding");
+      expect(await save("legacy/new:high")).toMatchObject({ t: "ack" });
+      expect(loadRegistry(home)[0]).toMatchObject({ model: "legacy/new:high", fallback: ASSISTANT_FALLBACK });
+      await expect(threads.thread("nova")!.turn("fixture")).rejects.toThrow("profile binding");
+      expect(await save({ primary: ASSISTANT_PRIMARY, fallback: ASSISTANT_FALLBACK })).toMatchObject({ t: "ack" });
+      expect(loadRegistry(home)[0]).toMatchObject({ model: ASSISTANT_PRIMARY, fallback: ASSISTANT_FALLBACK });
+      expect(await save({ primary: `${ASSISTANT_FALLBACK}:high`, fallback: ASSISTANT_PRIMARY })).toMatchObject({ t: "ack" });
+      expect(await list()).toMatchObject({ agents: [{ model: `${ASSISTANT_FALLBACK}:high`, fallback: ASSISTANT_PRIMARY }, ...untouched] });
+      expect(await save({ primary: ASSISTANT_PRIMARY, fallback: null })).toMatchObject({ t: "ack" });
+      expect(await save("legacy/unavailable:xhigh")).toMatchObject({ t: "ack" });
+      expect(loadRegistry(home)[0]).toMatchObject({ model: "legacy/unavailable:xhigh", fallback: null, profile: "personal" });
+      expect(await save({ primary: ASSISTANT_PRIMARY, fallback: null }, "dot")).toMatchObject({ t: "nack" });
+      expect(await save({ primary: ASSISTANT_PRIMARY }, "vega")).toMatchObject({ t: "nack" });
+      expect(new AssistantRegistry(deps).list().slice(1)).toEqual(untouched);
+      await expect(threads.thread("nova")!.turn("fixture")).rejects.toThrow("profile binding");
+      provider.sessions[0] = { ...provider.sessions[0]!, kind: "assistant", assistant: "nova", model: "Owner model" };
+      expect(await list()).toMatchObject({ agents: [{ effectiveModel: "Owner model", model: "legacy/unavailable:xhigh", fallback: null }, ...untouched] });
+      await expect(threads.thread("nova")!.turn("new input while saved route is held")).rejects.toThrow("Nothing was sent");
+      expect(await exchange({ t: "cmd", id: "live", cmd: { kind: "agent.configure", sessionId: "s1", thinkingLevel: "high" } })).toMatchObject({ t: "nack" });
+      expect(provider.configured).toEqual([]);
+      expect(provider.replies).toEqual([]);
+      expect(forbidden).not.toHaveBeenCalled();
+      await expect(threads.thread("iris")!.turn("fixture")).rejects.toThrow("profile binding");
+      expect(launch).not.toHaveBeenCalled();
+      await expect(threads.thread("astra")!.turn("fixture")).rejects.toThrow("launch intercepted");
+      expect(launch).toHaveBeenLastCalledWith(expect.objectContaining({ model: "legacy/explicit", profile: "work" }));
+      await expect(threads.thread("vega")!.turn("fixture")).rejects.toThrow("launch intercepted");
+      expect(launch).toHaveBeenCalledTimes(2);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   it("hands assistant.configure to the host's threads, nacks what the registry refuses and a host that cannot write it", async () => {

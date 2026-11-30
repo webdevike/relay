@@ -22,6 +22,9 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import {
+  ROUTED_ASSISTANTS,
+  ASSISTANT_PRIMARY,
+  ASSISTANT_FALLBACK,
   foldGuestWork,
   MAX_ASK_QUESTION,
   OpenAsk,
@@ -452,9 +455,18 @@ export class AssistantService implements AssistantThread {
     this.changed();
   }
 
+  /** Only an untouched legacy model in the assigned profile retains its old cold-start behavior. */
+  private get routeHeld(): boolean {
+    if (this.agent.external || !ROUTED_ASSISTANTS.includes(this.id)) return false;
+    const { model, profile, fallback } = this.agent;
+    return !model || fallback !== undefined || profile !== (this.id === "astra" ? "work" : "personal") ||
+      model === ASSISTANT_PRIMARY || model.startsWith(`${ASSISTANT_PRIMARY}:`) ||
+      model === ASSISTANT_FALLBACK || model.startsWith(`${ASSISTANT_FALLBACK}:`);
+  }
+
   /** Who the thread's error rows are about: title, omp profile and its model's provider. */
   private get failing(): FailingAgent {
-    const provider = providerOfModel(this.agent.model);
+    const provider = this.routeHeld ? undefined : providerOfModel(this.agent.model);
     return {
       title: this.title,
       ...(this.agent.profile === undefined ? {} : { profile: this.agent.profile }),
@@ -667,7 +679,8 @@ export class AssistantService implements AssistantThread {
     const shown = this.withExits([...earlier, ...live]);
     const lastReply = lastReplyOf(shown);
     const failure = pendingFailure(shown);
-    const auth = this.deps.auth?.(this.agent.profile, providerOfModel(this.agent.model));
+    // The omp credential monitor does not establish either native subscription binding.
+    const auth = this.routeHeld ? undefined : this.deps.auth?.(this.agent.profile, providerOfModel(this.agent.model));
     const background = backgroundOf(this.id, session?.id, this.deps.activity?.() ?? []);
     return {
       id: this.id,
@@ -676,6 +689,9 @@ export class AssistantService implements AssistantThread {
       ...(this.agent.avatar === undefined ? {} : { avatar: this.agent.avatar }),
       ...(this.agent.portrait === undefined ? {} : { portrait: this.agent.portrait }),
       ...(this.agent.model === undefined ? {} : { model: this.agent.model }),
+      ...(this.agent.fallback === undefined ? {} : { fallback: this.agent.fallback }),
+      ...(this.agent.external === true ? { external: true } : {}),
+      ...(session?.model === undefined ? {} : { effectiveModel: session.model }),
       ...(this.agent.profile === undefined ? {} : { profile: this.agent.profile }),
       ...(auth === undefined ? {} : { auth }),
       ...(failure === undefined ? {} : { failure }),
@@ -712,6 +728,9 @@ export class AssistantService implements AssistantThread {
 
   private async deliver(text: string, images?: readonly AgentImage[]): Promise<void> {
     const session = await this.ensureSession();
+    if (!this.agent.external && ROUTED_ASSISTANTS.includes(this.id) &&
+        (this.routeHeld || session.account?.profile !== this.agent.profile))
+      throw new AckFailure({ code: "agent_cannot_respond", message: `${this.title}'s desired route or connected profile is unverified. Nothing was sent.` });
     this.deps.log(`assistant ${this.id}: turn to session ${session.id} (${session.status})`);
     await this.deps.agents.reply(session.id, text, true, images);
   }
@@ -964,6 +983,10 @@ export class AssistantService implements AssistantThread {
         message: `${this.title} runs outside Relay Host and is not connected right now, so nothing was sent. Try again in a minute.`,
       });
     }
+    const initial = this.agent;
+    const routed = ROUTED_ASSISTANTS.includes(this.id);
+    if (this.routeHeld)
+      throw new AckFailure({ code: "agent_launch_failed", message: `${this.title}'s desired route is held: its profile binding has not been verified.` });
     const home = this.deps.agentHome;
     if (home === null)
       throw new AckFailure({
@@ -982,6 +1005,8 @@ export class AssistantService implements AssistantThread {
     const resume = remembered !== null && existsSync(remembered) ? remembered : null;
     if (resume !== null) {
       await this.deps.reconnected();
+      if (routed && this.agent !== initial)
+        throw new AckFailure({ code: "agent_launch_failed", message: "Assistant settings changed during reconnect; nothing was started." });
       const live = this.current();
       if (live !== undefined) return live;
       const stray = this.deps.holder(resume);
@@ -992,6 +1017,8 @@ export class AssistantService implements AssistantThread {
         await this.deps.close(stray.id);
       }
     }
+    if (routed && this.agent !== initial)
+      throw new AckFailure({ code: "agent_launch_failed", message: "Assistant settings changed before launch; nothing was started." });
     const prime = resume === null ? this.prime(true) : null;
     const { promise, resolve, reject } = Promise.withResolvers<AgentSession>();
     const cancel = this.deps.clock.after(REGISTER_TIMEOUT_MS, () => {
@@ -1345,14 +1372,14 @@ export class AssistantThreads implements AssistantRelaying {
   }
 
   /** Sets an agent's registry model (`assistant.configure`); the registry write reloads the threads and every phone gets the new list. */
-  configure(agent: string, model: string): Promise<void> {
+  configure(agent: string, model: string, fallback?: string | null): Promise<void> {
     const update = this.deps?.update;
     if (update === undefined)
       return Promise.reject(
         new AckFailure({ code: "invalid_command", message: "this host cannot change assistants" }),
       );
     try {
-      update(agent, { model });
+      update(agent, { model, ...(fallback === undefined ? {} : { fallback }) });
     } catch (error) {
       if (error instanceof RegistryError)
         return Promise.reject(new AckFailure({ code: "invalid_command", message: error.message }));

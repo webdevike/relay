@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { SymbolView, type SFSymbol } from "expo-symbols";
-import type { AgentModel, AssistantPortrait } from "@relay/protocol";
+import { ASSISTANT_PRIMARY, ASSISTANT_FALLBACK, type AgentModel, type AssistantPortrait } from "@relay/protocol";
 import { OverlaySheet } from "@/ui/OverlaySheet";
 import { Portrait } from "@/ui/Portrait";
 import { IconButton } from "@/ui/IconButton";
@@ -12,9 +12,9 @@ import { tapHaptic } from "@/lib/haptics";
 import {
   joinModel,
   levelFor,
-  levelLabel,
   resolveCurrent,
   shortModelName,
+  levelLabel,
   splitModel,
 } from "@/agents/assistantModel";
 
@@ -36,13 +36,16 @@ export interface AssistantMenuSheetProps {
   models: readonly AgentModel[];
   /** The registry's model for the assistant (`assistant.agents`), with its thinking suffix. */
   registryModel: string | undefined;
+  routed?: boolean;
+  fallback?: string | null | undefined;
+  external?: boolean;
   /** What the running session reports, for an assistant whose registry names no model. */
   sessionModel: string | undefined;
   sessionThinking: string | undefined;
   /** False while offline: a registry write could not reach the host. */
   connected: boolean;
-  /** Writes the registry's `provider/id[:level]`; applies when the assistant's session next starts. */
-  onSetModel: (model: string) => void;
+  /** Saves desired primary and fallback together, without applying either one. */
+  onSetModel: (model: string, fallback?: string | null) => void;
   items: readonly AssistantMenuItem[];
 }
 
@@ -58,6 +61,9 @@ export function AssistantMenuSheet({
   portrait,
   models,
   registryModel,
+  routed = false,
+  fallback = ASSISTANT_FALLBACK,
+  external,
   sessionModel,
   sessionThinking,
   connected,
@@ -65,39 +71,31 @@ export function AssistantMenuSheet({
   items,
 }: AssistantMenuSheetProps) {
   const colors = useColors();
-  const { model, level } = resolveCurrent(models, registryModel, sessionModel, sessionThinking);
-  const levels = model?.thinkingLevels ?? [];
+  const primary = registryModel ?? (routed ? ASSISTANT_PRIMARY : "");
+  const { model, level } = resolveCurrent(models, primary || undefined, routed ? undefined : sessionModel, routed ? undefined : sessionThinking);
+  const base = model ? `${model.provider}/${model.id}` : splitModel(primary).base;
+  // Desired thinking is editable even when no bound session can advertise its capabilities.
+  const levels = routed ? ["", "off", "minimal", "low", "medium", "high", "xhigh", "max"] : model?.thinkingLevels ?? [];
   const known = level === undefined ? -1 : levels.indexOf(level);
   const [index, setIndex] = useState(Math.max(0, known));
-  const [picking, setPicking] = useState(false);
+  const [picking, setPicking] = useState<"Primary" | "Fallback" | null>(null);
   // The registry (or a change from elsewhere) names a different level than the slider shows: follow it.
   useEffect(() => {
     setIndex(Math.max(0, known));
   }, [known, model?.id]);
   useEffect(() => {
-    if (!open) setPicking(false);
+    if (!open) setPicking(null);
   }, [open]);
 
-  const base = model === undefined ? undefined : `${model.provider}/${model.id}`;
   const shown = levels[index];
-  const canWrite = connected && base !== undefined;
+  const canWrite = connected && !external;
   const commit = (next: number): void => {
     const picked = levels[next];
-    if (base === undefined || picked === undefined || picked === level) return;
-    onSetModel(joinModel(base, picked));
+    if (!canWrite || picked === undefined || picked === level) return;
+    onSetModel(joinModel(base, picked), routed ? fallback : undefined);
   };
-  const choose = (entry: AgentModel): void => {
-    setPicking(false);
-    const entryBase = `${entry.provider}/${entry.id}`;
-    if (entryBase === base) return;
-    onSetModel(joinModel(entryBase, levelFor(entry.thinkingLevels, level)));
-  };
-  const modelLabel =
-    model === undefined
-      ? registryModel === undefined
-        ? sessionModel
-        : splitModel(registryModel).base
-      : shortModelName(model.name);
+  const choices = routed ? [...new Set([ASSISTANT_PRIMARY, ASSISTANT_FALLBACK, base, ...(fallback ? [fallback] : [])])]
+    : models.map((entry) => `${entry.provider}/${entry.id}`);
 
   return (
     <OverlaySheet
@@ -118,76 +116,43 @@ export function AssistantMenuSheet({
         </View>
       }
     >
-      <View testID="assistant-menu-model">
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ expanded: picking, disabled: models.length === 0 }}
-          accessibilityLabel={`Model, ${modelLabel ?? "unknown"}`}
-          disabled={models.length === 0}
-          onPress={() => {
-            tapHaptic();
-            setPicking((current) => !current);
-          }}
-          style={({ pressed }) => [
-            styles.row,
-            pressed && { backgroundColor: colors.surfaceRaised },
-          ]}
-        >
-          <Text variant="body" style={styles.fill}>
-            Model
-          </Text>
-          <Text variant="body" color="textMuted" numberOfLines={1} style={styles.value}>
-            {modelLabel ?? "Not reported"}
-          </Text>
-          {models.length > 0 && (
-            <SymbolView
-              name={picking ? "chevron.up" : "chevron.down"}
-              size={12}
-              tintColor={colors.textMuted}
-            />
-          )}
-        </Pressable>
-        {picking &&
-          models.map((entry) => {
-            const selected = `${entry.provider}/${entry.id}` === base;
-            return (
-              <Pressable
-                key={`${entry.provider}/${entry.id}`}
-                accessibilityRole="button"
-                accessibilityState={{ selected, disabled: !connected }}
-                disabled={!connected}
+      {!external && <View testID="assistant-menu-model">
+        {((routed ? ["Primary", "Fallback"] : ["Primary"]) as ("Primary" | "Fallback")[]).map((field) => (
+          <View key={field}>
+            <Pressable accessibilityRole="button" accessibilityState={{ expanded: picking === field }}
+              style={styles.row} onPress={() => { tapHaptic(); setPicking(picking === field ? null : field); }}>
+              <Text variant="body" style={styles.fill}>{!routed ? "Model" : field}</Text>
+              <Text variant="body" color="textMuted" style={styles.value}>
+                {field === "Fallback" ? fallback ?? "Disabled" : !routed && model ? shortModelName(model.name) : base || "Not reported"}
+              </Text>
+            </Pressable>
+            {picking === field && (field === "Primary" ? choices : [...choices, null]).map((choice) => (
+              <Pressable key={choice ?? "disabled"} accessibilityRole="button" disabled={!connected} style={styles.choice}
                 onPress={() => {
                   tapHaptic();
-                  choose(entry);
-                }}
-                style={({ pressed }) => [
-                  styles.choice,
-                  pressed && { backgroundColor: colors.surfaceRaised },
-                ]}
-              >
-                <Text
-                  variant="body"
-                  color={selected ? "accent" : "text"}
-                  style={styles.fill}
-                  numberOfLines={1}
-                >
-                  {shortModelName(entry.name)}
-                </Text>
-                {selected && <SymbolView name="checkmark" size={14} tintColor={colors.accent} />}
+                  if (field === "Fallback") onSetModel(primary, choice);
+                  else if (choice !== null) {
+                    const picked = models.find((entry) => `${entry.provider}/${entry.id}` === choice);
+                    onSetModel(joinModel(choice, !routed && picked ? levelFor(picked.thinkingLevels, level) : level), routed ? fallback : undefined);
+                  }
+                  setPicking(null);
+                }}>
+                <Text variant="body">{choice ?? "Disabled"}</Text>
               </Pressable>
-            );
-          })}
-      </View>
+            ))}
+          </View>
+        ))}
+      </View>}
 
       <View style={[styles.rule, { backgroundColor: colors.hairline }]} />
 
-      <View style={styles.thinking} testID="assistant-menu-thinking">
+      {!external && <View style={styles.thinking} testID="assistant-menu-thinking">
         <View style={styles.thinkingHead}>
           <Text variant="body" style={styles.fill}>
             Thinking
           </Text>
           <Text variant="body" color="textMuted">
-            {shown === undefined ? "Not reported" : levelLabel(shown)}
+            {levelLabel((shown ?? level) || "not set")}
           </Text>
         </View>
         {levels.length > 0 && (
@@ -206,10 +171,10 @@ export function AssistantMenuSheet({
         )}
         <Text variant="caption" color="textMuted">
           {connected
-            ? `Applies the next time ${title} starts.`
+            ? routed ? `Desired only. Profile binding unverified; not applied. Effective: ${sessionModel ?? "not reported"}${sessionThinking ? ` (${sessionThinking})` : ""}.` : `Applies the next time ${title} starts.`
             : "Connect to the host to change this."}
         </Text>
-      </View>
+      </View>}
 
       <View style={[styles.rule, { backgroundColor: colors.hairline }]} />
 

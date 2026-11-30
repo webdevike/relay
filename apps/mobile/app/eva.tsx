@@ -45,6 +45,7 @@ import Animated, {
 import { expectKeyboard, keyboardHeight } from "@/lib/keyboardMotion";
 import { invertedIndicatorInsets } from "@/lib/invertedIndicatorInsets";
 import {
+  ROUTED_ASSISTANTS,
   answerText,
   assistantReactionThread,
   MAX_ASK_ANSWER,
@@ -600,8 +601,8 @@ function Thread({ agent }: { agent: string }) {
     sessionId === null ? undefined : state.options[sessionId],
   );
   // What the registry starts the assistant on (`provider/id[:level]`): the menu edits it.
-  const registryModel = useAssistantStore(
-    (state) => state.agents?.find((entry) => entry.id === agent)?.model,
+  const registryAgent = useAssistantStore(
+    (state) => state.agents?.find((entry) => entry.id === agent),
   );
   useEffect(() => {
     if (connected && sessionId !== null) requestAgentOptions(sessionId);
@@ -802,8 +803,9 @@ function Thread({ agent }: { agent: string }) {
       },
     },
   ];
-  /** Writes the assistant's registry model (`provider/id[:level]`); the host applies it when the assistant's session next starts. */
-  const setRegistryModel = (model: string): void => {
+  /** Save intent only; a host that only understands a model string must reject the pair. */
+  const setRegistryModel = (primary: string, fallback?: string | null): void => {
+    const model = ROUTED_ASSISTANTS.includes(agent) ? { primary, ...(fallback !== undefined && { fallback }) } : primary;
     sendCommand({ kind: "assistant.configure", agent, model }).catch((error: unknown) => {
       setFailure(
         error instanceof Error && error.message !== ""
@@ -818,7 +820,7 @@ function Thread({ agent }: { agent: string }) {
       setMenuOpen(false);
     },
     models: threadOptions?.models ?? [],
-    registryModel,
+    registryModel: registryAgent?.model,
     sessionModel: threadModel,
     sessionThinking: threadThinking,
     setModel: setRegistryModel,
@@ -1184,6 +1186,9 @@ function Thread({ agent }: { agent: string }) {
           portrait={portrait}
           models={menu.models}
           registryModel={menu.registryModel}
+          routed={ROUTED_ASSISTANTS.includes(agent)}
+          fallback={registryAgent?.fallback}
+          external={registryAgent?.external === true || agent === "dot"}
           sessionModel={menu.sessionModel}
           sessionThinking={menu.sessionThinking}
           connected={connected}

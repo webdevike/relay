@@ -41,6 +41,8 @@ export interface Agent {
   avatar: AssistantPortrait
   /** The omp model its session starts on (`provider/id`, maybe `:thinking`), when the registry names one. */
   model?: string
+  fallback?: string | null
+  external?: boolean
 }
 
 const AgentSchema = z.object({
@@ -50,6 +52,8 @@ const AgentSchema = z.object({
   /** A notionists seed, or a designed portrait; anything else draws the id's notionists face. */
   avatar: z.union([z.string(), AssistantPortraitSchema]).optional().catch(undefined),
   model: z.string().trim().min(1).optional().catch(undefined),
+  fallback: z.string().nullable().optional(),
+  external: z.boolean().optional(),
 })
 
 /** Longest registry id the host takes. */
@@ -84,7 +88,7 @@ export function parseRegistry(text: string): Agent[] {
   for (const a of agents) {
     const r = AgentSchema.safeParse(a)
     if (!r.success) continue
-    const { id, title, scope, avatar, model } = r.data
+    const { id, title, scope, avatar, model, fallback, external } = r.data
     const seed = typeof avatar === 'string' ? avatar.trim() || id : id
     out.push({
       id,
@@ -92,6 +96,8 @@ export function parseRegistry(text: string): Agent[] {
       scope: scope ?? '',
       avatar: typeof avatar === 'object' ? avatar : { style: 'notionists', seed },
       ...(model ? { model } : {}),
+      ...(fallback !== undefined && { fallback }),
+      ...(external && { external }),
     })
   }
   return out
@@ -104,6 +110,9 @@ const HostAgentSchema = z.object({
   /** A notionists seed; `portrait`, when there is one, is drawn instead. */
   avatar: z.string().optional().catch(undefined),
   portrait: AssistantPortraitSchema.optional().catch(undefined),
+  model: AgentSchema.shape.model,
+  fallback: AgentSchema.shape.fallback,
+  external: AgentSchema.shape.external,
 })
 
 /** The host's `assistant.agents` list as the registry's agents; null when it is not a list. */
@@ -112,13 +121,16 @@ export function parseHostAgents(raw: unknown): Agent[] | null {
   return raw.flatMap((a) => {
     const r = HostAgentSchema.safeParse(a)
     if (!r.success) return []
-    const { id, title, scope, avatar, portrait } = r.data
+    const { id, title, scope, avatar, portrait, model, fallback, external } = r.data
     return [
       {
         id,
         title,
         scope: scope ?? '',
         avatar: portrait ?? { style: 'notionists' as const, seed: avatar?.trim() || id },
+        ...(model && { model }),
+        ...(fallback !== undefined && { fallback }),
+        ...(external && { external }),
       },
     ]
   })
@@ -192,6 +204,7 @@ export function parseHostStatus(raw: unknown): Map<string, HostStatus> | null {
 
 /** What the host says of an agent's model sign-in in `assistant.agents`: its profile, how that profile is signed in, its newest unanswered failure. */
 export interface HostHealth {
+  effectiveModel?: string
   profile?: string
   auth?: ProfileAuth
   failure?: TurnFailure
@@ -199,6 +212,7 @@ export interface HostHealth {
 
 const HostHealthSchema = z.object({
   id: z.string().min(1),
+  effectiveModel: z.string().optional(),
   profile: OmpProfileSchema.optional().catch(undefined),
   auth: ProfileAuthSchema.optional().catch(undefined),
   failure: TurnFailureSchema.optional().catch(undefined),
@@ -214,9 +228,10 @@ export function parseHostHealth(raw: unknown): Map<string, HostHealth> | null {
   for (const a of raw) {
     const r = HostHealthSchema.safeParse(a)
     if (!r.success) continue
-    const { id, profile, auth, failure } = r.data
-    if (profile === undefined && auth === undefined && failure === undefined) continue
+    const { id, profile, auth, failure, effectiveModel } = r.data
+    if (profile === undefined && auth === undefined && failure === undefined && !effectiveModel) continue
     out.set(id, {
+      ...(effectiveModel && { effectiveModel }),
       ...(profile !== undefined && { profile }),
       ...(auth !== undefined && { auth }),
       ...(failure !== undefined && { failure }),
@@ -372,13 +387,15 @@ export class AssistantsService {
       // While Relay is down its last statuses are stale: nothing reads as running.
       const host = sessions === null ? undefined : this.deps.hostStatus?.()?.get(agent.id)
       // A failure or a broken sign-in stays true while Relay is down: the next reply clears it.
-      const health = this.deps.hostHealth?.()?.get(agent.id)
+      const { effectiveModel, ...health } = this.deps.hostHealth?.()?.get(agent.id) ?? {}
       return {
         id: agent.id,
         title: agent.title,
         scope: agent.scope,
         avatar: agent.avatar,
         ...(agent.model ? { model: agent.model } : {}),
+        ...(agent.fallback !== undefined && { fallback: agent.fallback }),
+        ...(agent.external && { external: true }),
         status: host?.status ?? own,
         background: host?.background ?? 0,
         turn: own === 'working',
@@ -387,6 +404,7 @@ export class AssistantsService {
         file,
         reply: file ? this.replyOf(file) : null,
         ...health,
+        ...(session && session.status !== 'ended' && effectiveModel && { effectiveModel }),
       }
     })
     const hostMac = this.deps.hostMac?.()

@@ -1,5 +1,6 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { ROUTED_ASSISTANTS } from '@relay/protocol'
 import type { Assistants } from '@evaos/contract'
 import type { MainContext } from '../context'
 import { emit, handle } from '../ipc/handle'
@@ -91,8 +92,11 @@ export function registerAssistantsIpc(
     )
     return { id }
   })
-  handle(ctx, 'assistants.configure', async ({ agent, model }) => {
-    await relay.command({ kind: 'assistant.configure', agent, model }, START_TIMEOUT_MS)
+  handle(ctx, 'assistants.configure', async ({ agent, model, fallback }) => {
+    const desired = ROUTED_ASSISTANTS.includes(agent) || fallback !== undefined
+      ? { primary: model, ...(fallback !== undefined && { fallback }) }
+      : model
+    await relay.command({ kind: 'assistant.configure', agent, model: desired }, START_TIMEOUT_MS)
     return { set: true as const }
   })
   let timer: NodeJS.Timeout | undefined

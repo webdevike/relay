@@ -397,6 +397,9 @@ describe("assistant thread", () => {
   it("assistant.configure takes an agent id and a model string", () => {
     const configure = (cmd: object) => parseClientMessage(JSON.stringify({ t: "cmd", id: "c", cmd: { kind: "assistant.configure", ...cmd } })).ok;
     expect(configure({ agent: "nova", model: "anthropic/claude-opus-5-5:high" })).toBe(true);
+    expect(configure({ agent: "nova", model: { primary: "claude-code/claude-opus-5-5", fallback: null } })).toBe(true);
+    expect(configure({ agent: "nova", model: "a/b", fallback: null })).toBe(false);
+    expect(configure({ agent: "nova", model: { primary: "a/b", fallback: " " } })).toBe(false);
     expect(configure({ agent: "nova", model: "  " })).toBe(false);
     expect(configure({ agent: "Nova", model: "a/b" })).toBe(false);
     expect(configure({ model: "a/b" })).toBe(false);
