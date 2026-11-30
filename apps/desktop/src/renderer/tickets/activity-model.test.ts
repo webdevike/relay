@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { TicketComment } from '@relay/protocol'
 import {
-  NO_EDITS,
   agentOf,
   assistantPeople,
   assistantsIn,
@@ -11,10 +10,8 @@ import {
   issueTitleOf,
   mentionQuery,
   privacyOf,
-  reactionKey,
   threadsOf,
   todoState,
-  withLocal,
 } from './activity-model'
 
 const pal = { id: 'u-pal', name: 'Pal Lee', avatarUrl: null }
@@ -95,46 +92,6 @@ describe('isEmojiOnly', () => {
   it.each(['ok 👍', '123', '', 'thanks', ':not_an_emoji_name:', '#'])('%s is not', (t) =>
     expect(isEmojiOnly(t)).toBe(false),
   )
-})
-
-describe('withLocal', () => {
-  it('adds a posted comment until the host has it, once', () => {
-    const posted = c('new', 9, null, { author: me })
-    const local = { ...NO_EDITS, posted: [posted] }
-    expect(withLocal([c('r1', 1)], local, me, 10).map((x) => x.id)).toEqual(['r1', 'new'])
-    expect(withLocal([c('r1', 1), posted], local, me, 10).map((x) => x.id)).toEqual(['r1', 'new'])
-  })
-
-  it('a deleted root takes its replies; edits, resolves and reactions apply', () => {
-    const comments = [
-      c('r1', 1),
-      c('a1', 2, 'r1'),
-      c('r2', 3, null, { reactions: [{ emoji: '+1', users: [pal] }] }),
-    ]
-    const local = {
-      ...NO_EDITS,
-      deleted: ['r1'],
-      edited: { r2: 'new text' },
-      resolved: { r2: true },
-      reacted: { [reactionKey('r2', '+1')]: true, [reactionKey('r2', 'tada')]: true },
-    }
-    const [r2] = withLocal(comments, local, me, 50)
-    expect(r2!.id).toBe('r2')
-    expect(r2!.body).toBe('new text')
-    expect(r2!.editedAt).toBe(50)
-    expect(r2!.resolvedAt).toBe(50)
-    expect(r2!.reactions).toEqual([
-      { emoji: '+1', users: [pal, me] },
-      { emoji: 'tada', users: [me] },
-    ])
-    const off = withLocal(
-      comments,
-      { ...NO_EDITS, reacted: { [reactionKey('r2', '+1')]: false } },
-      pal,
-      50,
-    )
-    expect(off[2]!.reactions).toEqual([])
-  })
 })
 
 describe('commentActions', () => {

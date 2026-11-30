@@ -5,6 +5,7 @@ import { SymbolView, type SFSymbol } from "expo-symbols";
 import { reviewAgo, type ReviewCheck, type ReviewPr } from "@relay/protocol";
 import { DiffView } from "@/agents/DiffView";
 import { MessageText } from "@/agents/MessageText";
+import { hostBaseUrl } from "@/connection";
 import { nameTint } from "@/lib/format";
 import { openExternal } from "@/lib/links";
 import { spacing, useColors, type ColorToken } from "@/theme";
@@ -41,7 +42,7 @@ export function PrPostCard({ post, at, now }: { post: Extract<PrEntry, { kind: "
       meta={`· ${reviewAgo(at, now)}`}
       badge={badge === undefined ? undefined : <Pill label={badge.label} tone={badge.tone} />}
     >
-      {post.body.trim() !== "" && <MessageText text={post.body} large />}
+      {post.body.trim() !== "" && <MessageText text={post.body} recordOrigin={hostBaseUrl()} large />}
     </FeedCard>
   );
 }

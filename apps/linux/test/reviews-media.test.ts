@@ -10,6 +10,7 @@ import {
   isGithubUpload,
   isLinearUpload,
   localizeImages,
+  localizeRecordMedia,
   redactUrl,
   slackFetchScript,
   slackImage,
@@ -325,5 +326,49 @@ describe("signed GitHub images in every form the clients render", () => {
     const out = await localizeImages(md, fresh(), github, refused);
     expect(out).toContain(UNAVAILABLE_MEDIA);
     for (const secret of signedImages.secrets) expect(JSON.stringify(out)).not.toContain(secret);
+  });
+});
+
+describe("parent record media", () => {
+  it("keeps distinct parent capabilities and downloads only the record's upload sources", async () => {
+    const cache = new ReviewMedia(join(mkdtempSync(join(tmpdir(), "relay scoped media ")), "media"));
+    const description = "https://uploads.linear.app/workspace/folder/screenshot?signature=LINEAR_SIGNATURE";
+    const comment = "https://github.com/user-attachments/assets/second";
+    const cdn = "https://private-user-images.githubusercontent.com/1/second?jwt=CDN_SIGNATURE";
+    const forged = cache.path(`${"a".repeat(40)}.png`);
+    const calls: { url: string; auth: string | null }[] = [];
+    const fetch = (url: string, init?: RequestInit): Promise<Response> => {
+      calls.push({ url, auth: new Headers(init?.headers).get("authorization") });
+      return Promise.resolve(url === comment
+        ? new Response(null, { status: 302, headers: { location: cdn } })
+        : new Response(url === description ? new Uint8Array([1]) : new Uint8Array([2]), { headers: { "Content-Type": "image/png" } }));
+    };
+    const auth = { linear: () => "lin", github: () => Promise.resolve({ authorization: "token gh" }) };
+    const assets = await localizeRecordMedia(
+      "issue:first",
+      [
+        `![Description](${description})`,
+        `<details>\n<summary>Proof</summary>\n<table><tr><td><img alt="Comment" width="320" src="${comment}" /></td></tr></table>\n</details>`,
+        `![Untrusted](http://127.0.0.1/elsewhere) ![Forged](${forged})`,
+      ],
+      [description], cache, fetch, auth,
+    );
+    const descriptionRef = assets.attachments.get(description)!;
+    const commentRef = /!\[Comment\]\(([^ ]+) "w=320"\)/.exec(assets.bodies[1] ?? "")?.[1];
+    expect(assets.bodies[0]).toBe(`![Description](${descriptionRef})`);
+    expect(commentRef).not.toBe(descriptionRef);
+    expect(commentRef).toMatch(/^\/reviews\/media\/[a-f0-9]{40}\.png\/[a-f0-9]{32}$/);
+    expect(assets.bodies.join("\n")).not.toMatch(/LINEAR_SIGNATURE|CDN_SIGNATURE/);
+    expect(assets.bodies[2]).toContain(`![Forged](${UNAVAILABLE_MEDIA})`);
+    expect(calls).toEqual([
+      { url: description, auth: "lin" },
+      { url: comment, auth: "token gh" },
+      { url: cdn, auth: null },
+    ]);
+    const [name, token] = descriptionRef.split("/").slice(-2);
+    expect(cache.open(name!, token!)).not.toBeNull();
+    expect(cache.open(name!, "0".repeat(32))).toBeNull();
+    const other = await localizeRecordMedia("issue:other", [], [description], cache, fetch, auth);
+    expect(other.attachments.get(description)).not.toBe(descriptionRef);
   });
 });

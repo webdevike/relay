@@ -14,7 +14,7 @@
 // after its due date (a field it doesn't change keeps Linear's due date or the draft's start).
 
 import { createHash } from "node:crypto";
-import { TicketStateType, type TicketMutation, type TicketPlanRow } from "@relay/protocol";
+import { plainInlineQuote, TicketStateType, type TicketMutation, type TicketPlanRow } from "@relay/protocol";
 import { z } from "zod";
 import { HostError, ProviderRejected, publicError } from "./errors";
 import type { CheckResult, MutationExecutor, SettledRow } from "./gate";
@@ -44,9 +44,15 @@ const PROJECT = `query TicketProject($id: String!) { project(id: $id) { id name 
 const COMMENT_REF = `query TicketCommentRef($id: String!) { comment(id: $id) { id body updatedAt resolvedAt user { id } parent { id } issue { id identifier } documentContent { id } } }`;
 const COMMENT_REPLIES = `query TicketCommentReplies($id: String!) { comment(id: $id) { id body updatedAt user { id } issue { identifier } documentContent { id } children(first: 250) { nodes { id } pageInfo { hasNextPage } } } }`;
 const COMMENT_REACTIONS = `query TicketCommentReactions($id: String!) { comment(id: $id) { id reactions { id emoji user { id } } } }`;
+const ISSUE_REACTIONS = `query BoardIssueReactions($id: String!) { issue(id: $id) { reactions { id emoji user { id } } } }`;
+const ISSUE_LABELS = `query BoardIssueLabels($id: String!) { issue(id: $id) { identifier team { id } labels { nodes { id } } } }`;
+const ADD_LABEL = `mutation BoardAddLabel($id: String!, $labelId: String!) { issueAddLabel(id: $id, labelId: $labelId) { success } }`;
 const COMMENT_EXISTS = `query TicketCommentExists($id: ID!) { comments(filter: { id: { eq: $id } }) { nodes { id url } } }`;
 const ISSUE_UPDATE = `mutation TicketIssueUpdate($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success issue { id identifier url } } }`;
 const ISSUE_CREATE = `mutation TicketIssueCreate($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { id identifier url } } }`;
+const BOARD_PARENT = `query BoardParent($id: String!) { issue(id: $id) { id identifier team { id } } }`;
+const BOARD_LINKS = `query BoardLinks($id: String!) { issue(id: $id) { id identifier attachments(first: 250) { nodes { id title url } pageInfo { hasNextPage } } } }`;
+const ATTACH_LINK = `mutation BoardAttachLink($input: AttachmentCreateInput!) { attachmentCreate(input: $input) { success attachment { id } } }`;
 const ISSUE_SUBSCRIBE = `mutation TicketIssueSubscribe($id: String!) { issueSubscribe(id: $id) { success } }`;
 const ISSUE_UNSUBSCRIBE = `mutation TicketIssueUnsubscribe($id: String!) { issueUnsubscribe(id: $id) { success } }`;
 const COMMENT_CREATE = `mutation TicketCommentCreate($input: CommentCreateInput!) { commentCreate(input: $input) { success comment { id url } } }`;
@@ -259,7 +265,10 @@ async function commentTarget(gql: LinearGql, m: Of<"comment">, issue: NonNullabl
   const problem = targetProblem(m, issue.identifier, doc);
   if (problem !== null) return { problem };
   const description = issue.description ?? "";
-  if (m.parentId === undefined && m.quotedText !== undefined && !description.includes(m.quotedText)) return { problem: `That text isn't in ${issue.identifier}'s description any more` };
+  if (m.parentId === undefined && m.quotedText !== undefined && !description.includes(m.quotedText)) {
+    const normalized = plainInlineQuote(m.quotedText);
+    if (!normalized || !plainInlineQuote(description).includes(normalized)) return { problem: `That text isn't in ${issue.identifier}'s description any more` };
+  }
   const root = m.parentId === undefined ? { rev: "" } : await checkReplyRoot(gql, m, issue.id, doc);
   if ("problem" in root) return root;
   return { rev: digest(issue.id, doc, m.documentContentId === undefined ? "" : description, root.rev) };
@@ -357,25 +366,29 @@ function resolveOps(gql: LinearGql): KindOps<Of<"resolve">> {
   };
 }
 
-function reactOps(gql: LinearGql, viewerId: () => string | null): KindOps<Of<"react">> {
-  const mine = async (m: Of<"react">): Promise<{ id: string } | null | undefined> => {
-    const { comment } = await ask(gql, COMMENT_REACTIONS, { id: m.commentId }, CommentReactions);
-    return comment === null ? null : comment.reactions.find((r) => r.emoji === m.emoji && r.user !== null && r.user.id === viewerId());
+function reactOps(gql: LinearGql, viewerId: () => string | null): KindOps<Of<"react" | "issueReact">> {
+  const mine = async (m: Of<"react" | "issueReact">): Promise<{ id: string } | null | undefined> => {
+    const node = m.kind === "react"
+      ? (await ask(gql, COMMENT_REACTIONS, { id: m.commentId }, CommentReactions)).comment
+      : (await ask(gql, ISSUE_REACTIONS, { id: m.issueId }, z.object({ issue: CommentReactions.shape.comment }))).issue;
+    return node === null ? null : node.reactions.find((r) => r.emoji === m.emoji && r.user?.id === viewerId());
   };
   return {
     async check(m) {
       if (viewerId() === null) return invalid("No Linear account resolved");
       if ((await mine(m)) === null) return invalid(GONE);
-      return { ok: true, revision: "comment", summary: `${m.on ? "React" : "Remove reaction"} ${m.emoji}` };
+      return { ok: true, revision: m.kind, summary: `${m.on ? "React" : "Remove reaction"} ${m.emoji}` };
     },
     async run(m, opId) {
       const current = await mine(m);
-      if (m.on && current === undefined) await mutate(gql, REACTION_CREATE, { input: { id: opId, commentId: m.commentId, emoji: m.emoji } });
+      if (current === null) throw new ProviderRejected(GONE);
+      if (m.on && current === undefined) await mutate(gql, REACTION_CREATE, { input: { id: opId, ...(m.kind === "react" ? { commentId: m.commentId } : { issueId: m.issueId }), emoji: m.emoji } });
       if (!m.on && current) await mutate(gql, REACTION_DELETE, { id: current.id });
-      return { id: m.commentId };
+      return { id: m.kind === "react" ? m.commentId : m.issueId };
     },
     async reconcile(m) {
-      return Boolean(await mine(m)) === m.on ? "done" : "notDone";
+      const found = await mine(m);
+      return found !== null && Boolean(found) === m.on ? "done" : "notDone";
     },
   };
 }
@@ -625,6 +638,61 @@ export async function startsSaveCheck(gql: LinearGql, rows: readonly TicketPlanR
   return new Map(rows.map((r) => [r.opId, startNowProblem(r, live.get(r.issueId))]));
 }
 
+function newIssueOps(gql: LinearGql, viewerId: () => string | null): KindOps<Of<"newIssue">> {
+  return {
+    async check(m) {
+      const { team } = await ask(gql, TEAM_STATES, { id: m.teamId }, TeamStates);
+      const state = team?.states.nodes.find((s) => s.id === m.stateId);
+      if (!team || !state) return invalid("That team or status is no longer available");
+      let parent = "";
+      if (m.parentId !== null) {
+        const { issue } = await ask(gql, BOARD_PARENT, { id: m.parentId }, z.object({ issue: z.object({ id: z.string(), identifier: z.string(), team: Ref }).nullable() }));
+        if (!issue || issue.team.id !== team.id) return invalid("The parent is unavailable or belongs to another team");
+        parent = issue.identifier;
+      }
+      return { ok: true, revision: digest(team.id, state.id, state.name, parent), summary: `Create ${parent ? `a sub-issue of ${parent}` : `an issue in ${team.key}`} assigned to you (${state.name}): ${m.title}`, text: m.description };
+    },
+    async run(m, opId) {
+      const { kind: _kind, parentId, ...fields } = m;
+      const issue = issueResult(await mutate(gql, ISSUE_CREATE, { input: { ...fields, id: opId, assigneeId: viewerId(), ...(parentId ? { parentId } : {}) } }));
+      if (issue.id !== opId || !issue.key) throw new HostError("Linear did not identify the created issue");
+      return issue;
+    },
+    async reconcile(_m, opId) {
+      const { issues } = await ask(gql, ISSUE_EXISTS, { id: opId }, IssueExists);
+      return issues.nodes.some((i) => i.id === opId) ? "done" : "notDone";
+    },
+  };
+}
+
+function linkOps(gql: LinearGql): KindOps<Of<"attachLink">> {
+  const links = (id: string) => ask(gql, BOARD_LINKS, { id }, z.object({
+    issue: z.object({ id: z.string(), identifier: z.string(), attachments: z.object({
+      nodes: z.array(z.object({ id: z.string(), title: z.string(), url: z.string() })),
+      pageInfo: z.object({ hasNextPage: z.boolean() }),
+    }) }).nullable(),
+  }));
+  return {
+    async check(m) {
+      const { issue } = await links(m.issueId);
+      if (!issue) return invalid(GONE);
+      // attachmentCreate is an upsert on URL. Don't overwrite an existing resource.
+      if (issue.attachments.nodes.some((a) => a.url === m.url)) return invalid("This resource is already linked");
+      if (issue.attachments.pageInfo.hasNextPage) return invalid("This ticket has more resources than Relay can check. Add it in Linear.");
+      return { ok: true, revision: issue.id, summary: `Add resource to ${issue.identifier}: ${m.title}`, text: m.url };
+    },
+    async run(m, id) {
+      const { kind: _kind, ...fields } = m;
+      const { attachment } = z.object({ attachment: Ref }).parse(await mutate(gql, ATTACH_LINK, { input: { ...fields, id } }));
+      return { id: attachment.id };
+    },
+    async reconcile(m, id) {
+      const { issue } = await links(m.issueId);
+      return issue?.attachments.nodes.some((a) => a.id === id && a.url === m.url) ? "done" : "notDone";
+    },
+  };
+}
+
 /**
  * The Linear family's executor; `viewerId` is the Linear account the host acts as. `guard` runs
  * immediately before every mutation request (each plan row, after every awaited read) and throws
@@ -636,6 +704,23 @@ export function linearExecutor(raw: LinearGql, viewerId: () => string | null, gu
     return raw(query, variables);
   };
   const table: KindTable = {
+    newIssue: newIssueOps(gql, viewerId),
+    attachLink: linkOps(gql),
+    issueReact: reactOps(gql, viewerId),
+    addLabel: {
+      async check(m) {
+        const { issue } = await ask(gql, ISSUE_LABELS, { id: m.issueId }, z.object({ issue: z.object({ identifier: z.string(), team: Ref, labels: Nodes(Ref) }).nullable() }));
+        return issue ? { ok: true, revision: issue.team.id, summary: `Add a label to ${issue.identifier}` } : invalid(GONE);
+      },
+      async run(m) {
+        await mutate(gql, ADD_LABEL, { id: m.issueId, labelId: m.labelId });
+        return { id: m.issueId };
+      },
+      async reconcile(m) {
+        const { issue } = await ask(gql, ISSUE_LABELS, { id: m.issueId }, z.object({ issue: z.object({ labels: Nodes(Ref) }).nullable() }));
+        return issue?.labels.nodes.some((l) => l.id === m.labelId) ? "done" : "notDone";
+      },
+    },
     setState: stateOps(gql),
     comment: commentOps(gql),
     editComment: editOps(gql, viewerId),

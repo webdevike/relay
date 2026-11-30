@@ -15,18 +15,25 @@
 // account the device showed (`tickets.status` identity.linear.viewerId): the host refuses
 // `identity` when it no longer acts as that account, so a stale client never writes as another one.
 //
-// Only sent to a host whose `welcome.features` has TICKETS_FEATURE; `prepare`/`commit` only when it
-// also has TICKETS_WRITES_FEATURE. An older host closes the socket on an unknown frame.
+// TICKETS_FEATURE is the synced board. TICKETS_DISCUSSION_FEATURE also serves ticket detail and
+// prepare/commit for discussion kinds. An older host closes the socket on an unknown frame.
 //
-// Pure module: zod only, no imports from the rest of the protocol (index.ts re-exports it).
+// Pure wire schemas; no provider clients or I/O.
 import { z } from "zod";
+import { recordWebLink } from "./record-media";
 
 /** Synced tickets: `tickets.req`, `tickets.snapshot`, `tickets.delta`, `tickets.status`. */
 export const TICKETS_FEATURE = "tickets";
 /** The host's MutationGate is open: `prepare`/`commit` write to Linear as Isaac. */
 export const TICKETS_WRITES_FEATURE = "tickets.writes";
+/** Ticket discussion and its narrow write gate, with or without a synced board. */
+export const TICKETS_DISCUSSION_FEATURE = "tickets.discussion";
 /** Reviews PR actions (merge, rerun, request review, reactions, inline comments) on `reviews.req`. */
 export const REVIEWS_ACTIONS_FEATURE = "reviews.actions";
+/** Gated PR discussion, including contextual conversation replies. */
+export const REVIEWS_DISCUSSION_FEATURE = "reviews.discussion";
+/** A full-actions host can bind a submitted review to the exact reviewed commit. */
+export const REVIEWS_SUBMIT_FEATURE = "reviews.submit";
 /** Reviews Guide v2 on `reviews.req`. */
 export const REVIEWS_GUIDE2_FEATURE = "reviews.guide2";
 /** Reviews item sessions with any registry assistant: `agent` on `astraAsk`/`astra`. */
@@ -45,6 +52,8 @@ export const MAX_TICKET_PRS = 20;
 export const MAX_TICKET_WATCH = 50;
 /** Rows one Apply plan writes. */
 export const MAX_TICKET_PLAN_ROWS = 200;
+/** Optional user guidance sent only to Astra's private planning session. */
+export const MAX_REPLAN_INSTRUCTION = 1000;
 /** A `watch` lasts at most this long; devices refresh it. */
 export const MAX_TICKET_WATCH_TTL_MS = 60 * 60_000;
 
@@ -129,6 +138,8 @@ export const Ticket = z.object({
   team: z.object({ id: Id, key: z.string().min(1).max(40) }),
   priority: TicketPriority,
   prioritySortOrder: z.number().finite(),
+  /** Linear's estimate, if the host synced it. */
+  estimate: z.number().finite().nonnegative().nullable().optional(),
   assignee: TicketActor.nullable(),
   creator: TicketActor.nullable(),
   labels: z.array(z.object({ id: Id, name: Name, color: z.string().max(40) })).max(50),
@@ -305,6 +316,10 @@ export type TicketsBoard = z.infer<typeof TicketsBoard>;
 export const TicketDetail = TicketBoardFacts.extend({
   description: Ticket.shape.description,
   comments: z.array(TicketComment).max(MAX_TICKET_COMMENTS),
+  /** Provider attachment titles with a plain HTTPS link or a Relay media capability. */
+  resources: z.array(z.object({ title: z.string().min(1).max(200), url: z.string().min(1).max(2048) })).max(24).optional(),
+  availableLabels: Ticket.shape.labels.optional(),
+  reactions: TicketComment.shape.reactions.optional(),
   /**
    * Set when the host bounded the page (about 1 MiB) or answered from its cache during an outage:
    * the description was cut, and how many older comments were left out (open it in Linear for them).
@@ -340,7 +355,12 @@ export const TicketsStatus = z.object({
     github: z.object({ login: z.string().min(1).max(100) }).nullable(),
   }),
   /** Host config: sync on (`features.tickets`), writes open (`features.ticketsWrites`, no dry run). */
-  features: z.object({ tickets: z.boolean(), writes: z.boolean() }),
+  features: z.object({
+    tickets: z.boolean(),
+    writes: z.boolean(),
+    issueActions: z.boolean().optional(),
+    replanInstructions: z.boolean().optional(),
+  }),
   freshness: z.object({
     lastSyncAt: ms.nullable(),
     /** One line for the toolbar (also why sync is off). */
@@ -401,6 +421,8 @@ export const TicketMutation = z.discriminatedUnion("kind", [
     on: z.boolean(),
   }),
   z.object({ kind: z.literal("subscribe"), issueId: Id, on: z.boolean() }),
+  z.object({ kind: z.literal("issueReact"), issueId: Id, emoji: z.string().min(1).max(64), on: z.boolean() }),
+  z.object({ kind: z.literal("addLabel"), issueId: Id, labelId: Id }),
   /** New issue from a comment, created with `id: opId`. */
   z.object({
     kind: z.literal("createIssue"),
@@ -414,6 +436,20 @@ export const TicketMutation = z.discriminatedUnion("kind", [
     referenceCommentId: Id,
   }),
   z.object({
+    kind: z.literal("newIssue"),
+    teamId: Id,
+    stateId: Id,
+    parentId: Id.nullable(),
+    title: z.string().trim().min(1).max(500),
+    description: z.string().max(MAX_TICKET_TEXT),
+  }),
+  z.object({
+    kind: z.literal("attachLink"),
+    issueId: Id,
+    title: z.string().trim().min(1).max(500),
+    url: z.string().max(2000).refine((s) => recordWebLink(s) !== null, "Use an ordinary HTTPS resource link without credentials or signatures"),
+  }),
+  z.object({
     kind: z.literal("applyPlan"),
     rows: z.array(TicketPlanRow).min(1).max(MAX_TICKET_PLAN_ROWS),
   }),
@@ -421,11 +457,28 @@ export const TicketMutation = z.discriminatedUnion("kind", [
 export type TicketMutation = z.infer<typeof TicketMutation>;
 export type TicketMutationKind = TicketMutation["kind"];
 
+/** The narrow host contract writes only to Linear comment threads. */
+export function ticketDiscussionMutation(kind: TicketMutationKind): boolean {
+  return kind === "comment" || kind === "react" || kind === "editComment" || kind === "deleteComment" || kind === "resolve";
+}
+
+/** Compare provider Markdown with rendered quote text, without rewriting the quote sent to Linear. */
+export function plainInlineQuote(text: string): string {
+  return text
+    .replace(/^[ \t]{0,3}(?:(?:>[ \t]*)+|#{1,6}[ \t]+|(?:[-+*]|\d+[.)])[ \t]+|(?:`{3,}|~{3,}).*$)/gm, "")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/(\*\*|__|~~|`)/g, "")
+    .replace(/(^|\s)[*_]([^*_\s][^*_]*)[*_](?=\s|$|[.,;:!?])/g, "$1$2")
+    .replace(/\s/g, "");
+}
+
 /** Kinds that always need `prepare` then `commit {approvalId}`; `setState` does when its target is terminal. */
 export const CONFIRMED_TICKET_MUTATIONS: ReadonlySet<TicketMutationKind> = new Set([
   "comment",
   "deleteComment",
   "createIssue",
+  "newIssue",
+  "attachLink",
   "applyPlan",
 ]);
 
@@ -485,7 +538,12 @@ export const TicketsOp = z.discriminatedUnion("kind", [
     mutation: TicketMutation,
   }),
   /** Ask Astra (private item session) to re-plan a project or milestone; answers `proposal`. */
-  z.object({ kind: z.literal("replan"), projectId: Id, milestoneId: Id.optional() }),
+  z.object({
+    kind: z.literal("replan"),
+    projectId: Id,
+    milestoneId: Id.optional(),
+    instruction: z.string().trim().min(1).max(MAX_REPLAN_INSTRUCTION).optional(),
+  }),
 ]);
 export type TicketsOp = z.infer<typeof TicketsOp>;
 export type TicketsOpKind = TicketsOp["kind"];

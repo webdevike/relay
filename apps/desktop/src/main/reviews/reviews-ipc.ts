@@ -8,7 +8,7 @@
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { z } from 'zod'
-import type { ReviewApprove, ReviewPr, ReviewQueue, ReviewRow } from '@evaos/contract'
+import type { ReviewApprove, ReviewComment, ReviewPr, ReviewQueue, ReviewRow } from '@evaos/contract'
 import type { MainContext } from '../context'
 import type { ToolRun } from '../context-popover/pr-source'
 import { handle } from '../ipc/handle'
@@ -25,10 +25,9 @@ import {
   sendLine,
   workOf,
 } from './approve'
-import { REVIEWS_ACTIONS_FEATURE } from '@relay/protocol'
+import { REVIEWS_ACTIONS_FEATURE, REVIEWS_DISCUSSION_FEATURE, TICKETS_DISCUSSION_FEATURE, TICKETS_WRITES_FEATURE } from '@relay/protocol'
 import {
   LEGACY_COMMENT_REFUSED,
-  hostMedia,
   hostPrRead,
   registerPrActions,
   registerRemoteReviews,
@@ -38,7 +37,7 @@ import type { RelayFeatures, RelayFrames } from '../relay/client'
 import { createHostReviews, type HostReviews } from '../relay/host-reviews'
 import { checkState, rowStatusOf, type RawCheck } from './row-status'
 import { registerAstraSessions } from './astra-sessions'
-import { REVIEWS_MEDIA_DIR, isGithubUpload, isLinearUpload, localizeImages } from './review-media'
+import { hostMedia, REVIEWS_MEDIA_DIR, isGithubUpload, isLinearUpload, localizeProviderRecord } from './review-media'
 import { apiKey } from '../linear/linear-ipc'
 
 /** What the Guide is written from. */
@@ -122,7 +121,8 @@ interface Raw {
   isDraft: boolean
   /** GitHub's review decision; gh says "" or null without one. */
   reviewDecision?: string | null
-  author: { login: string } | null
+  author: { login: string; name?: string } | null
+  mergeable?: ReviewPr['mergeable']
   createdAt: string
   updatedAt: string
   body: string
@@ -156,9 +156,38 @@ interface Raw {
 }
 
 export const PR_JSON_FIELDS =
-  'number,title,url,state,isDraft,reviewDecision,author,createdAt,updatedAt,body,baseRefName,headRefName,headRefOid,baseRefOid,additions,deletions,commits,files,reviewRequests,latestReviews,reviews,comments,assignees,labels,milestone,projectItems,statusCheckRollup'
+  'number,title,url,state,isDraft,reviewDecision,mergeable,author,createdAt,updatedAt,body,baseRefName,headRefName,headRefOid,baseRefOid,additions,deletions,commits,files,reviewRequests,latestReviews,reviews,comments,assignees,labels,milestone,projectItems,statusCheckRollup'
 
 const CHECK_ORDER = ['fail', 'pending', 'pass', 'skipped']
+
+const RawReviewComment = z.object({
+  id: z.number(),
+  in_reply_to_id: z.number().optional(),
+  path: z.string(),
+  line: z.number().nullable().optional(),
+  original_line: z.number().nullable().optional(),
+  side: z.enum(['LEFT', 'RIGHT']).optional(),
+  user: z.object({ login: z.string() }).nullable(),
+  body: z.string(),
+  created_at: z.string(),
+})
+
+function lineCommentsOf(output: string): ReviewComment[] {
+  return z.array(z.array(RawReviewComment)).parse(JSON.parse(output)).flatMap((page) =>
+    page.map((row) => ({
+      id: row.id,
+      inReplyTo: row.in_reply_to_id ?? null,
+      path: row.path,
+      line: row.line ?? null,
+      originalLine: row.original_line ?? null,
+      side: row.side ?? 'RIGHT',
+      outdated: row.line == null,
+      author: row.user?.login ?? 'ghost',
+      body: row.body,
+      at: ms(row.created_at),
+    })),
+  ).sort((a, b) => a.at - b.at)
+}
 
 /** `gh pr view --json PR_JSON_FIELDS` plus its diff at `baseRefOid...headRefOid` as the page's PR. */
 export function toPr(repo: string, raw: Raw, diff: string): ReviewPr {
@@ -200,7 +229,8 @@ export function toPr(repo: string, raw: Raw, diff: string): ReviewPr {
     state: raw.state,
     draft: raw.isDraft,
     reviewDecision: raw.reviewDecision || null,
-    author: { login: login(raw.author), avatarUrl: null },
+    ...(raw.mergeable === undefined ? {} : { mergeable: raw.mergeable }),
+    author: { login: login(raw.author), ...(raw.author?.name ? { name: raw.author.name } : {}), avatarUrl: null },
     createdAt: ms(raw.createdAt),
     updatedAt: ms(raw.updatedAt),
     body: raw.body,
@@ -271,7 +301,7 @@ function routedPrRead(
 ): PrRead {
   const fromHost = frames && host ? hostPrRead(host, frames, media) : null
   return async (repo, number) => {
-    if (!fromHost || !frames?.hostHas(REVIEWS_ACTIONS_FEATURE)) return fromGh(repo, number)
+    if (!fromHost || !(frames?.hostHas(REVIEWS_ACTIONS_FEATURE) || frames?.hostHas(REVIEWS_DISCUSSION_FEATURE))) return fromGh(repo, number)
     try {
       return await fromHost(repo, number)
     } catch {
@@ -373,26 +403,33 @@ export function registerReviewsIpc(
     return { ...(await cached.queue), done: done() }
   })
 
-  // `gh auth token` once: GitHub's uploaded images open only signed in.
-  let token: Promise<string | null> | null = null
   const githubAuth = async (): Promise<Record<string, string>> => {
-    token ??= run('gh', ['auth', 'token'], cwd).then((r) =>
-      r.code === 0 && r.stdout.trim() ? r.stdout.trim() : null,
-    )
-    const t = await token
-    if (t === null) token = null
-    return t ? { authorization: `token ${t}` } : {}
+    const r = await run('gh', ['auth', 'token'], cwd)
+    const token = r.code === 0 ? r.stdout.trim() : ''
+    return token ? { authorization: `token ${token}` } : {}
   }
 
   const fromGh = async (repo: string, number: number): Promise<ReviewPr> => {
     const raw = JSON.parse(
       await gh(['pr', 'view', String(number), '-R', repo, '--json', PR_JSON_FIELDS]),
     ) as Raw
-    const pr = toPr(repo, raw, await diffAt(repo, raw.baseRefOid, raw.headRefOid))
+    const [diff, reviewComments] = await Promise.all([
+      diffAt(repo, raw.baseRefOid, raw.headRefOid),
+      gh(['api', `repos/${repo}/pulls/${number}/comments?per_page=100`, '--paginate', '--slurp'])
+        .then(lineCommentsOf)
+        .catch(() => null),
+    ])
+    const pr = toPr(repo, raw, diff)
     // GitHub's attachments need his login; `<img>` tags become markdown the page renders.
     const media = path.join(ctx.config.dir, REVIEWS_MEDIA_DIR)
+    let authorization: Promise<Record<string, string>> | undefined
     const sources = [
-      { match: isGithubUpload, headers: githubAuth },
+      {
+        match: isGithubUpload,
+        headers: (url: string) => new URL(url).hostname === 'github.com'
+          ? (authorization ??= githubAuth())
+          : Promise.resolve({}),
+      },
       // PR bodies carry Linear proof screenshots too.
       {
         match: isLinearUpload,
@@ -402,16 +439,21 @@ export function registerReviewsIpc(
         },
       },
     ]
-    const [body, timeline] = await Promise.all([
-      localizeImages(pr.body, media, sources),
+    const scope = `github:${repo.toLowerCase()}#${number}`
+    const [body, timeline, localizedComments] = await Promise.all([
+      localizeProviderRecord(pr.body, media, scope, sources),
       Promise.all(
         pr.timeline.map(async (t) => ({
           ...t,
-          body: await localizeImages(t.body, media, sources),
+          body: await localizeProviderRecord(t.body, media, scope, sources),
         })),
       ),
+      reviewComments && Promise.all(reviewComments.map(async (c) => ({
+        ...c,
+        body: await localizeProviderRecord(c.body, media, scope, sources),
+      }))),
     ])
-    return { ...pr, body, timeline }
+    return { ...pr, body, timeline, ...(localizedComments ? { reviewComments: localizedComments } : {}) }
   }
   const media = hostMedia(path.join(ctx.config.dir, REVIEWS_MEDIA_DIR), () => origin?.() ?? null)
   const readPr = routedPrRead(frames, host, media, fromGh)
@@ -419,13 +461,16 @@ export function registerReviewsIpc(
 
   handle(ctx, 'reviews.comment', async ({ repo, number, body }) => {
     // A capable host's comments go only through its gate (`reviews.prCommit`), never this way.
-    if (frames?.hostHas(REVIEWS_ACTIONS_FEATURE)) throw fail('use-gate', LEGACY_COMMENT_REFUSED)
+    if (frames?.hostHas(REVIEWS_ACTIONS_FEATURE) || frames?.hostHas(REVIEWS_DISCUSSION_FEATURE))
+      throw fail('use-gate', LEGACY_COMMENT_REFUSED)
     if (!writes) throw fail('dry-run', 'Test instance: the comment was not posted')
     const out = await gh(['pr', 'comment', String(number), '-R', repo, '--body', body])
     return { url: out.trim() }
   })
 
   handle(ctx, 'reviews.review', async ({ repo, number, event, body }) => {
+    if (frames?.hostHas(REVIEWS_ACTIONS_FEATURE) || frames?.hostHas(REVIEWS_DISCUSSION_FEATURE))
+      throw fail('use-gate', 'Reviews on this pull request require the Relay Host review gate.')
     if (!writes) throw fail('dry-run', 'Test instance: the review was not submitted')
     const flag = {
       approve: '--approve',
@@ -571,7 +616,11 @@ export function registerReviewsIpc(
     return next
   })
 
-  registerLinearInbox(ctx, { reads: readsGitHub, writes })
+  registerLinearInbox(ctx, {
+    reads: readsGitHub,
+    writes,
+    discussionGate: () => frames?.hostHas(TICKETS_WRITES_FEATURE) === true || frames?.hostHas(TICKETS_DISCUSSION_FEATURE) === true,
+  })
   registerSlackInbox(ctx, { reads: readsGitHub, tellAstra })
   registerAstraSessions(ctx)
 }

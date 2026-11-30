@@ -1,10 +1,11 @@
 /** Transcript text rendered from Markdown: headings, emphasis, lists, tables, blockquotes,
  * links, images, inline code, and fenced blocks (CodeBlock). */
-import { Fragment, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { createContext, Fragment, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Platform, Text as RNText, ScrollView, type TextStyle, View } from "react-native";
 import Animated, { FadeIn, ReduceMotion, useReducedMotion } from "react-native-reanimated";
+import { hostRecordMediaUrl, recordWebLink } from "@relay/protocol/record-media";
 import { liveQuery } from "@/connection";
-import { openChatLink } from "@/lib/links";
+import { openChatLink, openExternal } from "@/lib/links";
 import { useBoardsStore } from "@/state/boards";
 import { motion, radii, spacing, type, useColors } from "@/theme";
 import { BlockQuote } from "@/ui/BlockQuote";
@@ -35,6 +36,8 @@ export interface MessageTextProps {
   skipImages?: boolean;
   /** Animate only appended blocks and inline tails while a live reply grows. Existing content stays still. */
   streaming?: boolean;
+  /** Provider record on this Relay Host, or null when offline. Undefined keeps chat behavior. */
+  recordOrigin?: string | null;
 }
 
 /** Comfortable transcript measure without changing the smaller default body style. */
@@ -42,19 +45,44 @@ export const LARGE_BODY = { fontSize: 17, lineHeight: 26 } as const;
 /** Width of a list's marker column (bullet or number), which is also the indent of the item text. */
 const LIST_INDENT = 20;
 const BULLET = 6;
+const RecordOrigin = createContext<string | null | undefined>(undefined);
+
+function MessageImages({ images }: { images: MessageImage[] }) {
+  const origin = useContext(RecordOrigin);
+  if (origin === undefined) return <MarkdownImages images={images} />;
+  const allowed: MessageImage[] = [];
+  const unavailable: MessageImage[] = [];
+  for (const image of images) {
+    const src = hostRecordMediaUrl(image.src, origin);
+    if (src !== null) allowed.push({ ...image, src });
+    else unavailable.push(image);
+  }
+  return (
+    <>
+      {allowed.length > 0 && <MarkdownImages images={allowed} />}
+      {unavailable.map((image, i) => (
+        <Text key={i} color="textMuted">
+          {image.alt ? `${image.alt}: attachment unavailable` : "Attachment unavailable"}
+        </Text>
+      ))}
+    </>
+  );
+}
 
 export function MessageText({
   text,
   large = false,
   skipImages = false,
   streaming = false,
+  recordOrigin,
 }: MessageTextProps) {
   const body = large ? LARGE_BODY : type.body;
+  const allowWidgets = recordOrigin === undefined;
   const reducedMotion = useReducedMotion();
   // Images in a row share one tile stack (and one viewer), so they page together.
   const rows = useMemo(() => {
     const result: (Block | { kind: "images"; images: MessageImage[] })[] = [];
-    for (const block of parseBlocks(text)) {
+    for (const block of parseBlocks(text, allowWidgets)) {
       if (block.kind !== "image") {
         result.push(block);
         continue;
@@ -65,7 +93,7 @@ export function MessageText({
       else result.push({ kind: "images", images: [{ src: block.src, alt: block.alt }] });
     }
     return result;
-  }, [text, skipImages]);
+  }, [text, skipImages, allowWidgets]);
   const previous = useRef({ text, count: rows.length, streaming });
   const appending =
     streaming && previous.current.streaming && text.startsWith(previous.current.text);
@@ -73,32 +101,34 @@ export function MessageText({
     previous.current = { text, count: rows.length, streaming };
   }, [text, rows.length, streaming]);
   return (
-    <View>
-      {rows.map((row, i) => (
-        <Animated.View
-          key={i}
-          {...(appending && i >= previous.current.count && !reducedMotion
-            ? { entering: FadeIn.duration(motion.duration.base).reduceMotion(ReduceMotion.System) }
-            : {})}
-          style={{
-            marginTop:
-              i === 0
-                ? 0
-                : row.kind === "heading"
-                  ? spacing.xl
-                  : rows[i - 1]?.kind === "heading"
-                    ? spacing.sm
-                    : spacing.md,
-          }}
-        >
-          {row.kind === "images" ? (
-            <MarkdownImages images={row.images} />
-          ) : (
-            <BlockView block={row} body={body} streaming={streaming && !reducedMotion} />
-          )}
-        </Animated.View>
-      ))}
-    </View>
+    <RecordOrigin.Provider value={recordOrigin}>
+      <View>
+        {rows.map((row, i) => (
+          <Animated.View
+            key={i}
+            {...(appending && i >= previous.current.count && !reducedMotion
+              ? { entering: FadeIn.duration(motion.duration.base).reduceMotion(ReduceMotion.System) }
+              : {})}
+            style={{
+              marginTop:
+                i === 0
+                  ? 0
+                  : row.kind === "heading"
+                    ? spacing.xl
+                    : rows[i - 1]?.kind === "heading"
+                      ? spacing.sm
+                      : spacing.md,
+            }}
+          >
+            {row.kind === "images" ? (
+              <MessageImages images={row.images} />
+            ) : (
+              <BlockView block={row} body={body} streaming={streaming && !reducedMotion} />
+            )}
+          </Animated.View>
+        ))}
+      </View>
+    </RecordOrigin.Provider>
   );
 }
 
@@ -189,7 +219,7 @@ function BlockView({
         />
       );
     case "image":
-      return <MarkdownImages images={[{ src: block.src, alt: block.alt }]} />;
+      return <MessageImages images={[{ src: block.src, alt: block.alt }]} />;
   }
 }
 
@@ -373,10 +403,12 @@ function Inlines({
   fontSize?: number;
 }) {
   const colors = useColors();
+  const record = useContext(RecordOrigin) !== undefined;
   return (
     <Fragment>
       {runs.map((run, i) => {
         const style: TextStyle = {};
+        const href = record && run.href !== undefined ? recordWebLink(run.href) ?? undefined : run.href;
         if (run.bold === true) style.fontWeight = "600";
         if (run.italic === true) style.fontStyle = "italic";
         if (run.strike === true) style.textDecorationLine = "line-through";
@@ -386,12 +418,11 @@ function Inlines({
           style.color = colors.text;
           style.backgroundColor = colors.surfaceRaised;
         }
-        if (run.href !== undefined) {
+        if (href !== undefined) {
           style.color = colors.accent;
           if (run.code !== true)
             style.textDecorationLine = run.strike === true ? "underline line-through" : "underline";
         }
-        const href = run.href;
         return (
           <RNText
             key={i}
@@ -401,7 +432,8 @@ function Inlines({
               href === undefined
                 ? undefined
                 : () => {
-                    openChatLink(href, true);
+                    if (record) openExternal(href);
+                    else openChatLink(href, true);
                   }
             }
           >

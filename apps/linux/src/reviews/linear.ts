@@ -9,6 +9,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { LinearTicket, ReviewItem } from "@relay/protocol";
+import { RECORD_MEDIA_EXT, RECORD_MEDIA_NAME, RECORD_MEDIA_PREFIX } from "@relay/protocol/record-media";
 import { z } from "zod";
 import { sameToken } from "../drops/serve";
 import type { DropBlob } from "../seams";
@@ -241,13 +242,7 @@ const TICKET_QUERY = `query($id: String!) {
   }
 }`;
 
-const MIME: Record<string, string> = {
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".gif": "image/gif",
-  ".webp": "image/webp",
-};
-const MEDIA_NAME = /^[0-9a-f]{40}\.(png|jpg|gif|webp)$/;
+const MIME = new Map<string, string>(Object.entries(RECORD_MEDIA_EXT).map(([type, ext]) => [ext, type]));
 
 const CommentMade = z.object({
   commentCreate: z.object({
@@ -310,17 +305,17 @@ export class ReviewMedia {
 
   /** The host-relative path a device prefixes with the host's base URL. */
   path(name: string): string {
-    return `/reviews/media/${name}/${this.token(name)}`;
+    return `${RECORD_MEDIA_PREFIX}${name}/${this.token(name)}`;
   }
 
   /** A downloaded file iff `token` is its token; null otherwise. */
   open(name: string, token: string): DropBlob | null {
-    if (!MEDIA_NAME.test(name) || !sameToken(this.token(name), token)) return null;
+    if (!RECORD_MEDIA_NAME.test(name) || !sameToken(this.token(name), token)) return null;
     const file = join(this.dir, name);
     try {
       return {
         path: file,
-        mimeType: MIME[name.slice(name.lastIndexOf("."))] ?? "application/octet-stream",
+        mimeType: MIME.get(name.slice(name.lastIndexOf("."))) ?? "application/octet-stream",
         name,
         size: statSync(file).size,
       };

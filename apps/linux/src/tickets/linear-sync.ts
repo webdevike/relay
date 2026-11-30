@@ -9,11 +9,12 @@
 // membership in batches of 50 (id-only), so it completes however many issues Isaac has, and what
 // left is tombstoned; a key Linear no longer answers (access lost) is tombstoned when seen.
 
-import { TERMINAL_TICKET_STATE_TYPES, type Ticket, type TicketComment, type TicketPrRef, type TicketStateType } from "@relay/protocol";
-import { rewriteImages } from "@relay/protocol/markdown-images";
+import { TERMINAL_TICKET_STATE_TYPES, type Ticket, type TicketComment, type TicketDetail, type TicketPrRef, type TicketStateType } from "@relay/protocol";
+import { redactUrls, rewriteImages } from "@relay/protocol/markdown-images";
+import { isPrivateRecordUrl, RECORD_MEDIA_PREFIX, recordWebLink } from "@relay/protocol/record-media";
 import { z } from "zod";
-import type { LinearGql } from "../reviews/linear";
-import { isGithubUpload, isLinearUpload, UNAVAILABLE_MEDIA } from "../reviews/media";
+import type { Fetch, LinearGql, ReviewMedia } from "../reviews/linear";
+import { isGithubUpload, isLinearUpload, localizeRecordMedia, UNAVAILABLE_MEDIA } from "../reviews/media";
 import { MENTION_NOTICES, type LinearNotice } from "./attention";
 import { HostError } from "./errors";
 import type { IssueEntry, TicketsStore } from "./store";
@@ -68,13 +69,15 @@ const IssueNode = z.object({
   url: z.string(),
   priority: z.number(),
   prioritySortOrder: z.number(),
+  estimate: z.number().finite().nonnegative().nullable().optional(),
   dueDate: z.string().nullable(),
   startedAt: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
   documentContent: z.object({ id: z.string() }).nullable().optional(),
   state: z.object({ id: z.string(), name: z.string(), type: z.string(), color: z.string() }),
-  team: z.object({ id: z.string(), key: z.string() }),
+  team: z.object({ id: z.string(), key: z.string(), labels: z.object({ nodes: z.array(z.object({ id: z.string(), name: z.string(), color: z.string() })) }).optional() }),
+  reactionData: z.unknown().optional(),
   assignee: Person.nullable(),
   creator: Person.nullable(),
   labels: z.object({ nodes: z.array(z.object({ id: z.string(), name: z.string(), color: z.string() })) }),
@@ -84,7 +87,7 @@ const IssueNode = z.object({
   children: z.object({ nodes: z.array(Link.extend({ state: z.object({ type: z.string() }) })) }),
   relations: z.object({ nodes: z.array(z.object({ type: z.string(), relatedIssue: Link })) }),
   inverseRelations: z.object({ nodes: z.array(z.object({ type: z.string(), issue: Link })) }),
-  attachments: z.object({ nodes: z.array(z.object({ url: z.string() })) }),
+  attachments: z.object({ nodes: z.array(z.object({ url: z.string(), title: z.string().optional() })) }),
   subscribers: z.object({ nodes: z.array(z.object({ id: z.string() })) }),
   comments: z.object({ nodes: z.array(CommentNode) }),
 });
@@ -95,7 +98,7 @@ const COMMENT_FIELDS = `id body url createdAt editedAt resolvedAt quotedText doc
 
 /** Everything a board card and its attention need; `comments` sets how many. */
 export const issueFields = (comments: string): string => `
-  id identifier title description url priority prioritySortOrder dueDate startedAt createdAt updatedAt
+  id identifier title description url priority prioritySortOrder estimate dueDate startedAt createdAt updatedAt
   documentContent { id }
   state { id name type color } team { id key }
   assignee { id name avatarUrl url } creator { id name avatarUrl url }
@@ -105,7 +108,7 @@ export const issueFields = (comments: string): string => `
   children { nodes { id identifier title state { type } } }
   relations { nodes { type relatedIssue { id identifier title } } }
   inverseRelations { nodes { type issue { id identifier title } } }
-  attachments { nodes { url } }
+  attachments { nodes { title url } }
   subscribers { nodes { id } }
   comments(${comments}) { nodes { ${COMMENT_FIELDS} } }`;
 
@@ -119,7 +122,8 @@ const ISSUES_QUERY = `query($filter: IssueFilter, $after: String, $first: Int!) 
     nodes { ${issueFields(`last: ${String(KEPT_COMMENTS)}`)} } pageInfo { hasNextPage endCursor } } }`;
 const IDS_QUERY = `query($filter: IssueFilter, $after: String, $first: Int!) {
   issues(filter: $filter, after: $after, first: $first) { nodes { identifier } pageInfo { hasNextPage endCursor } } }`;
-const DETAIL_QUERY = `query($id: String!) { issue(id: $id) { ${issueFields("first: 250")} } }`;
+const DETAIL_QUERY = `query($id: String!) { issue(id: $id) { ${issueFields("first: 250")}
+  reactionData team { labels(first: 50, filter: { isGroup: { eq: false } }) { nodes { id name color } } } } }`;
 const NOTICES_QUERY = `{ notifications(first: 100) { nodes {
   type createdAt ... on IssueNotification { issue { identifier } comment { id } } } } }`;
 
@@ -199,12 +203,6 @@ function reactionsOf(data: unknown): TicketComment["reactions"] {
   }));
 }
 
-/** A query parameter that carries a credential: GitHub's private-image `jwt`, signed storage or CDN links. */
-const SIGNED_PARAM = /[?&;](jwt|x-amz-(signature|credential|security-token)|x-goog-(signature|credential)|signature|sig|token|access_token|expires)=/i;
-
-/** An upload only the host's credentials open (GitHub's, Linear's) or any signed link. */
-const privateMedia = (url: string): boolean => isGithubUpload(url) || isLinearUpload(url) || SIGNED_PARAM.test(url);
-
 /**
  * Ticket text (description, comment, quote) with provider media made safe before it is cached or
  * sent, as Reviews' media localizer answers a source it can't serve: the shared media grammar
@@ -213,7 +211,7 @@ const privateMedia = (url: string): boolean => isGithubUpload(url) || isLinearUp
  * entities or escapes), so neither the URL nor its signature leaves the host.
  */
 export function safeTicketText(text: string): string {
-  return rewriteImages(text, (url) => (privateMedia(url) ? UNAVAILABLE_MEDIA : undefined), privateMedia);
+  return rewriteImages(text, (url) => (isPrivateRecordUrl(url) || url.startsWith(RECORD_MEDIA_PREFIX) ? UNAVAILABLE_MEDIA : undefined), isPrivateRecordUrl);
 }
 
 export function toComment(c: CommentNode): TicketComment {
@@ -246,9 +244,10 @@ export function toEntry(i: IssueNode, viewerId: string | null): IssueEntry {
     description: safeTicketText(i.description ?? "").slice(0, 100_000),
     url: i.url,
     state: { ...i.state, type },
-    team: i.team,
+    team: { id: i.team.id, key: i.team.key },
     priority: Math.min(4, Math.max(0, Math.round(i.priority))),
     prioritySortOrder: i.prioritySortOrder,
+    ...(i.estimate === undefined ? {} : { estimate: i.estimate }),
     assignee: actor(i.assignee),
     creator: actor(i.creator),
     labels: i.labels.nodes.slice(0, 50),
@@ -308,6 +307,61 @@ export interface LinearSyncDeps {
   readonly gql: LinearGql;
   readonly store: TicketsStore;
   readonly now: () => number;
+}
+
+export interface IssueMedia {
+  readonly cache: ReviewMedia;
+  readonly fetch: Fetch;
+  readonly linearKey: () => string | null;
+  readonly github: () => Promise<Record<string, string>>;
+  /** Hash of the key used for this parent read, not the key itself. */
+  readonly identity: string;
+}
+
+const MAX_RESOURCES = 24;
+const MAX_RESOURCE_URL = 2048;
+
+async function localizeIssue(issue: IssueNode, entry: IssueEntry, media?: IssueMedia): Promise<IssueEntry> {
+  const attachments = issue.attachments.nodes.filter((a) =>
+    a.url.length <= MAX_RESOURCE_URL && (isLinearUpload(a.url) || isGithubUpload(a.url) || recordWebLink(a.url) !== null),
+  ).slice(0, MAX_RESOURCES);
+  const resources: NonNullable<TicketDetail["resources"]> = [];
+  const comments = media === undefined ? [] : issue.comments.nodes.slice().sort((a, b) => (ms(a.createdAt) ?? 0) - (ms(b.createdAt) ?? 0));
+  const text = media === undefined ? null : await localizeRecordMedia(
+    `linear:${media.identity}:${issue.id}`,
+    [issue.description?.slice(0, 100_000) ?? "", ...comments.flatMap((c) => [c.body.slice(0, 20_000), c.quotedText?.slice(0, 20_000) ?? ""])],
+    attachments.map((a) => a.url), media.cache, media.fetch, { linear: media.linearKey, github: media.github },
+  );
+  const seen = new Set<string>();
+  for (const item of attachments) {
+    if (seen.has(item.url)) continue;
+    seen.add(item.url);
+    const publicUrl = recordWebLink(item.url);
+    const url = publicUrl ?? text?.attachments.get(item.url) ?? UNAVAILABLE_MEDIA;
+    const title = redactUrls(item.title ?? "", isPrivateRecordUrl).trim().slice(0, 200) || (publicUrl === null ? "Attachment" : new URL(publicUrl).hostname);
+    if (url.length <= MAX_RESOURCE_URL) resources.push({ title, url });
+  }
+  return {
+    ...entry,
+    resources,
+    properties: {
+      availableLabels: (issue.team.labels?.nodes ?? []).slice(0, 50),
+      reactions: reactionsOf(issue.reactionData).slice(0, 16).map((r) => ({ ...r, users: r.users.slice(0, 24).map((u) => ({ id: u.id, name: u.name.slice(0, 80), avatarUrl: null })) })),
+    },
+    ...(text === null ? {} : {
+      ticket: { ...entry.ticket, description: (text.bodies[0] ?? "").slice(0, 100_000) },
+      comments: entry.comments.map((c, i) => ({
+        ...c, body: text.bodies[i * 2 + 1]?.slice(0, 20_000) ?? c.body,
+        quotedText: c.quotedText === null ? null : text.bodies[i * 2 + 2]?.slice(0, 20_000) ?? c.quotedText,
+      })),
+    }),
+  };
+}
+
+/** The live issue and comments, without enrolling it in or reading from board sync. */
+export async function readIssueDetail(gql: LinearGql, key: string, viewerId: string | null, media?: IssueMedia): Promise<IssueEntry | null> {
+  const { issue } = IssueOne.parse(await gql(DETAIL_QUERY, { id: key }));
+  return issue === null ? null : localizeIssue(issue, toEntry(issue, viewerId), media);
 }
 
 export class LinearSync {
@@ -439,12 +493,12 @@ export class LinearSync {
     store.purgeTombstones(TOMBSTONE_KEEP_MS);
   }
 
-  /** One issue with every comment (the ticket page); null when Linear no longer answers it. */
-  async detail(key: string, viewerId: string | null): Promise<IssueEntry | null> {
-    const { issue } = IssueOne.parse(await this.deps.gql(DETAIL_QUERY, { id: key }));
+  /** One issue with every comment (the ticket page); only redacted text enters the board cache. */
+  async detail(key: string, viewerId: string | null, gql = this.deps.gql, media?: IssueMedia): Promise<IssueEntry | null> {
+    const { issue } = IssueOne.parse(await gql(DETAIL_QUERY, { id: key }));
     if (issue === null) return null;
     const entry = toEntry(issue, viewerId);
     this.deps.store.upsert({ ticket: entry.ticket, comments: entry.comments.slice(-KEPT_COMMENTS) });
-    return entry;
+    return localizeIssue(issue, entry, media);
   }
 }

@@ -19,7 +19,7 @@ const PROBE_FIELDS = `updatedAt headRefOid reviewDecision mergeStateStatus isDra
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
   comments(last: 10) { nodes { id updatedAt ${REACTIONS} } }
   reviewThreads(last: 10) { nodes { id isResolved comments(last: 1) { nodes { id updatedAt ${REACTIONS} } } } }`;
-const COMMENT = "id body createdAt author { login } reactionGroups { viewerHasReacted }";
+const COMMENT = "id url body createdAt author { login } reactionGroups { viewerHasReacted }";
 const FACT_FIELDS = `number title url state isDraft updatedAt headRefOid reviewDecision mergeStateStatus viewerDidAuthor
   author { login }
   commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { nodes {
@@ -49,6 +49,7 @@ interface Author {
 }
 interface RawComment {
   id: string;
+  url?: string;
   body: string;
   createdAt: string;
   author: Author | null;
@@ -127,16 +128,22 @@ export function toFacts(ref: TicketPrRef, raw: RawFacts): TicketPrFacts {
 
 const reacted = (c: RawComment): boolean => (c.reactionGroups ?? []).some((g) => g.viewerHasReacted);
 
+/** Same anchors as the discussion read: GitHub uses REST ids in comment permalinks. */
+function discussionId(c: RawComment, kind: "issue" | "line"): string {
+  const match = (kind === "issue" ? /#issuecomment-(\d+)$/ : /#discussion_r(\d+)$/).exec(c.url ?? "");
+  return match ? `${kind}-${match[1]}` : c.id;
+}
+
 /** Conversation comments share one root; review bodies are their own; line comments root at their thread. */
 function threadComments(raw: RawFacts): PrThreadComment[] {
   const login = (a: Author | null): string => a?.login ?? "ghost";
-  const conversation = raw.comments.nodes.map((c) => ({ id: c.id, rootId: "conversation", kind: "conversation" as const, author: login(c.author), body: c.body, at: ms(c.createdAt), viewerReacted: reacted(c) }));
+  const conversation = raw.comments.nodes.map((c) => ({ id: discussionId(c, "issue"), rootId: "conversation", kind: "conversation" as const, author: login(c.author), body: c.body, at: ms(c.createdAt), viewerReacted: reacted(c) }));
   const reviews = raw.reviews.nodes
     .filter((r) => r.body.trim() !== "")
-    .map((r) => ({ id: r.id, rootId: r.id, kind: "review" as const, author: login(r.author), body: r.body, at: ms(r.submittedAt), viewerReacted: false }));
+    .map((r) => ({ id: `review-${r.id}`, rootId: r.id, kind: "review" as const, author: login(r.author), body: r.body, at: ms(r.submittedAt), viewerReacted: false }));
   const lines = raw.reviewThreads.nodes.flatMap((t) =>
     t.comments.nodes.map((c) => ({
-      id: c.id,
+      id: discussionId(c, "line"),
       rootId: t.id,
       kind: "review-line" as const,
       author: login(c.author),

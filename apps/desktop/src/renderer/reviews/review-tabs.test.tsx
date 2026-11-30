@@ -99,6 +99,7 @@ import { loadLinear, openReviewItem, resetReviewsForTests, reviewsStore } from '
 import type { ReviewPr } from '@evaos/contract'
 import { applyUiPrefs, getPref, parseBool } from '../ui-prefs'
 import { PrView } from './PrView'
+import { PrComments } from './PrComments'
 
 const seed = (here: Place): void =>
   tabsStore.setState(
@@ -435,7 +436,7 @@ describe('PrView', () => {
     fireEvent.click(screen.getByTestId('review-tab-guide'))
     await waitFor(() => expect(calls('reviews.guide')).toHaveLength(1))
     // View in Diff and the dock's Review changes stay on the Guide and Diff tabs.
-    expect(screen.getByTestId('review-changes-dock')).toBeInTheDocument()
+    expect(screen.getByTestId('review-changes')).toBeInTheDocument()
   })
 
   it('lists each check and re-runs a failed run once, without a confirm', async () => {
@@ -536,7 +537,7 @@ describe('PrView', () => {
     expect(getPref('reviews.prSidebar', true, parseBool)).toBe(false)
   })
 
-  it('in a narrow pane starts folded and opens over the tab without changing the kept choice', () => {
+  it('in a compact pane starts folded and opens a Details sheet without changing the kept choice', async () => {
     const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(520)
     try {
       showPr(prOf())
@@ -544,7 +545,7 @@ describe('PrView', () => {
       expect(screen.queryByTestId('review-rail')).toBeNull()
       expect(screen.getByTestId('pr-strip')).toBeInTheDocument()
       fireEvent.click(screen.getByTestId('pr-sidebar-toggle'))
-      expect(screen.getByTestId('review-rail')).toBeInTheDocument()
+      expect(await screen.findByTestId('review-rail')).toBeInTheDocument()
       expect(getPref('reviews.prSidebar', true, parseBool)).toBe(true)
     } finally {
       width.mockRestore()
@@ -683,7 +684,9 @@ describe('PrView', () => {
 
   it('shows who reacted and sets Isaac’s reaction as desired state', async () => {
     gateOk()
-    showPr(prOf())
+    const onRefresh = vi.fn()
+    const pr = prOf()
+    const { rerender } = showPr(pr, onRefresh)
     const chip = screen.getAllByTestId('pr-reaction')[0]!
     expect(chip).toHaveTextContent('🎉1')
     fireEvent.click(chip)
@@ -692,7 +695,60 @@ describe('PrView', () => {
     expect(calls('reviews.prCommit')[0]).toMatchObject({
       mutation: { kind: 'react', target: { kind: 'prBody' }, emoji: 'hooray', on: true },
     })
+    expect(screen.getAllByTestId('pr-reaction')[0]).toHaveTextContent('🎉1')
+    await waitFor(() => expect(onRefresh).toHaveBeenCalled())
+    const incoming = { ...pr, bodyReactions: [{ emoji: '🎉', users: ['noah', 'webdevike'] }] }
+    rerender(<MantineProvider><PrView pr={incoming} fetchedAt={Date.now()} now={Date.now()} onRefresh={onRefresh} /></MantineProvider>)
     expect(screen.getAllByTestId('pr-reaction')[0]).toHaveTextContent('🎉2')
+  })
+
+  it('discussion-only PR gate confirms the contextual reply and groups the provider readback', async () => {
+    gateOk()
+    const pr = prOf({ discussionGate: true, discussionOnly: true, writeGate: true })
+    const onRefresh = vi.fn()
+    const { rerender } = showPr(pr, onRefresh)
+    const body = `In reply to [this comment](${pr.url}#issuecomment-101).\n\nReply here`
+    handlers['reviews.prPrepare'] = () => ({
+      ok: true, value: { source: 'host', ok: true, approval: { id: 'approval', expiresAt: Date.now() + 60_000, summary: 'Reply to noah', text: body } },
+    })
+    const parent = () => screen.getByText('Looks right').closest<HTMLElement>('[data-testid="pr-comment"]')!
+    fireEvent.click(within(parent()).getByTestId('pr-reply'))
+    fireEvent.change(screen.getByTestId('pr-reply-box'), { target: { value: 'Reply here' } })
+    fireEvent.click(screen.getByTestId('pr-reply-box-send'))
+    expect(await screen.findByTestId('review-confirm-text')).toHaveTextContent('issuecomment-101')
+    expect(calls('reviews.prCommit')).toHaveLength(0)
+    fireEvent.click(screen.getByTestId('review-confirm-post'))
+    await waitFor(() => expect(onRefresh).toHaveBeenCalled())
+    expect(calls('reviews.prCommit')).toEqual([expect.objectContaining({
+      approvalId: 'approval',
+      login: 'webdevike',
+      mutation: { kind: 'issueReply', repo: pr.repo, number: pr.number, commentId: 101, body: 'Reply here' },
+    })])
+    expect(within(parent()).queryByText('Reply here')).not.toBeInTheDocument()
+    const incoming: ReviewPr = { ...pr, timeline: [...pr.timeline, { kind: 'comment', id: 102, author: 'webdevike', state: null, at: Date.now(), body }] }
+    rerender(<MantineProvider><PrView pr={incoming} fetchedAt={Date.now()} now={Date.now()} onRefresh={onRefresh} /></MantineProvider>)
+    expect(within(parent()).getByText('Reply here')).toBeVisible()
+    expect(screen.queryByTestId('pr-check-rerun')).not.toBeInTheDocument()
+  })
+
+  it('focuses only the exact discussion from provider readback, including a later missing row', () => {
+    const onChanged = vi.fn()
+    const wrong = prOf()
+    const renderComments = (pr: ReviewPr, id: string) =>
+      <MantineProvider><PrComments pr={pr} now={Date.now()} onChanged={onChanged} focusCommentId={id} /></MantineProvider>
+    const { rerender } = render(renderComments(wrong, 'line-303'))
+    expect(document.querySelector('[data-flash]')).toBeNull()
+    const pr: ReviewPr = {
+      ...wrong,
+      timeline: [...wrong.timeline, { kind: 'review', nodeId: 'review-node', body: 'Review body', author: 'todd', state: 'COMMENTED', at: Date.now() }],
+      reviewComments: [{ id: 303, inReplyTo: null, path: 'src/a.ts', line: 5, originalLine: 5, side: 'RIGHT', outdated: false, author: 'todd', body: 'Line body', at: Date.now() }],
+    }
+    for (const [id, body] of [['line-303', 'Line body'], ['issue-101', 'Looks right'], ['review-review-node', 'Review body']] as const) {
+      rerender(renderComments(pr, id))
+      expect(document.activeElement).toHaveAttribute('data-discussion-id', id)
+      expect(document.activeElement).toHaveAttribute('data-flash', 'true')
+      expect(document.activeElement).toHaveTextContent(body)
+    }
   })
 
   it('submits a draft review (request changes with a summary) through the existing confirm', async () => {

@@ -253,7 +253,7 @@ function bootstrap(): void {
       ctx.onBeforeQuit(() => evaWatch.close())
       registerCanvasIpc(ctx, chat.frames)
       // Synced Linear tickets from the host (only from one that serves them).
-      const offTickets = registerTicketsIpc(ctx, chat.frames)
+      const offTickets = registerTicketsIpc(ctx, chat.frames, () => chat.canvas.canvasOrigin())
       ctx.onBeforeQuit(async () => offTickets())
       registerUsageIpc(ctx, chat.mini)
       registerLinearIpc(ctx, linear)

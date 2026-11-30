@@ -123,7 +123,8 @@ describe("replan", () => {
   it("asks Astra in a private read-only session for the milestone and answers her validated proposal", async () => {
     const t = setup();
     const board = [ticket("ENG-1", "ms-1"), ticket("ENG-2", "ms-1", { priority: 1 }), ticket("ENG-3", "ms-2")];
-    const res = t.replanner.replan(op, ctx(() => board));
+    const instruction = 'Keep the "rollout" week free.';
+    const res = t.replanner.replan({ ...op, instruction }, ctx(() => board));
     await t.answer(fenced({ summary: "Ship Beta by the 18th", changes: [change("ENG-1", { priority: 1, prioritySortOrder: 5 }), change("ENG-2")] }));
     expect(await res).toEqual({
       ok: true,
@@ -140,6 +141,7 @@ describe("replan", () => {
     expect(prompt).toContain("- ENG-1: Ticket ENG-1 (priority 2, order 10, due 2026-12-01, planned start none, updated 2026-11-20T10:00:00.000Z)");
     expect(prompt).toContain("ENG-2");
     expect(prompt).not.toContain("ENG-3");
+    expect(prompt.slice(prompt.lastIndexOf(ASK_MARK))).toContain(JSON.stringify(instruction));
     expect(prompt.slice(prompt.lastIndexOf(ASK_MARK))).toContain("fenced ```json block");
     // Astra's own session for this scope, under the bare url (her store key).
     const store = JSON.parse(readFileSync(join(dir, "tickets", "astra.json"), "utf8")) as Record<string, { sessionId: string | null; readOnly?: boolean }>;

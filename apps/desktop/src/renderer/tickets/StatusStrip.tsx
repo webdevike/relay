@@ -31,7 +31,7 @@ function waitingOf(data: TicketData, card: AgentCard | null): StripWaiting | nul
 function waitingPlaceOf(at: TicketRef, w: StripWaiting): Place {
   const home = { item: at.kind === 'item' }
   return w.pr
-    ? ticketPlace(at.id, { ...home, pr: w.pr })
+    ? ticketPlace(at.id, { ...home, pr: w.pr, comment: w.commentId })
     : ticketPlace(at.id, { ...home, comment: w.commentId })
 }
 

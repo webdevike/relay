@@ -67,6 +67,8 @@ export interface ReviewsServiceDeps {
   readonly budgets?: Budgets | null;
   /** The open MutationGate (tickets with writes on); null or absent: every PR action is refused. */
   readonly prGate?: () => PrWritesGate | null;
+  /** A host with a Linear discussion gate must not accept legacy comment writes. */
+  readonly linearDiscussionGate?: () => boolean;
 }
 
 /** url -> epoch ms: done.json (the item's updatedAt when Done), snooze.json (until), read.json (the updatedAt seen). */
@@ -276,6 +278,7 @@ export class ReviewsService implements ReviewsRelaying {
       }
       case "comment":
         this.refuseWrites();
+        if ((this.deps.prGate?.() ?? null) !== null) throw new Error("Comments on this pull request go through the Relay Host gate. Reload it and try again.");
         return { url: await this.github.comment(op.repo, op.number, op.body) };
       case "review":
         this.refuseWrites();
@@ -283,6 +286,7 @@ export class ReviewsService implements ReviewsRelaying {
         return {};
       case "linearComment":
         this.refuseWrites();
+        if (this.deps.linearDiscussionGate?.()) throw new Error("Comments on this ticket go through the Relay Host gate. Reload it and try again.");
         return { url: await this.linear.comment(op.issueId, op.parentId, op.body) };
       case "linearUpload":
         this.refuseWrites();

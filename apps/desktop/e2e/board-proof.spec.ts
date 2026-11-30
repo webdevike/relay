@@ -519,7 +519,7 @@ test.describe('the Timeline', () => {
     const timeline = shell.locator(sel('timeline'))
     await expect(timeline).toBeVisible()
     await expect(shell.locator('.wx-bar[data-id=":ENG-9001"]')).toBeVisible({ timeout: 30_000 })
-    await expect(shell.locator(sel('timeline-nodate'))).toContainText('ENG-9004')
+    await expect(timeline.locator('.wx-bar[data-id=":ENG-9004"] [data-projected]')).toBeVisible()
     // Today's label sits on the time scale, never over a bar's text.
     await expect(shell.locator('.wx-scale [data-line-label="today"]')).toHaveText('Today')
     await shot(shell, 'timeline')

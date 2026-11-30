@@ -18,41 +18,22 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { imageSources, rewriteImages } from "@relay/protocol/markdown-images";
+import { imageSources, recordMarkdown, rewriteImages } from "@relay/protocol/markdown-images";
+import { isPrivateRecordUrl, isRecordGithubUpload, isRecordLinearUpload, RECORD_MEDIA_EXT, RECORD_MEDIA_PREFIX, RECORD_MEDIA_UNAVAILABLE } from "@relay/protocol/record-media";
 import { z } from "zod";
 import type { Fetch, ReviewMedia } from "./linear";
 
-const EXT: Record<string, string> = {
-  "image/png": ".png",
-  "image/jpeg": ".jpg",
-  "image/gif": ".gif",
-  "image/webp": ".webp",
-};
+const EXT = new Map<string, string>(Object.entries(RECORD_MEDIA_EXT));
 
 export interface MediaSource {
   /** Whether an image at this URL is downloaded (else it stays as it is). */
   match: (url: string) => boolean;
   /** Request headers for one download (auth), sent only to this URL's own origin. */
-  headers: () => Promise<Record<string, string>>;
+  headers: (url: string) => Promise<Record<string, string>>;
 }
 
-/** `url` when it is plain HTTPS on the default port without credentials; null otherwise. */
-function https(url: string): URL | null {
-  const u = URL.canParse(url) ? new URL(url) : null;
-  return u?.protocol === "https:" && u.port === "" && u.username === "" && u.password === ""
-    ? u
-    : null;
-}
-
-export const isGithubUpload = (url: string): boolean => {
-  const u = https(url);
-  return (
-    (u?.hostname === "github.com" && u.pathname.startsWith("/user-attachments/assets/")) ||
-    u?.hostname === "private-user-images.githubusercontent.com"
-  );
-};
-export const isLinearUpload = (url: string): boolean =>
-  https(url)?.hostname === "uploads.linear.app";
+export const isGithubUpload = isRecordGithubUpload;
+export const isLinearUpload = isRecordLinearUpload;
 
 /** A URL as origin + path: a signed URL's query (GitHub's JWT) never goes into an error or a log. */
 export function redactUrl(url: string): string {
@@ -113,20 +94,23 @@ export async function fetchMedia(
   url: string,
   headers: Record<string, string>,
   fetchFn: Fetch,
+  signal = AbortSignal.timeout(20_000),
 ): Promise<{ ext: string; bytes: Buffer }> {
-  const signal = AbortSignal.timeout(20_000);
   const origin = new URL(url).origin;
   let at = url;
   for (let hop = 0; ; hop += 1) {
     const res = await request(at, new URL(at).origin === origin ? headers : {}, signal, fetchFn);
     if (REDIRECT.has(res.status)) {
+      await res.body?.cancel();
       at = nextHop(res, at, hop);
       continue;
     }
     if (!res.ok) throw new Error(`${redactUrl(at)} answered ${String(res.status)}`);
-    const ext =
-      EXT[(res.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? ""];
-    if (ext === undefined) throw new Error(`${redactUrl(at)} is not an image`);
+    const ext = EXT.get((res.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "");
+    if (ext === undefined) {
+      await res.body?.cancel();
+      throw new Error(`${redactUrl(at)} is not supported media`);
+    }
     return { ext, bytes: await capped(res, at) };
   }
 }
@@ -199,7 +183,7 @@ function keep(media: ReviewMedia, key: string, ext: string, bytes: Buffer): stri
 }
 
 /** Where a source's image that could not be downloaded points: never its (often signed) URL. */
-export const UNAVAILABLE_MEDIA = "/reviews/media/unavailable";
+export const UNAVAILABLE_MEDIA = RECORD_MEDIA_UNAVAILABLE;
 
 const inflight = new Map<string, Promise<string>>();
 
@@ -209,20 +193,27 @@ function download(
   media: ReviewMedia,
   source: MediaSource,
   fetchFn: Fetch,
+  scope?: string,
+  signal?: AbortSignal,
 ): Promise<string> {
-  const have = kept(media, url);
+  const key = scope === undefined ? url : `${scope}\0${url}`;
+  const inflightKey = `${media.dir}\0${key}`;
+  const have = kept(media, key);
   if (have !== undefined) return Promise.resolve(media.path(have));
-  const running = inflight.get(url);
+  const running = inflight.get(inflightKey);
   if (running !== undefined) return running;
   const job = (async (): Promise<string> => {
     try {
-      const { ext, bytes } = await fetchMedia(url, await source.headers(), fetchFn);
-      return media.path(keep(media, url, ext, bytes));
+      if (signal?.aborted) return UNAVAILABLE_MEDIA;
+      const headers = await source.headers(url);
+      if (signal?.aborted) return UNAVAILABLE_MEDIA;
+      const { ext, bytes } = await fetchMedia(url, headers, fetchFn, signal);
+      return media.path(keep(media, key, ext, bytes));
     } catch {
       return UNAVAILABLE_MEDIA;
     }
-  })().finally(() => inflight.delete(url));
-  inflight.set(url, job);
+  })().finally(() => inflight.delete(inflightKey));
+  inflight.set(inflightKey, job);
   return job;
 }
 
@@ -254,6 +245,56 @@ export async function localizeImages(
     (url) =>
       local.get(url) ?? (sources.some((s) => s.match(url)) ? UNAVAILABLE_MEDIA : undefined),
   );
+}
+
+/**
+ * Only provider uploads actually referenced by this fetched parent are eligible. File names and
+ * capabilities are scoped by parent, so the same provider URL cannot borrow another record's cache.
+ * No client supplies a URL to the HTTP media endpoint; it only reads a previously minted file.
+ */
+export async function localizeRecordMedia(
+  scope: string,
+  bodies: readonly string[],
+  attachments: readonly string[],
+  media: ReviewMedia,
+  fetchFn: Fetch,
+  auth: { linear: () => string | null; github: () => Promise<Record<string, string>> },
+): Promise<{ bodies: string[]; attachments: Map<string, string> }> {
+  const normalized = bodies.map((md) => recordMarkdown(md, true));
+  const linear: MediaSource = {
+    match: isLinearUpload,
+    headers: () => {
+      const key = auth.linear();
+      return Promise.resolve(key === null ? {} : { authorization: key });
+    },
+  };
+  const github: MediaSource = {
+    match: isGithubUpload,
+    // The browser-facing GitHub endpoint can redeem the login. Signed CDN URLs need no gh token.
+    headers: (url) => new URL(url).hostname === "github.com" ? auth.github() : Promise.resolve({}),
+  };
+  const urls = new Set(attachments);
+  for (const md of normalized) for (const url of imageSources(md)) urls.add(url);
+  const eligible: { url: string; source: MediaSource }[] = [];
+  for (const url of urls) {
+    const source = linear.match(url) ? linear : github.match(url) ? github : null;
+    if (source !== null) eligible.push({ url, source });
+    if (eligible.length === 64) break;
+  }
+  const signal = AbortSignal.timeout(12_000);
+  const found = new Map<string, string>();
+  let cursor = 0;
+  await Promise.all(Array.from({ length: Math.min(8, eligible.length) }, async () => {
+    for (let item = eligible[cursor++]; item !== undefined && !signal.aborted; item = eligible[cursor++]) {
+      found.set(item.url, await download(item.url, media, item.source, fetchFn, scope, signal));
+    }
+  }));
+  return {
+    bodies: normalized.map((md) => rewriteImages(md, (url) =>
+      found.get(url) ?? (isPrivateRecordUrl(url) || url.startsWith(RECORD_MEDIA_PREFIX) ? UNAVAILABLE_MEDIA : undefined),
+    isPrivateRecordUrl)),
+    attachments: found,
+  };
 }
 
 export const SLACK_CDP = "http://127.0.0.1:9333";
@@ -356,7 +397,7 @@ export function slackImage(
     try {
       const a = Answer.safeParse(await evaluate(slackFetchScript(fileId), cdp));
       if (!a.success || "error" in a.data) return null;
-      const ext = EXT[a.data.type.toLowerCase()];
+      const ext = EXT.get(a.data.type.toLowerCase());
       if (ext === undefined) return null;
       return media.path(keep(media, key, ext, Buffer.from(a.data.data, "base64")));
     } catch {

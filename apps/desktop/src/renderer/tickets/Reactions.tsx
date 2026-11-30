@@ -14,12 +14,14 @@ export function Reactions({
   reactions,
   meId,
   canReact,
+  busy = false,
   onSet,
 }: {
   reactions: TicketComment['reactions']
   meId: string | null
   /** Writes are open (the gate): chips toggle and the picker shows. */
   canReact: boolean
+  busy?: boolean
   /** Sets Isaac's reaction `emoji` to `on`. */
   onSet: (emoji: string, on: boolean) => void
 }) {
@@ -34,7 +36,7 @@ export function Reactions({
             <UnstyledButton
               className="eva-tk-reaction"
               data-mine={mine || undefined}
-              disabled={!canReact}
+              disabled={!canReact || busy}
               aria-pressed={mine}
               aria-label={`${reactionEmoji(r.emoji)} ${r.users.length}`}
               onClick={() => onSet(r.emoji, !mine)}
@@ -49,17 +51,17 @@ export function Reactions({
       {canReact ? (
         <EvaPopover opened={picking} onChange={setPicking} position="bottom-start">
           <EvaPopover.Target>
-            <Tooltip label="Add reaction" openDelay={300}>
               <ActionIcon
                 variant="subtle"
                 color="gray"
                 size={22}
                 aria-label="Add reaction"
+                disabled={busy}
+                onClick={() => setPicking((open) => !open)}
                 data-testid="comment-react-add"
               >
                 <IconMoodPlus size={14} stroke={1.5} />
               </ActionIcon>
-            </Tooltip>
           </EvaPopover.Target>
           <EvaPopover.Dropdown>
             <div className="eva-tk-picker">
@@ -68,6 +70,7 @@ export function Reactions({
                   key={e}
                   className="eva-tk-pick"
                   aria-label={`React ${reactionEmoji(e)}`}
+                  disabled={busy}
                   onClick={() => {
                     setPicking(false)
                     const mine = reactions.some(

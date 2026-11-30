@@ -995,8 +995,8 @@ function serve(
         clock: systemClock,
         log,
         budgets: ticketsWiring.reviewsBudgets,
-        // PR actions go through the tickets MutationGate, open only with features.ticketsWrites.
-        prGate: () => (tickets?.writes === true ? tickets : null),
+        prGate: () => (tickets?.writes === true || tickets?.discussionOnly === true ? tickets : null),
+        linearDiscussionGate: () => tickets?.writes === true || tickets?.discussionOnly === true,
       });
   const meetings = meetingsService({
     agentHome,
@@ -1221,6 +1221,7 @@ function serve(
   log(
     tickets === null
       ? "tickets sync off (host.json features.tickets is not true)"
+      : tickets.discussionOnly ? `tickets discussion on (board sync ${tickets.syncs ? "on" : "off"})`
       : `tickets in ${ticketsDir}${tickets.writes ? ", writes on" : " (read-only: features.ticketsWrites off or RELAY_REVIEWS_DRY_RUN=1)"}`,
   );
   log(

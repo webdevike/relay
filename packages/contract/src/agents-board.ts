@@ -203,6 +203,8 @@ export const AgentBoardSchema = z.object({
       lastSyncAt: z.number().finite().nullable(),
       /** The host advertises `tickets.writes`. */
       writes: z.boolean(),
+      /** A host supporting gated task, sub-issue and resource creation. */
+      issueActions: z.boolean().optional(),
       /** `Isaac Weber (eCard), GitHub webdevike`. */
       syncAs: z.string().max(300).nullable(),
       /** The Linear account the host acts as; Board moves send it back (`tickets.commit` viewerId). */

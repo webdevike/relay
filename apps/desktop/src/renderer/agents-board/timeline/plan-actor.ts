@@ -54,7 +54,7 @@ export interface PlanDeps {
     mutation: TicketMutation
   }): Promise<{ outcome: TicketOutcome } | Refused>
   /** Astra's re-plan answer (a TicketPlanProposal, unchecked). Absent: the host can't. */
-  replan?: (scope: { projectId: string; milestoneId?: string }) => Promise<unknown>
+  replan?: (scope: Omit<ReplanScope, 'label'>) => Promise<unknown>
 }
 
 /** The host's answer, or why there is none, as an error. */
@@ -161,8 +161,8 @@ export async function replanRows(
   newId: () => string = mint,
 ): Promise<ReplanOutput> {
   if (!deps.replan) throw new Error(NEEDS_NEWER_HOST)
-  const { projectId, milestoneId } = scope
-  const raw = await deps.replan(milestoneId ? { projectId, milestoneId } : { projectId })
+  const { label: _label, ...request } = scope
+  const raw = await deps.replan(request)
   const parsed = TicketPlanProposal.safeParse(raw)
   if (!parsed.success || !parsed.data.baseline) return null
   if (parsed.data.viewerId !== deps.viewerId()) throw new Error(OTHER_ACCOUNT)

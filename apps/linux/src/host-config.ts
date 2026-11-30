@@ -155,6 +155,11 @@ export function ticketsFeatures(
   return { sync, writes };
 }
 
+/** Discussion alone is opt-in and never turns on board sync or the other provider writes. */
+export function discussionWrites(config: HostConfig | null, env: Readonly<Record<string, string | undefined>>): boolean {
+  return config?.features["discussionWrites"] === true && env["RELAY_REVIEWS_DRY_RUN"] !== "1";
+}
+
 /** `Jane` from "Jane's Mac Studio" / "Jane’s MacBook"; null for a name without an owner. */
 export function ownerOf(hostName: string): string | null {
   const match = /^(.+?)['’]s\s/.exec(hostName);

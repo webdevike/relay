@@ -1,7 +1,6 @@
-// The small bar over text selected in a ticket's description: Comment (an inline comment on those
-// words, through the gate) and Quote (`> text` into the main comment box).
+// Contextual actions on selected text. A device-only annotation is not a provider comment.
 import { Button } from '@mantine/core'
-import { IconMessagePlus, IconQuote } from '@tabler/icons-react'
+import { IconMessagePlus, IconNote, IconQuote } from '@tabler/icons-react'
 
 /** A box in the description's overlay layer (px from its top left). */
 export interface Box {
@@ -16,12 +15,14 @@ export function SelectionToolbar({
   canComment,
   onComment,
   onQuote,
+  onAnnotate,
 }: {
   at: Box
   /** Inline comments need the host's gate and the description's document id. */
   canComment: boolean
   onComment: () => void
-  onQuote: () => void
+  onQuote?: () => void
+  onAnnotate: () => void
 }) {
   return (
     <div
@@ -44,15 +45,27 @@ export function SelectionToolbar({
           Comment
         </Button>
       ) : null}
+      {onQuote ? (
+        <Button
+          size="compact-xs"
+          variant="subtle"
+          color="gray"
+          leftSection={<IconQuote size={12} />}
+          onClick={onQuote}
+          data-testid="selection-quote"
+        >
+          Quote
+        </Button>
+      ) : null}
       <Button
         size="compact-xs"
         variant="subtle"
         color="gray"
-        leftSection={<IconQuote size={12} />}
-        onClick={onQuote}
-        data-testid="selection-quote"
+        leftSection={<IconNote size={12} />}
+        onClick={onAnnotate}
+        data-testid="selection-annotate"
       >
-        Quote
+        Local note
       </Button>
     </div>
   )

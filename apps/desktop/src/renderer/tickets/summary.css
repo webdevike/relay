@@ -4,7 +4,7 @@
   gap: calc(var(--mantine-spacing-xs) * 0.6);
   /* Room before the description, as the title leaves before the card. */
   margin-bottom: var(--mantine-spacing-lg);
-  padding: var(--mantine-spacing-xs) var(--mantine-spacing-md);
+  padding: 10px 14px;
   border: 1px solid var(--eva-border);
   border-radius: var(--mantine-radius-md);
   background: var(--eva-surface);
@@ -22,7 +22,8 @@
 .eva-tk-sum-text {
   margin: 0;
   color: var(--eva-text);
-  line-height: 1.5;
+  font-size: 14px;
+  line-height: 1.55;
 }
 
 .eva-tk-sum-muted,
@@ -43,6 +44,10 @@
   display: flex;
   align-items: center;
   gap: var(--mantine-spacing-xs);
+  margin: -10px -14px 0;
+  padding: 10px 14px;
+  background: color-mix(in srgb, #5e6ad2 14%, transparent);
+  border-radius: 8px 8px 0 0;
 }
 
 .eva-tk-sum-rowtext {
@@ -58,7 +63,8 @@
 }
 
 .eva-tk-sum-needs {
-  padding-top: var(--mantine-spacing-xs);
+  margin: 0 -14px -10px;
+  border-radius: 0 0 8px 8px;
   border-top: 1px solid var(--eva-border);
 }
 

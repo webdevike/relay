@@ -215,6 +215,7 @@ function ticketsSource(
     message,
     lastSyncAt,
     writes,
+    issueActions: writes && view.status.features.issueActions === true,
     syncAs: syncAs(view),
     viewerId,
   }

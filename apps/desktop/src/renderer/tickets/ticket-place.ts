@@ -98,7 +98,7 @@ type Waiting = NonNullable<NonNullable<AgentCard['ticket']>['waiting']>
 /** Where a waiting chip goes: the comment on the page, or the PR it is on. */
 export function waitingPlace(card: AgentCard, w: Waiting): Place | null {
   const onPr = w.anchor.kind === 'pr-conversation' || w.anchor.kind === 'pr-review-line'
-  if (onPr && w.anchor.pr) return cardPlace(card, { pr: w.anchor.pr })
+  if (onPr && w.anchor.pr) return cardPlace(card, { pr: w.anchor.pr, comment: w.commentId })
   return cardPlace(card, onPr ? {} : { comment: w.commentId })
 }
 

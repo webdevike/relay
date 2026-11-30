@@ -21,11 +21,11 @@ import { rewriteImages } from '@relay/protocol/markdown-images'
 import { createConfigStore } from '../config-store'
 import type { MainContext } from '../context'
 import { REVIEWS_ACTIONS_FEATURE, REVIEWS_ASSISTANTS_FEATURE } from '@relay/protocol'
+import { hostMedia } from './review-media'
 import type { RelayFeatures, RelayFrames } from '../relay/client'
 import type { HostAnswer, HostOp, HostReviews } from '../relay/host-reviews'
 import {
   LEGACY_COMMENT_REFUSED,
-  absoluteMedia,
   hostLinearIssue,
   hostPrFacts,
   refOf,
@@ -172,13 +172,18 @@ describe('mappings', () => {
     expect(refOf('https://example.com', [])).toBeNull()
   })
 
-  it('points host image paths at the host, leaving other links and the unavailable placeholder alone', () => {
-    expect(
-      absoluteMedia('a ![x](/reviews/media/f.png/tok) [l](/reviews/media/y)', 'http://h:1'),
-    ).toBe('a ![x](http://h:1/reviews/media/f.png/tok) [l](/reviews/media/y)')
-    expect(absoluteMedia('![x](/reviews/media/unavailable "w=320")', 'http://h:1')).toBe(
-      '![x](/reviews/media/unavailable "w=320")',
-    )
+  it('does not request malformed host paths and leaves web links alone', async () => {
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    const media = hostMedia('unused', () => 'http://h:1')
+    try {
+      expect(await media('a ![x](/reviews/media/f.png/tok "w=320") [l](https://example.com)')).toBe(
+        'a ![x](/reviews/media/unavailable "w=320") [l](https://example.com)',
+      )
+      expect(fetch).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('moves commits out of the PR timeline and keeps GitHub’s review decision', () => {
@@ -297,8 +302,9 @@ describe('the page through the host', () => {
   })
 
   it('PR images the host serves are fetched once and served locally', async () => {
+    const served = `/reviews/media/${'a'.repeat(40)}.png/${'b'.repeat(32)}`
     vi.stubGlobal('fetch', async (url: string) => {
-      expect(url).toBe('http://100.85.157.127:7817/reviews/media/abc.png/tok')
+      expect(url).toBe(`http://100.85.157.127:7817${served}`)
       return new Response(new Uint8Array([1]), { headers: { 'content-type': 'image/png' } })
     })
     host.answers.pr = () => ({
@@ -312,7 +318,7 @@ describe('the page through the host', () => {
         author: { login: 'd' },
         createdAt: 1,
         updatedAt: 2,
-        body: 'see ![shot](/reviews/media/abc.png/tok)',
+        body: `see ![shot](${served})`,
         base: 'main',
         head: 'h',
         headSha: 'x',
@@ -403,7 +409,7 @@ describe('the page through the host', () => {
   it('loads images the host rewrote from reference and entity-escaped forms: inline host paths, fetched and served locally', async () => {
     // What the host's localizer answers (`@relay/protocol/markdown-images` with its served `<file>/<token>` paths).
     const signed = 'https://private-user-images.githubusercontent.com/1/x.png?jwt=SECRETJWT'
-    const served = (n: string) => `/reviews/media/${n.repeat(40)}.png/tok${n}`
+    const served = (n: string) => `/reviews/media/${n.repeat(40)}.png/${'b'.repeat(32)}`
     const hosted = new Map([[signed, served('a')]])
     const body = rewriteImages(
       [

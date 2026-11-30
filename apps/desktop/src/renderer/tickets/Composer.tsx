@@ -5,10 +5,7 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { ActionIcon, Badge, Button, Textarea, Tooltip } from '@mantine/core'
 import { IconArrowUp, IconLock } from '@tabler/icons-react'
-import { notifications } from '@mantine/notifications'
-import { invoke } from '../ipc'
 import { EvaModal } from '../overlay'
-import { fail } from '../reviews/review-ui'
 import { PersonAvatar } from '../agents-board/CardChips'
 import { mentionQuery, privacyOf, type Person } from './activity-model'
 import { useMentionAssistants } from './mention-assistants'
@@ -185,7 +182,7 @@ export function Composer(props: ComposerProps) {
       setQuery(null)
     } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
       e.preventDefault()
-      onSend()
+      if (!busy) onSend()
     }
   }
 
@@ -205,6 +202,7 @@ export function Composer(props: ComposerProps) {
           maxRows={10}
           autoFocus={props.autoFocus}
           value={value}
+          readOnly={busy}
           placeholder={props.placeholder}
           onChange={(e) => {
             onChange(e.currentTarget.value)
@@ -328,20 +326,3 @@ export function MutationNotice({
   )
 }
 
-/**
- * The legacy write (no host gate): `reviews.linearComment` from this desktop, after Isaac
- * confirmed the exact text. True when Linear took it.
- */
-export async function postLegacyComment(input: {
-  issueId: string
-  parentId: string | null
-  body: string
-}): Promise<boolean> {
-  const r = await invoke('reviews.linearComment', input)
-  if (!r.ok) {
-    fail(r.error.code === 'dry-run' ? 'Not posted' : "Couldn't post it", r.error.message)
-    return false
-  }
-  notifications.show({ message: 'Posted on Linear.', color: 'green' })
-  return true
-}

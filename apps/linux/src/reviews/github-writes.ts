@@ -13,7 +13,7 @@
 // twice on its own). A refusal reaches clients in the host's words, never gh's stderr.
 
 import { homedir } from "node:os";
-import type { PrMutation } from "@relay/protocol";
+import { prIssueReplyBody, type PrMutation } from "@relay/protocol";
 import { z } from "zod";
 import type { ProviderBudget } from "../tickets/budget";
 import { ProviderRejected } from "../tickets/errors";
@@ -251,6 +251,12 @@ function checkComment(d: GithubWritesDeps, pr: PrLive, m: Of<"comment">): CheckR
   return { ok: true, revision: "-", summary: `Comment on ${named(m, pr)} as ${d.login()}`, text: m.body };
 }
 
+async function checkIssueReply(d: GithubWritesDeps, pr: PrLive, m: Of<"issueReply">): Promise<CheckResult> {
+  const parent = await commentOn(d, m, "issueComment", m.commentId);
+  if (parent === null) return invalid(NOT_ON_PR);
+  return { ok: true, revision: "-", summary: `Reply to ${parent.author ?? "a comment's author"} in ${named(m, pr)} as ${d.login()}`, text: prIssueReplyBody(m) };
+}
+
 /** A new line thread binds to the head Isaac commented on: after a push he looks again. */
 function checkReviewComment(d: GithubWritesDeps, pr: PrLive, m: Of<"reviewComment">): CheckResult {
   if (pr.headSha !== m.commitId) return conflict(`New commits since you looked (now ${short(pr.headSha)}). Check them and comment again.`);
@@ -283,25 +289,74 @@ function postedResult(out: string): OpResult {
   return posted.success ? { id: String(posted.data.id), url: posted.data.html_url } : {};
 }
 
+type CommentWrite = Of<"comment" | "issueReply" | "reviewComment" | "reviewReply">;
+
 /** Isaac's comments on the PR since the op started (conversation, or review comments for line kinds). */
-async function myCommentsSince(d: GithubWritesDeps, m: Of<"comment" | "reviewComment" | "reviewReply">, startedAt: number): Promise<ListedComment[]> {
+async function myCommentsSince(d: GithubWritesDeps, m: CommentWrite, startedAt: number): Promise<ListedComment[]> {
   const login = d.login();
   const since = new Date(startedAt - CLOCK_SKEW_MS).toISOString();
-  const where = m.kind === "comment" ? `repos/${m.repo}/issues/${String(m.number)}/comments` : `repos/${m.repo}/pulls/${String(m.number)}/comments`;
+  const where = m.kind === "comment" || m.kind === "issueReply" ? `repos/${m.repo}/issues/${String(m.number)}/comments` : `repos/${m.repo}/pulls/${String(m.number)}/comments`;
   const jq = ".[] | {id, login: .user.login, body, created_at, url: .html_url, path, reply: .in_reply_to_id}";
   const out = await read(d, ["api", "-X", "GET", where, "-f", `since=${since}`, "-f", "per_page=100", "--paginate", "--jq", jq]);
   return jsonLines(out, Listed).filter((c) => c.login?.toLowerCase() === login.toLowerCase() && Date.parse(c.created_at) >= startedAt - CLOCK_SKEW_MS);
 }
 
-function sameComment(m: Of<"comment" | "reviewComment" | "reviewReply">, c: ListedComment): boolean {
-  if (c.body !== m.body) return false;
+function sameComment(m: CommentWrite, c: ListedComment): boolean {
+  if (c.body !== (m.kind === "issueReply" ? prIssueReplyBody(m) : m.body)) return false;
   if (m.kind === "reviewComment") return c.path === m.path;
   return m.kind === "reviewReply" ? c.reply === m.commentId : true;
 }
 
-async function reconcileComment(d: GithubWritesDeps, m: Of<"comment" | "reviewComment" | "reviewReply">, startedAt: number): Promise<Reconciled> {
+async function reconcileComment(d: GithubWritesDeps, m: CommentWrite, startedAt: number): Promise<Reconciled> {
   const mine = await myCommentsSince(d, m, startedAt);
   return mine.some((c) => sameComment(m, c)) ? "done" : "notDone";
+}
+
+const REVIEW_ACTION = {
+  comment: { event: "COMMENT", state: "COMMENTED", label: "Comment" },
+  approve: { event: "APPROVE", state: "APPROVED", label: "Approve" },
+  "request-changes": { event: "REQUEST_CHANGES", state: "CHANGES_REQUESTED", label: "Request changes" },
+} as const;
+
+function checkSubmitReview(d: GithubWritesDeps, pr: PrLive, m: Of<"submitReview">): CheckResult {
+  if (pr.state !== "OPEN") return invalid("This PR is closed");
+  if (m.event !== "approve" && m.body.trim() === "") return invalid("A review summary is required");
+  if (pr.headSha !== m.commitId) return conflict(`New commits since you looked (now ${short(pr.headSha)}). Check them and review again.`);
+  return {
+    ok: true,
+    revision: `${pr.headSha}|${pr.base}`,
+    summary: `${REVIEW_ACTION[m.event].label} on ${named(m, pr)} at ${short(pr.headSha)} as ${d.login()}`,
+    ...(m.body ? { text: m.body } : {}),
+  };
+}
+
+const SubmittedReview = Posted.extend({ state: z.string(), commit_id: z.string() });
+const ReviewForReadback = z.object({
+  body: z.string().nullable(),
+  login: z.string().nullable(),
+  state: z.string(),
+  commit_id: z.string(),
+  submitted_at: z.string().nullable(),
+});
+
+async function runSubmitReview(d: GithubWritesDeps, m: Of<"submitReview">): Promise<OpResult> {
+  const action = REVIEW_ACTION[m.event];
+  const args = ["api", "-X", "POST", `repos/${m.repo}/pulls/${String(m.number)}/reviews`, "-f", `commit_id=${m.commitId}`, "-f", `event=${action.event}`, "-f", `body=${m.body}`];
+  const review = SubmittedReview.parse(JSON.parse(await ghWrite(d, args, "GitHub refused the review; nothing was submitted.")));
+  if (review.commit_id !== m.commitId || review.state !== action.state) throw new Error("GitHub did not confirm the selected review on the reviewed commit");
+  return { id: String(review.id), url: review.html_url };
+}
+
+async function reconcileSubmitReview(d: GithubWritesDeps, m: Of<"submitReview">, startedAt: number): Promise<Reconciled> {
+  const login = d.login().toLowerCase();
+  const path = `repos/${m.repo}/pulls/${String(m.number)}/reviews`;
+  const jq = ".[] | {login: .user.login, body, state, commit_id, submitted_at}";
+  const out = await read(d, ["api", `${path}?per_page=100`, "--paginate", "--jq", jq]);
+  const seen = jsonLines(out, ReviewForReadback).some((r) =>
+    r.login?.toLowerCase() === login && r.commit_id === m.commitId && r.state === REVIEW_ACTION[m.event].state &&
+    (r.body ?? "") === m.body && r.submitted_at !== null && Date.parse(r.submitted_at) >= startedAt - CLOCK_SKEW_MS,
+  );
+  return seen ? "done" : "notDone";
 }
 
 // ---- The executor ----
@@ -316,8 +371,10 @@ const CHECKS: Checks = {
   requestReview: (_d, pr, m) => (pr.state === "OPEN" ? { ok: true, revision: `${pr.headSha}|${pr.base}`, summary: `Ask ${m.logins.join(", ")} to review ${named(m, pr)}` } : invalid("This PR is closed")),
   react: checkReact,
   comment: checkComment,
+  issueReply: checkIssueReply,
   reviewComment: checkReviewComment,
   reviewReply: checkReviewReply,
+  submitReview: checkSubmitReview,
 };
 
 const RUNS: Runs = {
@@ -332,11 +389,13 @@ const RUNS: Runs = {
   },
   react: runReact,
   comment: async (d, m) => ({ url: (await ghWrite(d, ["pr", "comment", String(m.number), "--repo", m.repo, "--body", m.body])).trim() }),
+  issueReply: async (d, m) => postedResult(await ghWrite(d, ["api", `repos/${m.repo}/issues/${String(m.number)}/comments`, "-f", `body=${prIssueReplyBody(m)}`])),
   reviewComment: async (d, m) => {
     const fields = ["-f", `body=${m.body}`, "-f", `commit_id=${m.commitId}`, "-f", `path=${m.path}`, "-F", `line=${String(m.line)}`, "-f", `side=${m.side}`];
     return postedResult(await ghWrite(d, ["api", `repos/${m.repo}/pulls/${String(m.number)}/comments`, ...fields]));
   },
   reviewReply: async (d, m) => postedResult(await ghWrite(d, ["api", `repos/${m.repo}/pulls/${String(m.number)}/comments/${String(m.commentId)}/replies`, "-f", `body=${m.body}`])),
+  submitReview: runSubmitReview,
 };
 
 const RECONCILES: Reconciles = {
@@ -350,8 +409,10 @@ const RECONCILES: Reconciles = {
   },
   react: async (d, m) => ((await myReaction(d, m)) !== null) === m.on ? "done" : "notDone",
   comment: reconcileComment,
+  issueReply: reconcileComment,
   reviewComment: reconcileComment,
   reviewReply: reconcileComment,
+  submitReview: reconcileSubmitReview,
 };
 
 export function githubExecutor(d: GithubWritesDeps): MutationExecutor<PrMutation> {

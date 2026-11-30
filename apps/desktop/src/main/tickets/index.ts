@@ -2,16 +2,23 @@
 // reason (the Board then keeps its local agent cards). Pushes become one debounced
 // `tickets.changed`; main/agents-board reads the board with `ticketsSnapshot()` and refreshes on
 // `onTicketsChanged`.
+import { join } from 'node:path'
+import { isHostRecordMedia, recordWebLink } from '@relay/protocol/record-media'
 import {
   HandledTarget,
   MAX_TICKET_WATCH,
   MAX_TICKET_WATCH_TTL_MS,
+  TICKETS_DISCUSSION_FEATURE,
   TicketMutation,
+  ticketDiscussionMutation,
+  type TicketsOp,
   type TicketsStatus,
+  type TicketDetail,
 } from '@relay/protocol'
 import type { MainContext } from '../context'
 import { emit, handle } from '../ipc/handle'
 import type { RelayFeatures, RelayFrames, RelaySource } from '../relay/client'
+import { copyHostMedia, hostMedia, REVIEWS_MEDIA_DIR, UNAVAILABLE_MEDIA } from '../reviews/review-media'
 import {
   ask,
   createHostTickets,
@@ -47,9 +54,29 @@ export function ticketsWatch(keys: readonly string[]): void {
   void bridge.req(op).catch(() => undefined)
 }
 
+async function renderableTicket(ticket: TicketDetail, dir: string, origin: string | null): Promise<TicketDetail> {
+  const local = hostMedia(dir, () => origin)
+  const [description, comments, resources] = await Promise.all([
+    local(ticket.description),
+    Promise.all(ticket.comments.map(async (comment) => {
+      const [body, quotedText] = await Promise.all([
+        local(comment.body),
+        comment.quotedText === null ? null : local(comment.quotedText),
+      ])
+      return { ...comment, body, quotedText }
+    })),
+    ticket.resources && Promise.all(ticket.resources.map(async (resource) => ({
+      ...resource,
+      url: isHostRecordMedia(resource.url) ? await copyHostMedia(resource.url, dir, origin) : recordWebLink(resource.url) ?? UNAVAILABLE_MEDIA,
+    }))),
+  ])
+  return { ...ticket, description, comments, ...(resources === undefined ? {} : { resources }) }
+}
+
 export function registerTicketsIpc(
   ctx: MainContext,
   frames: RelayFrames & RelayFeatures & Pick<RelaySource, 'onChange'>,
+  origin: () => string | null,
 ): () => void {
   const host = createHostTickets(frames)
   bridge = host
@@ -77,12 +104,20 @@ export function registerTicketsIpc(
     if (!b.status.features.tickets) return fallback('off')
     return { source: 'host', rev: b.rev, board: b.board, status: b.status }
   })
-  handle(ctx, 'tickets.ticket', ({ key }) =>
-    ask(host, { kind: 'ticket', key }, (res) => {
+  const mediaDir = join(ctx.config.dir, REVIEWS_MEDIA_DIR)
+  handle(ctx, 'tickets.ticket', async ({ key }) => {
+    const answer = await ask(host, { kind: 'ticket', key }, (res) => {
       if (!res.ticket) throw new Error(`The Mini’s Relay Host has no ${key}.`)
+      if (frames.hostHas(TICKETS_DISCUSSION_FEATURE)) {
+        const viewer = res.status?.identity.linear
+        if (!viewer) throw new Error('The host could not confirm its Linear account.')
+        return { ticket: res.ticket, discussion: { viewerId: viewer.viewerId, name: viewer.name } }
+      }
       return { ticket: res.ticket }
-    }),
-  )
+    })
+    if (answer.source === 'fallback') return answer
+    return { ...answer, ticket: await renderableTicket(answer.ticket, mediaDir, origin()) }
+  })
   handle(ctx, 'tickets.watch', ({ keys: watch }) =>
     ask(host, { kind: 'watch', keys: watch, ttlMs: WATCH_TTL_MS }, () => ({})),
   )
@@ -95,23 +130,17 @@ export function registerTicketsIpc(
   handle(ctx, 'tickets.handled', ({ target, undo }) =>
     ask(host, { kind: 'handled', target: HandledTarget.parse(target), undo }, () => ({})),
   )
+  const write = (op: Extract<TicketsOp, { kind: 'prepare' | 'commit' }>) => {
+    if (frames.hostHas(TICKETS_DISCUSSION_FEATURE) && !ticketDiscussionMutation(op.mutation.kind)) {
+      return { source: 'host' as const, refused: { code: 'writesOff', message: 'Only discussion writes are enabled on this host.' } }
+    }
+    return ask(host, op, (res) => res.refused ? { refused: res.refused } : { approval: res.approval, outcome: res.outcome })
+  }
   handle(ctx, 'tickets.prepare', ({ viewerId, mutation }) =>
-    ask(host, { kind: 'prepare', viewerId, mutation: TicketMutation.parse(mutation) }, (res) =>
-      res.refused ? { refused: res.refused } : { approval: res.approval },
-    ),
+    write({ kind: 'prepare', viewerId, mutation: TicketMutation.parse(mutation) }),
   )
   handle(ctx, 'tickets.commit', ({ viewerId, approvalId, opId, mutation }) =>
-    ask(
-      host,
-      {
-        kind: 'commit',
-        viewerId,
-        opId,
-        mutation: TicketMutation.parse(mutation),
-        ...(approvalId === undefined ? {} : { approvalId }),
-      },
-      (res) => (res.refused ? { refused: res.refused } : { outcome: res.outcome }),
-    ),
+    write({ kind: 'commit', viewerId, opId, mutation: TicketMutation.parse(mutation), ...(approvalId === undefined ? {} : { approvalId }) }),
   )
   handle(ctx, 'tickets.summary', ({ key }) =>
     ask(host, { kind: 'summary', key }, (res) => {
@@ -119,7 +148,15 @@ export function registerTicketsIpc(
       return { summary: res.summary }
     }),
   )
-  handle(ctx, 'tickets.replan', (scope) => replan(host, scope))
+  handle(ctx, 'tickets.replan', async (scope) => {
+    if (scope.instruction !== undefined) {
+      const board = await host.board()
+      if (!('ok' in board)) return board
+      if (board.status.features.replanInstructions !== true)
+        throw new Error('Update the Relay host to send planning instructions.')
+    }
+    return replan(host, scope)
+  })
 
   return () => {
     clearTimeout(timer ?? undefined)

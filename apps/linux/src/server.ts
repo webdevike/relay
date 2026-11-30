@@ -453,7 +453,7 @@ export class RelayServer {
         if (path.startsWith(FEED_MEDIA_PREFIX))
           return handleFeedMedia(this.deps.feed, request, path);
         if (path.startsWith("/reviews/media/"))
-          return handleReviewsMedia(this.deps.reviews, request, path);
+          return handleReviewsMedia(this.deps.reviews, request, path, this.deps.tickets);
         if (path === "/boards" || path.startsWith("/boards/"))
           return handleBoardRequest(
             this.deps.boards,

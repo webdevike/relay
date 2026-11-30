@@ -108,7 +108,7 @@ export const ReviewQueue = z.object({
 });
 export type ReviewQueue = z.infer<typeof ReviewQueue>;
 
-const Person = z.object({ login: z.string() });
+const Person = z.object({ login: z.string(), name: z.string().optional() });
 
 export const ReviewCheck = z.object({
   name: z.string(),
@@ -192,6 +192,7 @@ export const ReviewPr = z.object({
   draft: z.boolean(),
   /** GitHub's review decision (`REVIEW_REQUIRED`, `APPROVED`, `CHANGES_REQUESTED`), null without one; absent from older hosts. */
   reviewDecision: z.string().nullable().optional(),
+  mergeable: z.enum(["MERGEABLE", "CONFLICTING", "UNKNOWN"]).optional(),
   author: Person,
   createdAt: ms,
   updatedAt: ms,
@@ -224,6 +225,8 @@ export const ReviewPr = z.object({
       at: ms,
       /** A comment's REST id (reactions go to it); absent on reviews, commits and from older hosts. */
       id: z.number().int().optional(),
+      /** GitHub node id for linking directly to a review's summary. */
+      nodeId: z.string().max(200).optional(),
       /** Who reacted to a comment with each emoji (unicode); absent from older hosts. */
       reactions: z.array(z.object({ emoji: z.string(), users: z.array(z.string()) })).optional(),
     }),
@@ -497,6 +500,8 @@ export const PrMutation = z.discriminatedUnion("kind", [
     on: z.boolean(),
   }),
   z.object({ kind: z.literal("comment"), repo: RepoName, number: PrNumber, body: Body }),
+  /** GitHub conversation comments are flat; the host adds a link to this verified parent. */
+  z.object({ kind: z.literal("issueReply"), repo: RepoName, number: PrNumber, commentId: GithubId, body: Body }),
   /** A new review thread on one line of the diff. */
   z.object({
     kind: z.literal("reviewComment"),
@@ -510,6 +515,14 @@ export const PrMutation = z.discriminatedUnion("kind", [
   }),
   /** A reply in a review thread (`commentId`: its root's REST id). */
   z.object({ kind: z.literal("reviewReply"), repo: RepoName, number: PrNumber, commentId: GithubId, body: Body }),
+  z.object({
+    kind: z.literal("submitReview"),
+    repo: RepoName,
+    number: PrNumber,
+    commitId: CommitSha,
+    event: z.enum(["comment", "approve", "request-changes"]),
+    body: z.string().max(MAX_REVIEW_TEXT),
+  }),
 ]);
 export type PrMutation = z.infer<typeof PrMutation>;
 export type PrMutationKind = PrMutation["kind"];
@@ -519,12 +532,35 @@ export const CONFIRMED_PR_MUTATIONS: ReadonlySet<PrMutationKind> = new Set([
   "merge",
   "requestReview",
   "comment",
+  "issueReply",
   "reviewComment",
   "reviewReply",
+  "submitReview",
 ]);
 
 export function prMutationConfirmed(mutation: PrMutation): boolean {
   return CONFIRMED_PR_MUTATIONS.has(mutation.kind);
+}
+
+/** The discussion gate must not grant merge, check or reviewer actions. */
+export function prDiscussionMutation(kind: PrMutationKind): boolean {
+  return kind === "comment" || kind === "issueReply" || kind === "reviewComment" || kind === "reviewReply" || kind === "react";
+}
+
+type IssueReply = Extract<PrMutation, { kind: "issueReply" }>;
+const ISSUE_REPLY_LABEL = "In reply to [this comment](";
+
+/** Exact GitHub Markdown confirmed and posted for a reply to an issue comment. */
+export function prIssueReplyBody(m: IssueReply): string {
+  return `${ISSUE_REPLY_LABEL}https://github.com/${m.repo}/pull/${String(m.number)}#issuecomment-${String(m.commentId)}).\n\n${m.body}`;
+}
+
+/** Recognize the persisted relationship only when the permalink belongs to this PR. */
+export function prIssueReplyParent(repo: string, number: number, body: string): number | null {
+  const prefix = `${ISSUE_REPLY_LABEL}https://github.com/${repo}/pull/${String(number)}#issuecomment-`;
+  if (!body.toLowerCase().startsWith(prefix.toLowerCase())) return null;
+  const match = /^(\d+)\)\.\r?\n\r?\n/.exec(body.slice(prefix.length));
+  return match ? Number(match[1]) : null;
 }
 
 /**

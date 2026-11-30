@@ -1,5 +1,6 @@
+import { LocalAnnotationSurface } from './InlineThreads'
 import { useEffect, useRef, useState } from 'react'
-import { ActionIcon, Button, Skeleton, Tooltip, UnstyledButton } from '@mantine/core'
+import { Button, Skeleton, UnstyledButton } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
 import { IconAlertCircleFilled, IconAt, IconCheck, IconSparkles } from '@tabler/icons-react'
 import type { AgentCard } from '@evaos/contract'
@@ -128,18 +129,9 @@ async function markHandled(
 
 function HandledButton({ onClick, testId }: { onClick: () => void; testId: string }) {
   return (
-    <Tooltip label="Mark as handled" openDelay={300}>
-      <ActionIcon
-        variant="subtle"
-        color="gray"
-        size={24}
-        aria-label="Mark as handled"
-        data-testid={testId}
-        onClick={onClick}
-      >
-        <IconCheck size={14} stroke={2} />
-      </ActionIcon>
-    </Tooltip>
+    <Button size="compact-xs" variant="default" leftSection={<IconCheck size={13} />} data-testid={testId} onClick={onClick}>
+      Mark as handled
+    </Button>
   )
 }
 
@@ -157,7 +149,7 @@ function WaitingRow({
   if (gone) return null
   const first = waiting.author.name.trim().split(/\s+/)[0]
   const open = (): void => {
-    if (waiting.pr) openPlace(ticketPlace(ticketKey, { pr: waiting.pr }))
+    if (waiting.pr) openPlace(ticketPlace(ticketKey, { pr: waiting.pr, comment: waiting.commentId }))
     else replace(ticketPlace(ticketKey, { comment: waiting.commentId }))
   }
   const target: HandledTarget = {
@@ -180,6 +172,7 @@ function WaitingRow({
         onClick={() => void markHandled(target, (on) => setGone(!on), refresh)}
         testId="ticket-summary-waiting-handled"
       />
+      <Button size="compact-xs" onClick={open}>Reply</Button>
     </div>
   )
 }
@@ -257,7 +250,8 @@ function SummaryFooter({ data, card }: { data: TicketData; card: AgentCard | nul
   )
 }
 
-function SummaryBody({ view }: { view: SummaryView }) {
+/** The generated summary is not a Linear document. Its anchored discussion stays in Relay. */
+function SummaryBody({ view, scope }: { view: SummaryView; scope: string }) {
   if (view.kind === 'off') return null
   if (view.kind === 'loading') {
     return <Skeleton height={14} radius="sm" data-testid="ticket-summary-loading" />
@@ -270,9 +264,11 @@ function SummaryBody({ view }: { view: SummaryView }) {
     )
   }
   return (
+    <LocalAnnotationSurface scope={scope} text={view.text}>
     <p className="eva-tk-sum-text" data-testid="ticket-summary-text">
       {view.text}
     </p>
+    </LocalAnnotationSurface>
   )
 }
 
@@ -307,7 +303,7 @@ export function SummaryCard({
           Summary
         </div>
       )}
-      <SummaryBody view={view} />
+      <SummaryBody view={view} scope={`${data.detail?.url ?? data.key}:${data.me.linearViewerId ?? 'local'}#summary`} />
       <SummaryFooter data={data} card={card} />
       {needs ? (
         <NeedsRow

@@ -816,11 +816,18 @@ from here. A test host with its own `XDG_CONFIG_HOME` also moves `gh`'s login (`
 Isaac's Linear issues and their PRs for Relay Desktop's Board, synced by the host (`src/tickets/`, wire spec
 `packages/protocol/src/tickets.ts`). Off unless host.json opts in: `"features": { "tickets": true }` starts the sync
 and advertises `tickets` in `welcome.features`; `"ticketsWrites": true` as well (and no `RELAY_REVIEWS_DRY_RUN=1`)
-opens the MutationGate and advertises `tickets.writes`. Without either nothing changes for any device, and Reviews
-calls Linear and GitHub unpaced, exactly as before.
+opens the MutationGate and advertises `tickets.writes`. When only comments should be writable, set
+`"features": { "discussionWrites": true }` instead, with or without ticket sync. This advertises
+`tickets.discussion` and, if Reviews is enabled, `reviews.discussion`. It permits ticket comments and
+their replies, reactions, edits, deletes and resolution; and GitHub conversation comments, replies,
+review threads and reactions. It does not grant ticket status/planning or PR merge, re-run or reviewer
+actions. `RELAY_REVIEWS_DRY_RUN=1` keeps either write grant off. Existing host defaults are unchanged.
 
-This slice adds the sync and Linear mutations only: `summary`, `plan` and `replan` answer "Not available yet", and
-the gate for GitHub actions (merge, rerun, review) comes in a later slice.
+On a discussion-only host each ticket detail comes directly from Linear with the viewer identity;
+no board subscription is required. GitHub conversation replies are ordinary provider comments
+containing a verified parent permalink, while review-line replies use GitHub's native thread endpoint.
+Quoted local discussions in Relay, including replies, edits, reactions and resolved status, stay on
+the current device. They never use either provider's write gate.
 
 - Accounts: the host's own Linear key (`LINEAR_API_KEY` or `secrets/linear.env`) and `gh`'s login, resolved each
   cycle and published in `tickets.status`. Another account wipes `tickets/`'s cache, drops pending approvals and

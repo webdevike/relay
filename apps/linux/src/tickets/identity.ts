@@ -33,7 +33,7 @@ export interface ResolvedIdentity {
 const VIEWER_QUERY = `{ viewer { id name displayName email url organization { name } } }`;
 
 /** The Linear viewer, null when Linear does not take the key; other failures throw (try again later). */
-async function linearViewer(gql: LinearGql): Promise<{ id: HostIdentity["linear"]; names: string[]; error: string | null }> {
+export async function linearViewer(gql: LinearGql): Promise<{ id: HostIdentity["linear"]; names: string[]; error: string | null }> {
   try {
     const { viewer: v } = Viewer.parse(await gql(VIEWER_QUERY));
     const names = [v.name, v.displayName, v.url].filter((n): n is string => n !== undefined && n !== "");

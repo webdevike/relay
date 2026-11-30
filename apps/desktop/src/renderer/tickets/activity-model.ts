@@ -1,5 +1,5 @@
-// The ticket page's comments as threads, the writes Isaac made on this visit layered over them, who
-// can be mentioned and which assistants make a message private. Pure: no React, no IPC.
+// The ticket page's provider comments as threads, who can be mentioned and which assistants make
+// a message private. Pure: no React, no IPC.
 import type { TicketActor, TicketComment, TicketDetail } from '@relay/protocol'
 import { emojify } from '@relay/slack-emoji'
 import type { WriteMode } from './ticket-data'
@@ -61,74 +61,6 @@ export function isEmojiOnly(text: string): boolean {
   return EMOJI_ONLY.test(emojify(text).replace(/\s+/g, ''))
 }
 
-/** Writes Isaac made on this visit, shown until the host's ticket has them. */
-export interface LocalEdits {
-  posted: TicketComment[]
-  deleted: string[]
-  edited: Record<string, string>
-  /** Root id: resolved (true) or reopened (false). */
-  resolved: Record<string, boolean>
-  /** `reactionKey`: on or off. */
-  reacted: Record<string, boolean>
-}
-
-export const NO_EDITS: LocalEdits = {
-  posted: [],
-  deleted: [],
-  edited: {},
-  resolved: {},
-  reacted: {},
-}
-
-export const reactionKey = (commentId: string, emoji: string): string => `${commentId}\n${emoji}`
-
-type Reactions = TicketComment['reactions']
-
-/** The reactions with Isaac's own set to `on` for `emoji`. */
-export function setReaction(
-  reactions: Reactions,
-  emoji: string,
-  on: boolean,
-  me: TicketActor,
-): Reactions {
-  const others = (users: TicketActor[]) => users.filter((u) => u.id !== me.id)
-  const has = reactions.some((r) => r.emoji === emoji)
-  const base = has || !on ? reactions : [...reactions, { emoji, users: [] }]
-  return base
-    .map((r) =>
-      r.emoji === emoji ? { ...r, users: on ? [...others(r.users), me] : others(r.users) } : r,
-    )
-    .filter((r) => r.users.length > 0)
-}
-
-function withEdits(c: TicketComment, local: LocalEdits, me: TicketActor | null, now: number) {
-  const body = local.edited[c.id]
-  const resolved = local.resolved[c.id]
-  let out = body === undefined ? c : { ...c, body, editedAt: c.editedAt ?? now }
-  if (resolved !== undefined) out = { ...out, resolvedAt: resolved ? (c.resolvedAt ?? now) : null }
-  if (!me) return out
-  for (const [key, on] of Object.entries(local.reacted)) {
-    const [id, emoji] = key.split('\n') as [string, string]
-    if (id === c.id) out = { ...out, reactions: setReaction(out.reactions, emoji, on, me) }
-  }
-  return out
-}
-
-/** The host's comments with this visit's writes applied: posted ones it hasn't sent yet, deletes, edits, resolves, reactions. */
-export function withLocal(
-  comments: readonly TicketComment[],
-  local: LocalEdits,
-  me: TicketActor | null,
-  now: number,
-): TicketComment[] {
-  const ids = new Set(comments.map((c) => c.id))
-  const gone = new Set(local.deleted)
-  const all = [...comments, ...local.posted.filter((c) => !ids.has(c.id))]
-  // A deleted root takes its replies with it.
-  return all
-    .filter((c) => !gone.has(c.id) && !(c.parentId !== null && gone.has(c.parentId)))
-    .map((c) => withEdits(c, local, me, now))
-}
 
 export type CommentAction =
   'edit' | 'resolve' | 'unresolve' | 'copyLink' | 'copyMarkdown' | 'newIssue' | 'delete'
