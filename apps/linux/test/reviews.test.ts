@@ -375,11 +375,11 @@ describe("guide snapshot", () => {
 
 describe("PR images at the answer boundary", () => {
   const forms = Object.values(signedImages.forms);
-  /** Signed URLs as link text and in duplicate definitions (no image to serve): only their absence is checked. */
+  /** Link targets can also localize media; text, titles and duplicate definitions must never leak signatures. */
   const leaks = Object.values(signedImages.links);
   const BASE = "c".repeat(40);
   const HEAD = "a".repeat(40);
-  const raw = { number: 7, title: "Lock", url: "u", state: "OPEN", isDraft: false, author: null, createdAt: "", updatedAt: "", body: [...forms, ...leaks].join("\n\n"), baseRefName: "main", headRefName: "f", headRefOid: HEAD, baseRefOid: BASE, additions: 0, deletions: 0, commits: [], files: [], reviewRequests: [], latestReviews: [], reviews: forms.map((body) => ({ author: { login: "sam" }, state: "COMMENTED", body, submittedAt: "" })), comments: [...forms, ...leaks].map((body) => ({ author: { login: "sam" }, body, createdAt: "" })), assignees: [], labels: [], statusCheckRollup: [] };
+  const raw = { number: 7, title: "Lock", url: "u", state: "OPEN", isDraft: false, author: null, createdAt: "", updatedAt: "", body: [...forms, ...leaks].join("\n\n"), baseRefName: "main", headRefName: "f", headRefOid: HEAD, baseRefOid: BASE, additions: 0, deletions: 0, commits: [], files: [], reviewRequests: [], latestReviews: [], reviews: forms.map((body, i) => ({ id: `review-${i}`, author: { login: "sam" }, state: "COMMENTED", body, submittedAt: "" })), comments: [...forms, ...leaks].map((body, i) => ({ url: `https://github.com/o/r/pull/7#issuecomment-${i + 1}`, author: { login: "sam" }, body, createdAt: "" })), assignees: [], labels: [], statusCheckRollup: [] };
   const run: ToolRun = (argv) => {
     const ok = (stdout: string) => Promise.resolve({ code: 0, stdout, stderr: "", timedOut: false });
     if (argv[2] === "view") return ok(JSON.stringify(raw));
@@ -394,7 +394,10 @@ describe("PR images at the answer boundary", () => {
     const media = new ReviewMedia(join(dir, "media"));
     const pr = await new GitHub(run, "gh", { media, fetchFn, linearKey: () => null }).pr("o/r", 7);
     expect(pr.body).toMatch(path);
-    expect(pr.timeline.filter((t) => path.test(t.body))).toHaveLength(forms.length * 2);
+    for (const [i, form] of forms.entries()) {
+      expect(pr.timeline.find((row) => row.kind === "comment" && row.id === i + 1)?.body, form).toMatch(path);
+      expect(pr.timeline.find((row) => row.kind === "review" && row.nodeId === `review-${i}`)?.body, form).toMatch(path);
+    }
     for (const secret of signedImages.secrets) expect(JSON.stringify(pr)).not.toContain(secret);
   });
 });
