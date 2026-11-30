@@ -15,6 +15,8 @@ export interface RawCheck {
   state?: string | null
   detailsUrl?: string | null
   targetUrl?: string | null
+  startedAt?: string | null
+  completedAt?: string | null
 }
 
 /** pass, fail, pending or skipped. */

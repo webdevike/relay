@@ -1,13 +1,14 @@
-// The PR sidebar's merge box (PLAN §2.6): one Merge now button with the repository's allowed
-// methods, and a confirm naming the repo and PR, head short SHA, base and method. The write is the
-// host gate's (prMergeMachine over `reviews.prPrepare`/`reviews.prCommit`): an immediate merge of
-// that head, never `--admin`, never auto-merge or a merge queue. When GitHub won't merge it right
-// now the box says why. Hidden when the host sent no actions facts.
+// The PR sidebar's merge box (PLAN §2.6): the split Merge button (Merge now; the chevron picks one
+// of the repository's allowed methods), and a confirm naming the repo and PR, head short SHA, base
+// and method. The write is the host gate's (prMergeMachine over `reviews.prPrepare`/
+// `reviews.prCommit`): an immediate merge of that head, never `--admin`, never auto-merge or a
+// merge queue. When GitHub won't merge it right now the button is off and the box says why. Hidden
+// when the host sent no actions facts.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Button, SegmentedControl } from '@mantine/core'
+import { Button, Menu } from '@mantine/core'
 import { useActorRef, useSelector } from '@xstate/react'
 import { fromPromise, type ActorRefFrom } from 'xstate'
-import { IconGitMerge } from '@tabler/icons-react'
+import { IconCheck, IconChevronDown, IconGitMerge } from '@tabler/icons-react'
 import type { ReviewPr } from '@evaos/contract'
 import type { PrMutation } from '@relay/protocol'
 import { EvaModal } from '../overlay'
@@ -267,38 +268,82 @@ const BODIES: Record<string, (p: BodyProps) => ReactNode> = {
   ),
 }
 
+/** Merge, and the chevron's menu of the repository's methods; off (no menu) when it can't merge now. */
+function SplitMerge({
+  methods,
+  picked,
+  busy,
+  onPick,
+  onStart,
+}: {
+  methods: readonly MergeMethod[]
+  picked: MergeMethod | null
+  busy: boolean
+  onPick: (m: MergeMethod) => void
+  onStart: (() => void) | null
+}) {
+  const off = onStart === null
+  return (
+    <Button.Group className="eva-rv-split">
+      <Button
+        size="xs"
+        disabled={off}
+        leftSection={<IconGitMerge size={14} />}
+        loading={busy}
+        onClick={onStart ?? undefined}
+        data-testid={off ? undefined : 'pr-merge-start'}
+      >
+        Merge
+      </Button>
+      <Menu position="bottom-end" disabled={off || methods.length < 2}>
+        <Menu.Target>
+          <Button
+            size="xs"
+            px={6}
+            disabled={off || methods.length < 2}
+            aria-label="Merge method"
+            data-testid={off ? undefined : 'pr-merge-method'}
+          >
+            <IconChevronDown size={13} stroke={2} />
+          </Button>
+        </Menu.Target>
+        <Menu.Dropdown>
+          {methods.map((m) => (
+            <Menu.Item
+              key={m}
+              onClick={() => onPick(m)}
+              rightSection={m === picked ? <IconCheck size={13} /> : null}
+              data-testid={`pr-merge-method-${m}`}
+            >
+              {METHOD_WORD[m]}
+            </Menu.Item>
+          ))}
+        </Menu.Dropdown>
+      </Menu>
+    </Button.Group>
+  )
+}
+
 function MergeBody(p: BodyProps) {
   const body = BODIES[p.state]
   if (body) return body(p)
   if (p.offer.kind === 'none')
     return (
-      <div className="eva-rv-dim eva-rv-small" data-testid="pr-merge-none">
-        {p.offer.reason}
-      </div>
+      <>
+        <SplitMerge methods={[]} picked={null} busy={false} onPick={p.onPick} onStart={null} />
+        <div className="eva-rv-dim eva-rv-small" data-testid="pr-merge-none">
+          {p.offer.reason}
+        </div>
+      </>
     )
   if (p.offer.kind !== 'offer') return null
   return (
-    <>
-      {p.offer.methods.length > 1 ? (
-        <SegmentedControl
-          size="xs"
-          fullWidth
-          value={p.picked ?? undefined}
-          onChange={(v) => p.onPick(v as MergeMethod)}
-          data={p.offer.methods.map((m) => ({ value: m, label: METHOD_WORD[m] }))}
-          data-testid="pr-merge-method"
-        />
-      ) : null}
-      <Button
-        size="xs"
-        fullWidth
-        leftSection={<IconGitMerge size={14} />}
-        loading={p.state === 'preparing' || p.state === 'merging'}
-        onClick={p.onStart}
-        data-testid="pr-merge-start"
-      >
-        Merge now
-      </Button>
-    </>
+    <SplitMerge
+      methods={p.offer.methods}
+      picked={p.picked}
+      busy={p.state === 'preparing' || p.state === 'merging'}
+      onPick={p.onPick}
+      onStart={p.onStart}
+    />
   )
 }

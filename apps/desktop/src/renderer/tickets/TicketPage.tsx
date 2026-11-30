@@ -2,7 +2,8 @@
 // Linear's issue view: a top bar (Board > column > key, prev/next over the board's order), a
 // centered main column (title, summary, description, sub-issues, resources, activity) beside the
 // properties sidebar, or, with the sidebar folded, a one-line status strip. A PR's page shows the
-// PR view (TicketPrPage) inside the same chrome. Reviews' Linear rows open this page too; while the
+// PR view (TicketPrPage) under the same top bar (Board > column > key > PR #n, prev/next over the
+// ticket's PRs). Reviews' Linear rows open this page too; while the
 // ticket waits in the Reviews inbox the top bar carries Reviews' Done. Esc goes PR, ticket, then
 // Reviews (when it came from there) or the board through the window's history, so the page left
 // comes back as it was.
@@ -20,7 +21,7 @@ import {
   IconLayoutSidebarRightExpand,
   IconRefresh,
 } from '@tabler/icons-react'
-import type { AgentCard, ReviewPr, ReviewPrHit } from '@evaos/contract'
+import type { AgentCard, ReviewPrHit } from '@evaos/contract'
 import { placeKey, placeOf, type Place } from '@evaos/shell-core'
 import { invoke } from '../ipc'
 import { setReviewTitle } from '../eva/names-store'
@@ -41,6 +42,7 @@ import { StatusStrip } from './StatusStrip'
 import { TicketSidebar } from './TicketSidebar'
 import {
   pagePrs,
+  prId,
   setSidebarOpen,
   useTicketData,
   useTicketsUi,
@@ -227,6 +229,48 @@ function Stepper({ card, go }: { card: AgentCard | null; go: (p: Place) => void 
   )
 }
 
+/** `i / n` over the ticket's PRs on a PR's page: down for the next PR, up for the one before. */
+function PrStepper({
+  at,
+  prs,
+  go,
+}: {
+  at: TicketRef
+  prs: readonly TicketPr[]
+  go: (p: Place) => void
+}) {
+  const shown = at.pr
+  const i = shown ? prs.findIndex((p) => prId(p) === prId(shown)) : -1
+  if (i < 0 || prs.length < 2) return null
+  const step = (d: -1 | 1): void => {
+    const next = prs[i + d]
+    if (next) go(ticketPlace(at.id, { item: at.kind === 'item', pr: next }))
+  }
+  return (
+    <>
+      <span className="eva-tk-pos" data-testid="ticket-pr-pos">
+        {i + 1} / {prs.length}
+      </span>
+      <IconButton
+        label="Next pull request"
+        onClick={() => step(1)}
+        disabled={i >= prs.length - 1}
+        testid="ticket-pr-next"
+      >
+        <IconChevronDown size={15} stroke={1.5} />
+      </IconButton>
+      <IconButton
+        label="Previous pull request"
+        onClick={() => step(-1)}
+        disabled={i === 0}
+        testid="ticket-pr-prev"
+      >
+        <IconChevronUp size={15} stroke={1.5} />
+      </IconButton>
+    </>
+  )
+}
+
 /** The ticket's Linear buttons: read it again (as Reviews' Refresh did), open it in Linear. */
 function LinearButtons({
   at,
@@ -262,6 +306,7 @@ function TopBar({
   card,
   title,
   linearUrl,
+  prs,
   go,
   leave,
   onRefresh,
@@ -270,6 +315,7 @@ function TopBar({
   card: AgentCard | null
   title: string
   linearUrl: string | null
+  prs: readonly TicketPr[]
   go: (p: Place) => void
   leave: () => void
   onRefresh: () => void
@@ -294,7 +340,7 @@ function TopBar({
           )}
         </IconButton>
       )}
-      <Stepper card={card} go={go} />
+      {at.pr ? <PrStepper at={at} prs={prs} go={go} /> : <Stepper card={card} go={go} />}
     </header>
   )
 }
@@ -443,8 +489,6 @@ function TicketView({ at }: { at: TicketRef }) {
   const m = useTicketPage(at)
   const sidebar = useTicketsUi((s) => s.sidebar)
   const now = useNow()
-  // A PR page's latest read: its strip says what its sidebar says.
-  const [prRead, setPrRead] = useState<ReviewPr | null>(null)
   const leave = (): void => backTo(placeOf('board'), replace)
   // Esc: a PR's page goes back to its ticket, the ticket to Reviews when it came from there, else
   // to the board.
@@ -463,22 +507,25 @@ function TicketView({ at }: { at: TicketRef }) {
         card={m.card}
         title={m.title}
         linearUrl={m.linearUrl}
+        prs={m.prs}
         go={replace}
         leave={leave}
         onRefresh={m.data.refresh}
       />
-      {at.pr !== null || !sidebar ? (
-        <StatusStrip at={at} data={m.data} card={m.card} prs={m.prs} go={replace} read={prRead} />
-      ) : null}
       {at.pr ? (
         <TicketPrPage
           key={`${at.pr.repo}#${at.pr.number}`}
           pr={at.pr}
+          ticket={at.kind === 'key' ? { key: at.id, title: m.title } : null}
           now={now}
-          onLoaded={setPrRead}
         />
       ) : (
-        <TicketBody at={at} m={m} now={now} />
+        <>
+          {sidebar ? null : (
+            <StatusStrip at={at} data={m.data} card={m.card} prs={m.prs} go={replace} />
+          )}
+          <TicketBody at={at} m={m} now={now} />
+        </>
       )}
     </div>
   )

@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
-import { Badge, Button, Checkbox, Loader } from '@mantine/core'
-import { IconCheck, IconDots, IconFile } from '@tabler/icons-react'
+import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react'
+import { Badge, Button, Checkbox } from '@mantine/core'
+import { IconCheck, IconDots, IconFile, IconSparkles } from '@tabler/icons-react'
 import type { ReviewGuide as Guide, ReviewGuideHunk, ReviewPr } from '@evaos/contract'
 import type { GuideCallout } from '@relay/protocol/review-guide'
 import { invoke } from '../ipc'
@@ -112,39 +112,20 @@ export function ReviewGuide(props: GuideProps) {
   const { pr } = props
   const { guide, retry } = useGuide(pr, props.onStale)
 
-  const head = <GuideHead pr={pr} />
   if (guide === null || typeof guide === 'string') {
     return (
       <div className="eva-rv-lguide" data-testid="review-guide">
         <nav className="eva-rv-ticks" aria-hidden />
         <div className="eva-rv-lguide-col">
-          {head}
           <GuideWaiting error={guide} onRetry={retry} />
         </div>
       </div>
     )
   }
   return guide.version === 2 ? (
-    <GuideV2 {...props} guide={guide} head={head} />
+    <GuideV2 {...props} guide={guide} />
   ) : (
-    <GuideV1 {...props} guide={guide} head={head} />
-  )
-}
-
-function GuideHead({ pr }: { pr: ReviewPr }) {
-  return (
-    <header className="eva-rv-lguide-head">
-      <h1 className="eva-rv-lguide-title">{pr.title}</h1>
-      <div className="eva-rv-meta">
-        <span>{pr.author.login}</span>·
-        <span className="eva-rv-mono">
-          {pr.repo.split('/')[1]}#{pr.number}
-        </span>
-        ·<span className="eva-rv-mono">{pr.base}</span>
-        <span className="eva-rv-dim">‹</span>
-        <span className="eva-rv-mono">{pr.head}</span>
-      </div>
-    </header>
+    <GuideV1 {...props} guide={guide} />
   )
 }
 
@@ -164,10 +145,18 @@ function GuideWaiting({ error, onRetry }: { error: string | null; onRetry: (() =
   }
   return (
     <div className="eva-rv-lguide-wait" data-testid="review-guide-loading">
-      <Loader size={14} />
-      {error === HEAD_CHANGED
-        ? 'The PR changed; reloading it to write the walkthrough for the new commits...'
-        : 'Writing the walkthrough from the description and diff...'}
+      <IconSparkles size={15} stroke={1.75} className="eva-rv-pulse" aria-hidden />
+      {error === HEAD_CHANGED ? (
+        'The PR changed; reloading it to write the guide for the new commits...'
+      ) : (
+        <>
+          Writing the guide...
+          <span className="eva-rv-dim">
+            It reads the PR&apos;s title, description and diff. About a minute the first time,
+            instant after that.
+          </span>
+        </>
+      )}
     </div>
   )
 }
@@ -210,14 +199,7 @@ function FileStats({ pr, path }: { pr: ReviewPr; path: string }) {
 
 // ---- v1: each section's whole files (also the folder fallback) ----
 
-function GuideV1({
-  pr,
-  guide,
-  head,
-  viewed,
-  onViewed,
-  onViewInDiff,
-}: GuideProps & { guide: Guide; head: ReactNode }) {
+function GuideV1({ pr, guide, viewed, onViewed, onViewInDiff }: GuideProps & { guide: Guide }) {
   const refs = useRef<Array<HTMLElement | null>>([])
   const diffs = useMemo(() => new Map(parseDiff(pr.diff).map((f) => [f.path, f])), [pr.diff])
   const sections = guide.sections
@@ -229,7 +211,6 @@ function GuideV1({
         done={(i) => sections[i]!.files.every((f) => viewed.has(f))}
       />
       <div className="eva-rv-lguide-col">
-        {head}
         {guide.source === 'folders' ? (
           <div className="eva-rv-dim eva-rv-small" data-testid="review-guide-fallback">
             Grouped by folder (the walkthrough couldn't be written): {guide.error}
@@ -374,12 +355,7 @@ function useTicks(kind: string, pr: ReviewPr, headSha: string) {
   return [set, toggle] as const
 }
 
-function GuideV2({
-  pr,
-  guide,
-  head,
-  onViewInDiff,
-}: GuideProps & { guide: Guide; head: ReactNode }) {
+function GuideV2({ pr, guide, onViewInDiff }: GuideProps & { guide: Guide }) {
   const refs = useRef<Array<HTMLElement | null>>([])
   const diffs = useMemo(() => new Map(parseDiff(pr.diff).map((f) => [f.path, f])), [pr.diff])
   // Concept sections only: the hunk-less "Other changed files" section is old clients' copy of notCovered.
@@ -401,7 +377,6 @@ function GuideV2({
     >
       <Ticks sections={sections} refs={refs} done={(i) => reviewed.has(i)} />
       <div className="eva-rv-lguide-col">
-        {head}
         <Overview guide={guide} />
         {sections.map((s, i) => (
           <section
