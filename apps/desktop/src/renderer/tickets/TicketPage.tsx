@@ -7,7 +7,7 @@
 // ticket waits in the Reviews inbox the top bar carries Reviews' Done. Esc goes PR, ticket, then
 // Reviews (when it came from there) or the board through the window's history, so the page left
 // comes back as it was.
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { ActionIcon, Tooltip, UnstyledButton } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
 import {
@@ -153,7 +153,7 @@ function Crumbs({
       ) : null}
       <IconChevronRight size={13} stroke={1.75} className="eva-tk-dim" aria-hidden />
       {at.pr ? (
-        <UnstyledButton className="eva-tk-crumb" onClick={() => go(ticketHome(at))}>
+        <UnstyledButton className="eva-tk-crumb" onClick={() => backTo(ticketHome(at), go)}>
           {key}
         </UnstyledButton>
       ) : (
@@ -181,7 +181,15 @@ function copyText(text: string, what: string): void {
 }
 
 /** The ticket's More menu beside the breadcrumb: copy its Linear link or its ID, open it in Linear. */
-function MoreMenu({ id, linearUrl }: { id: string; linearUrl: string | null }) {
+function MoreMenu({
+  id,
+  linearUrl,
+  onRefresh,
+}: {
+  id: string
+  linearUrl: string | null
+  onRefresh: () => void
+}) {
   const [open, setOpen] = useState(false)
   return (
     <EvaMenu opened={open} onChange={setOpen} position="bottom-start" width={220}>
@@ -197,6 +205,13 @@ function MoreMenu({ id, linearUrl }: { id: string; linearUrl: string | null }) {
         </ActionIcon>
       </EvaMenu.Target>
       <EvaMenu.Dropdown>
+        <EvaMenu.Item
+          leftSection={<IconRefresh size={15} stroke={1.5} />}
+          onClick={onRefresh}
+          data-testid="ticket-refresh"
+        >
+          Refresh
+        </EvaMenu.Item>
         {linearUrl ? (
           <EvaMenu.Item
             leftSection={<IconLink size={15} stroke={1.5} />}
@@ -331,36 +346,6 @@ function PrStepper({
   )
 }
 
-/** The ticket's Linear buttons: read it again (as Reviews' Refresh did), open it in Linear. */
-function LinearButtons({
-  at,
-  linearUrl,
-  onRefresh,
-}: {
-  at: TicketRef
-  linearUrl: string | null
-  onRefresh: () => void
-}) {
-  return (
-    <>
-      {at.kind === 'key' && !at.pr ? (
-        <IconButton label="Refresh" onClick={onRefresh} testid="ticket-refresh">
-          <IconRefresh size={15} stroke={1.5} />
-        </IconButton>
-      ) : null}
-      {linearUrl ? (
-        <IconButton
-          label="Open in Linear"
-          onClick={() => openLink(linearUrl, { reviews: false })}
-          testid="ticket-open-linear"
-        >
-          <IconExternalLink size={15} stroke={1.5} />
-        </IconButton>
-      ) : null}
-    </>
-  )
-}
-
 function TopBar({
   at,
   card,
@@ -384,12 +369,23 @@ function TopBar({
   return (
     <header className="eva-tk-top">
       <Crumbs at={at} card={card} title={title} go={go} leave={leave} />
-      {at.kind === 'key' && !at.pr ? <MoreMenu id={at.id} linearUrl={linearUrl} /> : null}
+      {at.kind === 'key' && !at.pr ? (
+        <MoreMenu id={at.id} linearUrl={linearUrl} onRefresh={onRefresh} />
+      ) : null}
       {at.kind === 'key' && !at.pr ? <InboxDone ticketKey={at.id} title={title} /> : null}
-      <LinearButtons at={at} linearUrl={linearUrl} onRefresh={onRefresh} />
+      <span className="eva-tk-spacer" />
+      {linearUrl && (at.pr || at.kind === 'item') ? (
+        <IconButton
+          label="Open in Linear"
+          onClick={() => openLink(linearUrl, { reviews: false })}
+          testid="ticket-open-linear"
+        >
+          <IconExternalLink size={15} stroke={1.5} />
+        </IconButton>
+      ) : null}
       {at.pr ? null : (
         <IconButton
-          label={sidebar ? 'Hide properties' : 'Show properties'}
+          label={sidebar ? 'Hide properties (])' : 'Show properties (])'}
           onClick={() => setSidebarOpen(!sidebar)}
           testid="ticket-sidebar-toggle"
         >
@@ -558,6 +554,27 @@ function TicketView({ at }: { at: TicketRef }) {
   const m = useTicketPage(at)
   const sidebar = useTicketsUi((s) => s.sidebar)
   const now = useNow()
+  const page = useRef<HTMLDivElement>(null)
+  // Opening a card removes the focused button. Keep keyboard navigation inside its page,
+  // without taking focus from a text field or another pane.
+  useEffect(() => {
+    if (document.activeElement === document.body && page.current?.checkVisibility())
+      page.current.focus({ preventScroll: true })
+  }, [])
+  function onKeyDown(e: KeyboardEvent<HTMLDivElement>): void {
+    if (at.pr || e.key !== ']' || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || e.repeat)
+      return
+    const target = e.target
+    if (
+      !(target instanceof HTMLElement) ||
+      !e.currentTarget.contains(target) ||
+      target.isContentEditable ||
+      target.closest('input, textarea, select, [role="dialog"], [role="menu"]')
+    )
+      return
+    e.preventDefault()
+    setSidebarOpen(!sidebar)
+  }
   const leave = (): void => backTo(placeOf('board'), replace)
   // Esc: a PR's page goes back to its ticket, the ticket to Reviews when it came from there, else
   // to the board.
@@ -566,6 +583,9 @@ function TicketView({ at }: { at: TicketRef }) {
   )
   return (
     <div
+      ref={page}
+      tabIndex={-1}
+      onKeyDown={onKeyDown}
       className="eva-tk"
       data-testid="ticket-page"
       data-ticket={at.id}

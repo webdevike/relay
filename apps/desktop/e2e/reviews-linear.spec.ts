@@ -298,6 +298,7 @@ test.describe('a host without tickets', () => {
     await shot(shell, 'fallback')
 
     // Refresh reads it again through Reviews.
+    await shell.locator(sel('ticket-more')).click()
     await shell.locator(sel('ticket-refresh')).click()
     await expect.poll(() => reviewOps('linear').length).toBe(2)
 
@@ -413,6 +414,7 @@ test.describe('local mode, no host', () => {
 
     // Refresh reads it again.
     const reads = (await localCalls(app, 'reviews.linearTicket')).length
+    await shell.locator(sel('ticket-more')).click()
     await shell.locator(sel('ticket-refresh')).click()
     await expect
       .poll(async () => (await localCalls(app, 'reviews.linearTicket')).length)

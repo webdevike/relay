@@ -73,6 +73,14 @@ component, `bindPref` for a zustand slice. A new choice uses one of those; do no
 `useState`, a module variable or a new `localStorage` key for it. `e2e/ui-persistence.spec.ts`
 changes theme, sidebar order and widths, quits, and relaunches from a copy of the build.
 
+## Board navigation
+
+Open a card to read its ticket. The arrows step through cards in the current Board view.
+On the ticket, `]` folds or opens Properties; in a comment it types a bracket. The More
+menu beside the title includes Refresh, Copy ID and, for linked issues, Open in Linear.
+Open a linked pull request from the summary, PR list, properties or resources. Its ticket
+breadcrumb or Escape returns to the ticket; the Board breadcrumb returns to the board.
+
 ## Assistant portraits
 
 An agent's portrait moves calmly with its thread through `@relay/portrait-motion` (linked from the

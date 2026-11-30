@@ -184,15 +184,15 @@ function PrRow({
   go: (p: Place) => void
 }) {
   const signals = prSignalsOf(pr, facts, card)
-  const state = signals.state ?? 'open'
-  const Glyph = PR_ICON[state]
+  const state = signals.state
+  const Glyph = PR_ICON[state ?? 'open']
   const id = `${pr.repo.split('/')[1]}#${pr.number}`
   const updated = facts.find((f) => samePr(f, pr))?.updatedAt ?? null
   return (
     <Tooltip label={VIA_WORDS[pr.via]} openDelay={400}>
       <UnstyledButton
         className="eva-tk-resrow"
-        data-pr={state}
+        data-pr={state ?? 'unknown'}
         onClick={() => go(ticketPlace(at.id, { item: at.kind === 'item', pr }))}
         data-testid={`ticket-pr-${pr.repo.split('/')[1]}-${pr.number}`}
       >
@@ -202,9 +202,9 @@ function PrRow({
           <span className="eva-tk-ci" data-ci={signals.checks}>
             {prStatusOf(signals).checks}
           </span>
-        ) : (
+        ) : state ? (
           <span className="eva-tk-dim">{state}</span>
-        )}
+        ) : null}
         {updated !== null ? <span className="eva-tk-dim">{agoPhrase(updated, now)}</span> : null}
       </UnstyledButton>
     </Tooltip>
@@ -267,9 +267,6 @@ export function Resources({
       </UnstyledButton>
       {open ? (
         <div className="eva-tk-resrows">
-          {card ? (
-            <CardRows card={card} linearUrl={at.kind === 'key' ? linearUrl : null} now={now} />
-          ) : null}
           {prs.map((p) => (
             <PrRow
               key={`${p.repo}#${p.number}`}
@@ -281,6 +278,9 @@ export function Resources({
               go={go}
             />
           ))}
+          {card ? (
+            <CardRows card={card} linearUrl={at.kind === 'key' ? linearUrl : null} now={now} />
+          ) : null}
           {card === null && prs.length === 0 ? (
             <div className="eva-tk-dim eva-tk-resrow">No resources yet.</div>
           ) : null}
