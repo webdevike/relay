@@ -18,6 +18,21 @@
 .eva-rv-filediffs {
   overflow-x: hidden;
 }
+/* Wrap lines off: each line stays on one row and the file's card scrolls sideways. */
+.eva-rv-files[data-wrap='off'] .eva-rv-filecard {
+  overflow-x: auto;
+}
+.eva-rv-files[data-wrap='off'] .eva-rv-diff {
+  width: max-content;
+  min-width: 100%;
+  table-layout: auto;
+}
+.eva-rv-files[data-wrap='off'] .eva-rv-diff .eva-rv-code {
+  white-space: pre;
+  overflow-wrap: normal;
+  word-break: normal;
+  overflow: visible;
+}
 .eva-rv-diff .eva-rv-num {
   position: relative;
   overflow: hidden;

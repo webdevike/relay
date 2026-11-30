@@ -1,9 +1,9 @@
 // One pull request's status in words, from whatever facts the page has: the host's PR facts
 // (checks with counts, review decision, merge state), else the synced card's (checks rollup,
 // decision), else only the PR's state; on the PR page, the PR read itself (`prSignalsOfReview`).
-// The ticket page's status strip and the PR sidebar both read `prStatusOf`, the strip through
-// `prSignalsFor` so a PR's page says the same words in both. The merge box reads `mergeOfferOf`:
-// the one Merge now button (PLAN §2.6), or why GitHub won't merge it right now.
+// The ticket page's status strip and the PR page's sidebar and header both read `prStatusOf`. The
+// merge box reads `mergeOfferOf`: the one Merge now button (PLAN §2.6), or why GitHub won't merge
+// it right now.
 import type { AgentCard, ReviewPr } from '@evaos/contract'
 import type { PrMergeMethod, TicketPrFacts } from '@relay/protocol'
 import type { TicketPr } from '../agents-board/ticket-prs'
@@ -123,19 +123,6 @@ export function prSignalsOfReview(pr: ReviewPr): PrSignals {
     decision: pr.reviewDecision ?? decisionOf(pr.actions?.reviews ?? pr.reviewers),
     mergeState: pr.actions?.mergeStateStatus ?? null,
   }
-}
-
-/**
- * The signals the ticket's strip shows for `pr`: the PR page's own read when it is of `pr` (what
- * its sidebar reads, so both say the same), else the ticket's facts.
- */
-export function prSignalsFor(
-  pr: TicketPr,
-  facts: readonly TicketPrFacts[],
-  card: AgentCard | null,
-  read: ReviewPr | null,
-): PrSignals {
-  return read && samePr(read, pr) ? prSignalsOfReview(read) : prSignalsOf(pr, facts, card)
 }
 
 const STATE_WORD: Record<NonNullable<TicketPr['state']>, string> = {

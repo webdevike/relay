@@ -10,7 +10,7 @@ import {
 import type { ReviewPr } from '@evaos/contract'
 import { DiffView } from './DiffView'
 import { parseDiff, splitPath, type DiffFile } from '@relay/protocol/unified-diff'
-import { parseOneOf, usePref } from '../ui-prefs'
+import { parseBool, parseOneOf, usePref } from '../ui-prefs'
 import { buildFileTree, treeOrder, visibleFiles, type FileFilter } from './file-tree'
 import { FileTree, useFileRail } from './FileTree'
 import { useInlineThreads, type InlineThreads } from './ReviewThreads'
@@ -113,8 +113,9 @@ function FileBody({
 
 /**
  * Files: a folder tree rail (filter, Viewed boxes, resizable, hideable) beside every file's diff,
- * split by default, with the PR's review threads on their lines. `compact` (a narrow side panel):
- * no rail, unified diffs, each file's card head still marks Viewed.
+ * unified by default (Split kept once picked), lines wrapped unless Wrap lines is off, with the
+ * PR's review threads on their lines. `compact` (a narrow side panel): no rail, each file's card
+ * head still marks Viewed.
  */
 export function ReviewFiles({
   pr,
@@ -137,7 +138,8 @@ export function ReviewFiles({
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<FileFilter>('all')
   const [savedMode, setMode] = usePref<DiffMode | null>('reviews.diffMode', null, parseDiffMode)
-  const mode: DiffMode = savedMode ?? (compact ? 'unified' : 'split')
+  const mode: DiffMode = savedMode ?? 'unified'
+  const [wrap, setWrap] = usePref<boolean>('reviews.diffWrap', true, parseBool)
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
   const [active, setActive] = useState<string | null>(focus)
   const scroller = useRef<HTMLDivElement>(null)
@@ -170,7 +172,12 @@ export function ReviewFiles({
   }
 
   return (
-    <div className="eva-rv-files" data-compact={compact || undefined} data-testid="review-files">
+    <div
+      className="eva-rv-files"
+      data-compact={compact || undefined}
+      data-wrap={wrap ? 'on' : 'off'}
+      data-testid="review-files"
+    >
       <div className="eva-rv-files-bar">
         {compact ? null : (
           <button
@@ -221,6 +228,13 @@ export function ReviewFiles({
             { value: 'split', label: 'Split' },
           ]}
           data-testid="review-diff-mode"
+        />
+        <Checkbox
+          size="xs"
+          label="Wrap lines"
+          checked={wrap}
+          onChange={(e) => setWrap(e.currentTarget.checked)}
+          data-testid="review-diff-wrap"
         />
       </div>
       <div className="eva-rv-files-body">

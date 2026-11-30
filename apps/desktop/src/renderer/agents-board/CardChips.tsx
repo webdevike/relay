@@ -116,7 +116,8 @@ export function PersonAvatar({
   )
 }
 
-const STATE_ICON: Record<string, Icon> = {
+/** A Linear workflow state type's shape (Linear's own icons: dashed backlog, half-filled started). */
+export const STATE_ICON: Record<string, Icon> = {
   triage: IconCircleDashed,
   backlog: IconCircleDashed,
   unstarted: IconCircle,

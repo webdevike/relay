@@ -19,6 +19,7 @@ import {
   type DragStartEvent,
 } from '@dnd-kit/core'
 import {
+  IconAlertTriangle,
   IconAt,
   IconDots,
   IconEyeOff,
@@ -159,6 +160,9 @@ function ColumnHead({ column, count }: { column: AgentColumn; count: number }) {
     <div className="eva-ab-colhead" data-column={column} data-testid={`agents-col-${column}`}>
       <Glyph size={16} stroke={1.75} className="eva-ab-colicon" aria-hidden />
       <span className="eva-ab-colname">{COLUMN_TITLE[column]}</span>
+      {column === 'needs' ? (
+        <IconAlertTriangle size={13} stroke={1.75} className="eva-ab-warn" aria-hidden />
+      ) : null}
       <span className="eva-ab-count" data-testid={`agents-count-${column}`}>
         {count}
       </span>
@@ -242,26 +246,33 @@ function Freshness({ tickets, now }: { tickets: TicketsSource; now: number }) {
   }
   return (
     <span className="eva-ab-fresh">
-      <Tooltip label={why} openDelay={300} multiline maw={320}>
-        <span className="eva-ab-freshtext" data-testid="agents-freshness">
-          {freshnessLabel(tickets, now)}
-        </span>
-      </Tooltip>
       {host ? (
-        <Tooltip label={resting ? 'Synced a moment ago' : 'Sync with Linear and GitHub now'}>
-          <ActionIcon
-            variant="subtle"
-            color="gray"
-            size={24}
+        <Tooltip
+          label={`${why}. ${resting ? 'Synced a moment ago.' : 'Click to sync with Linear and GitHub now.'}`}
+          openDelay={300}
+          multiline
+          maw={320}
+        >
+          <UnstyledButton
+            className="eva-ab-freshbtn"
             aria-label="Refresh"
             disabled={resting}
             onClick={() => void refresh()}
             data-testid="agents-refresh"
           >
-            <IconRefresh size={14} stroke={1.75} />
-          </ActionIcon>
+            <IconRefresh size={13} stroke={2} aria-hidden />
+            <span className="eva-ab-freshtext" data-testid="agents-freshness">
+              {freshnessLabel(tickets, now)}
+            </span>
+          </UnstyledButton>
         </Tooltip>
-      ) : null}
+      ) : (
+        <Tooltip label={why} openDelay={300} multiline maw={320}>
+          <span className="eva-ab-freshtext" data-testid="agents-freshness">
+            {freshnessLabel(tickets, now)}
+          </span>
+        </Tooltip>
+      )}
     </span>
   )
 }

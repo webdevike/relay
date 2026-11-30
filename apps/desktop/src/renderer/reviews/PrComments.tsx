@@ -264,12 +264,21 @@ function itemsOf(pr: ReviewPr, now: number, ctx: ReactCtx): Item[] {
       </CommentCard>
     ),
   }))
-  const threads = reviewThreadsOf(pr.reviewComments ?? []).map((thread) => ({
-    at: thread[0]!.at,
-    key: `r${thread[0]!.id}`,
-    node: <ReviewThread thread={thread} now={now} ctx={ctx} />,
-  }))
-  return [...pushes, ...said, ...threads].sort((a, b) => a.at - b.at)
+  return [...pushes, ...said].sort((a, b) => a.at - b.at)
+}
+
+/** The review (line) threads, oldest first, under their own heading after the conversation. */
+function ReviewThreads({ pr, now, ctx }: { pr: ReviewPr; now: number; ctx: ReactCtx }) {
+  const threads = reviewThreadsOf(pr.reviewComments ?? [])
+  if (threads.length === 0) return null
+  return (
+    <section className="eva-rv-convsec" data-testid="pr-review-threads">
+      <h3 className="eva-rv-sech">Review threads</h3>
+      {threads.map((thread) => (
+        <ReviewThread key={`r${thread[0]!.id}`} thread={thread} now={now} ctx={ctx} />
+      ))}
+    </section>
+  )
 }
 
 /** The PR's people as the composer's @ list (GitHub logins: a mention is `@login`). */
@@ -409,6 +418,7 @@ export function PrComments({
       {slots}
       <div className="eva-rv-scroll">
         <div className="eva-rv-conv" data-testid="review-conversation">
+          <h3 className="eva-rv-sech">Conversation</h3>
           <CommentCard
             author={pr.author.login}
             verb="opened this"
@@ -441,6 +451,7 @@ export function PrComments({
               )
             })}
           </div>
+          <ReviewThreads pr={pr} now={now} ctx={ctx} />
         </div>
       </div>
       <div className="eva-rv-composer">
@@ -455,6 +466,7 @@ export function PrComments({
           }
           onSend={send}
           testid="review-composer"
+          author={{ name: pr.actions?.viewerLogin ?? 'You', avatarUrl: null }}
         />
         <MutationNotice view={v} onRetry={posting.gate.retry} onDismiss={posting.gate.cancel} />
         <MutationNotice

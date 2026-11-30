@@ -3,8 +3,8 @@
 // posted. Mentions of people become profile links (`linearBody`), the only mention Linear
 // understands; bodies show them as `@Name` pills (`linearDisplay`). Cmd+Enter sends.
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { Badge, Button, Textarea } from '@mantine/core'
-import { IconLock } from '@tabler/icons-react'
+import { ActionIcon, Badge, Button, Textarea, Tooltip } from '@mantine/core'
+import { IconArrowUp, IconLock } from '@tabler/icons-react'
 import { notifications } from '@mantine/notifications'
 import { invoke } from '../ipc'
 import { EvaModal } from '../overlay'
@@ -144,6 +144,8 @@ export interface ComposerProps {
   autoFocus?: boolean
   /** The send button's label for a message that is posted (default Reply with onCancel, else Comment). */
   sendLabel?: string
+  /** Who writes it: their face sits at the start of the box (Isaac's on the ticket and PR pages). */
+  author?: { name: string; avatarUrl: string | null }
   testid: string
 }
 
@@ -189,24 +191,43 @@ export function Composer(props: ComposerProps) {
 
   const label =
     privacy === 'public' ? (props.sendLabel ?? (onCancel ? 'Reply' : 'Comment')) : 'Ask privately'
+  const ready = value.trim() !== '' && !busy
   return (
     <div className="eva-rv-replybox">
-      <Textarea
-        ref={box}
-        autosize
-        minRows={2}
-        maxRows={10}
-        autoFocus={props.autoFocus}
-        value={value}
-        placeholder={props.placeholder}
-        onChange={(e) => {
-          onChange(e.currentTarget.value)
-          track(e.currentTarget.value, e.currentTarget.selectionStart)
-        }}
-        onKeyDown={onKeyDown}
-        data-private={privacy !== 'public' || undefined}
-        data-testid={props.testid}
-      />
+      <div className="eva-rv-cbox" data-private={privacy !== 'public' || undefined}>
+        {props.author ? <PersonAvatar person={props.author} size={20} /> : null}
+        <Textarea
+          ref={box}
+          variant="unstyled"
+          className="eva-rv-cbox-input"
+          autosize
+          minRows={1}
+          maxRows={10}
+          autoFocus={props.autoFocus}
+          value={value}
+          placeholder={props.placeholder}
+          onChange={(e) => {
+            onChange(e.currentTarget.value)
+            track(e.currentTarget.value, e.currentTarget.selectionStart)
+          }}
+          onKeyDown={onKeyDown}
+          data-private={privacy !== 'public' || undefined}
+          data-testid={props.testid}
+        />
+        <Tooltip label={`${label} (Cmd+Enter)`} openDelay={300}>
+          <ActionIcon
+            radius="xl"
+            size={24}
+            variant={ready ? 'filled' : 'default'}
+            disabled={!ready}
+            onClick={onSend}
+            aria-label={label}
+            data-testid={`${props.testid}-send`}
+          >
+            <IconArrowUp size={14} stroke={2} />
+          </ActionIcon>
+        </Tooltip>
+      </div>
       {options.length > 0 ? <MentionList options={options} onPick={pick} /> : null}
       <div className="eva-rv-composer-foot">
         <Destination privacy={privacy} target={props.target} />
@@ -216,15 +237,6 @@ export function Composer(props: ComposerProps) {
             Cancel
           </Button>
         ) : null}
-        <Button
-          size="xs"
-          variant="subtle"
-          disabled={!value.trim() || busy}
-          onClick={onSend}
-          data-testid={`${props.testid}-send`}
-        >
-          {label}
-        </Button>
       </div>
     </div>
   )

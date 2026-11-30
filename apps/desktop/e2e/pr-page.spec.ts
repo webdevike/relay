@@ -106,7 +106,8 @@ async function openTicketPr(shell: Page): Promise<void> {
   await shell.evaluate((p) => (window as unknown as Shell).__evaosShell.openPlace(p), TICKET_PR)
   const page = shell.locator(sel('ticket-pr-page'))
   await expect(page.locator(sel('review-detail'))).toBeVisible({ timeout: 30_000 })
-  await expect(page.locator(sel('review-head-id'))).toHaveText(`api#${PR.number}`)
+  await expect(page.locator(sel('review-head-id'))).toHaveText('api')
+  await expect(page.locator('h1')).toContainText(`#${PR.number}`)
 }
 
 async function openFromReviews(shell: Page): Promise<void> {
@@ -134,11 +135,14 @@ test('one PrView from a ticket and from Reviews; merge bound to the head; refusa
   await openTicketPr(shell)
   for (const t of ['guide', 'diff', 'comments'])
     await expect(shell.locator(sel(`review-tab-${t}`))).toBeVisible()
+  // A ticket's PR opens on the Guide; the conversation is a tab away.
+  await expect(shell.locator(sel('review-tab-guide'))).toHaveAttribute('aria-selected', 'true')
+  await shell.locator(sel('review-tab-comments')).click()
   await expect(shell.locator(sel('review-conversation'))).toContainText('Looks right to me.')
   const rail = shell.locator(sel('review-rail'))
   await expect(rail.locator(sel('pr-status-line'))).toContainText('Blocked')
   await expect(rail.locator(sel('pr-check-rerun'))).toHaveCount(1)
-  await expect(rail.locator(sel('pr-merge-start'))).toHaveText('Merge now')
+  await expect(rail.locator(sel('pr-merge-start'))).toHaveText('Merge')
 
   // Merge: the confirm names the head; one prepare, one commit, same head.
   await rail.locator(sel('pr-merge-start')).click()
@@ -215,6 +219,7 @@ test.describe('a host without reviews.actions', () => {
     test.setTimeout(120_000)
     await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]!.setSize(1440, 900))
     await openTicketPr(shell)
+    await shell.locator(sel('review-tab-comments')).click()
     const rail = shell.locator(sel('review-rail'))
     await expect(rail.locator(sel('pr-status-line'))).toBeVisible()
     await expect(rail.locator(sel('pr-check'))).not.toHaveCount(0)

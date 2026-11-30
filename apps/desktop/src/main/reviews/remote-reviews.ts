@@ -135,7 +135,7 @@ const HostPr = z.object({
       reactions: ReviewPrSchema.shape.bodyReactions.catch(undefined),
     }),
   ),
-  checks: z.array(z.object({ name: z.string(), state: z.string(), url: z.string().nullable() })),
+  checks: ReviewPrSchema.shape.checks,
   files: z.array(
     z.object({
       path: z.string(),

@@ -1,34 +1,36 @@
 // One pull request's page (PLAN T5.1), the same on the Reviews page, a review tab and a ticket's PR
-// route (`ticket:<KEY>/pr/<owner>/<repo>/<n>`): a header, tabs Guide | Diff | Comments, and the
-// sidebar (status, merge, reviewers, checks, tickets, details), foldable to a status strip with the
-// choice kept. In a narrow pane the sidebar starts folded and opens over the content.
+// route (`ticket:<KEY>/pr/<owner>/<repo>/<n>`), laid out after the board prototype: a main column
+// (title with #n; state, repo, head into base and author; checks and lines; tabs Guide | Diff |
+// Comments) beside the sidebar (status, reviewers, checks, conflicts, merge, linked, labels,
+// details), foldable to a status strip in the header with the choice kept. In a narrow pane the
+// sidebar starts folded and opens over the content. Inside a ticket the page's top bar carries the
+// breadcrumb, so the PR's own buttons sit at the end of the tab row and it opens on the Guide.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Button, Loader, SegmentedControl, Textarea, Tooltip } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
 import {
-  IconBook2,
+  IconArrowRight,
   IconCheck,
   IconChevronLeft,
   IconExternalLink,
-  IconFileDiff,
-  IconGitBranch,
   IconLayoutSidebarRightCollapse,
   IconLayoutSidebarRightExpand,
   IconMessage,
-  IconMessages,
   IconRefresh,
+  IconX,
 } from '@tabler/icons-react'
 import type { ReviewApprove, ReviewPr } from '@evaos/contract'
 import { invoke } from '../ipc'
 import { openLink } from '../navigation/open-link'
 import { EvaModal } from '../overlay'
+import { prSignalsOfReview } from '../tickets/pr-status'
 import { parseBool, parseOneOf, usePref } from '../ui-prefs'
 import { PrComments } from './PrComments'
-import { PrSidebar, PrStrip } from './PrSidebar'
+import { PrSidebar, PrStatePill, PrStrip, type LinkedTicket } from './PrSidebar'
 import { ReviewFiles } from './ReviewFiles'
 import { ReviewGuide } from './ReviewGuide'
-import { ago, agoPhrase } from './review-model'
-import { SourceMark, fail, useLocal } from './review-ui'
+import { agoPhrase } from './review-model'
+import { Avatar, fail, useLocal } from './review-ui'
 import { refreshRowStatus } from './row-status'
 
 const TABS = ['guide', 'diff', 'comments'] as const
@@ -227,57 +229,69 @@ function ReviewModal({
   )
 }
 
-function stateWord(pr: ReviewPr): string {
-  if (pr.draft) return 'Draft'
-  if (pr.state === 'MERGED') return 'Merged'
-  return pr.state === 'OPEN' ? 'Open' : 'Closed'
+const CHECKS_WORD = {
+  pass: 'Checks passing',
+  fail: 'Checks failing',
+  pending: 'Checks running',
+  none: 'No checks',
+} as const
+
+function ChecksWord({ pr }: { pr: ReviewPr }) {
+  const checks = prSignalsOfReview(pr).checks ?? 'none'
+  return (
+    <span className="eva-rv-ci" data-ci={checks} data-testid="review-head-checks">
+      {checks === 'pass' ? (
+        <IconCheck size={13} stroke={2} />
+      ) : checks === 'fail' ? (
+        <IconX size={13} stroke={2} />
+      ) : checks === 'pending' ? (
+        <Loader size={11} color="yellow" />
+      ) : null}
+      {CHECKS_WORD[checks]}
+    </span>
+  )
 }
 
-function Head({ pr, now }: { pr: ReviewPr; now: number }) {
-  const state = stateWord(pr)
+/** Title and #n; state, repo, head into base, author; checks and lines (and, folded, the strip). */
+function Head({ pr, folded }: { pr: ReviewPr; folded: boolean }) {
   return (
-    <div className="eva-rv-head">
-      <h1 className="eva-rv-title eva-rv-title-wrap">{pr.title}</h1>
+    <div className="eva-rv-head eva-rv-prhead">
+      <h1 className="eva-rv-title eva-rv-title-wrap">
+        {pr.title} <span className="eva-rv-dim">#{pr.number}</span>
+      </h1>
       <div className="eva-rv-meta">
-        <SourceMark source="github" size={13} />
+        <PrStatePill pr={pr} testid="review-head-state" />
         <span className="eva-rv-mono" title={pr.repo} data-testid="review-head-id">
-          {pr.repo.split('/')[1]}#{pr.number}
+          {pr.repo.split('/')[1]}
         </span>
-        ·
-        {state !== 'Open' ? (
-          <>
-            <span
-              className="eva-rv-pill"
-              data-tone={state === 'Merged' ? 'violet' : 'gray'}
-              data-testid="review-head-state"
-            >
-              {state}
-            </span>
-            ·
-          </>
-        ) : null}
-        <span>{pr.author.login}</span>·<span>{ago(pr.createdAt, now)}</span>·
+        <span className="eva-rv-branch eva-rv-mono eva-rv-ellipsis" title={pr.head}>
+          {pr.head}
+        </span>
+        <IconArrowRight size={12} className="eva-rv-dim" aria-label="into" />
+        <span className="eva-rv-branch eva-rv-mono">{pr.base}</span>
+        <span className="eva-rv-who">
+          <Avatar login={pr.author.login} />
+          {pr.author.login}
+        </span>
+      </div>
+      <div className="eva-rv-meta">
+        <ChecksWord pr={pr} />
         <span className="eva-rv-add">+{pr.additions}</span>
-        <span className="eva-rv-del">−{pr.deletions}</span>
-        <Tooltip label={`${pr.head} into ${pr.base}`} openDelay={300}>
-          <span className="eva-rv-branchicon" role="img" aria-label={`${pr.head} into ${pr.base}`}>
-            <IconGitBranch size={13} />
-          </span>
-        </Tooltip>
+        <span className="eva-rv-del">-{pr.deletions}</span>
+        {folded ? <PrStrip pr={pr} /> : null}
       </div>
     </div>
   )
 }
 
 function Tabs({ pr, tab, onTab }: { pr: ReviewPr; tab: Tab; onTab: (t: Tab) => void }) {
-  const tabs: Array<{ id: Tab; label: string; count?: number; icon: ReactNode }> = [
-    { id: 'guide', label: 'Guide', icon: <IconBook2 size={13} /> },
-    { id: 'diff', label: 'Diff', count: pr.files.length, icon: <IconFileDiff size={13} /> },
+  const tabs: Array<{ id: Tab; label: string; count?: number }> = [
+    { id: 'guide', label: 'Guide' },
+    { id: 'diff', label: 'Diff', count: pr.files.length },
     {
       id: 'comments',
       label: 'Comments',
       count: pr.timeline.length + (pr.reviewComments?.length ?? 0) + 1,
-      icon: <IconMessages size={13} />,
     },
   ]
   return (
@@ -292,9 +306,8 @@ function Tabs({ pr, tab, onTab }: { pr: ReviewPr; tab: Tab; onTab: (t: Tab) => v
           data-testid={`review-tab-${t.id}`}
           onClick={() => onTab(t.id)}
         >
-          {t.icon}
           {t.label}
-          {t.count !== undefined ? <span className="eva-rv-dim">{t.count}</span> : null}
+          {t.count !== undefined ? <span className="eva-rv-tabn">{t.count}</span> : null}
         </button>
       ))}
     </nav>
@@ -390,11 +403,16 @@ export interface PrViewProps {
   /** Reloads only the PR: true when a new PR came, false when the read failed (the Guide says so). */
   onReload?: () => Promise<boolean>
   onDone?: () => void
-  /** The folded sidebar's strip under the header (off where the page has its own, the ticket's). */
-  strip?: boolean
+  /**
+   * Set inside a ticket's page (its top bar has the breadcrumb): no top bar of the PR's own, its
+   * buttons at the end of the tab row, the Guide first, and the Linear ticket in Linked (null on a
+   * work item's page, which has none).
+   */
+  ticket?: LinkedTicket | null
 }
 
-function TopBar({
+/** Refresh, Open on GitHub, Approve, Review, Done and the sidebar toggle. */
+function Actions({
   p,
   sideOpen,
   onSide,
@@ -407,13 +425,7 @@ function TopBar({
 }) {
   const approval = useApproval(p.pr, p.fetchedAt)
   return (
-    <header className="eva-rv-topbar">
-      {p.onBack ? (
-        <IconBtn label="Back to inbox" onClick={p.onBack} testid="review-back">
-          <IconChevronLeft size={14} />
-        </IconBtn>
-      ) : null}
-      <span className="eva-rv-spacer" />
+    <>
       <IconBtn
         label={`Updated ${agoPhrase(p.fetchedAt, p.now)}. Refresh`}
         onClick={p.onRefresh}
@@ -456,17 +468,31 @@ function TopBar({
           <IconLayoutSidebarRightExpand size={14} />
         )}
       </IconBtn>
-    </header>
+    </>
   )
 }
 
 export function PrView(props: PrViewProps) {
-  const { pr, now, onRefresh, strip = true } = props
+  const { pr, now, onRefresh, ticket } = props
+  const inTicket = ticket !== undefined
   const root = useRef<HTMLElement>(null)
   const narrow = useNarrow(root)
   const side = useSidebar(narrow)
-  const [tab, setTab] = usePref<Tab>('reviews.prTab', 'comments', parseTab)
+  // Reviews keeps the tab Isaac last read; a ticket's PR opens on the Guide, as the board's does.
+  const [tab, setTab] = usePref<Tab>(
+    inTicket ? 'tickets.prTab' : 'reviews.prTab',
+    inTicket ? 'guide' : 'comments',
+    parseTab,
+  )
   const [reviewing, setReviewing] = useState(false)
+  const actions = (
+    <Actions
+      p={props}
+      sideOpen={side.open}
+      onSide={side.toggle}
+      onReview={() => setReviewing(true)}
+    />
+  )
   return (
     <section
       ref={root}
@@ -475,17 +501,24 @@ export function PrView(props: PrViewProps) {
       data-sidebar={side.open ? 'open' : 'folded'}
       data-testid="review-detail"
     >
-      <TopBar
-        p={props}
-        sideOpen={side.open}
-        onSide={side.toggle}
-        onReview={() => setReviewing(true)}
-      />
-      <Head pr={pr} now={now} />
-      {strip && !side.open ? <PrStrip pr={pr} /> : null}
-      <Tabs pr={pr} tab={tab} onTab={setTab} />
+      {inTicket ? null : (
+        <header className="eva-rv-topbar">
+          {props.onBack ? (
+            <IconBtn label="Back to inbox" onClick={props.onBack} testid="review-back">
+              <IconChevronLeft size={14} />
+            </IconBtn>
+          ) : null}
+          <span className="eva-rv-spacer" />
+          {actions}
+        </header>
+      )}
       <div className="eva-rv-main">
         <div className="eva-rv-content">
+          <Head pr={pr} folded={!side.open} />
+          <div className="eva-rv-tabrow">
+            <Tabs pr={pr} tab={tab} onTab={setTab} />
+            {inTicket ? <div className="eva-rv-tabacts">{actions}</div> : null}
+          </div>
           <TabBody
             key={pr.url}
             pr={pr}
@@ -498,7 +531,7 @@ export function PrView(props: PrViewProps) {
             onReview={() => setReviewing(true)}
           />
         </div>
-        {side.open ? <PrSidebar pr={pr} onChanged={onRefresh} /> : null}
+        {side.open ? <PrSidebar pr={pr} ticket={ticket ?? null} onChanged={onRefresh} /> : null}
       </div>
       <ReviewModal
         pr={pr}

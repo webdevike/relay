@@ -56,6 +56,7 @@
   padding: calc(var(--mantine-spacing-xs) * 0.3) calc(var(--mantine-spacing-xs) * 0.6);
   border-radius: var(--eva-radius);
   color: var(--eva-c-foreground);
+  font-size: inherit;
   white-space: nowrap;
 }
 .eva-tk-crumb:hover {
@@ -223,6 +224,10 @@ button.eva-tk-resrow:hover {
   font-weight: var(--eva-fw-medium);
   color: var(--eva-c-foreground);
 }
+.eva-tk-resrow > .eva-tk-dim {
+  flex: none;
+  white-space: nowrap;
+}
 .eva-tk-resrows {
   margin-top: calc(var(--mantine-spacing-xs) * 0.6);
 }
@@ -323,6 +328,12 @@ button.eva-tk-prow:hover {
   flex: none;
   font-size: var(--eva-fz-label);
 }
+/* A related or PR row: glyph and key keep their size; only the title gives way. */
+.eva-tk-rel > svg,
+.eva-tk-rel > .eva-tk-dim {
+  flex: none;
+  white-space: nowrap;
+}
 .eva-tk-tree {
   padding-left: var(--mantine-spacing-lg);
 }
@@ -339,6 +350,90 @@ button.eva-tk-prow:hover {
   display: grid;
   place-items: center;
   padding: var(--mantine-spacing-sm);
+}
+
+/* The PR list card under the summary: one row per PR, its state pill and a checks dot. */
+.eva-tk-prl {
+  margin: 0 0 var(--mantine-spacing-lg);
+  border: 1px solid var(--eva-border);
+  border-radius: var(--mantine-radius-md);
+  background: var(--eva-surface);
+  overflow: hidden;
+}
+.eva-tk-prl-h {
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-md) calc(var(--mantine-spacing-xs) * 0.4);
+  font-size: var(--eva-fz-label);
+  font-weight: var(--eva-fw-semibold);
+  color: var(--eva-c-muted-foreground);
+}
+.eva-tk-prl-row {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  width: 100%;
+  min-height: 38px;
+  padding: 0 var(--mantine-spacing-md);
+  font-size: var(--eva-fz-body);
+  color: var(--eva-c-foreground);
+}
+.eva-tk-prl-row:hover {
+  background: var(--eva-hover);
+}
+.eva-tk-prl-row > svg,
+.eva-tk-prl-n {
+  flex: none;
+}
+.eva-tk-prl-state {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 var(--mantine-spacing-xs);
+  border: 1px solid var(--eva-c-border);
+  border-radius: var(--eva-radius-round);
+  font-size: var(--eva-fz-label);
+}
+.eva-tk-prl-state[data-pr='open'] {
+  color: var(--mantine-color-green-filled);
+}
+.eva-tk-prl-state[data-pr='merged'] {
+  color: var(--mantine-color-violet-4);
+}
+.eva-tk-prl-state[data-pr='closed'] {
+  color: var(--mantine-color-red-filled);
+}
+.eva-tk-prl-state[data-pr='draft'] {
+  color: var(--eva-c-muted-foreground);
+}
+.eva-tk-prl-ci {
+  width: 8px;
+  height: 8px;
+  background: var(--eva-c-muted-foreground);
+}
+.eva-tk-prl-ci[data-ci='pass'] {
+  background: var(--mantine-color-green-filled);
+}
+.eva-tk-prl-ci[data-ci='fail'],
+.eva-tk-prl-ci[data-ci='conflict'] {
+  background: var(--mantine-color-red-filled);
+}
+.eva-tk-prl-ci[data-ci='pending'] {
+  background: var(--mantine-color-yellow-filled);
+}
+/* A PR resource's checks in words, colored by how they went. */
+.eva-tk-ci {
+  flex: none;
+  font-size: var(--eva-fz-label);
+  white-space: nowrap;
+}
+.eva-tk-ci[data-ci='pass'] {
+  color: var(--mantine-color-green-filled);
+}
+.eva-tk-ci[data-ci='fail'] {
+  color: var(--mantine-color-red-filled);
+}
+.eva-tk-ci[data-ci='pending'] {
+  color: var(--mantine-color-yellow-filled);
 }
 
 /* A PR's page: the Reviews detail fills the rest. */

@@ -114,6 +114,9 @@ export const ReviewCheck = z.object({
   name: z.string(),
   state: z.enum(["pass", "fail", "pending", "skipped"]),
   url: z.string().nullable(),
+  /** When it started and finished (epoch ms): null until GitHub says, absent from older hosts. */
+  startedAt: z.number().nullable().optional(),
+  completedAt: z.number().nullable().optional(),
 });
 export type ReviewCheck = z.infer<typeof ReviewCheck>;
 

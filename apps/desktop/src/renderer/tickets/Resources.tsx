@@ -13,6 +13,7 @@ import {
   IconSend,
 } from '@tabler/icons-react'
 import type { AgentCard, AgentLink } from '@evaos/contract'
+import type { TicketPrFacts } from '@relay/protocol'
 import type { Place } from '@evaos/shell-core'
 import { invoke } from '../ipc'
 import { openTargetOf } from '../navigation/open-target'
@@ -24,6 +25,8 @@ import { COLUMN_ICON, PILL_TONE, PR_ICON } from '../agents-board/CardChips'
 import { COLUMN_TITLE } from '../agents-board/board-view'
 import { openAgentLink } from '../agents-board/agent-link'
 import type { TicketPr } from '../agents-board/ticket-prs'
+import { prSignalsOf, prStatusOf } from './pr-status'
+import { samePr } from './ticket-data'
 import { ticketPlace, type TicketRef } from './ticket-place'
 
 const VIA_WORDS: Record<TicketPr['via'], string> = {
@@ -165,20 +168,44 @@ function FileRow({ link }: { link: AgentLink }) {
   )
 }
 
-function PrRow({ at, pr, go }: { at: TicketRef; pr: TicketPr; go: (p: Place) => void }) {
-  const Glyph = PR_ICON[pr.state ?? 'open']
+function PrRow({
+  at,
+  pr,
+  facts,
+  card,
+  now,
+  go,
+}: {
+  at: TicketRef
+  pr: TicketPr
+  facts: readonly TicketPrFacts[]
+  card: AgentCard | null
+  now: number
+  go: (p: Place) => void
+}) {
+  const signals = prSignalsOf(pr, facts, card)
+  const state = signals.state ?? 'open'
+  const Glyph = PR_ICON[state]
   const id = `${pr.repo.split('/')[1]}#${pr.number}`
+  const updated = facts.find((f) => samePr(f, pr))?.updatedAt ?? null
   return (
     <Tooltip label={VIA_WORDS[pr.via]} openDelay={400}>
       <UnstyledButton
         className="eva-tk-resrow"
-        data-pr={pr.state ?? 'open'}
+        data-pr={state}
         onClick={() => go(ticketPlace(at.id, { item: at.kind === 'item', pr }))}
         data-testid={`ticket-pr-${pr.repo.split('/')[1]}-${pr.number}`}
       >
         <Glyph size={15} stroke={1.5} className="eva-tk-prglyph" aria-hidden />
         <span className="eva-tk-res-t">{pr.title ? `${pr.title} · ${id}` : id}</span>
-        <span className="eva-tk-dim">{pr.state ?? 'open'}</span>
+        {signals.checks !== null && signals.checks !== 'none' ? (
+          <span className="eva-tk-ci" data-ci={signals.checks}>
+            {prStatusOf(signals).checks}
+          </span>
+        ) : (
+          <span className="eva-tk-dim">{state}</span>
+        )}
+        {updated !== null ? <span className="eva-tk-dim">{agoPhrase(updated, now)}</span> : null}
       </UnstyledButton>
     </Tooltip>
   )
@@ -210,6 +237,7 @@ export function Resources({
   at,
   card,
   prs,
+  facts,
   linearUrl,
   now,
   go,
@@ -217,6 +245,8 @@ export function Resources({
   at: TicketRef
   card: AgentCard | null
   prs: readonly TicketPr[]
+  /** The host's facts for those PRs (checks, last update); empty without them. */
+  facts: readonly TicketPrFacts[]
   /** The ticket's Linear link: it goes to Astra only with one. */
   linearUrl: string | null
   now: number
@@ -241,7 +271,15 @@ export function Resources({
             <CardRows card={card} linearUrl={at.kind === 'key' ? linearUrl : null} now={now} />
           ) : null}
           {prs.map((p) => (
-            <PrRow key={`${p.repo}#${p.number}`} at={at} pr={p} go={go} />
+            <PrRow
+              key={`${p.repo}#${p.number}`}
+              at={at}
+              pr={p}
+              facts={facts}
+              card={card}
+              now={now}
+              go={go}
+            />
           ))}
           {card === null && prs.length === 0 ? (
             <div className="eva-tk-dim eva-tk-resrow">No resources yet.</div>

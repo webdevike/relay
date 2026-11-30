@@ -72,7 +72,7 @@ describe('ReviewGuide', () => {
     expect(screen.getByTestId('review-guide-overview').textContent).toContain('medium risk')
     expect(within(sections[0]!).getByText('Minutes, not milliseconds')).toBeTruthy()
     expect(within(sections[0]!).getAllByTestId('review-diff-annotation')).toHaveLength(2)
-    expect(within(sections[0]!).getByText('Check')).toBeTruthy()
+    expect(within(sections[0]!).getByText('What to check')).toBeTruthy()
     // The lockfile is not in any section; it is listed with View in Diff.
     expect(screen.queryByText('pnpm-lock.yaml', { selector: '[data-gfile] *' })).toBeNull()
     const notCovered = screen.getByTestId('review-guide-not-covered')

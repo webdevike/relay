@@ -54,10 +54,22 @@ export function SourceMark({ source, size = 14 }: { source: QueueSource; size?: 
   )
 }
 
-export function RailSection({ title, children }: { title: string; children: ReactNode }) {
+export function RailSection({
+  title,
+  extra,
+  children,
+}: {
+  title: string
+  /** A dim count or note after the title (`3/3 passing`). */
+  extra?: string
+  children: ReactNode
+}) {
   return (
     <section className="eva-rv-rail-sec">
-      <div className="eva-rv-rail-title">{title}</div>
+      <div className="eva-rv-rail-title">
+        {title}
+        {extra ? <span className="eva-rv-rail-extra">{extra}</span> : null}
+      </div>
       {children}
     </section>
   )
