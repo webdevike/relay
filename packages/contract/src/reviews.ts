@@ -34,6 +34,9 @@ export const ReviewCheckSchema = z.object({
   /** pass, fail, pending, skipped. */
   state: z.string(),
   url: z.string().nullable(),
+  /** When it started and finished (epoch ms): null until GitHub says, absent from older hosts. */
+  startedAt: z.number().nullable().optional(),
+  completedAt: z.number().nullable().optional(),
 })
 
 /**

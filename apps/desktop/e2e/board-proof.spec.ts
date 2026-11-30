@@ -47,12 +47,15 @@ const PLACE_PR = `review:pr:${PR_REF.repo}#${PR_REF.number}`
 function proofPr(): Json {
   const answers = readJson(path.join(PR_FIXTURES, 'answers.json'))
   const pr = clone((answers['pr'] as { pr: Json }).pr)
-  const check = (name: string, runId: number): Json => ({
+  // Each check ran `secs` and finished an hour before NOW (the sidebar shows how long).
+  const check = (name: string, runId: number, secs: number): Json => ({
     name,
     state: 'pass',
     url: `https://github.example.test/${PR_REF.repo}/actions/runs/${runId}`,
+    startedAt: NOW_MS - 3_600_000 - secs * 1000,
+    completedAt: NOW_MS - 3_600_000,
   })
-  const checks = [check('test', 7), check('lint', 8), check('build', 9)]
+  const checks = [check('test', 7, 87), check('lint', 8, 6), check('build', 9, 141)]
   return {
     ...pr,
     repo: PR_REF.repo,
@@ -396,6 +399,10 @@ test('Board, ticket and PR', async ({ app, shell }) => {
   await expect(prPage.locator(sel('review-detail'))).toBeVisible({ timeout: 30_000 })
   for (const t of ['guide', 'diff', 'comments'])
     await expect(shell.locator(sel(`review-tab-${t}`))).toBeVisible()
+  // Opened from the board, a PR starts on its Guide.
+  await expect(shell.locator(sel('review-tab-guide'))).toHaveAttribute('aria-selected', 'true')
+  await expect(prPage.locator('h1')).toContainText(`#${PR_REF.number}`)
+  await expect(shell.locator(sel('ticket-crumbs'))).toContainText(`PR #${PR_REF.number}`)
   const rail = shell.locator(sel('review-rail'))
   await expect(rail.locator(sel('pr-status-line'))).toContainText('Blocked')
   // A blocked PR offers no merge (only an immediate, head-bound merge exists): the box says why.
@@ -426,11 +433,12 @@ test('Board, ticket and PR', async ({ app, shell }) => {
   await expect(files.locator(`[data-path="${long}"]`)).toBeInViewport()
   await shot(shell, 'pr-diff-longline')
 
-  // The folded PR sidebar: inside a ticket, the ticket's status strip tells the PR's status.
+  // The folded PR sidebar: the PR's header says its status in one line.
   await shell.locator(sel('review-tab-comments')).click()
   await shell.locator(sel('pr-sidebar-toggle')).click()
   await expect(shell.locator(sel('review-rail'))).toHaveCount(0)
-  await expect(shell.locator(sel('ticket-strip'))).toContainText('Blocked')
+  await expect(shell.locator(sel('ticket-strip'))).toHaveCount(0)
+  await expect(shell.locator(sel('pr-strip'))).toContainText('Blocked')
   await shot(shell, 'pr-sidebar-collapsed')
   await shell.locator(sel('pr-sidebar-toggle')).click()
 

@@ -83,7 +83,7 @@ describe("github", () => {
       assignees: [{ login: "todd" }],
       labels: [{ name: "api", color: "fff" }],
       statusCheckRollup: [
-        { name: "lint", conclusion: "SUCCESS" },
+        { name: "lint", conclusion: "SUCCESS", startedAt: "2026-10-30T10:00:00Z", completedAt: "2026-10-30T10:01:27Z" },
         { context: "ci", state: "FAILURE", targetUrl: "https://ci" },
       ],
     };
@@ -102,6 +102,12 @@ describe("github", () => {
       ["ci", "fail", "https://ci"],
       ["lint", "pass", null],
     ]);
+    // A check's start and finish; GitHub's year-1 date (not finished) reads as unknown.
+    expect(pr.checks.map((c) => [c.startedAt, c.completedAt])).toEqual([
+      [null, null],
+      [Date.parse("2026-10-30T10:00:00Z"), Date.parse("2026-10-30T10:01:27Z")],
+    ]);
+    expect(toPr("o/r", { ...raw, statusCheckRollup: [{ name: "e2e", status: "IN_PROGRESS", startedAt: "2026-10-30T10:00:00Z", completedAt: "0001-01-01T00:00:00Z" }] }, "").checks[0]?.completedAt).toBeNull();
     expect(pr.files).toEqual([{ path: "src/a.ts", additions: 3, deletions: 1, change: "MODIFIED" }]);
     expect(pr.diff).toHaveLength(MAX_REVIEW_DIFF);
     expect(pr.diffTruncated).toBe(true);

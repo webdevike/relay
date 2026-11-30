@@ -239,11 +239,6 @@
 .eva-rv-title-wrap {
   overflow-wrap: break-word;
 }
-.eva-rv-branchicon {
-  display: inline-flex;
-  align-items: center;
-  color: var(--eva-text-dim);
-}
 .eva-rv-meta {
   display: flex;
   align-items: center;
@@ -252,11 +247,17 @@
   font-size: var(--eva-fz-label);
   color: var(--eva-c-muted-foreground);
 }
+/* The tab row: Guide | Diff | Comments, and inside a ticket the PR's buttons at its end. */
+.eva-rv-tabrow {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  margin: 0 var(--mantine-spacing-lg);
+  border-bottom: 1px solid var(--eva-c-border);
+}
 .eva-rv-tabs {
   display: flex;
-  gap: calc(var(--mantine-spacing-xs) * 0.2);
-  padding: 0 var(--mantine-spacing-sm);
-  border-bottom: 1px solid var(--eva-c-border);
+  gap: var(--mantine-spacing-lg);
 }
 .eva-rv-tab {
   display: inline-flex;
@@ -265,13 +266,28 @@
   border: 0;
   background: none;
   color: var(--eva-c-muted-foreground);
-  padding: calc(var(--mantine-spacing-xs) * 0.8) calc(var(--mantine-spacing-xs) * 0.8);
+  padding: calc(var(--mantine-spacing-xs) * 0.8) 0;
   cursor: pointer;
   font-size: var(--eva-fz-body);
+  font-weight: var(--eva-fw-medium);
 }
 .eva-rv-tab[aria-selected='true'] {
   color: var(--eva-c-foreground);
   box-shadow: inset 0 -2px 0 var(--eva-c-accent);
+}
+.eva-rv-tabn {
+  padding: 0 calc(var(--mantine-spacing-xs) * 0.6);
+  border-radius: 999px;
+  background: var(--eva-c-muted-background);
+  color: var(--eva-c-muted-foreground);
+  font-size: 11px;
+  font-weight: 400;
+}
+.eva-rv-tabacts {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--mantine-spacing-xs) * 0.6);
+  margin-left: auto;
 }
 .eva-rv-main {
   flex: 1;
@@ -316,22 +332,26 @@
   text-transform: uppercase;
   color: var(--eva-c-muted-foreground);
 }
-.eva-rv-rail-person {
-  display: flex;
-  align-items: center;
-  gap: calc(var(--mantine-spacing-xs) * 0.8);
-  min-width: 0;
-}
 .eva-rv-labels {
   display: flex;
   flex-wrap: wrap;
   gap: calc(var(--mantine-spacing-xs) * 0.4);
 }
 .eva-rv-label {
-  border: 1px solid;
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--mantine-spacing-xs) * 0.5);
+  height: 22px;
+  border: 1px solid var(--eva-c-border);
   border-radius: 999px;
-  padding: 0 calc(var(--mantine-spacing-xs) * 0.6);
-  font-size: 11px;
+  padding: 0 calc(var(--mantine-spacing-xs) * 0.8);
+  font-size: 12px;
+  color: var(--eva-c-muted-foreground);
+}
+.eva-rv-label-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
 }
 
 /* Conversation */
@@ -353,7 +373,33 @@
 .eva-rv-timeline {
   display: flex;
   flex-direction: column;
-  border-top: 1px solid var(--eva-c-border);
+  gap: var(--mantine-spacing-xs);
+}
+/* Conversation and Review threads: a heading over a hairline, then the comments as cards. */
+.eva-rv-sech {
+  margin: 0 0 calc(var(--mantine-spacing-xs) * 0.4);
+  padding-bottom: var(--mantine-spacing-xs);
+  border-bottom: 1px solid var(--eva-c-border);
+  font-size: var(--eva-fz-body);
+  font-weight: var(--eva-fw-semibold);
+}
+.eva-rv-convsec {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-xs);
+  margin-top: var(--mantine-spacing-lg);
+}
+.eva-rv-conv .eva-rv-comment,
+.eva-rv-conv .eva-rv-rthread {
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-md);
+  border: 1px solid var(--eva-c-border);
+  border-radius: var(--mantine-radius-md);
+  background: var(--eva-surface, transparent);
+}
+.eva-rv-conv .eva-rv-rthread .eva-rv-comment {
+  padding: var(--mantine-spacing-xs) 0 0;
+  border: 0;
+  background: none;
 }
 .eva-rv-push {
   display: flex;
@@ -646,17 +692,6 @@
   flex-direction: column;
   gap: var(--mantine-spacing-xl);
 }
-.eva-rv-lguide-head {
-  display: flex;
-  flex-direction: column;
-  gap: calc(var(--mantine-spacing-xs) * 0.6);
-}
-.eva-rv-lguide-title {
-  margin: 0;
-  font-size: 22px;
-  font-weight: 600;
-  line-height: 1.25;
-}
 .eva-rv-lsec {
   display: grid;
   grid-template-columns: minmax(240px, 2fr) minmax(0, 3.4fr);
@@ -685,9 +720,26 @@
 .eva-rv-lguide-wait {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--mantine-spacing-xs);
-  color: var(--eva-c-muted-foreground);
-  font-size: var(--eva-fz-label);
+  padding: var(--mantine-spacing-md);
+  border: 1px solid var(--eva-c-border);
+  border-radius: var(--eva-radius);
+  font-size: var(--eva-fz-body);
+}
+.eva-rv-pulse {
+  color: var(--eva-c-accent);
+  animation: eva-rv-pulse 1.6s ease-in-out infinite;
+}
+@keyframes eva-rv-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .eva-rv-pulse {
+    animation: none;
+  }
 }
 .eva-rv-lsec-files {
   display: flex;
@@ -732,6 +784,12 @@
   font-size: var(--eva-fz-label);
   min-width: 0;
 }
+.eva-rv-gcard-head > .eva-rv-dim,
+.eva-rv-gcard-head > .eva-rv-add,
+.eva-rv-gcard-head > .eva-rv-del {
+  flex: none;
+  white-space: nowrap;
+}
 .eva-rv-gcard .eva-rv-diff {
   border-top: 1px solid var(--eva-c-border);
   background: var(--eva-c-background);
@@ -747,11 +805,34 @@
   border-radius: var(--eva-radius);
   background: var(--eva-c-secondary-background);
 }
-.eva-rv-goverview-risk {
+.eva-rv-goverview-head {
   display: flex;
   align-items: center;
-  gap: var(--mantine-spacing-xs);
-  flex-wrap: wrap;
+  gap: calc(var(--mantine-spacing-xs) * 0.6);
+  font-size: var(--eva-fz-label);
+  font-weight: var(--eva-fw-semibold);
+  color: var(--eva-c-muted-foreground);
+}
+/* "Medium risk": a quiet pill in the risk's color, its first letter capitalized. */
+.eva-rv-riskchip {
+  display: inline-block;
+  padding: 0 var(--mantine-spacing-xs);
+  border: 1px solid var(--eva-c-border);
+  border-radius: var(--eva-radius-round);
+  font-size: var(--eva-fz-caption);
+  line-height: 20px;
+}
+.eva-rv-riskchip::first-letter {
+  text-transform: uppercase;
+}
+.eva-rv-riskchip[data-risk='low'] {
+  color: var(--mantine-color-green-filled);
+}
+.eva-rv-riskchip[data-risk='medium'] {
+  color: var(--mantine-color-yellow-filled);
+}
+.eva-rv-riskchip[data-risk='high'] {
+  color: var(--mantine-color-red-filled);
 }
 .eva-rv-gsec-top {
   display: flex;
@@ -783,15 +864,30 @@
   gap: var(--mantine-spacing-xs);
   white-space: normal;
 }
+/* The end of the Guide reads like its sections: the title on the left, the items on the right. */
 .eva-rv-gend {
   display: flex;
   flex-direction: column;
-  gap: var(--mantine-spacing-lg);
+  gap: var(--mantine-spacing-xl);
 }
 .eva-rv-gblock {
   display: flex;
   flex-direction: column;
   gap: calc(var(--mantine-spacing-xs) * 0.8);
+}
+.eva-rv-gend > .eva-rv-gblock {
+  display: grid;
+  grid-template-columns: minmax(240px, 2fr) minmax(0, 3.4fr);
+  gap: var(--mantine-spacing-lg);
+  align-items: start;
+  padding-top: var(--mantine-spacing-lg);
+  border-top: 1px solid var(--eva-c-border);
+}
+.eva-rv-gblock-body {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--mantine-spacing-xs) * 0.8);
+  min-width: 0;
 }
 .eva-rv-gnot {
   display: flex;
@@ -805,23 +901,6 @@
   min-width: 0;
 }
 
-/* Linear tickets */
-.eva-rv-raillink {
-  display: flex;
-  align-items: center;
-  gap: calc(var(--mantine-spacing-xs) * 0.6);
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  text-align: left;
-  font-size: var(--eva-fz-label);
-  cursor: pointer;
-}
-.eva-rv-raillink:hover .eva-rv-ellipsis {
-  text-decoration: underline;
-}
 .eva-rv-lthread {
   border-bottom: 1px solid var(--eva-c-border);
   padding-bottom: calc(var(--mantine-spacing-xs) * 0.8);
@@ -868,11 +947,42 @@
 .eva-rv-replybox {
   position: relative;
 }
-.eva-rv-replybox textarea[data-private] {
+/* The box after Linear's: the writer's face, a growing one-line field, a round send button. */
+.eva-rv-cbox {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--mantine-spacing-xs);
+  padding: calc(var(--mantine-spacing-xs) * 0.8) var(--mantine-spacing-sm);
+  border: 1px solid var(--eva-c-border);
+  border-radius: var(--mantine-radius-md);
+  background: var(--eva-surface, var(--eva-c-background));
+  transition: border-color var(--eva-dur-fast) ease;
+}
+.eva-rv-cbox:focus-within {
+  border-color: var(--eva-c-muted-foreground);
+}
+.eva-rv-cbox[data-private] {
   border-color: var(--eva-c-accent);
+}
+.eva-rv-cbox > .eva-ab-avatar {
+  flex: none;
+  align-self: flex-start;
+  margin-top: calc(var(--mantine-spacing-xs) * 0.2);
+}
+.eva-rv-cbox-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.eva-rv-cbox-input textarea {
+  padding: calc(var(--mantine-spacing-xs) * 0.2) 0;
+  font-size: var(--eva-fz-body);
+  line-height: 1.5;
 }
 .eva-rv-replybox [data-private] {
   color: var(--eva-c-accent);
+}
+.eva-rv-cbox[data-private] {
+  color: inherit;
 }
 .eva-rv-mentions {
   position: absolute;
@@ -909,10 +1019,6 @@
 .eva-rv-lcomment-body img {
   max-width: 100%;
   border-radius: var(--eva-radius-sm);
-}
-.eva-rv-raillink .eva-rv-mono {
-  flex: none;
-  white-space: nowrap;
 }
 
 /* Slack threads */
@@ -1168,12 +1274,130 @@ button.eva-rv-sfile {
   overflow-wrap: anywhere;
 }
 
-/* PR page: the sidebar (status, merge box, reviewers, checks, tickets, details) and its folded strip. */
+/*
+ * PR page, after the board prototype: the main column (title #n, a meta row of state pill, repo,
+ * head into base and author, then checks and lines, then the tab row) beside a borderless sidebar
+ * of sentence-case sections with flat rows (status, reviewers, checks, conflicts, merge, linked,
+ * labels, details). Folded, the status strip sits inline in the meta row.
+ */
 .eva-rv-detail {
   position: relative;
 }
+.eva-rv-prhead {
+  padding: var(--mantine-spacing-md) var(--mantine-spacing-lg) calc(var(--mantine-spacing-xs) * 0.6);
+  gap: var(--mantine-spacing-sm);
+}
+.eva-rv-prhead .eva-rv-title {
+  font-size: 22px;
+  line-height: 1.3;
+}
+.eva-rv-prhead .eva-rv-meta {
+  gap: var(--mantine-spacing-sm);
+  font-size: var(--eva-fz-body);
+  color: var(--eva-c-foreground);
+}
+.eva-rv-state {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--mantine-spacing-xs) * 0.5);
+  height: 24px;
+  padding: 0 var(--mantine-spacing-xs);
+  border: 1px solid var(--eva-c-border);
+  border-radius: 999px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.eva-rv-state[data-pr='open'] {
+  color: var(--eva-c-success);
+}
+.eva-rv-state[data-pr='draft'] {
+  color: var(--eva-c-muted-foreground);
+}
+.eva-rv-state[data-pr='merged'] {
+  color: var(--eva-c-accent);
+}
+.eva-rv-state[data-pr='closed'] {
+  color: var(--eva-c-danger);
+}
+.eva-rv-branch {
+  max-width: 280px;
+  padding: 0 calc(var(--mantine-spacing-xs) * 0.6);
+  border: 1px solid var(--eva-c-border);
+  border-radius: var(--eva-radius-sm);
+  background: var(--eva-c-muted-background);
+  color: var(--eva-c-foreground);
+  font-size: 12px;
+}
+.eva-rv-who {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--mantine-spacing-xs) * 0.6);
+}
+.eva-rv-ci {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--mantine-spacing-xs) * 0.5);
+  font-size: 12px;
+  color: var(--eva-c-muted-foreground);
+}
+.eva-rv-ci[data-ci='pass'] {
+  color: var(--eva-c-success);
+}
+.eva-rv-ci[data-ci='fail'] {
+  color: var(--eva-c-danger);
+}
+.eva-rv-ci[data-ci='pending'] {
+  color: var(--eva-c-warning);
+}
+.eva-rv-nowrap {
+  white-space: nowrap;
+}
 .eva-rv-side {
-  width: 280px;
+  width: 300px;
+  border-left: 0;
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-lg) var(--mantine-spacing-lg) 0;
+}
+.eva-rv-side .eva-rv-rail-sec {
+  padding: calc(var(--mantine-spacing-xs) * 0.6) 0;
+  border-bottom: 0;
+  gap: calc(var(--mantine-spacing-xs) * 0.4);
+  font-size: var(--eva-fz-body);
+}
+.eva-rv-side .eva-rv-rail-title {
+  margin-top: calc(var(--mantine-spacing-xs) * 0.6);
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.eva-rv-rail-extra {
+  margin-left: calc(var(--mantine-spacing-xs) * 0.6);
+}
+/* A flat sidebar row: hover shifts the background of the ones that act; its text lines up with the
+   section's, the hover pad sits outside it. */
+.eva-rv-prow {
+  position: relative;
+  left: calc(var(--mantine-spacing-xs) * -0.5);
+  display: flex;
+  align-items: center;
+  gap: calc(var(--mantine-spacing-xs) * 0.8);
+  width: calc(100% + var(--mantine-spacing-xs));
+  min-width: 0;
+  min-height: 30px;
+  padding: 0 calc(var(--mantine-spacing-xs) * 0.5);
+  border-radius: var(--eva-radius-sm);
+  font-size: var(--eva-fz-body);
+  text-align: left;
+}
+button.eva-rv-prow:hover:not(:disabled) {
+  background: var(--eva-hover);
+}
+/* Row glyphs (check marks, the ticket icon, a running check's spinner) keep their size beside a
+   long name. */
+.eva-rv-prow > svg,
+.eva-rv-check > svg,
+.eva-rv-glyph {
+  flex: none;
 }
 /* A narrow pane: the opened sidebar sits over the tab, its full height. */
 .eva-rv-detail[data-narrow] .eva-rv-main {
@@ -1182,18 +1406,17 @@ button.eva-rv-sfile {
 .eva-rv-detail[data-narrow] .eva-rv-side {
   position: absolute;
   inset: 0 0 0 auto;
-  width: min(280px, 100%);
+  width: min(300px, 100%);
+  padding-left: var(--mantine-spacing-md);
   background: var(--eva-c-background);
   box-shadow: var(--eva-shadow);
   z-index: 2;
 }
 .eva-rv-strip {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
   gap: calc(var(--mantine-spacing-xs) * 0.6) var(--mantine-spacing-sm);
-  padding: calc(var(--mantine-spacing-xs) * 0.6) var(--mantine-spacing-md);
-  border-top: 1px solid var(--eva-c-border);
   font-size: var(--eva-fz-label);
 }
 .eva-rv-strip-line {
@@ -1236,24 +1459,17 @@ button.eva-rv-sfile {
   display: flex;
   gap: calc(var(--mantine-spacing-xs) * 0.6);
 }
-.eva-rv-merge-facts,
-.eva-rv-details {
+.eva-rv-merge-facts {
   display: grid;
   gap: calc(var(--mantine-spacing-xs) * 0.6);
   margin: 0 0 var(--mantine-spacing-sm);
 }
-.eva-rv-merge-facts > div,
-.eva-rv-details > div {
+.eva-rv-merge-facts > div {
   display: grid;
   grid-template-columns: 96px minmax(0, 1fr);
   gap: var(--mantine-spacing-xs);
 }
-.eva-rv-merge-facts dd,
-.eva-rv-details dd {
-  margin: 0;
-}
-.eva-rv-details {
-  font-size: var(--eva-fz-label);
+.eva-rv-merge-facts dd {
   margin: 0;
 }
 .eva-rv-checks {

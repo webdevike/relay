@@ -86,6 +86,12 @@ const ms = (iso: unknown): number => {
   return Number.isNaN(t) ? 0 : t
 }
 
+/** A check's start or finish; GitHub sends year 1 for one that hasn't. */
+const checkAt = (iso: string | null | undefined): number | null => {
+  const t = ms(iso)
+  return t > 0 ? t : null
+}
+
 interface SearchItem {
   number: number
   title: string
@@ -222,6 +228,8 @@ export function toPr(repo: string, raw: Raw, diff: string): ReviewPr {
         name: c.name ?? c.context ?? 'check',
         state: checkState(c),
         url: c.detailsUrl ?? c.targetUrl ?? null,
+        startedAt: checkAt(c.startedAt),
+        completedAt: checkAt(c.completedAt),
       }))
       .sort((a, b) => CHECK_ORDER.indexOf(a.state) - CHECK_ORDER.indexOf(b.state)),
     files: raw.files.map((f) => ({

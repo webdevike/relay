@@ -135,7 +135,11 @@ test('a ticket opens as its own page: step, fold, Esc back to the board, items a
   await shell.locator(sel('ticket-side-pr-sample-42')).click()
   await expect(page(shell)).toHaveAttribute('data-pr', 'example/sample#42')
   await expect(shell.locator(sel('ticket-crumbs'))).toContainText('PR #42')
-  await expect(shell.locator(sel('ticket-strip'))).toBeVisible()
+  // The PR's page says the PR's status itself (sidebar or header), not the ticket's strip.
+  await expect(
+    shell.locator(`${sel('ticket-pr-page')}, ${sel('ticket-pr-loading')}`).first(),
+  ).toBeVisible()
+  await expect(shell.locator(sel('ticket-strip'))).toHaveCount(0)
   await shot(shell, 'ticket-pr')
   await esc(shell)
   await expect(page(shell)).not.toHaveAttribute('data-pr')

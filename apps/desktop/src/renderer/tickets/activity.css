@@ -8,12 +8,97 @@
   flex-direction: column;
   gap: var(--mantine-spacing-xs);
 }
+/* Activity, Subscribe/Unsubscribe and the people on the ticket, on one line. */
+.eva-tk-acthead {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-sm);
+  padding-bottom: var(--mantine-spacing-xs);
+}
 .eva-tk-activity-head {
   margin: 0;
   font-size: var(--eva-fz-body);
   font-weight: 600;
-  padding-bottom: var(--mantine-spacing-xs);
-  border-bottom: 1px solid var(--eva-c-border);
+}
+.eva-tk-subscribe {
+  font-size: var(--eva-fz-label);
+  color: var(--eva-c-muted-foreground);
+}
+.eva-tk-subscribe:hover:not(:disabled) {
+  color: var(--eva-c-foreground);
+}
+.eva-tk-stack {
+  display: inline-flex;
+  align-items: center;
+}
+/* Each face overlaps the one before (Linear's subscriber stack); transforms, as margins stay positive. */
+.eva-tk-stack > * + * {
+  box-shadow: 0 0 0 2px var(--eva-tk-page, var(--eva-c-background));
+}
+.eva-tk-stack > :nth-child(2) {
+  transform: translateX(calc(var(--mantine-spacing-xs) * -0.5));
+}
+.eva-tk-stack > :nth-child(3) {
+  transform: translateX(calc(var(--mantine-spacing-xs) * -1));
+}
+.eva-tk-stack > :nth-child(4) {
+  transform: translateX(calc(var(--mantine-spacing-xs) * -1.5));
+}
+.eva-tk-stack > :nth-child(5) {
+  transform: translateX(calc(var(--mantine-spacing-xs) * -2));
+}
+.eva-tk-stack-more {
+  padding-left: var(--mantine-spacing-xs);
+  font-size: var(--eva-fz-caption);
+  color: var(--eva-c-muted-foreground);
+}
+/* "<creator> created the issue · when": the activity's first event. */
+.eva-tk-ev {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  padding: calc(var(--mantine-spacing-xs) * 0.6) 0;
+  font-size: var(--eva-fz-label);
+  color: var(--eva-c-muted-foreground);
+}
+.eva-tk-ev b {
+  font-weight: 600;
+  color: var(--eva-c-foreground);
+}
+/* Each thread is a card (root, replies, then its reply box), as in Linear. */
+.eva-tk-activity .eva-rv-lthread,
+.eva-tk-activity .eva-rv-lthread:last-of-type {
+  border: 1px solid var(--eva-border);
+  border-radius: var(--mantine-radius-md);
+  background: var(--eva-surface);
+  padding: 0;
+  overflow: hidden;
+}
+.eva-tk-activity .eva-rv-lthread .eva-rv-lcomment {
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-md);
+}
+.eva-tk-activity .eva-rv-lreplies {
+  margin-left: 0;
+  padding-left: 0;
+  border-left: 0;
+  border-top: 1px solid var(--eva-border);
+  gap: 0;
+}
+.eva-tk-activity .eva-rv-lreplies > .eva-rv-replybox {
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-md);
+}
+.eva-tk-replyopen {
+  display: block;
+  width: 100%;
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-md);
+  border-top: 1px solid var(--eva-border);
+  font-size: var(--eva-fz-body);
+  color: var(--eva-c-muted-foreground);
+  text-align: left;
+}
+.eva-tk-replyopen:hover {
+  background: var(--eva-hover);
+  color: var(--eva-c-foreground);
 }
 .eva-tk-composer {
   display: flex;

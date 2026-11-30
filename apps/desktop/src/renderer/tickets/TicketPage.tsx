@@ -2,25 +2,30 @@
 // Linear's issue view: a top bar (Board > column > key, prev/next over the board's order), a
 // centered main column (title, summary, description, sub-issues, resources, activity) beside the
 // properties sidebar, or, with the sidebar folded, a one-line status strip. A PR's page shows the
-// PR view (TicketPrPage) inside the same chrome. Reviews' Linear rows open this page too; while the
+// PR view (TicketPrPage) under the same top bar (Board > column > key > PR #n, prev/next over the
+// ticket's PRs). Reviews' Linear rows open this page too; while the
 // ticket waits in the Reviews inbox the top bar carries Reviews' Done. Esc goes PR, ticket, then
 // Reviews (when it came from there) or the board through the window's history, so the page left
 // comes back as it was.
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ActionIcon, Tooltip, UnstyledButton } from '@mantine/core'
+import { notifications } from '@mantine/notifications'
 import {
   IconChevronDown,
   IconChevronRight,
   IconChevronUp,
   IconCircle,
   IconCircleCheckFilled,
+  IconCopy,
+  IconDots,
   IconExternalLink,
   IconLayoutKanban,
+  IconLink,
   IconLayoutSidebarRightCollapse,
   IconLayoutSidebarRightExpand,
   IconRefresh,
 } from '@tabler/icons-react'
-import type { AgentCard, ReviewPr, ReviewPrHit } from '@evaos/contract'
+import type { AgentCard, ReviewPrHit } from '@evaos/contract'
 import { placeKey, placeOf, type Place } from '@evaos/shell-core'
 import { invoke } from '../ipc'
 import { setReviewTitle } from '../eva/names-store'
@@ -30,17 +35,20 @@ import { historyJump, navHistoryStore } from '../navigation/nav-history'
 import { useReplacePlace } from '../pages/place-host'
 import { DISMISS_PRIORITY, useDismissable } from '../hotkeys/dismiss'
 import { InboxDone, reviewsBefore } from '../reviews/InboxDone'
+import { EvaMenu } from '../overlay'
 import { TicketPrPage } from './TicketPrPage'
+import { SummaryCard } from './SummaryCard'
+import { PrList } from './PrList'
 import { startAgentsBoard, useAgentsBoard } from '../agents-board/agents-store'
 import { COLUMN_TITLE, visibleCards } from '../agents-board/board-view'
 import type { TicketPr } from '../agents-board/ticket-prs'
-import { SummaryCard } from './SummaryCard'
 import { Activity, TicketDescription } from './Activity'
 import { Resources } from './Resources'
 import { StatusStrip } from './StatusStrip'
 import { TicketSidebar } from './TicketSidebar'
 import {
   pagePrs,
+  prId,
   setSidebarOpen,
   useTicketData,
   useTicketsUi,
@@ -137,7 +145,7 @@ function Crumbs({
         <IconLayoutKanban size={14} stroke={1.5} aria-hidden />
         Board
       </UnstyledButton>
-      {card ? (
+      {card && at.pr ? (
         <>
           <IconChevronRight size={13} stroke={1.75} className="eva-tk-dim" aria-hidden />
           <span className="eva-tk-crumb-col">{COLUMN_TITLE[card.column]}</span>
@@ -161,6 +169,60 @@ function Crumbs({
         </>
       ) : null}
     </nav>
+  )
+}
+
+/** Copies `text` and says so. */
+function copyText(text: string, what: string): void {
+  void navigator.clipboard.writeText(text).then(
+    () => notifications.show({ message: `Copied ${what}.` }),
+    () => notifications.show({ color: 'red', message: `Couldn't copy ${what}.` }),
+  )
+}
+
+/** The ticket's More menu beside the breadcrumb: copy its Linear link or its ID, open it in Linear. */
+function MoreMenu({ id, linearUrl }: { id: string; linearUrl: string | null }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <EvaMenu opened={open} onChange={setOpen} position="bottom-start" width={220}>
+      <EvaMenu.Target>
+        <ActionIcon
+          variant="subtle"
+          color="gray"
+          size={26}
+          aria-label="More"
+          data-testid="ticket-more"
+        >
+          <IconDots size={15} stroke={1.5} />
+        </ActionIcon>
+      </EvaMenu.Target>
+      <EvaMenu.Dropdown>
+        {linearUrl ? (
+          <EvaMenu.Item
+            leftSection={<IconLink size={15} stroke={1.5} />}
+            onClick={() => copyText(linearUrl, 'the issue link')}
+            data-testid="ticket-copy-link"
+          >
+            Copy issue link
+          </EvaMenu.Item>
+        ) : null}
+        <EvaMenu.Item
+          leftSection={<IconCopy size={15} stroke={1.5} />}
+          onClick={() => copyText(id, id)}
+          data-testid="ticket-copy-id"
+        >
+          Copy ID
+        </EvaMenu.Item>
+        {linearUrl ? (
+          <EvaMenu.Item
+            leftSection={<IconExternalLink size={15} stroke={1.5} />}
+            onClick={() => openLink(linearUrl, { reviews: false })}
+          >
+            Open in Linear
+          </EvaMenu.Item>
+        ) : null}
+      </EvaMenu.Dropdown>
+    </EvaMenu>
   )
 }
 
@@ -227,6 +289,48 @@ function Stepper({ card, go }: { card: AgentCard | null; go: (p: Place) => void 
   )
 }
 
+/** `i / n` over the ticket's PRs on a PR's page: down for the next PR, up for the one before. */
+function PrStepper({
+  at,
+  prs,
+  go,
+}: {
+  at: TicketRef
+  prs: readonly TicketPr[]
+  go: (p: Place) => void
+}) {
+  const shown = at.pr
+  const i = shown ? prs.findIndex((p) => prId(p) === prId(shown)) : -1
+  if (i < 0 || prs.length < 2) return null
+  const step = (d: -1 | 1): void => {
+    const next = prs[i + d]
+    if (next) go(ticketPlace(at.id, { item: at.kind === 'item', pr: next }))
+  }
+  return (
+    <>
+      <span className="eva-tk-pos" data-testid="ticket-pr-pos">
+        {i + 1} / {prs.length}
+      </span>
+      <IconButton
+        label="Next pull request"
+        onClick={() => step(1)}
+        disabled={i >= prs.length - 1}
+        testid="ticket-pr-next"
+      >
+        <IconChevronDown size={15} stroke={1.5} />
+      </IconButton>
+      <IconButton
+        label="Previous pull request"
+        onClick={() => step(-1)}
+        disabled={i === 0}
+        testid="ticket-pr-prev"
+      >
+        <IconChevronUp size={15} stroke={1.5} />
+      </IconButton>
+    </>
+  )
+}
+
 /** The ticket's Linear buttons: read it again (as Reviews' Refresh did), open it in Linear. */
 function LinearButtons({
   at,
@@ -262,6 +366,7 @@ function TopBar({
   card,
   title,
   linearUrl,
+  prs,
   go,
   leave,
   onRefresh,
@@ -270,6 +375,7 @@ function TopBar({
   card: AgentCard | null
   title: string
   linearUrl: string | null
+  prs: readonly TicketPr[]
   go: (p: Place) => void
   leave: () => void
   onRefresh: () => void
@@ -278,7 +384,7 @@ function TopBar({
   return (
     <header className="eva-tk-top">
       <Crumbs at={at} card={card} title={title} go={go} leave={leave} />
-      <span className="eva-tk-spacer" />
+      {at.kind === 'key' && !at.pr ? <MoreMenu id={at.id} linearUrl={linearUrl} /> : null}
       {at.kind === 'key' && !at.pr ? <InboxDone ticketKey={at.id} title={title} /> : null}
       <LinearButtons at={at} linearUrl={linearUrl} onRefresh={onRefresh} />
       {at.pr ? null : (
@@ -294,7 +400,7 @@ function TopBar({
           )}
         </IconButton>
       )}
-      <Stepper card={card} go={go} />
+      {at.pr ? <PrStepper at={at} prs={prs} go={go} /> : <Stepper card={card} go={go} />}
     </header>
   )
 }
@@ -372,9 +478,18 @@ function TicketMain({
         {m.title}
       </h1>
       {linear ? <SummaryCard data={data} card={card} onReply={focusComposer} /> : null}
+      <PrList at={at} prs={m.prs} data={data} card={card} go={go} />
       {linear ? <LinearMain at={at} data={data} /> : null}
       <SubIssues data={data} go={go} />
-      <Resources at={at} card={card} prs={m.prs} linearUrl={m.linearUrl} now={now} go={go} />
+      <Resources
+        at={at}
+        card={card}
+        prs={m.prs}
+        facts={data.detail?.prFacts ?? []}
+        linearUrl={m.linearUrl}
+        now={now}
+        go={go}
+      />
       {linear && data.detail ? (
         <>
           <hr className="eva-tk-hr" />
@@ -443,8 +558,6 @@ function TicketView({ at }: { at: TicketRef }) {
   const m = useTicketPage(at)
   const sidebar = useTicketsUi((s) => s.sidebar)
   const now = useNow()
-  // A PR page's latest read: its strip says what its sidebar says.
-  const [prRead, setPrRead] = useState<ReviewPr | null>(null)
   const leave = (): void => backTo(placeOf('board'), replace)
   // Esc: a PR's page goes back to its ticket, the ticket to Reviews when it came from there, else
   // to the board.
@@ -463,22 +576,25 @@ function TicketView({ at }: { at: TicketRef }) {
         card={m.card}
         title={m.title}
         linearUrl={m.linearUrl}
+        prs={m.prs}
         go={replace}
         leave={leave}
         onRefresh={m.data.refresh}
       />
-      {at.pr !== null || !sidebar ? (
-        <StatusStrip at={at} data={m.data} card={m.card} prs={m.prs} go={replace} read={prRead} />
-      ) : null}
       {at.pr ? (
         <TicketPrPage
           key={`${at.pr.repo}#${at.pr.number}`}
           pr={at.pr}
+          ticket={at.kind === 'key' ? { key: at.id, title: m.title } : null}
           now={now}
-          onLoaded={setPrRead}
         />
       ) : (
-        <TicketBody at={at} m={m} now={now} />
+        <>
+          {sidebar ? null : (
+            <StatusStrip at={at} data={m.data} card={m.card} prs={m.prs} go={replace} />
+          )}
+          <TicketBody at={at} m={m} now={now} />
+        </>
       )}
     </div>
   )

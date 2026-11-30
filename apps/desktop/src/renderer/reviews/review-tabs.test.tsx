@@ -438,12 +438,15 @@ describe('PrView', () => {
     expect(screen.getByTestId('review-changes-dock')).toBeInTheDocument()
   })
 
-  it('dedupes checks by run and re-runs only an eligible failed run, without a confirm', async () => {
+  it('lists each check and re-runs a failed run once, without a confirm', async () => {
     gateOk()
-    showPr(prOf())
+    // Two failed jobs of one Actions run: one Re-run failed, on the first.
+    const checks = ACTIONS.checks.map((c) => (c.name === 'build' ? { ...c, state: 'fail' } : c))
+    showPr(prOf({ actions: { ...ACTIONS, checks } }))
     const rows = screen.getAllByTestId('pr-check')
     expect(rows.map((r) => r.textContent)).toEqual([
-      expect.stringContaining('CI'),
+      expect.stringContaining('test'),
+      expect.stringContaining('build'),
       expect.stringContaining('lint'),
     ])
     expect(screen.getAllByTestId('pr-check-rerun')).toHaveLength(1)
@@ -498,7 +501,7 @@ describe('PrView', () => {
       },
     })
     showPr(prOf())
-    expect(screen.getByTestId('pr-merge-start')).toHaveTextContent('Merge now')
+    expect(screen.getByTestId('pr-merge-start')).toHaveTextContent('Merge')
     fireEvent.click(screen.getByTestId('pr-merge-start'))
     fireEvent.click(await screen.findByTestId('pr-merge-confirm'))
     expect(await screen.findByTestId('pr-merge-note')).toHaveTextContent(
@@ -711,5 +714,42 @@ describe('PrView', () => {
     showPr(prOf())
     fireEvent.click(screen.getByTestId('pr-linked-ticket'))
     expect(openPlace).toHaveBeenCalledWith(placeOf('ticket:ENG-7'))
+  })
+
+  it('says how long each check ran', () => {
+    const at = (s: number): number => 1_700_000_000_000 + s * 1000
+    const checks = [
+      { name: 'test', state: 'pass', url: null, startedAt: at(0), completedAt: at(87) },
+      { name: 'build', state: 'pass', url: null, startedAt: at(10), completedAt: at(4000) },
+      // Not finished (or an older host): no time, its state instead.
+      { name: 'lint', state: 'pass', url: null, startedAt: at(0), completedAt: null },
+    ]
+    const passing = ACTIONS.checks.map((c) => ({ ...c, state: 'pass', attempt: null }))
+    showPr(prOf({ checks, actions: { ...ACTIONS, checks: passing } }))
+    expect(screen.getAllByTestId('pr-check-time').map((t) => t.textContent)).toEqual([
+      '1m 27s',
+      '1h 6m',
+      'pass',
+    ])
+    expect(screen.getByTestId('review-rail')).toHaveTextContent('Checks3/3 passing')
+  })
+
+  it('inside a ticket: no top bar of its own, buttons on the tab row, the Guide first, the ticket linked', () => {
+    handlers['reviews.guide'] = () => ({ ok: false, error: { code: 'x', message: 'no guide' } })
+    wrap(
+      <PrView
+        pr={prOf()}
+        fetchedAt={Date.now()}
+        now={Date.now()}
+        onRefresh={vi.fn()}
+        ticket={{ key: 'ENG-7', title: 'Refund batches' }}
+      />,
+    )
+    expect(document.querySelector('.eva-rv-topbar')).toBeNull()
+    expect(screen.getByTestId('review-tab-guide')).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByTestId('review-changes').closest('.eva-rv-tabrow')).not.toBeNull()
+    expect(screen.getByTestId('review-head-state')).toHaveTextContent('Open')
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('#42')
+    expect(screen.getByTestId('pr-linked-ticket')).toHaveTextContent('ENG-7Refund batches')
   })
 })

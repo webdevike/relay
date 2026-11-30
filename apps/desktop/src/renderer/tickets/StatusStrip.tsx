@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { ActionIcon, Tooltip, UnstyledButton } from '@mantine/core'
 import { IconAt, IconChevronLeft, IconChevronRight } from '@tabler/icons-react'
-import type { AgentCard, ReviewPr } from '@evaos/contract'
+import type { AgentCard } from '@evaos/contract'
 import type { Place } from '@evaos/shell-core'
 import { PR_ICON } from '../agents-board/CardChips'
 import type { TicketPr } from '../agents-board/ticket-prs'
 import { COLUMN_TITLE } from '../agents-board/board-view'
-import { prSignalsFor, prStatusOf } from './pr-status'
+import { prSignalsOf, prStatusOf } from './pr-status'
 import { prId, type TicketData } from './ticket-data'
 import { ticketPlace, type TicketRef } from './ticket-place'
 
@@ -51,18 +51,8 @@ function StateChip({ data, card }: { data: TicketData; card: AgentCard | null })
   ) : null
 }
 
-function PrFacts({
-  pr,
-  data,
-  card,
-  read,
-}: {
-  pr: TicketPr
-  data: TicketData
-  card: AgentCard | null
-  read: ReviewPr | null
-}) {
-  const status = prStatusOf(prSignalsFor(pr, data.detail?.prFacts ?? [], card, read))
+function PrFacts({ pr, data, card }: { pr: TicketPr; data: TicketData; card: AgentCard | null }) {
+  const status = prStatusOf(prSignalsOf(pr, data.detail?.prFacts ?? [], card))
   const Glyph = PR_ICON[pr.state ?? 'open']
   return (
     <>
@@ -131,11 +121,10 @@ function Stepper({
 }
 
 /**
- * What the folded sidebar would have said, in one line under the top bar: the ticket's state, the
- * shown PR's state, why it can't merge, its checks and conflicts, and who waits on Isaac. With
- * several PRs a stepper picks which (the first by default; on a PR's page, that PR, and stepping
- * opens the next one's page). On a PR's page `read` is that page's PR read, so the strip and the
- * PR's sidebar say the same.
+ * What the folded sidebar would have said, in one line under the top bar of a ticket's page: the
+ * ticket's state, the shown PR's state, why it can't merge, its checks and conflicts, and who waits
+ * on Isaac. With several PRs a stepper picks which (the first by default). A PR's own page says its
+ * status in the PR view instead.
  */
 export function StatusStrip({
   at,
@@ -143,7 +132,6 @@ export function StatusStrip({
   card,
   prs,
   go,
-  read = null,
 }: {
   at: TicketRef
   data: TicketData
@@ -151,28 +139,23 @@ export function StatusStrip({
   prs: readonly TicketPr[]
   /** Shows another place in this tab (a PR's page, a comment). */
   go: (place: Place) => void
-  /** The PR page's latest read of its PR, if any. */
-  read?: ReviewPr | null
 }) {
   const [picked, setPicked] = useState<string | null>(null)
-  const want = at.pr ? prId(at.pr) : picked
   const index = Math.max(
     0,
-    prs.findIndex((p) => prId(p) === want),
+    prs.findIndex((p) => prId(p) === picked),
   )
   const pr = prs[index] ?? null
   const waiting = waitingOf(data, card)
   const step = (delta: -1 | 1): void => {
     const next = prs[index + delta]
-    if (!next) return
-    if (at.pr) go(ticketPlace(at.id, { item: at.kind === 'item', pr: next }))
-    else setPicked(prId(next))
+    if (next) setPicked(prId(next))
   }
   return (
     <div className="eva-tk-strip" data-testid="ticket-strip">
       <StateChip data={data} card={card} />
       {pr ? (
-        <PrFacts pr={pr} data={data} card={card} read={read} />
+        <PrFacts pr={pr} data={data} card={card} />
       ) : (
         <span className="eva-tk-dim">No pull request</span>
       )}

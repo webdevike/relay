@@ -6,7 +6,7 @@
 // are hidden (none); a message to an assistant stays private in Relay (her own item session,
 // `AssistantReply.tsx`), never through the gate.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Button } from '@mantine/core'
+import { Button, UnstyledButton } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
 import { IconCircleCheckFilled } from '@tabler/icons-react'
 import type {
@@ -61,6 +61,7 @@ import { InlineThreads, useInlineHost, useInlineHostRef, type InlineDraft } from
 import { NewIssueModal, notifyCreated } from './NewIssueModal'
 import type { TicketData } from './ticket-data'
 import { useTicketMutation } from './use-mutation'
+import { ActivityHead, CreatedEvent } from './ActivityHead'
 import '../reviews/reviews.css'
 import './activity.css'
 
@@ -353,6 +354,8 @@ interface ThreadCtx {
   onNewIssue: (c: TicketComment) => void
   /** The private assistant threads asked in this Linear thread. */
   privateOf: (rootId: string) => readonly PrivateThread[]
+  /** Isaac as the composers show him. */
+  author: { name: string; avatarUrl: string | null }
 }
 
 function ThreadView({ thread, ctx }: { thread: Thread; ctx: ThreadCtx }) {
@@ -437,9 +440,19 @@ function ThreadView({ thread, ctx }: { thread: Thread; ctx: ThreadCtx }) {
               onSend={() => ctx.send(replying.text, thread)}
               onCancel={() => w.setReply(null)}
               testid="ticket-reply-box"
+              author={ctx.author}
             />
           ) : null}
         </div>
+      ) : null}
+      {!replying && data.writeMode !== 'none' ? (
+        <UnstyledButton
+          className="eva-tk-replyopen"
+          onClick={() => w.setReply({ rootId: root.id, text: '' })}
+          data-testid="ticket-thread-reply"
+        >
+          Leave a reply...
+        </UnstyledButton>
       ) : null}
     </div>
   )
@@ -736,6 +749,10 @@ function TicketActivity({
     context: () => detailContext(detail),
   })
   const people = peopleOf(detail)
+  const author = {
+    name: data.me.name ?? 'You',
+    avatarUrl: people.find((p) => p.id === meId)?.avatarUrl ?? null,
+  }
   const mentionable = people.filter((p) => p.id !== meId)
   const priv = splitPrivate(sessions, new Set(all.map((t) => t.root.id)))
   const sessionOf = new Map(priv.loose.map((p) => [p.thread, p.session]))
@@ -758,6 +775,7 @@ function TicketActivity({
     busy,
     onNewIssue: setNewIssue,
     privateOf: (rootId) => priv.byRoot.get(rootId) ?? [],
+    author,
   }
   const quoteToComposer = (text: string): void => {
     w.setDraft((d) => `${d}${quoteOf(text)}`)
@@ -794,8 +812,8 @@ function TicketActivity({
           onQuote={quoteToComposer}
         />
       ) : null}
-      <h3 className="eva-tk-activity-head">Activity</h3>
-      {timeline.length === 0 ? <div className="eva-rv-dim">No comments yet.</div> : null}
+      <ActivityHead data={data} detail={detail} people={people} />
+      <CreatedEvent detail={detail} now={now} />
       {timeline.map((e) => {
         const session = e.kind === 'astra' ? sessionOf.get(e.thread) : undefined
         if (e.kind === 'comment')
@@ -823,6 +841,7 @@ function TicketActivity({
             busy={busy}
             onSend={() => send(w.draft, { thread: null, inline: null })}
             testid="ticket-composer"
+            author={author}
           />
           <MutationNotice view={w.post.view} onRetry={w.post.retry} onDismiss={w.post.cancel} />
         </div>
