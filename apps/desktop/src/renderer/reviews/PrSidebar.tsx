@@ -78,7 +78,13 @@ export function PrStrip({ pr }: { pr: ReviewPr }) {
         {s.line}
       </span>
       <span className="eva-rv-dim">{s.checks}</span>
-      {s.conflicts ? <span className="eva-rv-dim">{s.conflicts}</span> : null}
+      {s.conflicts ? (
+        <span className="eva-rv-dim">
+          {pr.actions?.mergeStateStatus === 'DIRTY'
+            ? `Conflicts with ${pr.base}`
+            : `No conflicts with ${pr.base}`}
+        </span>
+      ) : null}
     </span>
   )
 }

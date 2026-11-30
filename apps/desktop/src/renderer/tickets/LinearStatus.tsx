@@ -19,6 +19,7 @@ import { TERMINAL_TICKET_STATE_TYPES, TicketStateType } from '@relay/protocol'
 import { invoke } from '../ipc'
 import { EvaMenu, EvaModal } from '../overlay'
 import { fail } from '../reviews/review-ui'
+import { STATE_ICON } from '../agents-board/CardChips'
 
 const PRIORITY_ICON: Record<string, Icon> = {
   Urgent: IconAlertSquareFilled,
@@ -48,6 +49,15 @@ interface StateLike {
   id: string
   name: string
   color: string
+  /** Linear's state type (`backlog`, `started` ...); absent from legacy reads. */
+  type?: string
+}
+
+/** A state's mark: Linear's glyph for its type in its color, else a dot in its color. */
+export function StateMark({ state }: { state: { color: string; type?: string } }) {
+  const Glyph = state.type ? STATE_ICON[state.type] : undefined
+  if (!Glyph) return <i className="eva-tk-dot" style={{ background: state.color }} aria-hidden />
+  return <Glyph size={15} stroke={1.75} style={{ color: state.color, flex: 'none' }} aria-hidden />
 }
 
 /** The status row: the current state, and a menu of the team's states (read when it opens). */
@@ -61,7 +71,7 @@ export function StatusMenu<S extends StateLike>({
   isCurrent,
   write,
 }: {
-  state: { name: string; color: string }
+  state: { name: string; color: string; type?: string }
   /** The state it is moving to while the write runs, else null. */
   moving: string | null
   states: readonly S[] | null
@@ -81,7 +91,7 @@ export function StatusMenu<S extends StateLike>({
           data-testid="ticket-status"
           data-write={write}
         >
-          <i className="eva-tk-dot" style={{ background: state.color }} aria-hidden />
+          <StateMark state={state} />
           {moving ?? state.name}
           {moving ? <Loader size={10} /> : <IconChevronDown size={12} className="eva-tk-dim" />}
         </UnstyledButton>
@@ -95,7 +105,7 @@ export function StatusMenu<S extends StateLike>({
           states.map((s) => (
             <EvaMenu.Item
               key={s.id}
-              leftSection={<i className="eva-tk-dot" style={{ background: s.color }} />}
+              leftSection={<StateMark state={s} />}
               rightSection={isCurrent(s) ? <IconCheck size={14} /> : null}
               onClick={() => onPick(s)}
               data-testid={`ticket-state-${s.name}`}

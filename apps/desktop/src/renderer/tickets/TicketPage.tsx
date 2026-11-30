@@ -9,14 +9,18 @@
 // comes back as it was.
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ActionIcon, Tooltip, UnstyledButton } from '@mantine/core'
+import { notifications } from '@mantine/notifications'
 import {
   IconChevronDown,
   IconChevronRight,
   IconChevronUp,
   IconCircle,
   IconCircleCheckFilled,
+  IconCopy,
+  IconDots,
   IconExternalLink,
   IconLayoutKanban,
+  IconLink,
   IconLayoutSidebarRightCollapse,
   IconLayoutSidebarRightExpand,
   IconRefresh,
@@ -31,11 +35,13 @@ import { historyJump, navHistoryStore } from '../navigation/nav-history'
 import { useReplacePlace } from '../pages/place-host'
 import { DISMISS_PRIORITY, useDismissable } from '../hotkeys/dismiss'
 import { InboxDone, reviewsBefore } from '../reviews/InboxDone'
+import { EvaMenu } from '../overlay'
 import { TicketPrPage } from './TicketPrPage'
+import { SummaryCard } from './SummaryCard'
+import { PrList } from './PrList'
 import { startAgentsBoard, useAgentsBoard } from '../agents-board/agents-store'
 import { COLUMN_TITLE, visibleCards } from '../agents-board/board-view'
 import type { TicketPr } from '../agents-board/ticket-prs'
-import { SummaryCard } from './SummaryCard'
 import { Activity, TicketDescription } from './Activity'
 import { Resources } from './Resources'
 import { StatusStrip } from './StatusStrip'
@@ -139,7 +145,7 @@ function Crumbs({
         <IconLayoutKanban size={14} stroke={1.5} aria-hidden />
         Board
       </UnstyledButton>
-      {card ? (
+      {card && at.pr ? (
         <>
           <IconChevronRight size={13} stroke={1.75} className="eva-tk-dim" aria-hidden />
           <span className="eva-tk-crumb-col">{COLUMN_TITLE[card.column]}</span>
@@ -163,6 +169,60 @@ function Crumbs({
         </>
       ) : null}
     </nav>
+  )
+}
+
+/** Copies `text` and says so. */
+function copyText(text: string, what: string): void {
+  void navigator.clipboard.writeText(text).then(
+    () => notifications.show({ message: `Copied ${what}.` }),
+    () => notifications.show({ color: 'red', message: `Couldn't copy ${what}.` }),
+  )
+}
+
+/** The ticket's More menu beside the breadcrumb: copy its Linear link or its ID, open it in Linear. */
+function MoreMenu({ id, linearUrl }: { id: string; linearUrl: string | null }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <EvaMenu opened={open} onChange={setOpen} position="bottom-start" width={220}>
+      <EvaMenu.Target>
+        <ActionIcon
+          variant="subtle"
+          color="gray"
+          size={26}
+          aria-label="More"
+          data-testid="ticket-more"
+        >
+          <IconDots size={15} stroke={1.5} />
+        </ActionIcon>
+      </EvaMenu.Target>
+      <EvaMenu.Dropdown>
+        {linearUrl ? (
+          <EvaMenu.Item
+            leftSection={<IconLink size={15} stroke={1.5} />}
+            onClick={() => copyText(linearUrl, 'the issue link')}
+            data-testid="ticket-copy-link"
+          >
+            Copy issue link
+          </EvaMenu.Item>
+        ) : null}
+        <EvaMenu.Item
+          leftSection={<IconCopy size={15} stroke={1.5} />}
+          onClick={() => copyText(id, id)}
+          data-testid="ticket-copy-id"
+        >
+          Copy ID
+        </EvaMenu.Item>
+        {linearUrl ? (
+          <EvaMenu.Item
+            leftSection={<IconExternalLink size={15} stroke={1.5} />}
+            onClick={() => openLink(linearUrl, { reviews: false })}
+          >
+            Open in Linear
+          </EvaMenu.Item>
+        ) : null}
+      </EvaMenu.Dropdown>
+    </EvaMenu>
   )
 }
 
@@ -324,7 +384,7 @@ function TopBar({
   return (
     <header className="eva-tk-top">
       <Crumbs at={at} card={card} title={title} go={go} leave={leave} />
-      <span className="eva-tk-spacer" />
+      {at.kind === 'key' && !at.pr ? <MoreMenu id={at.id} linearUrl={linearUrl} /> : null}
       {at.kind === 'key' && !at.pr ? <InboxDone ticketKey={at.id} title={title} /> : null}
       <LinearButtons at={at} linearUrl={linearUrl} onRefresh={onRefresh} />
       {at.pr ? null : (
@@ -418,9 +478,18 @@ function TicketMain({
         {m.title}
       </h1>
       {linear ? <SummaryCard data={data} card={card} onReply={focusComposer} /> : null}
+      <PrList at={at} prs={m.prs} data={data} card={card} go={go} />
       {linear ? <LinearMain at={at} data={data} /> : null}
       <SubIssues data={data} go={go} />
-      <Resources at={at} card={card} prs={m.prs} linearUrl={m.linearUrl} now={now} go={go} />
+      <Resources
+        at={at}
+        card={card}
+        prs={m.prs}
+        facts={data.detail?.prFacts ?? []}
+        linearUrl={m.linearUrl}
+        now={now}
+        go={go}
+      />
       {linear && data.detail ? (
         <>
           <hr className="eva-tk-hr" />

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react'
-import { Badge, Button, Checkbox } from '@mantine/core'
+import { Button, Checkbox } from '@mantine/core'
 import { IconCheck, IconDots, IconFile, IconSparkles } from '@tabler/icons-react'
 import type { ReviewGuide as Guide, ReviewGuideHunk, ReviewPr } from '@evaos/contract'
 import type { GuideCallout } from '@relay/protocol/review-guide'
@@ -20,7 +20,6 @@ const HEAD_CHANGED = 'PR changed; regenerating'
 const STILL_CHANGING = 'The PR changed again while its walkthrough was loading.'
 /** Shown when that reload of the PR failed (a host gone, gh failing). */
 const RELOAD_FAILED = "The PR changed and reloading it didn't work."
-const RISK_COLOR = { low: 'green', medium: 'yellow', high: 'red' } as const
 const parseDiffMode = parseOneOf<'split' | 'unified'>(['split', 'unified'])
 
 type Section = Guide['sections'][number]
@@ -423,16 +422,23 @@ function Overview({ guide }: { guide: Guide }) {
   const risk = guide.risk ?? 'medium'
   return (
     <div className="eva-rv-goverview" data-testid="review-guide-overview">
-      <div className="eva-rv-goverview-risk">
-        <Badge color={RISK_COLOR[risk]} variant="light" size="sm">
+      <div className="eva-rv-goverview-head">
+        <IconSparkles size={14} stroke={1.75} aria-hidden />
+        Overview
+        <span className="eva-rv-spacer" />
+        <span className="eva-rv-riskchip" data-risk={risk}>
           {risk} risk
-        </Badge>
-        {guide.riskWhy ? <span className="eva-rv-dim eva-rv-small">{guide.riskWhy}</span> : null}
+        </span>
       </div>
       {guide.overview ? (
         <div className="eva-rv-lsec-why">
           <Markdown text={guide.overview} />
         </div>
+      ) : null}
+      {guide.riskWhy ? (
+        <p className="eva-rv-lsec-why eva-rv-goverview-riskwhy">
+          <b>Main risk:</b> {guide.riskWhy}
+        </p>
       ) : null}
       {guide.partial ? (
         <div className="eva-rv-dim eva-rv-small" data-testid="review-guide-partial">
@@ -503,8 +509,8 @@ function SectionText({
   return (
     <div className="eva-rv-lsec-left">
       <div className="eva-rv-gsec-top">
-        <span className="eva-rv-dim eva-rv-small">
-          {two(index + 1)} / {two(total)}
+        <span className="eva-rv-dim eva-rv-small" title={`Section ${index + 1} of ${total}`}>
+          {two(index + 1)}
         </span>
         <Checkbox
           size="xs"
@@ -519,7 +525,7 @@ function SectionText({
           <Markdown text={section.explanation} />
         </div>
       ) : null}
-      <Bullets label="Check" items={section.check} />
+      <Bullets label="What to check" items={section.check} />
       <Bullets label="Risks" items={section.risks} />
     </div>
   )
@@ -538,6 +544,25 @@ function Callouts({ items }: { items: readonly GuideCallout[] }) {
         </div>
       ))}
     </div>
+  )
+}
+
+/** "lines 18-98 +83 -0": the new-side range a section shows of a file, and its changed lines. */
+function CitedStats({ file }: { file: SectionFile }) {
+  const lines = file.hunks.flatMap((h) => h.lines)
+  const news = lines.flatMap((l) => (l.new === null ? [] : [l.new]))
+  const add = lines.filter((l) => l.kind === 'add').length
+  const del = lines.filter((l) => l.kind === 'del').length
+  return (
+    <>
+      {news.length > 0 ? (
+        <span className="eva-rv-dim">
+          lines {Math.min(...news)}-{Math.max(...news)}
+        </span>
+      ) : null}
+      <span className="eva-rv-add">+{add}</span>
+      <span className="eva-rv-del">-{del}</span>
+    </>
   )
 }
 
@@ -561,7 +586,7 @@ function SectionHunks({
           {name} <span className="eva-rv-dim">{dir}</span>
         </span>
         <span className="eva-rv-spacer" />
-        <FileStats pr={pr} path={file.path} />
+        <CitedStats file={file} />
         <FileMenu url={`${pr.url}/files`} onViewInDiff={() => onViewInDiff(file.path)} />
       </div>
       <DiffView
@@ -595,35 +620,41 @@ function GuideEnd({
       {notCovered.length > 0 ? (
         <div className="eva-rv-gblock" data-testid="review-guide-not-covered">
           <h2 className="eva-rv-lsec-title">Not covered</h2>
-          {notCovered.map((n) => (
-            <div key={n.path} className="eva-rv-gnot">
-              <span className="eva-rv-mono eva-rv-ellipsis">{n.path}</span>
-              <span className="eva-rv-dim eva-rv-small eva-rv-gnot-why">{n.why}</span>
-              <Button size="compact-xs" variant="subtle" onClick={() => onViewInDiff(n.path)}>
-                View in Diff
-              </Button>
-            </div>
-          ))}
+          <div className="eva-rv-gblock-body">
+            {notCovered.map((n) => (
+              <div key={n.path} className="eva-rv-gnot">
+                <span className="eva-rv-mono eva-rv-ellipsis">{n.path}</span>
+                <span className="eva-rv-dim eva-rv-small eva-rv-gnot-why">{n.why}</span>
+                <Button size="compact-xs" variant="subtle" onClick={() => onViewInDiff(n.path)}>
+                  View in Diff
+                </Button>
+              </div>
+            ))}
+          </div>
         </div>
       ) : null}
       {guide.followUps && guide.followUps.length > 0 ? (
         <div className="eva-rv-gblock">
           <h2 className="eva-rv-lsec-title">Follow-ups</h2>
-          <Bullets label="" items={guide.followUps} />
+          <div className="eva-rv-gblock-body">
+            <Bullets label="" items={guide.followUps} />
+          </div>
         </div>
       ) : null}
       {checklist.length > 0 ? (
         <div className="eva-rv-gblock" data-testid="review-guide-checklist">
           <h2 className="eva-rv-lsec-title">Review checklist</h2>
-          {checklist.map((item, i) => (
-            <Checkbox
-              key={i}
-              size="xs"
-              label={item}
-              checked={checked.has(i)}
-              onChange={(e) => onCheck(i, e.currentTarget.checked)}
-            />
-          ))}
+          <div className="eva-rv-gblock-body">
+            {checklist.map((item, i) => (
+              <Checkbox
+                key={i}
+                size="xs"
+                label={item}
+                checked={checked.has(i)}
+                onChange={(e) => onCheck(i, e.currentTarget.checked)}
+              />
+            ))}
+          </div>
         </div>
       ) : null}
     </div>

@@ -19,6 +19,7 @@ import { ApprovalNote } from './ApprovalNote'
 import {
   LinearStatus,
   PRIORITY_LABEL,
+  StateMark,
   PriorityIcon,
   StatusConfirm,
   StatusMenu,
@@ -31,7 +32,7 @@ type TeamState = TicketTeam['states'][number]
 
 /** What the sidebar shows: the host's ticket, else the synced card's facts, else the card alone. */
 interface SideFacts {
-  state: { name: string; color: string } | null
+  state: { name: string; color: string; type?: string } | null
   priority: number | null
   assignee: { name: string; avatarUrl: string | null } | null
   labels: ReadonlyArray<{ name: string; color: string }>
@@ -201,9 +202,7 @@ function StatusLabel({ card, f }: { card: AgentCard | null; f: SideFacts }) {
   if (name === null) return null
   return (
     <div className="eva-tk-prow" data-testid="ticket-status">
-      {f.state ? (
-        <i className="eva-tk-dot" style={{ background: f.state.color }} aria-hidden />
-      ) : null}
+      {f.state ? <StateMark state={f.state} /> : null}
       {name}
     </div>
   )

@@ -373,7 +373,33 @@
 .eva-rv-timeline {
   display: flex;
   flex-direction: column;
-  border-top: 1px solid var(--eva-c-border);
+  gap: var(--mantine-spacing-xs);
+}
+/* Conversation and Review threads: a heading over a hairline, then the comments as cards. */
+.eva-rv-sech {
+  margin: 0 0 calc(var(--mantine-spacing-xs) * 0.4);
+  padding-bottom: var(--mantine-spacing-xs);
+  border-bottom: 1px solid var(--eva-c-border);
+  font-size: var(--eva-fz-body);
+  font-weight: var(--eva-fw-semibold);
+}
+.eva-rv-convsec {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-xs);
+  margin-top: var(--mantine-spacing-lg);
+}
+.eva-rv-conv .eva-rv-comment,
+.eva-rv-conv .eva-rv-rthread {
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-md);
+  border: 1px solid var(--eva-c-border);
+  border-radius: var(--mantine-radius-md);
+  background: var(--eva-surface, transparent);
+}
+.eva-rv-conv .eva-rv-rthread .eva-rv-comment {
+  padding: var(--mantine-spacing-xs) 0 0;
+  border: 0;
+  background: none;
 }
 .eva-rv-push {
   display: flex;
@@ -758,6 +784,12 @@
   font-size: var(--eva-fz-label);
   min-width: 0;
 }
+.eva-rv-gcard-head > .eva-rv-dim,
+.eva-rv-gcard-head > .eva-rv-add,
+.eva-rv-gcard-head > .eva-rv-del {
+  flex: none;
+  white-space: nowrap;
+}
 .eva-rv-gcard .eva-rv-diff {
   border-top: 1px solid var(--eva-c-border);
   background: var(--eva-c-background);
@@ -773,11 +805,34 @@
   border-radius: var(--eva-radius);
   background: var(--eva-c-secondary-background);
 }
-.eva-rv-goverview-risk {
+.eva-rv-goverview-head {
   display: flex;
   align-items: center;
-  gap: var(--mantine-spacing-xs);
-  flex-wrap: wrap;
+  gap: calc(var(--mantine-spacing-xs) * 0.6);
+  font-size: var(--eva-fz-label);
+  font-weight: var(--eva-fw-semibold);
+  color: var(--eva-c-muted-foreground);
+}
+/* "Medium risk": a quiet pill in the risk's color, its first letter capitalized. */
+.eva-rv-riskchip {
+  display: inline-block;
+  padding: 0 var(--mantine-spacing-xs);
+  border: 1px solid var(--eva-c-border);
+  border-radius: var(--eva-radius-round);
+  font-size: var(--eva-fz-caption);
+  line-height: 20px;
+}
+.eva-rv-riskchip::first-letter {
+  text-transform: uppercase;
+}
+.eva-rv-riskchip[data-risk='low'] {
+  color: var(--mantine-color-green-filled);
+}
+.eva-rv-riskchip[data-risk='medium'] {
+  color: var(--mantine-color-yellow-filled);
+}
+.eva-rv-riskchip[data-risk='high'] {
+  color: var(--mantine-color-red-filled);
 }
 .eva-rv-gsec-top {
   display: flex;
@@ -809,15 +864,30 @@
   gap: var(--mantine-spacing-xs);
   white-space: normal;
 }
+/* The end of the Guide reads like its sections: the title on the left, the items on the right. */
 .eva-rv-gend {
   display: flex;
   flex-direction: column;
-  gap: var(--mantine-spacing-lg);
+  gap: var(--mantine-spacing-xl);
 }
 .eva-rv-gblock {
   display: flex;
   flex-direction: column;
   gap: calc(var(--mantine-spacing-xs) * 0.8);
+}
+.eva-rv-gend > .eva-rv-gblock {
+  display: grid;
+  grid-template-columns: minmax(240px, 2fr) minmax(0, 3.4fr);
+  gap: var(--mantine-spacing-lg);
+  align-items: start;
+  padding-top: var(--mantine-spacing-lg);
+  border-top: 1px solid var(--eva-c-border);
+}
+.eva-rv-gblock-body {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--mantine-spacing-xs) * 0.8);
+  min-width: 0;
 }
 .eva-rv-gnot {
   display: flex;
@@ -877,11 +947,42 @@
 .eva-rv-replybox {
   position: relative;
 }
-.eva-rv-replybox textarea[data-private] {
+/* The box after Linear's: the writer's face, a growing one-line field, a round send button. */
+.eva-rv-cbox {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--mantine-spacing-xs);
+  padding: calc(var(--mantine-spacing-xs) * 0.8) var(--mantine-spacing-sm);
+  border: 1px solid var(--eva-c-border);
+  border-radius: var(--mantine-radius-md);
+  background: var(--eva-surface, var(--eva-c-background));
+  transition: border-color var(--eva-dur-fast) ease;
+}
+.eva-rv-cbox:focus-within {
+  border-color: var(--eva-c-muted-foreground);
+}
+.eva-rv-cbox[data-private] {
   border-color: var(--eva-c-accent);
+}
+.eva-rv-cbox > .mantine-Avatar-root {
+  flex: none;
+  align-self: flex-start;
+  margin-top: calc(var(--mantine-spacing-xs) * 0.2);
+}
+.eva-rv-cbox-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.eva-rv-cbox-input textarea {
+  padding: calc(var(--mantine-spacing-xs) * 0.2) 0;
+  font-size: var(--eva-fz-body);
+  line-height: 1.5;
 }
 .eva-rv-replybox [data-private] {
   color: var(--eva-c-accent);
+}
+.eva-rv-cbox[data-private] {
+  color: inherit;
 }
 .eva-rv-mentions {
   position: absolute;
