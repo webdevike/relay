@@ -16,7 +16,7 @@
   container: eva-tk / inline-size;
 }
 [data-mantine-color-scheme='dark'] .eva-tk {
-  --eva-tk-page: color-mix(in srgb, var(--eva-c-background) 88%, black);
+  --eva-tk-page: color-mix(in srgb, var(--eva-c-background) 58%, black);
 }
 .eva-tk-spacer {
   flex: 1 1 auto;
@@ -37,7 +37,7 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: var(--mantine-spacing-xs);
+  gap: calc(var(--mantine-spacing-xs) * 0.4);
   min-height: 40px;
   padding: 0 var(--mantine-spacing-md);
   border-bottom: 1px solid var(--eva-c-border);
@@ -53,7 +53,7 @@
   display: inline-flex;
   align-items: center;
   gap: calc(var(--mantine-spacing-xs) * 0.6);
-  padding: calc(var(--mantine-spacing-xs) * 0.3) calc(var(--mantine-spacing-xs) * 0.6);
+  padding: calc(var(--mantine-spacing-xs) * 0.4) calc(var(--mantine-spacing-xs) * 0.6);
   border-radius: var(--eva-radius);
   color: var(--eva-c-foreground);
   font-size: inherit;
@@ -142,11 +142,11 @@
 .eva-tk-body {
   display: flex;
   align-items: flex-start;
-  gap: var(--mantine-spacing-xl);
+  gap: calc(var(--mantine-spacing-md) * 3);
   width: 100%;
   max-width: 1180px;
   margin: 0 auto;
-  padding: 0 var(--mantine-spacing-lg);
+  padding: 0 calc(var(--mantine-spacing-sm) * 2);
   box-sizing: border-box;
 }
 .eva-tk-body[data-side='off'] {
@@ -155,9 +155,8 @@
 .eva-tk-main {
   flex: 1 1 0;
   min-width: 0;
-  max-width: 760px;
-  margin: 0 auto;
-  padding: var(--mantine-spacing-xs) 0 var(--mantine-spacing-xl);
+  margin: 0;
+  padding: calc(var(--mantine-spacing-xs) * 0.8) 0 var(--mantine-spacing-xl);
 }
 .eva-tk-title {
   margin: var(--mantine-spacing-md) 0 var(--mantine-spacing-lg);
@@ -239,6 +238,10 @@ button.eva-tk-resrow:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.eva-tk-resrow[data-pr] .eva-tk-res-t {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .eva-tk-agent {
   display: flex;
   flex-direction: column;
@@ -297,7 +300,7 @@ button.eva-tk-resrow:hover {
   top: 0;
   flex: none;
   width: var(--eva-tk-side-w);
-  padding: var(--mantine-spacing-md) 0 var(--mantine-spacing-xl);
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-md) var(--mantine-spacing-xl);
   font-size: var(--eva-fz-body);
 }
 .eva-tk-sect + .eva-tk-sect {
@@ -371,13 +374,23 @@ button.eva-tk-prow:hover {
   align-items: center;
   gap: var(--mantine-spacing-xs);
   width: 100%;
-  min-height: 38px;
+  min-height: 44px;
   padding: 0 var(--mantine-spacing-md);
   font-size: var(--eva-fz-body);
   color: var(--eva-c-foreground);
 }
+.eva-tk-prl-row + .eva-tk-prl-row {
+  border-top: 1px solid var(--eva-c-border);
+}
 .eva-tk-prl-row:hover {
   background: var(--eva-hover);
+}
+.eva-tk-prl-row:focus-visible {
+  background: var(--eva-c-accent-background);
+  outline-offset: -2px;
+}
+.eva-tk-prl-row:focus-visible .eva-tk-rel-t {
+  text-decoration: underline;
 }
 .eva-tk-prl-row > svg,
 .eva-tk-prl-n {

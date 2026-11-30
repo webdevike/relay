@@ -308,6 +308,7 @@ export function MainNav() {
         active={
           here.page === n.page ||
           (n.id === 'assistants' && inAssistants(here)) ||
+          (n.id === 'board' && here.page.startsWith('ticket:')) ||
           (n.id === 'reviews' && here.page.startsWith('review:'))
         }
         count={prefs.badgeStyle === 'count' ? countLabel(count) : null}

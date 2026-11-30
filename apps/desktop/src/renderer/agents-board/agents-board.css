@@ -59,7 +59,7 @@
   align-items: center;
   gap: var(--mantine-spacing-xs) var(--mantine-spacing-sm);
   min-height: 40px;
-  padding: var(--mantine-spacing-xs) var(--mantine-spacing-md);
+  padding: calc(var(--mantine-spacing-xs) * 0.4) var(--mantine-spacing-md);
   border-bottom: 1px solid var(--eva-c-border);
 }
 .eva-ab-items {
@@ -94,10 +94,10 @@
   outline-offset: 1px;
 }
 .eva-ab-waitn {
-  padding: 0 calc(var(--mantine-spacing-xs) * 1.5);
+  padding: 0 calc(var(--mantine-spacing-xs) * 0.6);
   border-radius: var(--eva-radius-round);
   background: var(--eva-c-accent-background);
-  font-size: var(--eva-fz-caption);
+  font-size: var(--eva-fz-label);
   font-variant-numeric: tabular-nums;
 }
 .eva-ab-fresh {
@@ -112,7 +112,7 @@
   align-items: center;
   gap: calc(var(--mantine-spacing-xs) * 0.6);
   height: 24px;
-  padding: 0 calc(var(--mantine-spacing-xs) * 0.9);
+  padding: 0 calc(var(--mantine-spacing-xs) * 0.8);
   border-radius: var(--eva-radius-round);
   color: var(--eva-c-muted-foreground);
   min-width: 0;
@@ -181,8 +181,8 @@
   display: flex;
   align-items: center;
   gap: var(--mantine-spacing-xs);
-  height: 40px;
-  padding: 0 var(--mantine-spacing-xs);
+  height: 32px;
+  padding: 0 calc(var(--mantine-spacing-xs) * 0.4);
 }
 .eva-ab-colname {
   font-size: var(--eva-fz-body);
@@ -209,7 +209,8 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--mantine-spacing-xs);
+  gap: calc(var(--mantine-spacing-xs) * 0.8);
+  padding-top: calc(var(--mantine-spacing-xs) * 0.4);
   overflow-y: auto;
 }
 
@@ -245,7 +246,7 @@
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: var(--mantine-spacing-xs);
+  gap: calc(var(--mantine-spacing-xs) * 0.8);
   padding: var(--mantine-spacing-sm);
   border: 1px solid var(--eva-ab-card-line);
   border-radius: var(--eva-radius-lg);
@@ -325,7 +326,7 @@
 .eva-ab-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: calc(var(--mantine-spacing-xs) * 0.6);
+  gap: calc(var(--mantine-spacing-xs) * 0.4);
   min-width: 0;
 }
 /* The agent's stage pill (Asking you, Stuck, Waiting on Noah), first among the chips. */
@@ -340,7 +341,7 @@
   gap: calc(var(--mantine-spacing-xs) * 0.5);
   max-width: 100%;
   height: 22px;
-  padding: 0 calc(var(--mantine-spacing-xs) * 0.7);
+  padding: 0 calc(var(--mantine-spacing-xs) * 0.6);
   border: 1px solid var(--eva-ab-chip-line);
   border-radius: var(--eva-radius-round);
   font-size: var(--eva-fz-label);

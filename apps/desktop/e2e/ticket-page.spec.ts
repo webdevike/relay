@@ -119,8 +119,13 @@ test('a ticket opens as its own page: step, fold, Esc back to the board, items a
   await expect(page(shell)).toHaveAttribute('data-ticket', 'ENG-9001')
   await expect(shell.locator(sel('ticket-pos'))).toHaveText(pos!)
 
-  // Fold the sidebar: the strip says what it said, and the fold is kept.
-  await shell.locator(sel('ticket-sidebar-toggle')).click()
+  // The properties shortcut belongs to the ticket, not to text being composed.
+  const comment = shell.getByTestId('ticket-composer')
+  await comment.press(']')
+  await expect(comment).toHaveValue(']')
+  await expect(shell.locator(sel('ticket-sidebar'))).toBeVisible()
+  await comment.fill('')
+  await shell.locator(sel('ticket-sidebar-toggle')).press(']')
   await expect(shell.locator(sel('ticket-sidebar'))).toHaveCount(0)
   const strip = shell.locator(sel('ticket-strip'))
   await expect(strip.locator(sel('ticket-strip-state'))).toHaveText('In Progress')
@@ -141,6 +146,11 @@ test('a ticket opens as its own page: step, fold, Esc back to the board, items a
   ).toBeVisible()
   await expect(shell.locator(sel('ticket-strip'))).toHaveCount(0)
   await shot(shell, 'ticket-pr')
+  await expect(shell.getByTestId('nav-board')).toHaveAttribute('aria-current', 'page')
+  await shell.getByRole('navigation', { name: 'Breadcrumb' }).getByText('ENG-9001').click()
+  await expect(page(shell)).not.toHaveAttribute('data-pr')
+  await shell.locator(sel('ticket-prlist-sample-42')).click()
+  await expect(page(shell)).toHaveAttribute('data-pr', 'example/sample#42')
   await esc(shell)
   await expect(page(shell)).not.toHaveAttribute('data-pr')
   await expect(page(shell)).toHaveAttribute('data-ticket', 'ENG-9001')

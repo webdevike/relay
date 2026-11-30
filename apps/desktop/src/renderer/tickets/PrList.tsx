@@ -26,27 +26,43 @@ function PrRow({
 }) {
   const signals = prSignalsOf(pr, data.detail?.prFacts ?? [], card)
   const status = prStatusOf(signals)
-  const state = signals.state ?? 'open'
-  const Glyph = PR_ICON[state]
+  const state = signals.state
+  const Glyph = PR_ICON[state ?? 'open']
   return (
     <UnstyledButton
       className="eva-tk-prl-row"
-      data-pr={state}
+      data-pr={state ?? undefined}
       onClick={() => go(ticketPlace(at.id, { item: at.kind === 'item', pr }))}
       data-testid={`ticket-prlist-${pr.repo.split('/')[1]}-${pr.number}`}
     >
       <Glyph size={16} stroke={1.75} className="eva-tk-prglyph" aria-hidden />
       <span className="eva-tk-dim eva-tk-prl-n">#{pr.number}</span>
-      <span className="eva-tk-rel-t">{pr.title ?? pr.repo}</span>
-      <span className="eva-tk-prl-state" data-pr={state}>
-        {status.state}
+      <span className="eva-tk-rel-t" title={pr.title ?? pr.repo}>
+        {pr.title ?? pr.repo}
       </span>
-      <Tooltip label={status.checks} openDelay={300}>
-        <i className="eva-tk-dot eva-tk-prl-ci" data-ci={signals.checks ?? 'none'} />
-      </Tooltip>
+      {state ? (
+        <span className="eva-tk-prl-state" data-pr={state}>
+          {status.state}
+        </span>
+      ) : null}
+      {signals.checks && signals.checks !== 'none' ? (
+        <Tooltip label={status.checks} openDelay={300}>
+          <i
+            role="img"
+            aria-label={status.checks}
+            className="eva-tk-dot eva-tk-prl-ci"
+            data-ci={signals.checks}
+          />
+        </Tooltip>
+      ) : null}
       {signals.mergeState === 'DIRTY' ? (
         <Tooltip label={status.conflicts ?? 'Conflicts'} openDelay={300}>
-          <i className="eva-tk-dot eva-tk-prl-ci" data-ci="conflict" />
+          <i
+            role="img"
+            aria-label="Conflicts"
+            className="eva-tk-dot eva-tk-prl-ci"
+            data-ci="conflict"
+          />
         </Tooltip>
       ) : null}
       <IconChevronRight size={14} stroke={1.75} className="eva-tk-dim" aria-hidden />
