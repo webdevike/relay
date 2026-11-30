@@ -106,7 +106,7 @@ function gate(): void {
 
 const view = (data: TicketData) =>
   render(
-    <MantineProvider>
+    <MantineProvider env="test">
       <Activity data={data} focusCommentId={null} />
     </MantineProvider>,
   )

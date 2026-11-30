@@ -13,7 +13,6 @@
   --eva-ab-line: var(--eva-c-border);
   --eva-ab-fg: var(--eva-c-foreground);
   --eva-ab-muted: var(--eva-c-muted-foreground);
-  --eva-ab-input: var(--mantine-color-default);
   --eva-ab-accent: var(--mantine-primary-color-filled);
   --eva-ab-accent-hover: var(--mantine-primary-color-filled-hover);
   --eva-ab-row-text: calc(var(--eva-fz-body) * 13 / 14);
@@ -33,7 +32,6 @@
   --eva-ab-line: #232326;
   --eva-ab-fg: #f2f2f3;
   --eva-ab-muted: #8a8f98;
-  --eva-ab-input: #151517;
   --eva-ab-accent: #5e6ad2;
   --eva-ab-accent-hover: #6b77e0;
 }
@@ -167,10 +165,6 @@
 }
 .eva-ab-search {
   width: 220px;
-}
-.eva-ab-search .mantine-TextInput-input {
-  background: var(--eva-ab-input);
-  border-color: var(--eva-ab-card-line);
 }
 .eva-ab-toast {
   display: flex;
