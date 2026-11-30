@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "status": "PLANNING",
+  "reviewMode": "CHECKPOINTS",
+  "questionPolicy": "AGENT_DEFAULTS",
+  "baseCommit": "eff0bca1ee2a18889af1e3ac6d6eeaa211123a48",
+  "baselineUntracked": [],
+  "spike": {
+    "status": "COMPLETE"
+  },
+  "planReview": {
+    "status": "APPROVED"
+  },
+  "complexityPolicy": {
+    "target": 5,
+    "maximum": 13
+  },
+  "humanReview": {
+    "status": "PENDING"
+  },
+  "complexity": { "score": 8, "rationale": "Two distinct live owners must preserve one committed tool boundary through races; a zero-production gate excludes speculative runtime infrastructure." },
+  "budget": { "productionLoc": { "expected": 595, "hardCap": 960 }, "filesTouched": { "expected": 29, "hardCap": 32 }, "newDependencies": 0, "newAbstractions": 1 },
+  "issues": [
+    {
+      "id": "01", "slug": "prove-runtime-binding", "status": "PLANNED", "reviewMode": "REVIEW_AFTER", "dependsOn": [],
+      "files": ["apps/linux/test/assistant-runtime-binding.test.ts"],
+      "budget": { "productionLoc": { "expected": 0, "maximum": 0 }, "filesTouched": 1 }
+    },
+    {
+      "id": "02", "slug": "save-assistant-routes", "status": "PLANNED", "reviewMode": "REVIEW_AFTER", "dependsOn": ["01"],
+      "files": [
+        "apps/desktop/src/renderer/assistants/AgentModelSettings.tsx", "apps/desktop/src/renderer/assistants/AgentModelSettings.test.tsx",
+        "apps/desktop/src/main/assistants/assistants.ts", "apps/desktop/src/main/assistants/assistants-ipc.ts", "apps/desktop/src/main/relay/commands.ts",
+        "packages/protocol/src/index.ts", "packages/protocol/test/protocol.test.ts", "packages/contract/src/assistants.ts",
+        "apps/linux/src/session.ts", "apps/linux/src/seams.ts", "apps/linux/src/assistant/service.ts", "apps/linux/src/assistant/registry.ts",
+        "apps/linux/src/assistant/admin.ts", "apps/linux/test/session.test.ts", "apps/mobile/app/eva.tsx",
+        "apps/mobile/src/agents/AssistantMenuSheet.tsx", "apps/desktop/src/main/assistants/assistants.test.ts"
+      ],
+      "budget": { "productionLoc": { "expected": 175, "maximum": 280 }, "filesTouched": 17 }
+    },
+    {
+      "id": "03", "slug": "continue-owned-turn", "status": "PLANNED", "reviewMode": "REVIEW_AFTER", "dependsOn": ["02"],
+      "files": [
+        "apps/linux/src/assistant/service.ts", "apps/linux/src/assistant/lane.ts", "apps/linux/src/agents/omp-rpc.ts", "apps/linux/src/agents/bridge.ts",
+        "apps/linux/omp-extension/relay-bridge.ts", "apps/linux/src/assistant/lane.machine.ts", "apps/linux/test/lane.machine.test.ts",
+        "apps/linux/test/lane.test.ts", "apps/linux/test/omp-rpc.test.ts", "apps/desktop/e2e/assistant-route-continuation.spec.ts"
+      ],
+      "budget": { "productionLoc": { "expected": 300, "maximum": 480 }, "filesTouched": 10 }
+    },
+    {
+      "id": "04", "slug": "recover-confirmed-exhaustion", "status": "PLANNED", "reviewMode": "REVIEW_AFTER", "dependsOn": ["03"],
+      "files": [
+        "apps/linux/src/assistant/turn-failure.ts", "apps/linux/src/assistant/service.ts", "apps/linux/omp-extension/relay-bridge.ts",
+        "apps/linux/test/lane.test.ts", "apps/linux/test/assistant-exhaustion.test.ts", "apps/desktop/e2e/assistant-route-continuation.spec.ts"
+      ],
+      "budget": { "productionLoc": { "expected": 120, "maximum": 200 }, "filesTouched": 6 }
+    }
+  ],
+  "openQuestions": []
+}
