@@ -1,4 +1,19 @@
-import { Badge, Button, Group, Loader, Table, Text, Tooltip, UnstyledButton } from '@mantine/core'
+import { useState } from 'react'
+import {
+  Badge,
+  Button,
+  Checkbox,
+  Group,
+  Loader,
+  NativeSelect,
+  Stack,
+  Table,
+  Text,
+  Textarea,
+  Tooltip,
+  UnstyledButton,
+} from '@mantine/core'
+import { MAX_REPLAN_INSTRUCTION } from '@relay/protocol'
 import { IconArrowDown, IconArrowUp, IconSparkles } from '@tabler/icons-react'
 import { EvaModal } from '../../overlay'
 import { NEEDS_NEWER_HOST, type PlanHandle } from './plan-actor'
@@ -48,22 +63,120 @@ export function OrderBadge({ delta }: { delta: number }) {
   )
 }
 
-export function ReplanButton({ plan, scope }: { plan: PlanHandle; scope: ReplanScope | null }) {
+function scopeKey(scope: ReplanScope): string {
+  return `${scope.projectId}/${scope.milestoneId ?? ''}`
+}
+
+function ReplanPrompt({
+  scope,
+  scopes,
+  instructions,
+  onPlan,
+  onClose,
+}: {
+  scope: ReplanScope | null
+  scopes: readonly ReplanScope[]
+  instructions: boolean
+  onPlan(scope: ReplanScope): void
+  onClose(): void
+}) {
+  const [selected, setSelected] = useState(scopeKey(scope ?? scopes[0]!))
+  const [instruction, setInstruction] = useState('')
+  const target = scopes.find((one) => scopeKey(one) === selected)
+  return (
+    <EvaModal opened onClose={onClose} title="Ask Astra to re-plan" testid="plan-replan-prompt">
+      <form
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (!target) return
+          const prompt = instructions ? instruction.trim() : ''
+          onPlan({ ...target, ...(prompt ? { instruction: prompt } : {}) })
+        }}
+      >
+        <Stack gap="sm">
+          <NativeSelect
+            label="Project or milestone"
+            value={selected}
+            onChange={(event) => setSelected(event.currentTarget.value)}
+            data={scopes.map((entry) => ({ value: scopeKey(entry), label: entry.label }))}
+          />
+          {instructions ? (
+            <Textarea
+              label="Planning instructions"
+              description="Optional. This is sent to Astra privately, not posted to Linear or GitHub."
+              placeholder="For example, make the December release realistic."
+              value={instruction}
+              onChange={(event) => setInstruction(event.currentTarget.value)}
+              maxLength={MAX_REPLAN_INSTRUCTION}
+              minRows={2}
+              autosize
+            />
+          ) : null}
+          <Group justify="flex-end" gap="xs">
+            <Button variant="default" onClick={onClose}>Cancel</Button>
+            <Button type="submit" disabled={!target}>Plan</Button>
+          </Group>
+        </Stack>
+      </form>
+    </EvaModal>
+  )
+}
+
+export function ReplanButton({
+  plan,
+  scope,
+  scopes,
+  enabled,
+  instructions,
+}: {
+  plan: PlanHandle
+  scope: ReplanScope | null
+  scopes: readonly ReplanScope[]
+  enabled: boolean
+  instructions: boolean
+}) {
+  const [prompt, setPrompt] = useState(false)
   const probe = scope ?? { projectId: '', label: '' }
   const busy = !plan.snap.can({ type: 'plan.replan', scope: probe })
-  const why = !plan.canReplan ? NEEDS_NEWER_HOST : !scope ? 'Pick a row in a project first' : null
+  const why = !enabled
+    ? 'Astra re-planning is unavailable on this host'
+    : !plan.canReplan
+      ? NEEDS_NEWER_HOST
+      : scopes.length === 0
+        ? 'No open tickets in a project'
+        : null
   const button = (
     <Button
       size="xs"
       variant="light"
       leftSection={<IconSparkles size={14} />}
       disabled={why !== null || busy}
-      onClick={() => scope && plan.send({ type: 'plan.replan', scope })}
+      onClick={() => {
+        if (!instructions && scope) plan.send({ type: 'plan.replan', scope })
+        else setPrompt(true)
+      }}
     >
       Ask Astra to re-plan
     </Button>
   )
-  if (why === null) return button
+  if (why === null)
+    return (
+      <>
+        {button}
+        {prompt && !busy ? (
+          <ReplanPrompt
+            scope={scope}
+            scopes={scopes}
+            instructions={instructions}
+            onClose={() => setPrompt(false)}
+            onPlan={(scope) => {
+              setPrompt(false)
+              plan.send({ type: 'plan.replan', scope })
+            }}
+          />
+        ) : null}
+      </>
+    )
   return (
     <Tooltip label={why} openDelay={200}>
       <span>{button}</span>
@@ -106,16 +219,28 @@ function PlanRows({
   rows,
   deltas,
   onOpen,
+  picked,
+  onPick,
 }: {
   rows: readonly DraftRow[]
   deltas: ReadonlyMap<string, number>
   onOpen(key: string): void
+  picked?: ReadonlySet<string>
+  onPick?: (row: DraftRow, selected: boolean) => void
 }) {
   return (
     <ul className="rb-plan-rows">
       {rows.map((r) => (
         <li key={r.key} data-plan-row={r.key} data-error={r.error ? true : undefined}>
           <Group gap="xs" wrap="nowrap">
+            {onPick ? (
+              <Checkbox
+                size="xs"
+                aria-label={`Include ${r.key}`}
+                checked={picked?.has(r.key) === true}
+                onChange={(event) => onPick(r, event.currentTarget.checked)}
+              />
+            ) : null}
             <UnstyledButton className="rb-plan-key" onClick={() => onOpen(r.key)}>
               {r.key}
             </UnstyledButton>
@@ -154,7 +279,17 @@ const NEXT: Partial<Record<string, { label: string; event: PlanEvent | null }>> 
   unknown: { label: 'Check again', event: { type: 'plan.check' } },
 }
 
-function PlanActions({ plan, onReconfirm }: { plan: PlanHandle; onReconfirm(): void }) {
+function PlanActions({
+  plan,
+  onReconfirm,
+  canWrite,
+  picked,
+}: {
+  plan: PlanHandle
+  onReconfirm(): void
+  canWrite: boolean
+  picked?: ReadonlySet<string>
+}) {
   const { snap, send } = plan
   const state = String(snap.value)
   const lone = LONE[state]
@@ -165,6 +300,7 @@ function PlanActions({ plan, onReconfirm }: { plan: PlanHandle; onReconfirm(): v
       </Button>
     )
   const next = NEXT[state] ?? { label: 'Apply', event: { type: 'plan.apply' } }
+  const advance = state === 'unknown' || canWrite
   return (
     <Group gap="xs">
       <Button
@@ -178,11 +314,21 @@ function PlanActions({ plan, onReconfirm }: { plan: PlanHandle; onReconfirm(): v
       </Button>
       <Button
         size="xs"
-        disabled={next.event !== null && !snap.can(next.event)}
+        disabled={!advance || (next.event !== null && !snap.can(next.event))}
         onClick={() => (next.event ? send(next.event) : onReconfirm())}
       >
-        {next.label}
+        {picked ? 'Apply all' : next.label}
       </Button>
+      {picked ? (
+        <Button
+          size="xs"
+          variant="default"
+          disabled={!canWrite || picked.size === 0}
+          onClick={() => send({ type: 'plan.apply', keys: [...picked] })}
+        >
+          Apply selected ({picked.size})
+        </Button>
+      ) : null}
     </Group>
   )
 }
@@ -193,41 +339,70 @@ export function PlanPanel({
   deltas,
   onOpen,
   onReconfirm,
+  canWrite,
 }: {
   plan: PlanHandle
   deltas: ReadonlyMap<string, number>
   onOpen(key: string): void
   onReconfirm(): void
+  canWrite: boolean
 }) {
   const head = headOf(plan)
   const { message, rows } = plan.snap.context
+  const suggestion = plan.snap.matches('reviewingProposal')
+  const [excluded, setExcluded] = useState<{ proposal: string; keys: Set<string> } | null>(null)
+  // Each proposal mints row opIds; a new answer starts with all of its rows checked.
+  const proposal = rows[0]?.opId ?? ''
+  const omitted = excluded?.proposal === proposal ? excluded.keys : undefined
+  const picked = suggestion
+    ? new Set(rows.filter((r) => !omitted?.has(r.key)).map((r) => r.key))
+    : undefined
   if (!head && !message) return null
   return (
     <section className="rb-plan" data-testid="plan-panel" data-plan={String(plan.snap.value)}>
-      <Group justify="space-between" wrap="nowrap" gap="xs">
+      <Group justify="space-between" gap="xs">
         <Group gap="xs" wrap="nowrap" miw={0}>
           {head?.busy ? <Loader size="xs" /> : null}
           <Text size="sm" fw={600} truncate>
             {head?.title ?? ''}
           </Text>
         </Group>
-        {head ? <PlanActions plan={plan} onReconfirm={onReconfirm} /> : null}
+        {head ? (
+          <PlanActions plan={plan} onReconfirm={onReconfirm} canWrite={canWrite} picked={picked} />
+        ) : null}
       </Group>
       {message ? (
         <Text size="xs" c="red" data-testid="plan-message">
           {message}
         </Text>
       ) : null}
-      {rows.length > 0 ? <PlanRows rows={rows} deltas={deltas} onOpen={onOpen} /> : null}
-      <PlanConfirm plan={plan} />
+      {rows.length > 0 ? (
+        <PlanRows
+          rows={rows}
+          deltas={deltas}
+          onOpen={onOpen}
+          picked={picked}
+          onPick={
+            suggestion
+              ? (row, selected) => {
+                  const keys = new Set(omitted)
+                  if (selected) keys.delete(row.key)
+                  else keys.add(row.key)
+                  setExcluded({ proposal, keys })
+                }
+              : undefined
+          }
+        />
+      ) : null}
+      <PlanConfirm plan={plan} canWrite={canWrite} />
     </section>
   )
 }
 
 /** Apply's confirm: every change, key, field, old -> new. */
-function PlanConfirm({ plan }: { plan: PlanHandle }) {
+function PlanConfirm({ plan, canWrite }: { plan: PlanHandle; canWrite: boolean }) {
   const { snap, send } = plan
-  const changes = changesOf(snap.context.rows)
+  const changes = changesOf(snap.context.confirmRows ?? snap.context.rows)
   const close = (): void => send({ type: 'plan.back' })
   return (
     <EvaModal
@@ -257,7 +432,7 @@ function PlanConfirm({ plan }: { plan: PlanHandle }) {
         <Button variant="subtle" color="gray" onClick={close}>
           Cancel
         </Button>
-        <Button onClick={() => send({ type: 'plan.confirm' })} data-testid="plan-confirm-apply">
+        <Button disabled={!canWrite} onClick={() => send({ type: 'plan.confirm' })} data-testid="plan-confirm-apply">
           Apply {changes.length} {changes.length === 1 ? 'change' : 'changes'}
         </Button>
       </Group>

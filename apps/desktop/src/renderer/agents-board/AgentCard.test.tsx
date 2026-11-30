@@ -56,6 +56,30 @@ afterEach(() => {
 })
 
 describe('board card', () => {
+  it('draws real initials instead of requesting a provider avatar', async () => {
+    render(
+      <MantineProvider>
+        <DndContext>
+          <AgentCardView
+            card={cardOf({
+              key: 'ENG-2',
+              ticket: ticketOf({
+                assignee: { name: 'Ada Lovelace', avatarUrl: 'https://example.invalid/avatar.png' },
+              }),
+            })}
+            now={NOW}
+            active={false}
+            onOpen={vi.fn()}
+          />
+        </DndContext>
+      </MantineProvider>,
+    )
+    const avatar = screen.getByRole('img', { name: 'Ada Lovelace' })
+    expect(avatar).toHaveTextContent('AL')
+    expect(avatar).toHaveStyle({ inlineSize: '20px', blockSize: '20px' })
+    expect(screen.getByTestId('agents-card-ENG-2').querySelector('img')).toBeNull()
+  })
+
   it('Mark as handled is reached by Tab and fires on Enter without opening the card', async () => {
     invoke.mockResolvedValue({ ok: true, value: { source: 'host' } })
     const onOpen = vi.fn()

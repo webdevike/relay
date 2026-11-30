@@ -11,7 +11,7 @@ import type { LinearRow, LinearTicket } from '@evaos/contract'
 import type { MainContext } from '../context'
 import { handle } from '../ipc/handle'
 import { apiKey } from '../linear/linear-ipc'
-import { REVIEWS_MEDIA_DIR, isLinearUpload, localizeImages } from './review-media'
+import { REVIEWS_MEDIA_DIR, isLinearUpload, localizeProviderRecord } from './review-media'
 
 const QUEUE_TTL_MS = 60_000
 
@@ -223,7 +223,7 @@ const StateSet = z.object({
 
 export function registerLinearInbox(
   ctx: MainContext,
-  opts: { reads: boolean; writes: boolean },
+  opts: { reads: boolean; writes: boolean; discussionGate?: () => boolean },
 ): void {
   const mediaDir = path.join(ctx.config.dir, REVIEWS_MEDIA_DIR)
 
@@ -250,8 +250,8 @@ export function registerLinearInbox(
     return body.data
   }
 
-  const withLocalImages = (md: string): Promise<string> =>
-    localizeImages(md, mediaDir, [
+  const withLocalImages = (md: string, scope: string): Promise<string> =>
+    localizeProviderRecord(md, mediaDir, scope, [
       {
         match: isLinearUpload,
         headers: async (): Promise<Record<string, string>> => {
@@ -275,6 +275,7 @@ export function registerLinearInbox(
 
   handle(ctx, 'reviews.linearTicket', async ({ key }): Promise<LinearTicket> => {
     const { viewer, issue: i } = Ticket.parse(await gql(TICKET_QUERY, { id: key }))
+    const scope = `linear:${viewer.id}:${i.id}`
     // A mention Linear understands is a link to the person's profile; `@handle` text is not one.
     const workspace = /^https:\/\/linear\.app\/[^/]+/.exec(i.url)?.[0] ?? 'https://linear.app'
     const person = (u: z.infer<typeof User>) => ({
@@ -294,7 +295,7 @@ export function registerLinearInbox(
           id: c.id,
           parentId: c.parent?.id ?? null,
           author: c.user ? person(c.user) : { name: 'Linear', handle: 'linear', url: '' },
-          body: await withLocalImages(c.body),
+          body: await withLocalImages(c.body, scope),
           at: ms(c.createdAt),
           url: c.url,
           mentionsMe: mine.test(c.body),
@@ -309,7 +310,7 @@ export function registerLinearInbox(
       key: i.identifier,
       title: i.title,
       url: i.url,
-      description: await withLocalImages(i.description ?? ''),
+      description: await withLocalImages(i.description ?? '', scope),
       creator: i.creator?.name ?? 'Linear',
       createdAt: ms(i.createdAt),
       updatedAt: ms(i.updatedAt),
@@ -340,6 +341,8 @@ export function registerLinearInbox(
   })
 
   handle(ctx, 'reviews.linearComment', async ({ issueId, parentId, body }) => {
+    if (opts.discussionGate?.())
+      throw fail('use-gate', 'Comments on this ticket go through the Relay Host gate. Reload it and try again.')
     if (!opts.writes) throw fail('dry-run', 'Test instance: the comment was not posted to Linear')
     const data = CommentMade.parse(
       await gql(

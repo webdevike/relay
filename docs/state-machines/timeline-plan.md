@@ -1,13 +1,15 @@
 # Timeline plan draft, Apply and re-plan (desktop)
 
-Isaac's pending changes to the Board's Timeline (`apps/desktop/src/renderer/agents-board/timeline/plan.machine.ts`, one actor per Timeline held by `plan-actor.ts`). Drags, resizes and row reorders, and Astra's re-plan, all build a draft of rows; nothing is written until Isaac confirms Apply. Each row carries its own opId (minted once, kept across edits and retries), the issue id, and the ticket's `updatedAt` and Relay start the draft was made from. Apply sends every row, Linear fields and Relay-only starts alike, as one `applyPlan` batch through the host's gate (`tickets.prepare`, then `tickets.commit` with the approval) under a batch opId. The host writes each row's Linear part and then saves its start (`plan.json`, per Linear account and issue id) only if that part is done and the start is still the one the draft was made from; failed and unknown rows leave starts untouched, and a start it couldn't save comes back as that row's failure. The host's gate remembers each row's opId: a row it already wrote, or may have written, is never sent again under another batch.
+The Board's Timeline (`apps/desktop/src/renderer/agents-board/timeline/plan.machine.ts`, one actor per Timeline in `plan-actor.ts`) turns drags, resizes, row reorders and Astra proposals into a draft. Apply sends only the rows in the confirmation as one `applyPlan` batch through the host's gate (`tickets.prepare`, then `tickets.commit`). Each row retains its own opId, issue id, and baseline ticket timestamp and Relay start. The host writes the Linear part before saving the Relay-only start (`plan.json`, per account and issue id). It saves that start only if the baseline still matches. Failed or unknown rows leave starts untouched. The gate remembers each row's opId: a row it already wrote, or may have written, is never sent again under another batch.
 
-- **viewing**: no draft; the bars show Linear's dates. A message (an unreadable answer, a refusal) may still show.
+The Timeline shows current state and priority, not guessed progress. Tickets without a Linear due date show clearly marked projected bars by default. Projections use an existing Relay start or real in-progress start when known, then follow priority order, with an estimated duration (the Linear estimate × 1.5 days, at least two days; five days without an estimate). No provider date changes when the chart opens. Turn off **Show projected dates** to keep just dated bars and move the other tickets to **No date**. Projects and milestones can be expanded from their row controls; narrow panes switch between Rows and Chart without discarding that expansion or the draft. Opening a ticket from a draft shows it next to the Timeline.
+
+- **viewing**: no draft; the bars show real due dates and clearly labeled projections. A message (an unreadable answer, a refusal) may still show.
 - **drafting**: a manual draft. Ghost bars show the new dates, order badges the new places; each edit replaces the draft, and an edit that undoes every change goes back to viewing.
-- **replanning**: Astra is re-planning the chosen project or milestone in its private item session. Cancel stops waiting and keeps the draft as it was.
+- **replanning**: Astra is re-planning the chosen project or milestone in its private item session, with optional guidance on hosts that support it. Cancel stops waiting and keeps the draft as it was.
 - **back**: passes straight on: to the draft if there is one, else to viewing (after a re-plan that was unreadable, changed nothing, failed or was cancelled, or a refusal).
-- **reviewingProposal**: Astra's plan as a draft against the host's baseline (its facts and Relay starts when Isaac asked, by issue id and for the Board's Linear account), with its summary and each row's reason. Editing it makes it a manual draft. A proposal with any row the host's live read or this board shows changed since goes to `stale` instead.
-- **confirming**: the Apply confirm lists every change (key, field, old -> new). Closing it returns to the draft or the proposal. The chart takes no edits here, nor while Astra re-plans, rows write, the draft is stale or an outcome is unknown.
+- **reviewingProposal**: Astra's plan as a draft against the host's baseline, with its summary and each row's reason. Apply all or choose the rows to apply. Editing makes it a manual draft. A proposal with any stale row goes to `stale` instead.
+- **confirming**: the Apply confirm lists every included change (key, field, old -> new). Closing it returns to the original draft or full proposal. The chart takes no edits here, nor while Astra re-plans, rows write, the draft is stale or an outcome is unknown.
 - **applying**: the gate writes the batch. A lost answer goes to `unknown` with the batch kept exactly as sent.
 - **applied**: every row was written; the draft is empty.
 - **partiallyFailed**: every row has a definite outcome and some failed; they stay in the draft with their errors (done rows left it). Retry opens the confirm again: a fresh approval under a new batch opId, the rows keep their opIds.
@@ -37,7 +39,7 @@ stateDiagram-v2
   reviewingProposal --> drafting : plan.edit [eventHasRows]
   reviewingProposal --> viewing : plan.edit
   reviewingProposal --> replanning : plan.replan
-  reviewingProposal --> confirming : plan.apply
+  reviewingProposal --> confirming : plan.apply [hasSelectedRows]
   reviewingProposal --> viewing : plan.discard
   confirming --> applying : plan.confirm
   confirming --> reviewingProposal : plan.back [fromAstra]

@@ -8,7 +8,7 @@
   "author": { "login": "todd" },
   "createdAt": 1795780800000,
   "updatedAt": 1795788000000,
-  "body": "Refunds go out in one batch per day.",
+  "body": "Refunds go out in one batch per day.\n\n## Before/after proof\n\n### Before\nRefunds were sent one at a time.\n\n### After\nThe fixture groups them into one daily batch.\n\n## Notes\nThis note is not part of the proof.",
   "bodyReactions": [{ "emoji": "🎉", "users": ["noah"] }],
   "base": "main",
   "head": "refund-batch",
@@ -21,6 +21,13 @@
   "milestone": null,
   "projects": [],
   "timeline": [
+    {
+      "kind": "commit",
+      "author": "todd",
+      "body": "Add a daily refund batch",
+      "state": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "at": 1795782000000
+    },
     {
       "kind": "comment",
       "author": "noah",
@@ -35,8 +42,23 @@
     { "name": "test", "state": "fail", "url": "https://github.com/eCardSystems/api/actions/runs/7" },
     { "name": "lint", "state": "pass", "url": null }
   ],
-  "files": [{ "path": "src/refunds.ts", "additions": 12, "deletions": 3, "change": "MODIFIED" }],
-  "diff": "diff --git a/src/refunds.ts b/src/refunds.ts\n--- a/src/refunds.ts\n+++ b/src/refunds.ts\n@@ -1,3 +1,3 @@\n-const batch = false\n+const batch = true\n",
+  "files": [
+    { "path": "src/refunds.ts", "additions": 12, "deletions": 3, "change": "MODIFIED" },
+    { "path": "src/refunds.test.ts", "additions": 1, "deletions": 0, "change": "ADDED" }
+  ],
+  "diff": "diff --git a/src/refunds.ts b/src/refunds.ts\n--- a/src/refunds.ts\n+++ b/src/refunds.ts\n@@ -1 +1 @@\n-const batch = false\n+const batch = true\ndiff --git a/src/refunds.test.ts b/src/refunds.test.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/refunds.test.ts\n@@ -0,0 +1 @@\n+test('refund batch', verifyBatch)\n",
+  "reviewComments": [{
+    "id": 201,
+    "inReplyTo": null,
+    "author": "noah",
+    "body": "Where does the batch window end?",
+    "at": 1795784400000,
+    "path": "src/refunds.ts",
+    "line": 1,
+    "originalLine": 1,
+    "side": "RIGHT",
+    "outdated": false
+  }],
   "diffTruncated": false,
   "actions": {
     "viewerLogin": "webdevike",

@@ -18,6 +18,67 @@
 .eva-rv-filediffs {
   overflow-x: hidden;
 }
+.eva-rv-filecard-head .eva-rv-file-title {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  padding: 0;
+  min-width: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.eva-rv-file-title > svg {
+  flex: none;
+}
+.eva-rv-ithread-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+}
+.eva-rv-file-picker-bar .eva-rv-file-picker {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  min-width: 0;
+  border: 1px solid var(--eva-c-border);
+  border-radius: var(--eva-radius);
+  background: var(--eva-c-secondary-background);
+  color: inherit;
+  padding: var(--mantine-spacing-xs);
+  text-align: left;
+  cursor: pointer;
+}
+.eva-rv-file-picker > svg {
+  flex: none;
+}
+.eva-rv-file-picker > span:last-child {
+  margin-left: auto;
+}
+.eva-rv-picker-files {
+  display: flex;
+  flex-direction: column;
+}
+.eva-rv-picker-file {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-xs);
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--eva-c-border);
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.eva-rv-picker-file:hover,
+.eva-rv-picker-file[aria-current='true'] {
+  background: var(--eva-hover);
+}
 /* Wrap lines off: each line stays on one row and the file's card scrolls sideways. */
 .eva-rv-files[data-wrap='off'] .eva-rv-filecard {
   overflow-x: auto;
@@ -69,14 +130,26 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border-right: 1px solid var(--eva-c-border);
+}
+.eva-rv-ftree-tools {
+  display: grid;
+  gap: calc(var(--mantine-spacing-xs) * 0.6);
+  padding-bottom: calc(var(--mantine-spacing-xs) * 0.4);
+}
+.eva-rv-ftree-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  color: var(--eva-c-muted-foreground);
+  font-size: var(--eva-fz-label);
 }
 .eva-rv-ftree-scroll {
   flex: 1;
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
-  padding: calc(var(--mantine-spacing-xs) * 0.4);
+  padding: 0;
 }
 .eva-rv-ftree-empty {
   padding: var(--mantine-spacing-xs);
@@ -99,7 +172,7 @@
 /* A tree row: icon, name, then +, - and Viewed in fixed columns so they line up at every depth. */
 .eva-rv-tree-row {
   display: grid;
-  grid-template-columns: 14px minmax(0, 1fr) 36px 36px 18px;
+  grid-template-columns: 12px 14px minmax(0, 1fr) 30px 30px 18px;
   align-items: center;
   column-gap: calc(var(--mantine-spacing-xs) * 0.6);
   min-height: 24px;

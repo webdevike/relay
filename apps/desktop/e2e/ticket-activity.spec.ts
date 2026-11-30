@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { TICKETS_FEATURE, TICKETS_WRITES_FEATURE } from '@relay/protocol'
+import { TICKETS_FEATURE, TICKETS_WRITES_FEATURE, TicketsOp } from '@relay/protocol'
 import { test as base, expect } from './fixtures'
 import { FakeRelayHost } from './helpers/fake-relay-host'
 import { makeEvaFixture } from './helpers/eva-fixture'
@@ -33,10 +33,11 @@ const test = base.extend({
     const relayDir = path.join(root, 'relay')
     host = await FakeRelayHost.start(relayDir)
     host.features = ['render.report', TICKETS_FEATURE, TICKETS_WRITES_FEATURE]
+    const [descMedia, commentMedia] = host.useTicketDiscussionFixture()
     // Wide images, so a `w=` cap is what sizes them.
     for (const [drop, color] of [
-      ['/drops/ticket-desc/tok', '0x3b82f6'],
-      ['/drops/ticket-comment/tok', '0x22c55e'],
+      [descMedia, '0x3b82f6'],
+      [commentMedia, '0x22c55e'],
     ] as const) {
       const out = path.join(root, `${color}.png`)
       execFileSync('ffmpeg', [
@@ -100,6 +101,8 @@ test('ticket activity: images at width, gated post, refusal, private @Astra', as
   await shell.locator(sel('review-confirm-post')).click()
   const bodies = activity.locator(sel('ticket-comment-body'))
   await expect(bodies.filter({ hasText: 'Ship it today' })).toHaveCount(1)
+  const seen = host.ticketFrames.map((frame) => TicketsOp.parse(frame.op).kind)
+  expect(seen.lastIndexOf('ticket')).toBeGreaterThan(seen.lastIndexOf('commit'))
   const commits = writes().filter((w) => w.kind === 'commit')
   expect(commits).toHaveLength(1)
   expect(commits[0]!.mutation).toMatchObject({ kind: 'comment', body: 'Ship it today' })

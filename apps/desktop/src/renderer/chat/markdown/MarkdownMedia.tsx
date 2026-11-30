@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { ChatImage } from '@evaos/chat-core/message'
+import { isLocalRecordMedia } from '@relay/protocol/record-media'
 import { IMAGE_DRAG_TYPE } from '../../canvas/image-drop'
 import { ImageViewer } from '../ImageViewer'
 import { collectMessageImages } from './collect-images'
@@ -60,6 +61,10 @@ function urlIsAudio(src: string): boolean {
 /** What a src is without asking main: known for URLs and files, null for a drop not probed yet. */
 function knownKind(src: string): MediaKind | null {
   if (DROP.test(src)) return probed.get(src) ?? null
+  if (isLocalRecordMedia(src)) {
+    if (AUDIO_PATH.test(src)) return AUDIO
+    if (VIDEO_PATH.test(src)) return URL_VIDEO
+  }
   if (urlIsAudio(src)) return AUDIO
   return urlIsVideo(src) ? URL_VIDEO : IMAGE
 }

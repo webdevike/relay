@@ -3,8 +3,8 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import signedImages from "@relay/protocol/fixtures/signed-images.json";
 import { ticketsFeatures, type HostConfig } from "../src/host-config";
-import { MAX_DETAIL_FRAME_BYTES } from "../src/tickets/service";
-import { FakeLinear, T0, ticketsHarness, type TicketsHarness } from "./tickets-fakes";
+import { hostTickets, MAX_DETAIL_FRAME_BYTES } from "../src/tickets/service";
+import { FakeGh, FakeLinear, T0, ticketsHarness, type TicketsHarness } from "./tickets-fakes";
 
 const MIN = 60_000;
 const config = (features: Record<string, boolean>): HostConfig => ({ features }) as unknown as HostConfig;
@@ -26,6 +26,46 @@ describe("tickets opt-in (host.json)", () => {
     expect(ticketsFeatures(config({ tickets: true, ticketsWrites: true }), {})).toEqual({ sync: true, writes: true });
     expect(ticketsFeatures(config({ tickets: true, ticketsWrites: true }), { RELAY_REVIEWS_DRY_RUN: "1" })).toEqual({ sync: true, writes: false });
     expect(ticketsFeatures(config({ ticketsWrites: true }), {})).toEqual({ sync: false, writes: false });
+  });
+});
+
+describe("discussion-only provider permission", () => {
+  it.each([false, true])("keeps only the comment gate when board sync is %s", async (sync) => {
+    const linear = new FakeLinear();
+    linear.add("ENG-1", T0 - MIN);
+    const issue = linear.members.get("ENG-1")!;
+    const url = "https://linear.app/acme/issue/ENG-1#comment-" + OP_ID;
+    const key = "lin_api_discussion_fixture";
+    linear.gateOps.set("TicketIssueRef", () => ({ issue: { id: "id-ENG-1", identifier: "ENG-1", title: "Test issue", documentContent: { id: "doc-template" } } }));
+    linear.gateOps.set("TicketCommentCreate", ({ input }) => {
+      const { body, id } = input as { id: string; body: string };
+      linear.members.set("ENG-1", {
+        ...issue,
+        comments: { nodes: [{ id, body, url, createdAt: new Date().toISOString(), user: { id: "user-me", name: "Isaac" }, parent: null, documentContentId: null, quotedText: null, reactionData: [] }] },
+      });
+      return { commentCreate: { success: true, comment: { id, url } } };
+    });
+    const h = ticketsHarness({ linear });
+    const opts = { dir: h.dir, linearKey: () => key, gh: "gh", run: new FakeGh().run, fetch: linear.fetch, log: () => undefined, summaryWriter: () => Promise.resolve("") };
+    const cfg = config({ tickets: sync, discussionWrites: true });
+    const { tickets } = hostTickets(cfg, {}, opts);
+    expect(tickets).toMatchObject({ syncs: sync, discussionOnly: true, writes: false });
+    const host = tickets!;
+    expect((await host.handle("desk", { kind: "board" })).ok).toBe(sync);
+    const ticket = await host.handle("desk", { kind: "ticket", key: "ENG-1" });
+    expect(ticket.status?.identity.linear?.viewerId).toBe("user-me");
+    expect(ticket.ticket?.comments.some((comment) => comment.id === OP_ID)).toBe(false);
+    const mutation = { kind: "comment" as const, issueId: "id-ENG-1", body: "Real gated discussion" };
+    const approval = await host.handle("desk", { kind: "prepare", viewerId: "user-me", mutation });
+    expect(approval.approval?.text).toBe(mutation.body);
+    expect((await host.handle("desk", { kind: "commit", viewerId: "not-the-viewer", mutation, opId: OP_ID })).refused?.code).toBe("identity");
+    expect((await host.handle("desk", { kind: "commit", viewerId: "user-me", mutation, opId: OP_ID, approvalId: approval.approval!.id })).outcome).toMatchObject({ state: "done", result: { id: OP_ID, url } });
+    const refreshed = await host.handle("desk", { kind: "ticket", key: "ENG-1" });
+    expect(refreshed.ticket?.comments).toContainEqual(expect.objectContaining({ id: OP_ID, body: mutation.body }));
+    expect(linear.gateCalls.filter((call) => call.op === "TicketCommentCreate")).toEqual([{ op: "TicketCommentCreate", key }]);
+    const denied = await host.handle("desk", { kind: "commit", viewerId: "user-me", opId: OP_ID, mutation: { kind: "subscribe", issueId: "id-ENG-1", on: true } });
+    expect(denied.refused?.code).toBe("writesOff");
+    expect(hostTickets(cfg, { RELAY_REVIEWS_DRY_RUN: "1" }, opts).tickets?.discussionOnly ?? false).toBe(false);
   });
 });
 

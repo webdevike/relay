@@ -1,15 +1,15 @@
 import { useStore } from 'zustand'
 import { createStore } from 'zustand/vanilla'
 import type { AgentBoard, AgentColumn } from '@evaos/contract'
+import type { HandledTarget } from '@relay/protocol'
 import { invoke, on } from '../ipc'
 import { bindPref } from '../ui-prefs'
 import {
   DEFAULT_FILTERS,
   DEFAULT_HIDDEN,
+  handledId,
   parseHidden,
-  waitingId,
   type BoardFilters,
-  type CardWaiting,
 } from './board-view'
 
 /**
@@ -25,7 +25,9 @@ export interface AgentsBoardState {
   filters: BoardFilters
   /** Columns folded into the Hidden columns group, in board order. */
   hidden: AgentColumn[]
-  /** Waiting mentions Isaac marked handled here, hidden before the host's next board says so. */
+  /** The narrow board's selected column; null is Waiting on you. */
+  compactColumn: AgentColumn | null
+  /** Attention marked handled here, hidden before the host's next board says so. */
   handled: ReadonlySet<string>
   /** A Refresh was asked: the button rests until then (the host coalesces syncs anyway). */
   syncRestUntil: number
@@ -37,6 +39,7 @@ export const agentsBoardStore = createStore<AgentsBoardState>(() => ({
   selected: null,
   filters: DEFAULT_FILTERS,
   hidden: [...DEFAULT_HIDDEN],
+  compactColumn: null,
   handled: new Set(),
   syncRestUntil: 0,
 }))
@@ -89,11 +92,18 @@ export function selectCard(id: string | null): void {
 }
 
 export function hideColumn(col: AgentColumn): void {
-  agentsBoardStore.setState((s) => ({ hidden: parseHidden([...s.hidden, col]) ?? s.hidden }))
+  agentsBoardStore.setState((s) => ({
+    hidden: parseHidden([...s.hidden, col]) ?? s.hidden,
+    compactColumn: s.compactColumn === col ? null : s.compactColumn,
+  }))
 }
 
 export function showColumn(col: AgentColumn): void {
   agentsBoardStore.setState((s) => ({ hidden: s.hidden.filter((c) => c !== col) }))
+}
+
+export function selectCompactColumn(compactColumn: AgentColumn | null): void {
+  agentsBoardStore.setState({ compactColumn })
 }
 
 let restTimer: number | undefined
@@ -110,11 +120,14 @@ export async function syncTickets(): Promise<string | null> {
 }
 
 /**
- * Mark as handled (Relay-only, on the host): every waiting mention on that item up to this one;
- * `undo` brings it back. The chip hides at once; null when the host took it, else why not.
+ * Mark a mention or Needs you reason handled on the Relay host. Hide it immediately, then roll
+ * back on refusal. Undo uses the same target so new comments and changed reasons stay visible.
  */
-export async function setWaitingHandled(w: CardWaiting, undo: boolean): Promise<string | null> {
-  const id = waitingId(w)
+export async function setAttentionHandled(
+  target: HandledTarget,
+  undo: boolean,
+): Promise<string | null> {
+  const id = handledId(target)
   const mark = (on: boolean): void =>
     agentsBoardStore.setState((s) => {
       const handled = new Set(s.handled)
@@ -123,15 +136,7 @@ export async function setWaitingHandled(w: CardWaiting, undo: boolean): Promise<
       return { handled }
     })
   mark(!undo)
-  const r = await invoke('tickets.handled', {
-    target: {
-      kind: 'mention',
-      provider: w.provider,
-      itemId: w.itemId,
-      throughCommentId: w.commentId,
-    },
-    undo,
-  })
+  const r = await invoke('tickets.handled', { target, undo })
   const error = !r.ok ? r.error.message : r.value.source === 'host' ? null : r.value.message
   if (error !== null) mark(undo)
   else void refreshAgentsBoard()

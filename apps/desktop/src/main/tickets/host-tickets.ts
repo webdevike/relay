@@ -5,6 +5,7 @@
 // fallback reason instead.
 import {
   TICKETS_FEATURE,
+  TICKETS_DISCUSSION_FEATURE,
   TicketsBoard,
   TicketsOp,
   TicketsResult,
@@ -25,6 +26,7 @@ export const TICKETS_MESSAGES: Record<TicketsFallbackReason, string> = {
 }
 
 const TIMEOUT_MS: Partial<Record<TicketsOpKind, number>> = {
+  ticket: 60_000, // A fresh detail can also localize its provider attachments.
   summary: 60_000,
   commit: 60_000,
   replan: 120_000,
@@ -81,12 +83,11 @@ type Refusal = NonNullable<TicketsResult['refused']>
 /** `tickets.replan`: Astra's validated proposal, or the host's refusal (not a readable plan). */
 export function replan(
   host: Pick<HostTickets, 'req'>,
-  scope: { projectId: string; milestoneId?: string | undefined },
+  scope: { projectId: string; milestoneId?: string | undefined; instruction?: string | undefined },
 ): Promise<
   ({ source: 'host' } & ({ refused: Refusal } | { proposal: TicketPlanProposal })) | TicketsFallback
 > {
-  const { projectId, milestoneId } = scope
-  const op: TicketsOp = { kind: 'replan', projectId, ...(milestoneId ? { milestoneId } : {}) }
+  const op: TicketsOp = { kind: 'replan', ...scope }
   return ask<{ refused: Refusal } | { proposal: TicketPlanProposal }>(host, op, (res) => {
     if (res.refused) return { refused: res.refused }
     if (!res.proposal) throw new Error('The Mini’s Relay Host sent no plan.')
@@ -145,9 +146,16 @@ export function createHostTickets(
   }
 
   async function req(op: TicketsOp): Promise<TicketsAnswer> {
-    const reason = unserved()
-    if (reason) return fallback(reason)
-    return send(TicketsOp.parse(op))
+    if ((op.kind === 'prepare' || op.kind === 'commit') &&
+        ['newIssue', 'attachLink', 'issueReact', 'addLabel'].includes(op.mutation.kind) &&
+        view?.status.features.issueActions !== true)
+      throw new Error('This host does not support adding Board issues or resources.')
+    if (frames.hostHas(TICKETS_FEATURE)) return send(TicketsOp.parse(op))
+    const direct =
+      frames.hostHas(TICKETS_DISCUSSION_FEATURE) &&
+      (op.kind === 'ticket' || op.kind === 'prepare' || op.kind === 'commit')
+    if (direct) return send(TicketsOp.parse(op))
+    return fallback(unserved() ?? 'disconnected')
   }
 
   function take(res: TicketsResult): TicketsView | null {

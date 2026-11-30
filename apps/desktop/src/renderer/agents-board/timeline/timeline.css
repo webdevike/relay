@@ -1,4 +1,4 @@
-/* The Board's Timeline (SVAR Gantt) restyled through SVAR's own --wx-* variables only. */
+/* The Board's Timeline: SVAR's theme plus the Relay task and summary templates. */
 
 .rb-timeline {
   height: 100%;
@@ -18,8 +18,31 @@
   flex-wrap: wrap;
 }
 
+.rb-timeline-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--mantine-spacing-xs);
+}
+.rb-timeline-legend {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  color: var(--mantine-color-dimmed);
+  font-size: var(--eva-fz-label);
+}
+.rb-timeline-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--mantine-spacing-xs) / 2);
+}
+.rb-timeline-legend i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
 .rb-timeline-hint {
-  margin-right: auto;
+  margin-inline-start: auto;
 }
 
 .rb-timeline-body {
@@ -88,15 +111,112 @@
   --wx-grid-body-row-border: 1px solid var(--wx-border-color);
   --wx-timescale-border: 1px solid var(--wx-border-color);
   --wx-gantt-select-color: var(--mantine-primary-color-light);
-  --wx-gantt-task-color: var(--mantine-color-blue-filled);
-  --wx-gantt-task-fill-color: var(--mantine-color-blue-filled);
-  --wx-gantt-task-border-color: var(--mantine-color-blue-filled);
+  --wx-gantt-task-color: transparent;
+  --wx-gantt-task-fill-color: transparent;
+  --wx-gantt-task-border-color: transparent;
   --wx-gantt-summary-color: var(--mantine-color-dark-5);
   --wx-gantt-summary-fill-color: var(--mantine-color-dark-5);
   --wx-gantt-summary-border-color: var(--mantine-color-dark-4);
   --wx-gantt-bar-border-radius: var(--mantine-radius-sm);
   --wx-gantt-bar-shadow: none;
   --wx-gantt-holiday-background: var(--eva-color-surface);
+}
+[data-mantine-color-scheme='dark'] .rb-timeline-chart .wx-willow-dark-theme {
+  --wx-background: #0f0f10;
+  --wx-background-alt: #151517;
+  --wx-border-color: #232326;
+  --wx-color-font: #ececed;
+  --wx-gantt-summary-color: #242428;
+  --wx-gantt-summary-fill-color: #242428;
+  --wx-gantt-summary-border-color: #2a2a2d;
+}
+
+/* The unsupported progress and dependency handles never appear or take a pointer. */
+.rb-timeline-chart .wx-progress-marker,
+.rb-timeline-chart .wx-bar .wx-link,
+.rb-timeline-chart .wx-col-text .wx-toggle-icon,
+.rb-timeline-chart .wx-col-text .wx-toggle-placeholder {
+  display: none;
+}
+.rb-timeline-chart .wx-col-text .wx-text {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--mantine-spacing-xs) / 2);
+  min-width: 0;
+}
+.rb-timeline-chart .wx-col-text .wx-text > span,
+.rb-timeline-ticket {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rb-timeline-toggle,
+.rb-timeline-ticket {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.rb-timeline-toggle {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--mantine-radius-sm);
+}
+.rb-timeline-toggle:hover {
+  background: var(--mantine-color-default-hover);
+}
+.rb-timeline-toggle svg {
+  pointer-events: none;
+}
+.rb-timeline-ticket {
+  text-align: start;
+}
+.rb-timeline-ticket:hover {
+  text-decoration: underline;
+}
+.rb-timeline-ticket:focus-visible,
+.rb-timeline-toggle:focus-visible {
+  outline: 2px solid var(--eva-c-ring);
+  outline-offset: -2px;
+}
+.rb-timeline-task-bar,
+.rb-timeline-summary-bar {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--mantine-spacing-xs) / 2);
+  overflow: hidden;
+  white-space: nowrap;
+  width: 100%;
+  height: 100%;
+  padding-inline: var(--mantine-spacing-xs);
+  font-size: var(--eva-fz-label);
+  color: var(--mantine-color-text);
+}
+.rb-timeline-summary-bar {
+  display: block;
+  align-content: center;
+  text-overflow: ellipsis;
+}
+.rb-timeline-task-bar {
+  background: color-mix(in srgb, var(--rb-task-color) 24%, var(--mantine-color-body));
+  border-inline-start: 3px solid var(--rb-task-color);
+  border-radius: var(--mantine-radius-sm);
+}
+.rb-timeline-task-bar[data-projected] {
+  border: 1px dashed var(--rb-task-color);
+  border-inline-start-width: 3px;
+}
+.rb-timeline-task-bar svg {
+  flex: none;
+}
+.rb-timeline-task-bar > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Milestone targets and today, portaled into SVAR's .wx-area by DateLines; their labels go on

@@ -18,6 +18,7 @@ import type { DraftRow } from './plan-rules'
 
 export interface ReplanScope {
   projectId: string
+  instruction?: string
   milestoneId?: string
   label: string
 }
@@ -60,8 +61,8 @@ export type PlanEvent =
   | { type: 'plan.replan'; scope: ReplanScope }
   /** Stop waiting for Astra. */
   | { type: 'plan.cancel' }
-  /** Open the confirm listing every change. */
-  | { type: 'plan.apply' }
+  /** Open the confirm, optionally for just the selected proposal rows. */
+  | { type: 'plan.apply'; keys?: readonly string[] }
   /** Close the confirm without writing. */
   | { type: 'plan.back' }
   /** Isaac confirmed: write. */
@@ -85,6 +86,8 @@ export interface PlanContext {
   /** One line for the UI (an unreadable answer, a refusal, a lost answer). */
   message: string | null
   scope: ReplanScope | null
+  /** Proposed subset under review; closing the confirm keeps the full proposal. */
+  confirmRows: DraftRow[] | null
   /** The batch in flight or with an unknown outcome; null: the next apply mints one. */
   batch: PlanBatch | null
 }
@@ -101,6 +104,7 @@ const EMPTY: PlanContext = {
   summary: null,
   message: null,
   scope: null,
+  confirmRows: null,
   batch: null,
 }
 
@@ -121,6 +125,11 @@ export const timelinePlanMachine = setup({
     hasRows: ({ context }) => context.rows.length > 0,
     eventHasRows: ({ event }) =>
       (event.type === 'plan.edit' || event.type === 'plan.reconfirm') && event.rows.length > 0,
+    hasSelectedRows: ({ context, event }) => {
+      if (event.type !== 'plan.apply') return false
+      const { keys } = event
+      return keys === undefined ? context.rows.length > 0 : context.rows.some((r) => keys.includes(r.key))
+    },
     fromAstra: ({ context }) => context.source === 'astra',
     /** Astra's answer wasn't a plan. */
     unreadable: (_, p: { output: ReplanOutput }) => p.output === null,
@@ -158,10 +167,20 @@ export const timelinePlanMachine = setup({
       source: 'astra' as const,
       batch: null,
     })),
-    mintBatch: assign(({ context }) => ({
-      batch: context.batch ?? { opId: crypto.randomUUID(), rows: context.rows },
-      message: null,
-    })),
+    selectRows: assign(({ context, event }) => {
+      const keys = event.type === 'plan.apply' ? event.keys : undefined
+      return { confirmRows: keys === undefined ? null : context.rows.filter((r) => keys.includes(r.key)) }
+    }),
+    clearSelection: assign({ confirmRows: null }),
+    mintBatch: assign(({ context }) => {
+      const rows = context.confirmRows ?? context.rows
+      return {
+        rows,
+        confirmRows: null,
+        batch: context.batch ?? { opId: crypto.randomUUID(), rows },
+        message: null,
+      }
+    }),
     markStale: assign(({ context }, p: Out) => ({
       rows: markStale(context.rows, p.output),
       batch: null,
@@ -248,14 +267,17 @@ export const timelinePlanMachine = setup({
           { target: 'viewing', actions: 'clear' },
         ],
         'plan.replan': { target: 'replanning', actions: 'startReplan' },
-        'plan.apply': 'confirming',
+        'plan.apply': { target: 'confirming', guard: 'hasSelectedRows', actions: 'selectRows' },
         'plan.discard': { target: 'viewing', actions: 'clear' },
       },
     },
     confirming: {
       on: {
         'plan.confirm': 'applying',
-        'plan.back': [{ target: 'reviewingProposal', guard: 'fromAstra' }, { target: 'drafting' }],
+        'plan.back': [
+          { target: 'reviewingProposal', guard: 'fromAstra', actions: 'clearSelection' },
+          { target: 'drafting', actions: 'clearSelection' },
+        ],
       },
     },
     applying: {

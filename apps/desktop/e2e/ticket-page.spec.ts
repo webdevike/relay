@@ -205,14 +205,16 @@ test('a ticket opens as its own page: step, fold, Esc back to the board, items a
   await expect(shell.locator(sel('page-board'))).toBeHidden()
   await expect(page(shell)).toHaveCount(0)
 
-  // A narrow pane: both sidebar states stay readable.
+  // Compact pane: Properties opens a sheet; closing it keeps the same ticket.
   await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]!.setSize(820, 900))
   await shell.evaluate(() => (window as unknown as Shell).__evaosShell.openPlace('ticket:ENG-9001'))
   await expect(page(shell)).toHaveAttribute('data-ticket', 'ENG-9001')
+  await shell.getByTestId('ticket-compact-properties').click()
   await expect(shell.locator(sel('ticket-sidebar'))).toBeVisible()
-  await expect(page(shell).locator('h1')).toBeVisible()
+  await expect(shell.getByRole('dialog')).toHaveAccessibleName('Properties')
   await shot(shell, 'narrow-sidebar')
-  await shell.locator(sel('ticket-sidebar-toggle')).click()
-  await expect(shell.locator(sel('ticket-strip'))).toBeVisible()
+  await shell.keyboard.press('Escape')
+  await expect(shell.getByRole('dialog')).toBeHidden()
+  await expect(page(shell).locator('h1')).toBeVisible()
   await shot(shell, 'narrow-collapsed')
 })

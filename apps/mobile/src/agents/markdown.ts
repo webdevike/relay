@@ -263,8 +263,8 @@ function extractImages(text: string): { rest: string; images: { src: string; alt
 }
 
 /** Block-level parse of a whole message. */
-export function parseBlocks(text: string): Block[] {
-  return parseLines(text.split("\n"));
+export function parseBlocks(text: string, allowWidgets = true): Block[] {
+  return parseLines(text.split("\n"), allowWidgets);
 }
 
 /**
@@ -335,7 +335,7 @@ export function bubbleSegments(text: string): BubbleSegment[] {
   return segments;
 }
 
-function parseLines(lines: string[]): Block[] {
+function parseLines(lines: string[], allowWidgets: boolean): Block[] {
   const blocks: Block[] = [];
   let i = 0;
 
@@ -366,21 +366,21 @@ function parseLines(lines: string[]): Block[] {
       }
       const code = body.join("\n");
       const lang = name === "" ? null : name.toLowerCase();
-      if (lang === "openui") {
+      if (allowWidgets && lang === "openui") {
         blocks.push({ kind: "openui", code, partial: !closed });
         continue;
       }
-      if (lang === "html-widget") {
+      if (allowWidgets && lang === "html-widget") {
         blocks.push({ kind: "html", html: code, partial: !closed });
         continue;
       }
-      if (lang === "mantine-widget") {
+      if (allowWidgets && lang === "mantine-widget") {
         blocks.push({ kind: "mantine", code, partial: !closed });
         continue;
       }
-      const spec = lang === "ui" ? parseWidget(code) : null;
+      const spec = allowWidgets && lang === "ui" ? parseWidget(code) : null;
       // A still-streaming widget block is just unfinished, not invalid.
-      const invalid = lang === "ui" && closed && !spec;
+      const invalid = allowWidgets && lang === "ui" && closed && !spec;
       blocks.push(spec ? { kind: "widget", spec } : { kind: "code", lang, code, invalid });
       continue;
     }
@@ -407,7 +407,7 @@ function parseLines(lines: string[]): Block[] {
         inner.push(m[1] ?? "");
         i += 1;
       }
-      blocks.push({ kind: "blockquote", blocks: parseLines(inner) });
+      blocks.push({ kind: "blockquote", blocks: parseLines(inner, allowWidgets) });
       continue;
     }
 
@@ -419,7 +419,7 @@ function parseLines(lines: string[]): Block[] {
     }
 
     if (LIST_ITEM.test(line)) {
-      const list = parseList(lines, i);
+      const list = parseList(lines, i, allowWidgets);
       blocks.push(list.block);
       i = list.next;
       continue;
@@ -508,7 +508,7 @@ function matchTable(lines: string[], start: number): { block: Block; next: numbe
   };
 }
 
-function parseList(lines: string[], start: number): { block: Block; next: number } {
+function parseList(lines: string[], start: number, allowWidgets: boolean): { block: Block; next: number } {
   const first = LIST_ITEM.exec(lines[start] ?? "");
   const baseIndent = (first?.[1] ?? "").length;
   const ordered = first?.[3] !== undefined;
@@ -520,7 +520,7 @@ function parseList(lines: string[], start: number): { block: Block; next: number
   let i = start;
 
   const commit = () => {
-    if (current) items.push({ blocks: parseLines(current) });
+    if (current) items.push({ blocks: parseLines(current, allowWidgets) });
     current = null;
   };
 

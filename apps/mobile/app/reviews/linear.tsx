@@ -16,7 +16,7 @@ import { ItemDock } from "@/reviews/ItemDock";
 import { ItemHeader } from "@/reviews/ItemHeader";
 import { ItemScreen } from "@/reviews/ItemScreen";
 import { FoldedMarkdown, LinearThreadCard, PropertyRow } from "@/reviews/LinearParts";
-import { githubPrOf, linearEntries, linearMentions, mergeTimeline, withHostMedia } from "@/reviews/model";
+import { githubPrOf, linearEntries, linearMentions, mergeTimeline } from "@/reviews/model";
 import { LinearStateGlyph, PrGlyph } from "@/reviews/SourceGlyph";
 import { Timeline } from "@/reviews/Timeline";
 import { useReviewComposer } from "@/reviews/useReviewComposer";
@@ -156,7 +156,7 @@ export default function ReviewLinearScreen() {
             </View>
             {ticket.description.trim() !== "" && (
               <FeedCard>
-                <FoldedMarkdown text={withHostMedia(linearMentions(ticket.description, everyone), base)} />
+                <FoldedMarkdown text={linearMentions(ticket.description, everyone)} mediaOrigin={base} />
               </FeedCard>
             )}
           </>
@@ -174,7 +174,8 @@ export default function ReviewLinearScreen() {
               <LinearThreadCard
                 thread={entry.thread}
                 now={now}
-                body={(markdown) => withHostMedia(linearMentions(markdown, everyone), base)}
+                body={(markdown) => linearMentions(markdown, everyone)}
+                mediaOrigin={base}
                 onReply={(comment) => {
                   setReply(comment);
                   composer.compose();

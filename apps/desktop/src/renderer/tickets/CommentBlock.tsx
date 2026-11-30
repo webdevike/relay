@@ -5,7 +5,7 @@ import { ActionIcon, Button, Textarea, Tooltip } from '@mantine/core'
 import { IconArrowBackUp, IconQuote } from '@tabler/icons-react'
 import type { TicketComment } from '@relay/protocol'
 import { emojify } from '@relay/slack-emoji'
-import { Markdown } from '../chat/markdown/Markdown'
+import { RecordMarkdown } from './RecordMarkdown'
 import { PersonAvatar } from '../agents-board/CardChips'
 import { agoPhrase } from '../reviews/review-model'
 import type { CommentAction, Person } from './activity-model'
@@ -15,7 +15,7 @@ import { Reactions } from './Reactions'
 
 /** A Linear body (description or comment) as the app's Markdown. */
 export function CommentMarkdown({ text, people }: { text: string; people: readonly Person[] }) {
-  return <Markdown text={emojify(linearDisplay(text, people))} />
+  return <RecordMarkdown text={emojify(linearDisplay(text, people))} />
 }
 
 function EditBox({
@@ -84,8 +84,9 @@ export interface CommentBlockProps {
   onAction: (a: CommentAction) => void
   /** Roots only: open the reply box under the thread. */
   onReply?: () => void
-  onQuote: (text: string) => void
+  onQuote?: ((text: string) => void) | undefined
   canReact: boolean
+  reactBusy?: boolean
   onReact: (emoji: string, on: boolean) => void
   editing: boolean
   editBusy: boolean
@@ -116,6 +117,7 @@ export function CommentBlock(p: CommentBlockProps) {
         {c.editedAt !== null ? <span className="eva-rv-dim">(edited)</span> : null}
         <span className="eva-rv-spacer" />
         <span className="eva-rv-lcomment-actions">
+          {p.onQuote ? (
           <Tooltip label="Quote the selected text (or the whole comment)" openDelay={300}>
             <ActionIcon
               variant="subtle"
@@ -123,11 +125,12 @@ export function CommentBlock(p: CommentBlockProps) {
               size={22}
               aria-label="Quote"
               onMouseDown={(e) => e.preventDefault()}
-              onClick={() => p.onQuote(selectionIn(body.current) ?? c.body)}
+              onClick={() => p.onQuote?.(selectionIn(body.current) ?? c.body)}
             >
               <IconQuote size={14} />
             </ActionIcon>
           </Tooltip>
+          ) : null}
           {p.onReply ? (
             <Tooltip label="Reply in this thread" openDelay={300}>
               <ActionIcon
@@ -158,7 +161,7 @@ export function CommentBlock(p: CommentBlockProps) {
         </div>
       )}
       <div className="eva-rv-lcomment-body">
-        <Reactions reactions={c.reactions} meId={p.meId} canReact={p.canReact} onSet={p.onReact} />
+        <Reactions reactions={c.reactions} meId={p.meId} canReact={p.canReact} busy={p.reactBusy === true} onSet={p.onReact} />
       </div>
     </div>
   )

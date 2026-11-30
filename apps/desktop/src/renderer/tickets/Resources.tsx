@@ -2,7 +2,7 @@
 // agent's session, its ledger and worktree, the hand-off to Astra (asked first), and the pull
 // requests (each opens its page). Every link the board's side panel had lives here.
 import { useState } from 'react'
-import { Button, Group, Textarea, Tooltip, UnstyledButton } from '@mantine/core'
+import { ActionIcon, Button, Group, Textarea, Tooltip, UnstyledButton } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
 import {
   IconChevronDown,
@@ -10,6 +10,7 @@ import {
   IconFileText,
   IconFolder,
   IconMessageCircle,
+  IconPlus,
   IconSend,
 } from '@tabler/icons-react'
 import type { AgentCard, AgentLink } from '@evaos/contract'
@@ -26,7 +27,9 @@ import { COLUMN_TITLE } from '../agents-board/board-view'
 import { openAgentLink } from '../agents-board/agent-link'
 import type { TicketPr } from '../agents-board/ticket-prs'
 import { prSignalsOf, prStatusOf } from './pr-status'
-import { samePr } from './ticket-data'
+import { samePr, type TicketData } from './ticket-data'
+import { ResourceDialog, useIssueActionsEnabled } from './IssueActions'
+import { RecordAttachment } from './RecordMarkdown'
 import { ticketPlace, type TicketRef } from './ticket-place'
 
 const VIA_WORDS: Record<TicketPr['via'], string> = {
@@ -37,43 +40,33 @@ const VIA_WORDS: Record<TicketPr['via'], string> = {
 }
 
 /** Hands the ticket to Astra after Isaac confirms, with an optional note. */
-function SendToAstra({ card, url }: { card: AgentCard & { key: string }; url: string }) {
-  const [open, setOpen] = useState(false)
+export function SendTicketDialog({ ticketKey, title, url, onClose }: {
+  ticketKey: string; title: string; url: string; onClose(): void
+}) {
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
   const send = async (): Promise<void> => {
     setBusy(true)
     const r = await invoke('reviews.sendTicket', {
-      key: card.key,
-      title: card.title,
+      key: ticketKey,
+      title,
       url,
       note: note.trim(),
     })
     setBusy(false)
     if (!r.ok) return fail("Couldn't reach Astra", r.error.message)
-    setOpen(false)
-    setNote('')
+    onClose()
     notifications.show(
       r.value.status === 'sent'
-        ? { message: `Sent ${card.key} to Astra.`, color: 'green' }
+        ? { message: `Sent ${ticketKey} to Astra.`, color: 'green' }
         : { message: `Test instance, not sent: ${r.value.command}`, color: 'gray' },
     )
   }
   return (
-    <>
-      <Button
-        size="xs"
-        variant="default"
-        leftSection={<IconSend size={14} />}
-        onClick={() => setOpen(true)}
-        data-testid="ticket-send"
-      >
-        Send to Astra
-      </Button>
       <EvaModal
-        opened={open}
-        onClose={() => setOpen(false)}
-        title={`Send ${card.key} to Astra?`}
+        opened
+        onClose={() => { if (!busy) onClose() }}
+        title={`Send ${ticketKey} to Astra?`}
         size={480}
         testid="ticket-send-modal"
       >
@@ -90,7 +83,7 @@ function SendToAstra({ card, url }: { card: AgentCard & { key: string }; url: st
           data-testid="ticket-send-note"
         />
         <Group justify="flex-end" gap="xs" mt="md">
-          <Button variant="default" onClick={() => setOpen(false)}>
+          <Button variant="default" disabled={busy} onClick={onClose}>
             Cancel
           </Button>
           <Button loading={busy} onClick={() => void send()} data-testid="ticket-send-confirm">
@@ -98,7 +91,6 @@ function SendToAstra({ card, url }: { card: AgentCard & { key: string }; url: st
           </Button>
         </Group>
       </EvaModal>
-    </>
   )
 }
 
@@ -106,6 +98,7 @@ function SendToAstra({ card, url }: { card: AgentCard & { key: string }; url: st
 function AgentRow({ card, linearUrl }: { card: AgentCard; linearUrl: string | null }) {
   const Column = COLUMN_ICON[card.column]
   const key = card.key
+  const [sending, setSending] = useState(false)
   return (
     <div className="eva-tk-agent" data-testid="ticket-agent">
       <div className="eva-tk-agentrow">
@@ -117,7 +110,10 @@ function AgentRow({ card, linearUrl }: { card: AgentCard; linearUrl: string | nu
         {card.agent ? <span className="eva-tk-dim">{card.agent}</span> : null}
         <span className="eva-tk-spacer" />
         {key !== null && linearUrl !== null ? (
-          <SendToAstra card={{ ...card, key }} url={linearUrl} />
+          <>
+            <Button size="xs" variant="default" leftSection={<IconSend size={14} />} onClick={() => setSending(true)} data-testid="ticket-send">Send to Astra</Button>
+            {sending ? <SendTicketDialog ticketKey={key} title={card.title} url={linearUrl} onClose={() => setSending(false)} /> : null}
+          </>
         ) : null}
       </div>
       {card.reason ? (
@@ -224,7 +220,7 @@ function CardRows({
   const files = card.links.filter((l) => l.kind === 'ledger' || l.kind === 'worktree')
   return (
     <>
-      <AgentRow card={card} linearUrl={linearUrl} />
+      {card.kind !== 'ticket' ? <AgentRow card={card} linearUrl={linearUrl} /> : null}
       {session ? <SessionRow card={card} link={session} now={now} /> : null}
       {files.map((l) => (
         <FileRow key={`${l.kind}:${l.label}`} link={l} />
@@ -235,6 +231,7 @@ function CardRows({
 
 export function Resources({
   at,
+  data,
   card,
   prs,
   facts,
@@ -243,6 +240,7 @@ export function Resources({
   go,
 }: {
   at: TicketRef
+  data: TicketData
   card: AgentCard | null
   prs: readonly TicketPr[]
   /** The host's facts for those PRs (checks, last update); empty without them. */
@@ -253,9 +251,13 @@ export function Resources({
   go: (place: Place) => void
 }) {
   const [open, setOpen] = useState(true)
+  const [adding, setAdding] = useState(false)
+  const canAdd = useIssueActionsEnabled() && data.writeMode === 'gate'
+  const resources = data.detail?.resources?.filter((r) => !prs.some((pr) => pr.url.toLowerCase() === r.url.toLowerCase())) ?? []
   const Toggle = open ? IconChevronDown : IconChevronRight
   return (
     <section className="eva-tk-res" data-testid="ticket-resources">
+      <div className="eva-tk-resbar">
       <UnstyledButton
         className="eva-tk-reshead"
         aria-expanded={open}
@@ -265,6 +267,13 @@ export function Resources({
         <Toggle size={14} stroke={1.75} aria-hidden />
         Resources
       </UnstyledButton>
+      {canAdd && data.detail ? (
+        <>
+          <ActionIcon variant="default" radius="xl" size={24} aria-label="Add resource" onClick={() => setAdding(true)}><IconPlus size={14} /></ActionIcon>
+          {adding ? <ResourceDialog ticket={data.detail} viewerId={data.me.linearViewerId} onClose={() => setAdding(false)} onAdded={() => { setOpen(true); data.refresh() }} /> : null}
+        </>
+      ) : null}
+      </div>
       {open ? (
         <div className="eva-tk-resrows">
           {prs.map((p) => (
@@ -278,10 +287,11 @@ export function Resources({
               go={go}
             />
           ))}
+          {resources.map((r, i) => <RecordAttachment key={`${r.url}:${i}`} title={r.title} url={r.url} />)}
           {card ? (
             <CardRows card={card} linearUrl={at.kind === 'key' ? linearUrl : null} now={now} />
           ) : null}
-          {card === null && prs.length === 0 ? (
+          {card === null && prs.length === 0 && resources.length === 0 ? (
             <div className="eva-tk-dim eva-tk-resrow">No resources yet.</div>
           ) : null}
         </div>

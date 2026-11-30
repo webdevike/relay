@@ -10,18 +10,23 @@
 import { createHash } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { imageSources, rewriteImages } from '@relay/protocol/markdown-images'
+import { imageSources, recordMarkdown, rewriteImages } from '@relay/protocol/markdown-images'
+import {
+  hostRecordMediaUrl,
+  isHostRecordMedia,
+  isPrivateRecordUrl,
+  isRecordGithubUpload,
+  isRecordLinearUpload,
+  RECORD_MEDIA_EXT,
+  RECORD_MEDIA_NAME,
+  RECORD_MEDIA_PREFIX,
+  RECORD_MEDIA_UNAVAILABLE,
+} from '@relay/protocol/record-media'
 
 export const REVIEWS_MEDIA_DIR = 'reviews-media'
-export const REVIEWS_MEDIA_PREFIX = '/reviews/media/'
-
-const EXT: Record<string, string> = {
-  'image/png': '.png',
-  'image/jpeg': '.jpg',
-  'image/gif': '.gif',
-  'image/webp': '.webp',
-}
-const NAME = /^[0-9a-f]{40}\.(?:png|jpg|gif|webp)$/
+export const REVIEWS_MEDIA_PREFIX = RECORD_MEDIA_PREFIX
+const EXT = new Map<string, string>(Object.entries(RECORD_MEDIA_EXT))
+const NAME = RECORD_MEDIA_NAME
 
 /** The file a served `/reviews/media/<name>` path names inside `dir`; null for anything else. */
 export function reviewsMediaFile(dir: string, src: string): string | null {
@@ -34,7 +39,9 @@ export interface MediaSource {
   /** Whether this host's images are downloaded (else the URL stays as it is). */
   match: (url: string) => boolean
   /** Request headers for one download (auth), sent only to this URL's own origin. */
-  headers: () => Promise<Record<string, string>>
+  headers: (url: string) => Promise<Record<string, string>>
+  /** A Relay Host capability can return bytes, never redirect to a new fetch target. */
+  sameRequestOnly?: boolean
 }
 
 /**
@@ -50,12 +57,13 @@ export async function localizeImages(
   dir: string,
   sources: readonly MediaSource[],
   limits: MediaLimits = MEDIA_LIMITS,
+  scope?: string,
 ): Promise<string> {
   const local = new Map(
     await Promise.all(
       imageSources(md).flatMap((url) => {
         const source = sources.find((s) => s.match(url))
-        return source ? [download(url, dir, source, limits).then((to) => [url, to] as const)] : []
+        return source ? [download(url, dir, source, limits, scope).then((to) => [url, to] as const)] : []
       }),
     ),
   )
@@ -63,6 +71,47 @@ export async function localizeImages(
     md,
     (url) => local.get(url) ?? (sources.some((s) => s.match(url)) ? UNAVAILABLE_MEDIA : undefined),
   )
+}
+
+/** Legacy local GitHub read: normalize rich proof and scope cache files to the verified PR. */
+export async function localizeProviderRecord(
+  md: string,
+  dir: string,
+  scope: string,
+  sources: readonly MediaSource[],
+): Promise<string> {
+  const clean = rewriteImages(recordMarkdown(md, true), (url) =>
+    url.startsWith(RECORD_MEDIA_PREFIX) ? UNAVAILABLE_MEDIA : undefined,
+  )
+  const localized = await localizeImages(clean, dir, sources, MEDIA_LIMITS, scope)
+  return rewriteImages(localized, (url) =>
+    isPrivateRecordUrl(url) ? UNAVAILABLE_MEDIA : undefined, isPrivateRecordUrl,
+  )
+}
+
+const HOST_SOURCE = {
+  headers: () => Promise.resolve({}),
+  sameRequestOnly: true,
+}
+
+/** Copy only a capability minted by our connected host. Never send provider credentials. */
+export function copyHostMedia(src: string, dir: string, origin: string | null): Promise<string> {
+  const url = hostRecordMediaUrl(src, origin)
+  return url === null ? Promise.resolve(UNAVAILABLE_MEDIA) : download(url, dir, HOST_SOURCE, MEDIA_LIMITS)
+}
+
+/** Copy only the current host's signed asset paths in a read snapshot, never a URL in its prose. */
+export function hostMedia(mediaDir: string, origin: () => string | null) {
+  return async (md: string): Promise<string> => {
+    if (!md.includes(RECORD_MEDIA_PREFIX)) return md
+    const at = origin()
+    const assets = new Map(await Promise.all(imageSources(md).filter(isHostRecordMedia).map(async (src) =>
+      [src, await copyHostMedia(src, mediaDir, at)] as const,
+    )))
+    return rewriteImages(md, (src) =>
+      src.startsWith(RECORD_MEDIA_PREFIX) ? assets.get(src) ?? UNAVAILABLE_MEDIA : undefined,
+    )
+  }
 }
 
 /** A URL as origin + path: a signed URL's query (GitHub's JWT) never goes into an error or a log. */
@@ -124,6 +173,7 @@ async function capped(res: Response, url: string): Promise<Buffer> {
 export async function fetchMedia(
   url: string,
   headers: Record<string, string>,
+  sameRequestOnly = false,
 ): Promise<{ ext: string; bytes: Buffer }> {
   const signal = AbortSignal.timeout(20_000)
   const origin = new URL(url).origin
@@ -131,12 +181,17 @@ export async function fetchMedia(
   for (let hop = 0; ; hop += 1) {
     const res = await request(at, new URL(at).origin === origin ? headers : {}, signal)
     if (REDIRECT.has(res.status)) {
+      await res.body?.cancel()
+      if (sameRequestOnly) throw new Error('Relay media cannot redirect')
       at = nextHop(res, at, hop)
       continue
     }
     if (!res.ok) throw new Error(`${redactUrl(at)} answered ${res.status}`)
-    const ext = EXT[(res.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase()]
-    if (!ext) throw new Error(`${redactUrl(at)} is not an image`)
+    const ext = EXT.get((res.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase())
+    if (!ext) {
+      await res.body?.cancel()
+      throw new Error(`${redactUrl(at)} is not supported media`)
+    }
     return { ext, bytes: await capped(res, at) }
   }
 }
@@ -191,7 +246,7 @@ function bound(dir: string, name: string, size: number, limits: MediaLimits): vo
 }
 
 /** Where a source's image that could not be downloaded points: never its (often signed) URL. */
-export const UNAVAILABLE_MEDIA = '/reviews/media/unavailable'
+export const UNAVAILABLE_MEDIA = RECORD_MEDIA_UNAVAILABLE
 
 const inflight = new Map<string, Promise<string>>()
 
@@ -199,51 +254,35 @@ const inflight = new Map<string, Promise<string>>()
 function download(
   url: string,
   dir: string,
-  source: MediaSource,
+  source: Pick<MediaSource, 'headers' | 'sameRequestOnly'>,
   limits: MediaLimits,
+  scope?: string,
 ): Promise<string> {
-  const hash = createHash('sha1').update(url).digest('hex')
+  const hash = createHash('sha1').update(scope === undefined ? url : `${scope}\0${url}`).digest('hex')
+  const inflightKey = `${dir}\0${hash}`
   const have = fs.existsSync(dir)
     ? fs.readdirSync(dir).find((f) => f.startsWith(`${hash}.`) && NAME.test(f))
     : undefined
   if (have) return Promise.resolve(REVIEWS_MEDIA_PREFIX + have)
-  const running = inflight.get(hash)
+  const running = inflight.get(inflightKey)
   if (running) return running
   const job = (async (): Promise<string> => {
     try {
-      const { ext, bytes } = await fetchMedia(url, await source.headers())
+      const { ext, bytes } = await fetchMedia(url, await source.headers(url), source.sameRequestOnly)
       fs.mkdirSync(dir, { recursive: true })
       const name = `${hash}${ext}`
       const part = path.join(dir, `.${name}.${process.pid}.part`)
-      fs.writeFileSync(part, bytes)
+      fs.writeFileSync(part, bytes, { mode: 0o600 })
       fs.renameSync(part, path.join(dir, name))
       bound(dir, name, bytes.length, limits)
       return REVIEWS_MEDIA_PREFIX + name
     } catch {
       return UNAVAILABLE_MEDIA
     }
-  })().finally(() => inflight.delete(hash))
-  inflight.set(hash, job)
+  })().finally(() => inflight.delete(inflightKey))
+  inflight.set(inflightKey, job)
   return job
 }
 
-/** `url` when it is plain HTTPS on the default port without credentials; null otherwise. */
-function https(url: string): URL | null {
-  const u = URL.canParse(url) ? new URL(url) : null
-  return u?.protocol === 'https:' && u.port === '' && u.username === '' && u.password === ''
-    ? u
-    : null
-}
-
-/** GitHub's attachments, which only open signed in. */
-export const isGithubUpload = (url: string): boolean => {
-  const u = https(url)
-  return (
-    (u?.hostname === 'github.com' && u.pathname.startsWith('/user-attachments/assets/')) ||
-    u?.hostname === 'private-user-images.githubusercontent.com'
-  )
-}
-
-/** Linear's uploads (signed ones open without the key too; the key never hurts). */
-export const isLinearUpload = (url: string): boolean =>
-  https(url)?.hostname === 'uploads.linear.app'
+export const isGithubUpload = isRecordGithubUpload
+export const isLinearUpload = isRecordLinearUpload

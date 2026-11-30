@@ -31,7 +31,7 @@ export function PropertyRow({ label, children, onPress }: { label: string; child
 }
 
 /** The description clipped to a few lines until "Show full description". */
-export function FoldedMarkdown({ text }: { text: string }) {
+export function FoldedMarkdown({ text, mediaOrigin }: { text: string; mediaOrigin: string | null }) {
   const [open, setOpen] = useState(false);
   const [tall, setTall] = useState(false);
   return (
@@ -42,7 +42,7 @@ export function FoldedMarkdown({ text }: { text: string }) {
             setTall(event.nativeEvent.layout.height > FOLDED_HEIGHT);
           }}
         >
-          <MessageText text={text} large />
+          <MessageText text={text} recordOrigin={mediaOrigin} large />
         </View>
       </View>
       {tall && (
@@ -77,13 +77,14 @@ function ReplyHead({ comment, now }: { comment: LinearComment; now: number }) {
 export interface LinearThreadCardProps {
   thread: LinearThread;
   now: number;
-  /** Rewrites a body before it renders (host media urls). */
+  /** Rewrites the provider's mentions before rendering. */
   body: (markdown: string) => string;
+  mediaOrigin: string | null;
   onReply: (comment: LinearComment) => void;
 }
 
 /** A top-level comment as a card, its replies indented under a hairline inside it, then "Reply in thread". */
-export function LinearThreadCard({ thread, now, body, onReply }: LinearThreadCardProps) {
+export function LinearThreadCard({ thread, now, body, mediaOrigin, onReply }: LinearThreadCardProps) {
   const colors = useColors();
   const { comment, replies } = thread;
   return (
@@ -99,11 +100,11 @@ export function LinearThreadCard({ thread, now, body, onReply }: LinearThreadCar
         ) : undefined
       }
     >
-      <MessageText text={body(comment.body)} large />
+      <MessageText text={body(comment.body)} recordOrigin={mediaOrigin} large />
       {replies.map((reply) => (
         <View key={reply.id} style={[styles.reply, { borderTopColor: colors.hairline }]}>
           <ReplyHead comment={reply} now={now} />
-          <MessageText text={body(reply.body)} large />
+          <MessageText text={body(reply.body)} recordOrigin={mediaOrigin} large />
         </View>
       ))}
       <Pressable

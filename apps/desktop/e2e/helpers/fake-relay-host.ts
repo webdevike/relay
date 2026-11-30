@@ -20,6 +20,7 @@ import type { Duplex } from 'node:stream'
 import { z } from 'zod'
 import { defaultTabs, type PinKind } from '@evaos/chat-core/artifacts'
 import { pinId, splitPins } from '@evaos/chat-core/pins'
+import { TicketDetail, TicketsOp } from '@relay/protocol'
 import { FIXTURES_DIR } from './paths'
 
 const TICKETS = path.join(__dirname, '..', 'fixtures', 'tickets')
@@ -782,6 +783,21 @@ export class FakeRelayHost {
         status: JsonSchema.parse(f.status),
       }
     })()
+  /** Optional read-only replay of an exported ticket and its summary. */
+  readonly ticketReads = new Map<string, Json>()
+  /** Tests can opt a disposable ticket into comment commits and later independent reads. */
+  private readonly ticketDiscussions = new Map<string, TicketDetail>()
+
+  useTicketDiscussionFixture(): readonly [string, string] {
+    const ticket = TicketDetail.parse(ticketFixture('ENG-9101'))
+    const descMedia = `/reviews/media/${'a'.repeat(40)}.png/${'1'.repeat(32)}`
+    const commentMedia = `/reviews/media/${'b'.repeat(40)}.png/${'2'.repeat(32)}`
+    ticket.description = ticket.description.replace('/drops/ticket-desc/tok', descMedia)
+    for (const comment of ticket.comments)
+      comment.body = comment.body.replace('/drops/ticket-comment/tok', commentMedia)
+    this.ticketDiscussions.set(ticket.id, ticket)
+    return [descMedia, commentMedia]
+  }
   /** Every `tickets.*` frame the app sent, in order (an old host must see none). */
   readonly ticketFrames: Json[] = []
   /** Every `prepare` and `commit` op (`id`: the rid, `cmd`: the op), in order. */
@@ -847,6 +863,10 @@ export class FakeRelayHost {
   }
 
   private ticketsAnswer(peer: Peer, op: Json): Json {
+    if (op.kind === 'ticket' || op.kind === 'summary') {
+      const captured = this.ticketReads.get(`${String(op.kind)}:${String(op.key)}`)
+      if (captured) return { ok: true, ...captured }
+    }
     switch (op.kind) {
       case 'subscribe':
         if (op.on === true) this.ticketSubs.add(peer)
@@ -856,6 +876,8 @@ export class FakeRelayHost {
         return { ok: true, ...this.tickets }
       case 'ticket': {
         const key = String(op.key)
+        for (const discussion of this.ticketDiscussions.values())
+          if (discussion.key === key) return { ok: true, ticket: discussion }
         if (!fs.existsSync(path.join(TICKETS, `${key}.json`)))
           return { ok: false, error: `No ${key}` }
         return { ok: true, ticket: ticketFixture(key) }
@@ -884,8 +906,35 @@ export class FakeRelayHost {
           },
         }
       }
-      case 'commit':
+      case 'commit': {
+        if (this.ticketDiscussions.size > 0) {
+          const request = TicketsOp.parse(op)
+          if (request.kind === 'commit' && request.mutation.kind === 'comment') {
+            const { mutation, opId } = request
+            const ticket = this.ticketDiscussions.get(mutation.issueId)
+            if (ticket) {
+              const url = `${ticket.url}#comment-${opId}`
+              if (!ticket.comments.some((comment) => comment.id === opId)) ticket.comments.push({
+                id: opId,
+                parentId: mutation.parentId ?? null,
+                documentContentId: mutation.documentContentId ?? null,
+                quotedText: mutation.quotedText ?? null,
+                ...(mutation.anchor && { anchor: mutation.anchor }),
+                author: ticket.assignee,
+                body: mutation.body,
+                at: Date.now(),
+                editedAt: null,
+                resolvedAt: null,
+                resolvingUser: null,
+                reactions: [],
+                url,
+              })
+              return { ok: true, outcome: { opId, state: 'done', result: { id: opId, url } } }
+            }
+          }
+        }
         return { ok: true, outcome: { opId: op.opId, state: 'done' } }
+      }
       default:
         // watch, sync, handled, plan: accepted.
         return { ok: true }

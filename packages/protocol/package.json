@@ -12,6 +12,7 @@
     "./omp-files": "./src/omp-files.ts",
     "./review-guide": "./src/review-guide.ts",
     "./markdown-images": "./src/markdown-images.ts",
+    "./record-media": "./src/record-media.ts",
     "./fixtures/*": "./fixtures/*"
   },
   "scripts": {

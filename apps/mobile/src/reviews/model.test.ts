@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { parseServerMessage, type AstraItem, type AstraTurn, type LinearComment, type ReviewGuide, type ReviewPr, type SlackMessage } from "@relay/protocol";
 import guideV2 from "@relay/protocol/fixtures/review-guide.json";
 import signedImages from "@relay/protocol/fixtures/signed-images.json";
-import { rewriteImages } from "@relay/protocol/markdown-images";
+import { imageSources, rewriteImages } from "@relay/protocol/markdown-images";
+import { hostRecordMediaUrl } from "@relay/protocol/record-media";
 import { z } from "zod";
 import {
   astraAnswer,
@@ -25,7 +26,6 @@ import {
   splitDiffFiles,
   splitPath,
   linearMentions,
-  withHostMedia,
   withPendingAsk,
   type ThreadPart,
   type TimelineRow,
@@ -130,19 +130,21 @@ describe("linearThreads", () => {
   });
 });
 
-describe("withHostMedia", () => {
-  it("points Linear uploads at the host", () => {
-    expect(withHostMedia("![shot](/reviews/media/x.png) and <img src=\"/reviews/media/y.png\">", "http://mac:8"))
-      .toBe("![shot](http://mac:8/reviews/media/x.png) and <img src=\"http://mac:8/reviews/media/y.png\">");
-    expect(withHostMedia("![a](/reviews/media/x.png)", null)).toBe("![a](/reviews/media/x.png)");
+describe("provider record media", () => {
+  it("rejects arbitrary URLs, malformed capabilities and media without a host", () => {
+    const src = `/reviews/media/${"a".repeat(40)}.png/${"b".repeat(32)}`;
+    for (const url of [`http://other${src}`, `${src}?token=extra`, "/drops/id/token", "/reviews/media/x.png"]) {
+      expect(hostRecordMediaUrl(url, "http://mac:8")).toBeNull();
+    }
+    expect(hostRecordMediaUrl(src, null)).toBeNull();
   });
 
-  it("points every host-rewritten private image at the host, reference and entity forms included (the host writes them inline)", () => {
-    const served = "/reviews/media/abc.png/tok";
+  it("only resolves host-rewritten private images, regardless of their original markdown form", () => {
+    const served = `/reviews/media/${"a".repeat(40)}.png/${"b".repeat(32)}`;
     for (const md of Object.values(signedImages.forms)) {
-      const shown = withHostMedia(rewriteImages(md, (u) => (u === signedImages.signed ? served : undefined)), "http://mac:8");
-      expect(shown).toContain(`](http://mac:8${served}`);
-      expect(shown).not.toMatch(/\]\(\/reviews\/media\/|^\[[^\]]*\]:/m);
+      const shown = rewriteImages(md, (u) => (u === signedImages.signed ? served : undefined));
+      expect(imageSources(shown).map((u) => hostRecordMediaUrl(u, "http://mac:8"))).toEqual([`http://mac:8${served}`]);
+      expect(shown).not.toMatch(/^\[[^\]]*\]:/m);
       for (const secret of signedImages.secrets) expect(shown).not.toContain(secret);
     }
   });

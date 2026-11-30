@@ -202,6 +202,7 @@
   flex: 1;
   min-width: 0;
   display: flex;
+  min-height: 0;
   flex-direction: column;
 }
 .eva-rv-topbar {
@@ -247,16 +248,29 @@
   font-size: var(--eva-fz-label);
   color: var(--eva-c-muted-foreground);
 }
-/* The tab row: Guide | Diff | Comments, and inside a ticket the PR's buttons at its end. */
+/* The detail toolbar keeps its tabs and actions reachable even in side panes. */
 .eva-rv-tabrow {
   display: flex;
   align-items: center;
   gap: var(--mantine-spacing-xs);
+  flex-wrap: wrap;
   margin: 0 var(--mantine-spacing-lg);
   border-bottom: 1px solid var(--eva-c-border);
 }
+.eva-rv-tabpanel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.eva-rv-tabpanel:focus-visible,
+.eva-rv-detail:focus-visible {
+  outline: 1px solid var(--eva-c-accent);
+  outline-offset: -1px;
+}
 .eva-rv-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--mantine-spacing-lg);
 }
 .eva-rv-tab {
@@ -286,6 +300,7 @@
 .eva-rv-tabacts {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: calc(var(--mantine-spacing-xs) * 0.6);
   margin-left: auto;
 }
@@ -454,24 +469,6 @@
   gap: calc(var(--mantine-spacing-xs) * 0.8);
   margin-top: calc(var(--mantine-spacing-xs) * 0.6);
 }
-.eva-rv-dock {
-  display: flex;
-  justify-content: center;
-  padding: calc(var(--mantine-spacing-xs) * 0.8);
-  border-top: 1px solid var(--eva-c-border);
-}
-.eva-rv-dockbtn {
-  display: inline-flex;
-  align-items: center;
-  gap: calc(var(--mantine-spacing-xs) * 0.8);
-  min-width: 360px;
-  padding: calc(var(--mantine-spacing-xs) * 0.6) var(--mantine-spacing-sm);
-  cursor: pointer;
-  border: 1px solid var(--eva-c-border);
-  border-radius: var(--eva-radius);
-  background: var(--eva-c-secondary-background);
-  color: inherit;
-}
 .eva-rv-confirm-text {
   white-space: pre-wrap;
   padding: var(--mantine-spacing-xs);
@@ -523,54 +520,29 @@
   display: flex;
   align-items: center;
   gap: calc(var(--mantine-spacing-xs) * 0.8);
-  padding: calc(var(--mantine-spacing-xs) * 0.8) var(--mantine-spacing-sm);
+  padding-bottom: var(--mantine-spacing-xs);
+  flex-wrap: wrap;
   font-size: var(--eva-fz-label);
-}
-.eva-rv-files-filter {
-  width: 180px;
 }
 .eva-rv-files-body {
   flex: 1;
   min-height: 0;
   display: flex;
+  gap: var(--mantine-spacing-lg);
+  padding: 20px 0 0;
 }
-.eva-rv-filelist {
-  width: 210px;
-  flex: none;
-  overflow-y: auto;
-  border-right: 1px solid var(--eva-c-border);
-  padding: 0 calc(var(--mantine-spacing-xs) * 0.4);
-}
-.eva-rv-fileitem {
+.eva-rv-file-main {
   display: flex;
-  align-items: center;
-  gap: calc(var(--mantine-spacing-xs) * 0.6);
-  padding: calc(var(--mantine-spacing-xs) * 0.4) calc(var(--mantine-spacing-xs) * 0.6);
-  border-radius: var(--eva-radius-sm);
-  cursor: pointer;
-  font-size: var(--eva-fz-label);
-  min-width: 0;
-}
-.eva-rv-fileitem:hover {
-  background: var(--eva-hover);
-}
-.eva-rv-fileitem[data-active] {
-  background: var(--eva-c-secondary-active-background);
-}
-.eva-rv-fileitem-name {
   flex: 1;
+  flex-direction: column;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  direction: rtl;
-  text-align: left;
+  min-height: 0;
 }
 .eva-rv-filediffs {
   flex: 1;
   min-width: 0;
   overflow: auto;
-  padding: 0 var(--mantine-spacing-sm) var(--mantine-spacing-sm);
+  padding: 0 0 var(--mantine-spacing-sm);
   display: flex;
   flex-direction: column;
   gap: var(--mantine-spacing-xs);
@@ -1249,17 +1221,8 @@ button.eva-rv-sfile {
   cursor: pointer;
 }
 
-.eva-rv-files[data-compact] {
-  height: auto;
-}
-.eva-rv-files[data-compact] .eva-rv-files-bar {
-  flex-wrap: wrap;
-}
-.eva-rv-files[data-compact] .eva-rv-filelist {
-  display: none;
-}
-.eva-rv-files[data-compact] .eva-rv-filediffs {
-  overflow: visible;
+.eva-rv-files[data-compact] .eva-rv-files-body {
+  padding-top: var(--mantine-spacing-xs);
 }
 
 /* A Linear ticket's priority glyph (tickets/LinearStatus.tsx). */
@@ -1534,4 +1497,201 @@ button.eva-rv-prow:hover:not(:disabled) {
 }
 .eva-rv-rthread .eva-rv-comment {
   border-bottom: 0;
+}
+
+.eva-rv-prhead .eva-rv-title {
+  font-size: 22px;
+  line-height: 1.24;
+}
+.eva-rv-prhead .eva-rv-meta {
+  gap: var(--mantine-spacing-xs);
+}
+.eva-rv-pr-main {
+  width: 100%;
+  max-width: 1180px;
+  margin-inline: auto;
+  padding-inline: 24px;
+  gap: clamp(24px, 4.8cqi, 70px);
+}
+.eva-rv-detail[data-sidebar='folded'] .eva-rv-pr-main {
+  max-width: 1560px;
+}
+.eva-rv-pr-main .eva-rv-prhead {
+  padding: 24px 0 10px;
+}
+.eva-rv-pr-main .eva-rv-tabrow {
+  margin-inline: 0;
+}
+.eva-rv-pr-main .eva-rv-lguide {
+  margin-left: -20px;
+}
+.eva-rv-pr-main .eva-rv-lguide-col {
+  padding: 20px 0 32px;
+  gap: 8px;
+}
+.eva-rv-pr-main .eva-rv-goverview,
+.eva-rv-pr-main .eva-rv-gcard,
+.eva-rv-pr-main .eva-rv-filecard-head {
+  background: color-mix(in srgb, var(--eva-c-background), var(--eva-c-foreground) 5%);
+}
+.eva-rv-pr-main .eva-rv-goverview {
+  padding: 14px 16px;
+}
+.eva-rv-pr-main .eva-rv-lsec {
+  padding: 24px 0;
+  border-top: 1px solid var(--eva-c-border);
+}
+.eva-rv-detail:not([data-narrow]) .eva-rv-pr-main .eva-rv-lsec {
+  grid-template-columns: minmax(160px, 220px) minmax(0, 1fr);
+  gap: 24px;
+}
+.eva-rv-pr-main .eva-rv-lsec-title {
+  font-size: 16px;
+  font-weight: 600;
+}
+.eva-rv-pr-main .eva-rv-lsec-left .eva-rv-lsec-why {
+  color: var(--eva-c-muted-foreground);
+}
+.eva-rv-detail:not([data-narrow]) .eva-rv-pr-main .eva-rv-side {
+  width: 284px;
+  padding: 10px 16px var(--mantine-spacing-lg) 0;
+}
+.eva-rv-detail[data-compact] .eva-rv-pr-main {
+  padding-inline: var(--mantine-spacing-sm);
+}
+.eva-rv-reviewer-mark {
+  display: inline-flex;
+  color: var(--eva-c-muted-foreground);
+}
+.eva-rv-reviewer-mark[data-tone='green'] {
+  color: var(--eva-c-success);
+}
+.eva-rv-reviewer-mark[data-tone='red'] {
+  color: var(--eva-c-danger);
+}
+.eva-rv-pr-main .eva-rv-state[data-pr='merged'] {
+  color: var(--mantine-color-violet-4);
+}
+.eva-rv-pr-loading {
+  display: flex;
+  gap: var(--mantine-spacing-xs);
+  align-items: center;
+}
+.eva-rv-pr-load-error {
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-md);
+  color: var(--eva-c-danger);
+  font-size: var(--eva-fz-label);
+}
+.eva-rv-check-disclosure,
+.eva-rv-check-detail {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+}
+.eva-rv-check-detail {
+  padding: 0 var(--mantine-spacing-xs) var(--mantine-spacing-xs) var(--mantine-spacing-md);
+}
+.eva-rv-check-disclosure > svg {
+  flex: none;
+}
+.eva-rv-guide-proof img {
+  max-width: 100%;
+}
+.eva-rv-ghunk {
+  position: relative;
+}
+.eva-rv-ghunk summary {
+  cursor: pointer;
+  list-style: none;
+  padding-right: calc(var(--mantine-spacing-xl) + var(--mantine-spacing-xs));
+  min-height: 34px;
+}
+.eva-rv-ghunk summary::-webkit-details-marker {
+  display: none;
+}
+.eva-rv-ghunk details[open] .eva-rv-ghunk-caret {
+  transform: rotate(90deg);
+}
+.eva-rv-ghunk-tools {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+}
+.eva-rv-timeline {
+  max-width: 800px;
+  margin: 0 auto;
+  padding: var(--mantine-spacing-lg);
+}
+.eva-rv-timeline > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--mantine-spacing-xs);
+}
+.eva-rv-timeline > ol {
+  padding: 0;
+  margin: var(--mantine-spacing-md) 0;
+  list-style: none;
+}
+.eva-rv-timeline li {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: var(--mantine-spacing-xs);
+  padding: var(--mantine-spacing-xs) 0;
+  border-bottom: 1px solid var(--eva-c-border);
+}
+.eva-rv-timeline-icon {
+  margin-top: 7px;
+  color: var(--eva-c-muted-foreground);
+}
+.eva-rv-timeline-meta {
+  flex-wrap: wrap;
+}
+.eva-rv-timeline-meta time {
+  margin-left: auto;
+}
+.eva-rv-timeline-text {
+  overflow-wrap: anywhere;
+  padding-bottom: var(--mantine-spacing-xs);
+}
+.eva-rv-timeline-text img {
+  max-width: 100%;
+}
+.eva-rv-timeline-link,
+.eva-rv-thread-toggle {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  color: var(--eva-c-link);
+}
+.eva-rv-timeline-link {
+  font-family: var(--eva-font-mono);
+}
+.eva-rv-timeline-link:hover,
+.eva-rv-thread-toggle:hover {
+  text-decoration: underline;
+}
+
+.eva-rv-comments-tools {
+  display: flex;
+  justify-content: flex-end;
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-lg) 0;
+}
+.eva-rv-comments-stack:not([hidden]) {
+  min-height: 0;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+.eva-rv-mobile-properties .eva-rv-side {
+  width: 100%;
+  padding: 0;
+}
+.eva-rv-detail[data-compact] .eva-rv-tabrow {
+  margin-inline: var(--mantine-spacing-sm);
+}
+.eva-rv-detail[data-compact] .eva-rv-tabacts {
+  margin-left: 0;
 }

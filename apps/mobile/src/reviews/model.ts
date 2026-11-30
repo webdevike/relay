@@ -80,12 +80,6 @@ export function linearThreads(comments: readonly LinearComment[]): LinearThread[
     .map((comment) => ({ comment, replies: sorted.filter((c) => c.parentId === comment.id && !tops.has(c.id)) }));
 }
 
-/** Linear's uploads point at the host (`/reviews/media/...`); the phone loads them from it. */
-export function withHostMedia(markdown: string, base: string | null): string {
-  if (base === null) return markdown;
-  return markdown.replace(/(\]\(|src=["'])\/reviews\/media\//g, `$1${base}/reviews/media/`);
-}
-
 /** A Linear profile link (`https://linear.app/<workspace>/profiles/<handle>`): how Linear writes a mention. */
 const LINEAR_PROFILE = /(?<!\]\()<?https:\/\/linear\.app\/[\w-]+\/profiles\/([\w.-]+)>?/g;
 

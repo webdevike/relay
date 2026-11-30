@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { Button } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
 import type { ReviewPr, ReviewRow, SlackRow } from '@evaos/contract'
 import { placeOf, type Place } from '@evaos/shell-core'
 import { setReviewTitle } from '../eva/names-store'
-import { invoke } from '../ipc'
 import { useReplacePlace } from '../pages/place-host'
 import { backOr } from '../navigation/nav-history'
 import { ticketPlace } from '../tickets/ticket-place'
@@ -20,6 +20,7 @@ import {
   type ReviewItem,
   type ReviewsState,
 } from './reviews-store'
+import { useReviewPr } from './use-review-pr'
 import './reviews.css'
 
 /**
@@ -58,8 +59,7 @@ export function ReviewPage({ place }: { place: Place }) {
   const slackLoaded = slack.queue !== null
   const leave = useReplacePlace()
   const [now, setNow] = useState(Date.now())
-  const [pr, setPr] = useState<{ pr: ReviewPr; at: number } | null>(null)
-  const [prError, setPrError] = useState<string | null>(null)
+  const { data: pr, error: prError, load: loadPr } = useReviewPr(ref?.kind === 'pr' ? ref : null)
 
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 15_000)
@@ -75,21 +75,6 @@ export function ReviewPage({ place }: { place: Place }) {
   useEffect(() => {
     if (id && pr) setReviewTitle(id, `#${pr.pr.number} ${pr.pr.title}`)
   }, [id, pr])
-
-  const prRef = ref?.kind === 'pr' ? ref : null
-  const loadPr = useCallback(async (r: { repo: string; number: number }): Promise<boolean> => {
-    setPrError(null)
-    const res = await invoke('reviews.pr', { repo: r.repo, number: r.number })
-    if (res.ok) setPr({ pr: res.value, at: Date.now() })
-    else setPrError(res.error.message)
-    return res.ok
-  }, [])
-  const prRepo = prRef?.repo
-  const prNumber = prRef?.number
-  useEffect(() => {
-    if (prRepo !== undefined && prNumber !== undefined)
-      void loadPr({ repo: prRepo, number: prNumber })
-  }, [prRepo, prNumber, loadPr])
 
   // A Linear issue's review place (an older tab, a `relay://` review link) is its ticket page now.
   const ticketKey = ref?.kind === 'linear' ? ref.key : null
@@ -133,23 +118,25 @@ export function ReviewPage({ place }: { place: Place }) {
     const row = item.row
     body = (
       <PrView
+        key={pr.key}
         pr={pr.pr}
         fetchedAt={pr.at}
         now={now}
         onBack={goBack}
         onRefresh={() => {
-          void loadPr(row)
+          void loadPr()
           void loadQueue(true)
         }}
-        onReload={() => loadPr(row)}
+        onReload={loadPr}
+        refreshError={prError}
         onDone={() => void donePr(row, pr.pr)}
       />
     )
   } else {
     body = (
-      <div className="eva-rv-placeholder eva-rv-dim" data-testid="review-place-loading">
+      <div className="eva-rv-placeholder eva-rv-dim eva-rv-pr-loading" data-testid="review-place-loading" role="status">
         {prError
-          ? `Couldn't load the pull request: ${prError}`
+          ? <><span>Couldn't load the pull request: {prError}</span><Button size="xs" variant="default" onClick={() => void loadPr()}>Retry</Button></>
           : ref.kind === 'slack' && slackLoaded && item === null
             ? 'This Slack thread is no longer in your queue.'
             : ref.kind === 'slack' || queueLoaded

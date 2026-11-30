@@ -436,6 +436,14 @@ describe("the pinned key is checked before every mutation", () => {
     expect(await exec.check(inline({ documentContentId: "doc-1", quotedText: "the API" }))).toMatchObject({ ok: true, summary: "Comment on ENG-1's description (Ticket 1) as you", quote: "the API" });
   });
 
+  it("confirms a rendered quote across formatted text without changing what Linear gets", async () => {
+    const { exec, linear } = setup();
+    linear.issues.get("issue-1")!.description = "Use the **current** [API](https://example.test/api).\n\n## Then check the result.";
+    const mutation = { kind: "comment", issueId: "issue-1", documentContentId: "doc-1", quotedText: "current API.\n\nThen check", body: "This works" } as const;
+    expect(await exec.check(mutation)).toMatchObject({ ok: true, quote: mutation.quotedText, text: mutation.body });
+    expect(await exec.check({ ...mutation, quotedText: "current API. Then remove" })).toMatchObject({ ok: false, code: "invalid" });
+  });
+
   it("checks a new issue's source and reference comments, template and project against its team", async () => {
     const { exec } = setup();
     const create = (over: Partial<Extract<TicketMutation, { kind: "createIssue" }>>): TicketMutation => ({ ...(CREATE_ISSUE as Extract<TicketMutation, { kind: "createIssue" }>), ...over });

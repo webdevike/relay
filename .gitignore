@@ -24,3 +24,5 @@ logs/
 .tools/
 *.tsbuildinfo
 apps/desktop/resources/RelayHost/
+# Local prototype comparisons may contain private provider records.
+/proof/board-parity/

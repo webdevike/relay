@@ -21,6 +21,7 @@ import type { Definition, Html, Image, ImageReference, Link, LinkReference, Node
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
+import { isPrivateRecordUrl, isRecordGithubUpload, isRecordLinearUpload } from "./record-media";
 
 /** Maps a URL to where markdown should point instead; undefined keeps it (a public URL). */
 export type MapUrl = (url: string) => string | undefined;
@@ -330,6 +331,65 @@ function apply(md: string, edits: readonly Edit[]): string {
     at = e.end;
   }
   return out + md.slice(at);
+}
+
+const layout = "details|summary|picture|figure|figcaption|table|thead|tbody|tfoot|tr|td|th|div|p";
+const HTML_LAYOUT = new RegExp(`${tag(`(?:${layout})`)}|<\\/(?:${layout})\\s*>`, "gi");
+const HTML_VIDEO = new RegExp(`(${tag("video")})([\\s\\S]*?)<\\/video\\s*>`, "gi");
+const SOURCE = new RegExp(tag("source"), "i");
+const HIDDEN_HTML = /<!--[\s\S]*?(?:-->|$)|<(script|style|iframe|object|svg|template)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi;
+
+/**
+ * Recover proof from GitHub's raw HTML layout wrappers without ever rendering raw HTML.
+ * Work on parsed HTML nodes only, so examples in code fences and inline code stay as written.
+ */
+export function recordMarkdown(md: string, uploadsAsAttachments = false): string {
+  const edits: Edit[] = [];
+  const edit = (n: Nodes, text: string): void => {
+    edits.push({ start: startOf(n), end: endOf(n), text });
+  };
+  const html = (n: Html): void => {
+    if (/^\s*<(?:!--|script\b|style\b|iframe\b|object\b|svg\b|template\b)/i.test(n.value)) {
+      edit(n, "");
+      return;
+    }
+    const text = n.value
+      .replace(HIDDEN_HTML, "")
+      .replace(HTML_VIDEO, (_, open: string, children: string) => {
+        const src = attr(open, "src") ?? attr(SOURCE.exec(children)?.[0] ?? "", "src");
+        return src === undefined ? "" : markdownImage({ alt: attr(open, "aria-label") ?? "Video", url: src, title: undefined }, src);
+      })
+      .replace(HTML_LAYOUT, "\n\n");
+    if (text !== n.value) edit(n, text);
+  };
+  const visitHtml = (n: Nodes): void => {
+    if (n.type === "html") html(n);
+    else if ("children" in n) for (const child of n.children) visitHtml(child);
+  };
+  if (md.includes("<")) visitHtml(parse(md));
+  const flattened = edits.length === 0 ? md : apply(md, edits);
+  if (!uploadsAsAttachments || !/github|linear/i.test(flattened)) return flattened;
+
+  edits.length = 0;
+  const root = parse(flattened);
+  const defs = new Map<string, string>();
+  definitions(root, defs);
+  const labelOf = (n: Nodes): string => {
+    if (n.type === "text" || n.type === "inlineCode") return n.value;
+    return "children" in n ? n.children.map(labelOf).join("") : "";
+  };
+  const visitLinks = (n: Nodes): void => {
+    const url = n.type === "link" ? n.url : n.type === "linkReference" ? defs.get(n.identifier) : undefined;
+    if (url !== undefined && (isRecordGithubUpload(url) || isRecordLinearUpload(url)) && !holdsImage(n)) {
+      const label = labelOf(n).trim();
+      const alt = !label || isPrivateRecordUrl(label) || URL.canParse(label) ? "Attachment" : label;
+      edit(n, markdownImage({ alt, url, title: undefined }, url));
+    } else if ("children" in n) {
+      for (const child of n.children) visitLinks(child);
+    }
+  };
+  visitLinks(root);
+  return edits.length === 0 ? flattened : apply(flattened, edits);
 }
 
 /**

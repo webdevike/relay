@@ -410,8 +410,13 @@ export interface ReviewsRelaying {
 export interface TicketsRelaying {
   /** Never rejects: a failure is `{ ok: false, error }`. */
   handle(deviceId: string, op: TicketsOp): Promise<Omit<TicketsResult, "rid">>;
+  /** A cached file iff the host handed out this capability in a ticket detail. */
+  openMedia?(name: string, token: string): DropBlob | null;
   /** The MutationGate is open (TICKETS_WRITES_FEATURE). */
   readonly writes: boolean;
+  /** A narrower gate, independent of board sync. */
+  readonly discussionOnly?: boolean;
+  readonly syncs?: boolean;
   onPush: ((message: Extract<ServerMessage, { t: "tickets.snapshot" | "tickets.delta" | "tickets.status" }>) => void) | null;
 }
 

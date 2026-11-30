@@ -27,8 +27,11 @@ import {
   WORKSPACE_FEATURE,
   CANVAS_FILES_FEATURE,
   TICKETS_FEATURE,
+  TICKETS_DISCUSSION_FEATURE,
   TICKETS_WRITES_FEATURE,
   REVIEWS_ACTIONS_FEATURE,
+  REVIEWS_DISCUSSION_FEATURE,
+  REVIEWS_SUBMIT_FEATURE,
   REVIEWS_ASSISTANTS_FEATURE,
   STATS_FEATURE,
   toHex,
@@ -1491,18 +1494,19 @@ export class ClientSession {
       this.sink.send({ t: "tickets.res", rid: message.rid, ok: false, error: "This host does not sync tickets." });
       return;
     }
-    if (message.op.kind === "subscribe") this.ticketsWanted = message.op.on;
+    if (tickets.syncs !== false && message.op.kind === "subscribe") this.ticketsWanted = message.op.on;
     void tickets.handle(deviceId, message.op).then((result) => {
       if (!this.closed) this.sink.send({ t: "tickets.res", rid: message.rid, ...result });
     });
   }
 
-  /** TICKETS_FEATURE when the host syncs tickets; TICKETS_WRITES_FEATURE when its gate is open too, and REVIEWS_ACTIONS_FEATURE when Reviews runs to use it. */
+  /** Direct discussion does not promise board sync, merge, rerun, or reviewer actions. */
   private ticketsFeatures(): string[] {
     const tickets = this.deps.tickets ?? null;
     if (tickets === null) return [];
+    if (tickets.discussionOnly) return [...(tickets.syncs === false ? [] : [TICKETS_FEATURE]), TICKETS_DISCUSSION_FEATURE, ...(this.deps.reviews === null ? [] : [REVIEWS_DISCUSSION_FEATURE])];
     if (!tickets.writes) return [TICKETS_FEATURE];
-    return [TICKETS_FEATURE, TICKETS_WRITES_FEATURE, ...(this.deps.reviews === null ? [] : [REVIEWS_ACTIONS_FEATURE])];
+    return [TICKETS_FEATURE, TICKETS_WRITES_FEATURE, ...(this.deps.reviews === null ? [] : [REVIEWS_ACTIONS_FEATURE, REVIEWS_DISCUSSION_FEATURE, REVIEWS_SUBMIT_FEATURE])];
   }
 
   private drops(): DropBox {

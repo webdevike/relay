@@ -118,7 +118,7 @@ interface RowClaim {
  * refuses a second create with that id, so after reconcile found no entity with it, sending it again
  * can't make a duplicate. Every other kind is never sent again on our own after an unknown outcome.
  */
-const STABLE_ID_CREATES: ReadonlySet<TicketMutation["kind"]> = new Set(["comment", "createIssue"]);
+const STABLE_ID_CREATES: ReadonlySet<TicketMutation["kind"]> = new Set(["comment", "createIssue", "newIssue"]);
 
 const MAX_LINE = 2000;
 const line = (text: string): string => (text.length > MAX_LINE ? `${text.slice(0, MAX_LINE - 3)}...` : text);
