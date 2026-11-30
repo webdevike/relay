@@ -330,7 +330,7 @@ export function durationWords(ms: number): string {
 function CheckIcon({ state }: { state: string }) {
   if (state === 'pass') return <IconCheck size={15} stroke={2} className="eva-rv-ok" />
   if (state === 'fail') return <IconX size={15} stroke={2} className="eva-rv-bad" />
-  if (state === 'pending') return <Loader size={13} color="yellow" />
+  if (state === 'pending') return <Loader size={13} color="yellow" className="eva-rv-glyph" />
   return <IconMinus size={15} className="eva-rv-dim" />
 }
 

@@ -5,13 +5,13 @@
 // merge queue. When GitHub won't merge it right now the button is off and the box says why. Hidden
 // when the host sent no actions facts.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Button, Menu } from '@mantine/core'
+import { Button } from '@mantine/core'
 import { useActorRef, useSelector } from '@xstate/react'
 import { fromPromise, type ActorRefFrom } from 'xstate'
 import { IconCheck, IconChevronDown, IconGitMerge } from '@tabler/icons-react'
 import type { ReviewPr } from '@evaos/contract'
 import type { PrMutation } from '@relay/protocol'
-import { EvaModal } from '../overlay'
+import { EvaMenu, EvaModal } from '../overlay'
 import { mergeOfferOf, type MergeOffer } from '../tickets/pr-status'
 import {
   prMergeMachine,
@@ -283,6 +283,7 @@ function SplitMerge({
   onStart: (() => void) | null
 }) {
   const off = onStart === null
+  const [menu, setMenu] = useState(false)
   return (
     <Button.Group className="eva-rv-split">
       <Button
@@ -295,8 +296,13 @@ function SplitMerge({
       >
         Merge
       </Button>
-      <Menu position="bottom-end" disabled={off || methods.length < 2}>
-        <Menu.Target>
+      <EvaMenu
+        opened={menu}
+        onChange={setMenu}
+        position="bottom-end"
+        disabled={off || methods.length < 2}
+      >
+        <EvaMenu.Target>
           <Button
             size="xs"
             px={6}
@@ -306,20 +312,20 @@ function SplitMerge({
           >
             <IconChevronDown size={13} stroke={2} />
           </Button>
-        </Menu.Target>
-        <Menu.Dropdown>
+        </EvaMenu.Target>
+        <EvaMenu.Dropdown>
           {methods.map((m) => (
-            <Menu.Item
+            <EvaMenu.Item
               key={m}
               onClick={() => onPick(m)}
               rightSection={m === picked ? <IconCheck size={13} /> : null}
               data-testid={`pr-merge-method-${m}`}
             >
               {METHOD_WORD[m]}
-            </Menu.Item>
+            </EvaMenu.Item>
           ))}
-        </Menu.Dropdown>
-      </Menu>
+        </EvaMenu.Dropdown>
+      </EvaMenu>
     </Button.Group>
   )
 }

@@ -964,7 +964,7 @@
 .eva-rv-cbox[data-private] {
   border-color: var(--eva-c-accent);
 }
-.eva-rv-cbox > .mantine-Avatar-root {
+.eva-rv-cbox > .eva-ab-avatar {
   flex: none;
   align-self: flex-start;
   margin-top: calc(var(--mantine-spacing-xs) * 0.2);
@@ -1392,10 +1392,11 @@ button.eva-rv-sfile {
 button.eva-rv-prow:hover:not(:disabled) {
   background: var(--eva-hover);
 }
-/* Row glyphs (check marks, the ticket icon) keep their size beside a long name. */
+/* Row glyphs (check marks, the ticket icon, a running check's spinner) keep their size beside a
+   long name. */
 .eva-rv-prow > svg,
 .eva-rv-check > svg,
-.eva-rv-check > .mantine-Loader-root {
+.eva-rv-glyph {
   flex: none;
 }
 /* A narrow pane: the opened sidebar sits over the tab, its full height. */
