@@ -967,18 +967,18 @@ export class FakeRelayHost {
   }
 
   /**
-   * Answers `reviews.req` from `<dir>/answers.json` (op kind -> answer, `{{origin}}` standing for
-   * this host's origin) and serves each PNG in `<dir>/media` at `/reviews/media/<file>/e2e-token`,
-   * as the host serves a PR's images. An op kind without an answer is refused as a host error.
+   * Answers `reviews.req` from `<dir>/answers.json` and serves the fixture PNGs at the host's
+   * relative capability paths. `{{token}}` is a fresh media token for this fixture.
    */
   serveReviews(dir: string): void {
+    const token = randomBytes(16).toString('hex')
     const text = fs
       .readFileSync(path.join(dir, 'answers.json'), 'utf8')
-      .replaceAll('{{origin}}', this.origin)
+      .replaceAll('{{token}}', token)
     const answers = z.record(z.string(), JsonSchema).parse(JSON.parse(text))
     for (const [kind, answer] of Object.entries(answers)) this.reviews.set(kind, answer)
     for (const file of fs.readdirSync(path.join(dir, 'media'))) {
-      this.studioFiles.set(`/reviews/media/${file}/e2e-token`, {
+      this.studioFiles.set(`/reviews/media/${file}/${token}`, {
         body: fs.readFileSync(path.join(dir, 'media', file)),
         type: 'image/png',
       })

@@ -230,7 +230,7 @@
           "side": "RIGHT",
           "outdated": false,
           "author": "noah",
-          "body": "Why 423 and not 409 here?\n\n![Locked state](/reviews/media/1f66ef59700c79fa583239afc1e04d4affdeef1e.png/e2e-token)",
+          "body": "Why 423 and not 409 here?\n\n![Locked state](/reviews/media/1f66ef59700c79fa583239afc1e04d4affdeef1e.png/{{token}})",
           "at": 1795780860000,
           "reactions": [
             {
