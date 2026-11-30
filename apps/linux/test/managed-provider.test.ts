@@ -38,6 +38,7 @@ function setup(o: { sealed?: string; observeThrows?: boolean } = {}) {
       admitted.push(`${sessionId} ${what}`);
       return () => void admitted.push(`released ${sessionId}`);
     },
+    assertModelBoundary: () => undefined,
     owns: (sessionId: string) => sessionId === "own",
     observe: (change: AgentProviderChange) => {
       if (o.observeThrows === true) throw new Error("EACCES polaris.lane.json");

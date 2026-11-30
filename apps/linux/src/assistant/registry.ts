@@ -16,6 +16,15 @@ export const REGISTRY_FILE = join(".omp", "assistant", "agents.json");
 /** A registry write the caller can fix (a bad or taken value, an unknown agent): an HTTP 400, a nack, a CLI error line. */
 export class RegistryError extends Error {}
 
+/** A named assistant never inherits the launcher's default account. External and unrelated IDs have no assignment here. */
+export function assignedProfile(id: string): "work" | "personal" | undefined {
+  switch (id) {
+    case "astra": return "work";
+    case "nova": case "polaris": case "penny": case "iris": return "personal";
+    default: return undefined;
+  }
+}
+
 export interface AssistantAgentConfig {
   /** `^[a-z][a-z0-9-]*$`; names the store file, the prime dir and `RELAY_ASSISTANT`. */
   readonly id: string;

@@ -69,7 +69,7 @@ import {
 } from "../seams";
 import type { SessionClock } from "../session";
 import { type AskStore, MAX_ASK_FROM, MAX_ASK_REPLIES, MAX_ASK_REPLY } from "./ask-store";
-import { type AssistantAgentConfig, RegistryError } from "./registry";
+import { assignedProfile, type AssistantAgentConfig, RegistryError } from "./registry";
 import { CONSULT_TURN, type ConsultDeps, Consults } from "./consult";
 import { splitReplies } from "./replies";
 import { type FillSpawn, runFill } from "./signin";
@@ -1406,6 +1406,9 @@ export class AssistantService implements AssistantThread {
         message: `${this.title} runs outside Relay Host and is not connected right now, so nothing was sent. Try again in a minute.`,
       });
     }
+    const assigned = assignedProfile(this.id);
+    if (assigned !== undefined && this.agent.profile !== assigned)
+      throw new AckFailure({ code: "agent_launch_failed", message: `${this.title} requires the ${assigned} profile. Nothing was started.` });
     const home = this.deps.agentHome;
     if (home === null)
       throw new AckFailure({

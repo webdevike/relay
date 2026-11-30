@@ -24,6 +24,7 @@ import {
   WALK_DEPTH,
 } from "../src/assistant/lane";
 import { LANE_PROC_ENV } from "../src/assistant/lane-procs";
+import { ManagedProvider, type BridgeProvider } from "../src/assistant/managed-provider";
 import { readOwnedLedger } from "../src/assistant/lane-store";
 import type { SessionHolder } from "../src/assistant/session-lease";
 import { AckFailure, type AgentProviderChange, IndeterminateAck } from "../src/seams";
@@ -461,6 +462,36 @@ const fixtureSession = (fields: { id: string; status: string; kind?: string; ass
   fields as unknown as AgentSession;
 
 describe("managed launch", { timeout: 20_000 }, () => {
+  it("holds a wrong assigned profile before recap or child launch", async () => {
+    const r = rig({ lanes: { polaris: { v: 1, history: [] } } });
+    r.registry[0] = { id: "polaris", title: "Polaris", profile: "work" };
+    expect((await refusal(r.lanes.submit("polaris", "fixture", "user"))).message).toContain("requires the personal profile");
+    expect(r.seeds).toEqual([]);
+    expect(r.spawns).toEqual([]);
+  });
+
+  it.each(["managed", "herdr"])("holds %s model changes on drift or a busy owner before either transport writes", async (kind) => {
+    const managed = kind === "managed";
+    const r = rig({ lanes: managed ? { polaris: { v: 1, history: [] } } : {} });
+    if (managed) await r.lanes.submit("polaris", "fixture", "user");
+    const sessionId = managed ? r.lanes.sessionOf("polaris")! : "fixture-pane";
+    if (managed) r.panes.set(sessionId, { pid: r.spawns[0]!.child.identity.pid, herdrPane: null, sessionFile: null });
+    const session = { ...fixtureSession({ id: sessionId, assistant: "polaris", kind: "assistant", status: "idle" }), account: { profile: "work" } };
+    r.sessions.push(session);
+    const applied: string[] = [];
+    const provider = new ManagedProvider({ configure: () => { applied.push(sessionId); return Promise.resolve(); } } as unknown as BridgeProvider, r.lanes);
+    const select = () => provider.configure({ sessionId, model: { provider: "openai-codex", id: "gpt-6.2-astra" } });
+    const modelWrites = () => managed ? r.commands(0).filter(frame => frame["type"] === "set_model") : applied;
+    expect((await refusal(select())).message).toContain("must both be personal");
+    session.account.profile = "personal";
+    session.status = "working";
+    expect((await refusal(select())).message).toContain("not at an idle boundary");
+    expect(modelWrites()).toHaveLength(0);
+    session.status = "idle";
+    await select();
+    expect(modelWrites()).toHaveLength(1);
+  });
+
   it("seeds from the lane's last file, spawns a fresh --session-dir child, records once, primes, then delivers the turn", async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "lane-old-")));
     roots.push(root);

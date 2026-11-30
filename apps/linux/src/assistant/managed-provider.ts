@@ -186,9 +186,11 @@ export class ManagedProvider implements AgentProvider {
   async configure(change: AgentConfigChange): Promise<void> {
     const sessionId = change.sessionId;
     return this.gated(sessionId, "a settings change", async () => {
+      if (change.model !== undefined) this.lanes.assertModelBoundary(sessionId);
       if (!this.lanes.owns(sessionId)) return this.bridge.configure(change);
-      if (change.title !== undefined) await this.lanes.rpcTo(sessionId, { type: "set_session_name", name: change.title });
+      // Model first: no await between the ownership check and the owner write.
       if (change.model !== undefined) await this.lanes.rpcTo(sessionId, { type: "set_model", provider: change.model.provider, modelId: change.model.id });
+      if (change.title !== undefined) await this.lanes.rpcTo(sessionId, { type: "set_session_name", name: change.title });
       if (change.thinkingLevel !== undefined) await this.lanes.rpcTo(sessionId, { type: "set_thinking_level", level: change.thinkingLevel });
     });
   }

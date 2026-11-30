@@ -52,6 +52,7 @@ import type { SessionHolder } from "./session-lease";
 import { type LaneAlertKind, laneAlert } from "./lane-alert";
 import { type Clearance, LANE_PROC_ENV, LaneProcs, type LaneProcsDeps, type Orphan } from "./lane-procs";
 import { type TransferLock, takeTransferLock } from "./transfer-lock";
+import { assignedProfile } from "./registry";
 
 /** How long a launched child has to say hello. */
 export const LANE_REGISTER_MS = 30_000;
@@ -848,6 +849,9 @@ class Lane {
     const agent = deps.agent(this.id);
     if (agent === undefined || agent.external === true)
       throw new AckFailure({ code: "agent_launch_failed", message: `${this.id} is not a registry assistant the host can run` });
+    const assigned = assignedProfile(this.id);
+    if (assigned !== undefined && agent.profile !== assigned)
+      throw new AckFailure({ code: "agent_launch_failed", message: `${this.title} requires the ${assigned} profile. Nothing was started.` });
     // Preflight hashing is charged to the turn's one deadline (Sol SF / Astra SF clock): past it, or once
     // the launch is cancelled, the hashes stop and nothing is spawned.
     const checking = new AbortController();
@@ -2285,6 +2289,20 @@ export class Lanes {
     const file = this.deps.paneOf(sessionId)?.sessionFile ?? session.sessionFile;
     if (file !== undefined) for (const [id, recorded] of this.flipFiles) if (sameFile(file, recorded)) return id;
     return null;
+  }
+
+  /** A model change is not a receipt. Check the saved assignment against the connected owner before either transport writes. */
+  assertModelBoundary(sessionId: string): void {
+    const id = this.assistantOf(sessionId);
+    if (id === null) return;
+    const assigned = assignedProfile(id);
+    if (assigned === undefined) return;
+    const saved = this.deps.agent(id);
+    const owner = this.deps.sessions().find(row => row.id === sessionId);
+    if (saved?.external || saved?.profile !== assigned || owner?.kind !== "assistant" || owner.assistant !== id || owner.account?.profile !== assigned)
+      throw new AckFailure({ code: "agent_cannot_respond", message: `${id}: saved profile and connected owner must both be ${assigned}. Model change held; nothing was sent.` });
+    if (owner.status !== "idle" || this.deps.blocked(sessionId))
+      throw new AckFailure({ code: "agent_cannot_respond", message: `${id}: owner is not at an idle boundary. Model change held; nothing was sent.` });
   }
 
   /**
