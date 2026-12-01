@@ -28,6 +28,8 @@ export const TICKETS_FEATURE = "tickets";
 export const TICKETS_WRITES_FEATURE = "tickets.writes";
 /** Ticket discussion and its narrow write gate, with or without a synced board. */
 export const TICKETS_DISCUSSION_FEATURE = "tickets.discussion";
+/** `tickets.req {kind:"releases"}`: eCard's platform release days and the release cadence (the Board Timeline). */
+export const TICKETS_RELEASES_FEATURE = "tickets.releases";
 /** Reviews PR actions (merge, rerun, request review, reactions, inline comments) on `reviews.req`. */
 export const REVIEWS_ACTIONS_FEATURE = "reviews.actions";
 /** Gated PR discussion, including contextual conversation replies. */
@@ -506,6 +508,29 @@ export const HandledTarget = z.discriminatedUnion("kind", [
 ]);
 export type HandledTarget = z.infer<typeof HandledTarget>;
 
+/** A weekday: 0 Sunday ... 6 Saturday. */
+export const ReleaseWeekday = z.number().int().min(0).max(6);
+export type ReleaseWeekday = z.infer<typeof ReleaseWeekday>;
+/** Release days answered at most (newest first). */
+export const MAX_RELEASE_DAYS = 120;
+
+/** eCard's platform releases as the host reads them, for the Board Timeline. */
+export const TicketReleases = z.object({
+  /** Days of successful `workflow` runs on `repo`'s main (the host's local calendar), newest first; null: GitHub not readable (`error`). */
+  days: z.array(TimelessDate).max(MAX_RELEASE_DAYS).nullable(),
+  repo: Name,
+  workflow: Name,
+  /** The weekday eCard releases on (host.json `releases.day`, default Wednesday). */
+  releaseDay: ReleaseWeekday,
+  /** The weekday regression starts, before the release (host.json `releases.regression`, default Tuesday). */
+  regressionDay: ReleaseWeekday,
+  /** Why `days` is null, one line. */
+  error: Short.optional(),
+  /** When the days were read. */
+  at: ms,
+});
+export type TicketReleases = z.infer<typeof TicketReleases>;
+
 export const TicketsOp = z.discriminatedUnion("kind", [
   /** The whole board; answers `board` and `rev`. */
   z.object({ kind: z.literal("board") }),
@@ -544,6 +569,8 @@ export const TicketsOp = z.discriminatedUnion("kind", [
     milestoneId: Id.optional(),
     instruction: z.string().trim().min(1).max(MAX_REPLAN_INSTRUCTION).optional(),
   }),
+  /** eCard's release days (GitHub prod deploys) and the release cadence; answers `releases`. */
+  z.object({ kind: z.literal("releases") }),
 ]);
 export type TicketsOp = z.infer<typeof TicketsOp>;
 export type TicketsOpKind = TicketsOp["kind"];
@@ -677,6 +704,7 @@ export const TicketsResult = z.object({
   summary: TicketSummary.optional(),
   status: TicketsStatus.optional(),
   proposal: TicketPlanProposal.optional(),
+  releases: TicketReleases.optional(),
 });
 export type TicketsResult = z.infer<typeof TicketsResult>;
 

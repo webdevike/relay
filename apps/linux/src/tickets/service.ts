@@ -9,7 +9,7 @@
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { MAX_TICKET_COMMENTS, TERMINAL_TICKET_STATE_TYPES, prDiscussionMutation, ticketDiscussionMutation, type Attention, type PrMutation, type ServerMessage, type TicketBoardFacts, type TicketComment, type TicketDetail, type TicketMutation, type TicketOutcome, type TicketPlanRow, type TicketsBoard, type TicketsOp, type TicketsResult, type TicketsStatus } from "@relay/protocol";
+import { MAX_TICKET_COMMENTS, TERMINAL_TICKET_STATE_TYPES, prDiscussionMutation, ticketDiscussionMutation, type Attention, type PrMutation, type ServerMessage, type TicketBoardFacts, type TicketComment, type TicketDetail, type TicketMutation, type TicketOutcome, type TicketPlanRow, type TicketReleases, type TicketsBoard, type TicketsOp, type TicketsResult, type TicketsStatus } from "@relay/protocol";
 import { discussionWrites, ticketsFeatures, type HostConfig } from "../host-config";
 import { AstraSessions, type AstraSessionsDeps } from "../reviews/astra";
 import type { ToolRun } from "../reviews/exec";
@@ -30,6 +30,7 @@ import { LinearSync, readIssueDetail, type IssueMedia, type LinearViewer } from 
 import { linearExecutor, startsSaveCheck } from "./linear-writes";
 import { planFreshness, PlanStore, START_MOVED, type LiveIssue, type StartRow } from "./plan";
 import { Replanner, timelineSeed } from "./replan";
+import { RELEASE_RUNS_ARGS, ReleaseFacts, releaseCadence, type ReleaseCadence } from "./releases";
 import { boundComments, boundTeams, clipBytes, fitLists, HandledStore, jsonBytes, newestFitting, SeenStore, TicketsStore, WORST_CLIPPED, type IssueEntry } from "./store";
 import { SummaryCache, type SummarySnapshot, type SummaryWriter } from "./summary";
 import type { IdentifyOutput, LinearStepOutput } from "./sync.machine";
@@ -74,6 +75,8 @@ export interface TicketsServiceDeps {
   readonly ghWrites?: GhWrites;
   /** Astra's re-plans (a private read-only item session); absent: `replan` answers an error. */
   readonly replanner?: Pick<Replanner, "replan" | "stop">;
+  /** eCard's release days and cadence (`releases.ts`); absent: `releases` answers an error. */
+  readonly releases?: () => Promise<TicketReleases>;
 }
 
 export interface GhWrites {
@@ -224,6 +227,7 @@ export class TicketsService implements TicketsRelaying {
       commit: (o) => this.commit(deviceId, o),
       summary: (o) => this.summary(o.key),
       replan: (o) => (this.deps.replanner === undefined ? { ok: false, error: "Astra is not available on this host" } : this.deps.replanner.replan(o, { tickets: () => this.board().tickets, live: (ids) => this.liveIssues(ids), viewerId: this.me().linearViewerId })),
+      releases: async () => (this.deps.releases === undefined ? { ok: false, error: "Release history is not available on this host" } : { ok: true, releases: await this.deps.releases() }),
     };
     const answer = (ops[op.kind] as (o: TicketsOp) => Promise<Answer> | Answer)(op);
     return Promise.resolve(answer);
@@ -790,6 +794,8 @@ export interface HostTicketsOptions {
   readonly summaryWriter: SummaryWriter;
   /** Astra's item sessions for `replan` (the agents bridge); absent: `replan` answers an error. */
   readonly astra?: Pick<AstraSessionsDeps, "agents" | "launch" | "sessionFile" | "agentHome" | "socketPath" | "clock">;
+  /** host.json `releases` (`releaseCadence`). */
+  readonly cadence: ReleaseCadence;
 }
 
 /** Re-plans in the Timeline's own read-only Astra sessions (`tickets/astra.json`). */
@@ -811,10 +817,11 @@ function timelineReplanner(o: HostTicketsOptions, astra: NonNullable<HostTickets
 const GH_SIGNED_OUT = /auth login|not logged in/i;
 
 /**
- * The service as the host runs it: the sync on the budgets' background lane, identity and writes on
- * the interactive one with exactly the key they pinned, and gh's login.
+ * The service as the host runs it: the sync on the budgets' background lane, identity, writes and
+ * the Timeline's release read on the interactive one (with exactly the key they pinned), and gh's login.
  */
 export function hostTicketsService(o: HostTicketsOptions): TicketsService {
+  const releases = new ReleaseFacts({ runs: () => ghCall(o.run, o.gh, o.budgets.github, RELEASE_RUNS_ARGS), cadence: o.cadence, now: () => Date.now() });
   const linear = o.budgets.linear.background;
   const github = o.budgets.github.background;
   return new TicketsService({
@@ -841,6 +848,7 @@ export function hostTicketsService(o: HostTicketsOptions): TicketsService {
     now: () => Date.now(),
     log: o.log,
     ...(o.astra === undefined ? {} : { replanner: timelineReplanner(o, o.astra) }),
+    releases: () => releases.get(),
   });
 }
 
@@ -855,10 +863,10 @@ export interface HostTickets {
 }
 
 /** What `serve` builds for tickets from host.json and the environment (the only construction path). */
-export function hostTickets(config: HostConfig | null, env: Readonly<Record<string, string | undefined>>, o: Omit<HostTicketsOptions, "budgets" | "writes" | "discussionOnly" | "syncs">): HostTickets {
+export function hostTickets(config: HostConfig | null, env: Readonly<Record<string, string | undefined>>, o: Omit<HostTicketsOptions, "budgets" | "writes" | "discussionOnly" | "syncs" | "cadence">): HostTickets {
   const on = ticketsFeatures(config, env);
   const discussionOnly = !on.writes && discussionWrites(config, env);
   if (!on.sync && !discussionOnly) return { tickets: null, reviewsBudgets: null };
   const budgets = providerBudgets(() => Date.now());
-  return { tickets: hostTicketsService({ ...o, budgets, writes: on.writes, discussionOnly, syncs: on.sync }), reviewsBudgets: on.sync ? budgets : null };
+  return { tickets: hostTicketsService({ ...o, budgets, writes: on.writes, discussionOnly, syncs: on.sync, cadence: releaseCadence(config) }), reviewsBudgets: on.sync ? budgets : null };
 }

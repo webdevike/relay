@@ -5,7 +5,8 @@
 //   { "agentHome": "/Users/jane/Relay", "name": "Jane's Mac Studio", "port": 7817,
 //     "human": "Jane",                       // optional; else the owner in `name`, else the macOS full name
 //     "voice": { "provider": "gpt-live" },   // the engine calls run on; $RELAY_VOICE_PROVIDER overrides
-//     "features": { "reviews": false, "voiceLocal": false, "catchup": false, "studio": false } }
+//     "features": { "reviews": false, "voiceLocal": false, "catchup": false, "studio": false },
+//     "releases": { "day": "wednesday", "regression": "tuesday" } }   // the Board Timeline's release cadence
 //
 // The owner's own host (Isaac's) may have one too, for an opt-in like `features.tickets`; it adds
 // `"owner": true` so the defaults a host without host.json has stay as they are (`ownerDefaults`).
@@ -20,12 +21,18 @@ export const ProviderId = z.enum(["gpt-live", "deepgram"]);
 export type ProviderId = z.infer<typeof ProviderId>;
 export const DEFAULT_PROVIDER: ProviderId = "gpt-live";
 
+/** A weekday by name, as host.json writes it. */
+export const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"] as const;
+export type WeekdayName = (typeof WEEKDAYS)[number];
+
 const HostConfigFile = z.object({
   agentHome: z.string().min(1).optional(),
   name: z.string().min(1).optional(),
   port: z.number().int().min(0).max(65535).optional(),
   human: z.string().min(1).optional(),
   features: z.record(z.string(), z.unknown()).optional(),
+  /** eCard's release cadence for the Board Timeline (tickets/releases.ts; default Wednesday, regression Tuesday). */
+  releases: z.object({ day: z.enum(WEEKDAYS).optional(), regression: z.enum(WEEKDAYS).optional() }).optional(),
   voice: z.object({ provider: ProviderId }).optional(),
   /** This is the owner's host: keep the owner's defaults (`ownerDefaults`). */
   owner: z.boolean().optional(),
@@ -46,6 +53,7 @@ export interface HostConfig {
   readonly human?: string;
   /** Only the explicit booleans of `features`. */
   readonly features: Readonly<Record<string, boolean>>;
+  readonly releases?: { readonly day?: WeekdayName | undefined; readonly regression?: WeekdayName | undefined };
   readonly voice?: { readonly provider: ProviderId };
   /** host.json `"owner": true`. */
   readonly owner?: boolean;
@@ -118,6 +126,7 @@ export function loadHostConfig(path: string = hostConfigPath()): HostConfig | nu
     ...(parsed.port === undefined ? {} : { port: parsed.port }),
     ...(parsed.human === undefined ? {} : { human: parsed.human }),
     features,
+    ...(parsed.releases === undefined ? {} : { releases: parsed.releases }),
     ...(parsed.voice === undefined ? {} : { voice: parsed.voice }),
     ...(parsed.callMe === undefined ? {} : { callMe: parsed.callMe }),
     ...(parsed.owner === undefined ? {} : { owner: parsed.owner }),
