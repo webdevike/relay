@@ -433,10 +433,7 @@ export function watchKeys(cards: readonly AgentCard[]): string[] {
 type TeamStates = TicketTeam['states']
 
 /** A synced issue's column: its Linear state's, in its team's order (TicketTeam.states). */
-function syncedColumn(
-  t: Pick<TicketBoardFacts, 'state'>,
-  team: TeamStates = [],
-): AgentColumn {
+function syncedColumn(t: Pick<TicketBoardFacts, 'state'>, team: TeamStates = []): AgentColumn {
   const position = team.find((s) => s.id === t.state.id)?.position
   return stateColumn({ name: t.state.name, type: t.state.type, position }, team)
 }
