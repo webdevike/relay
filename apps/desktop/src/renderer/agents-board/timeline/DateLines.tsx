@@ -1,8 +1,16 @@
 import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { IApi, IData } from '@svar-ui/react-gantt'
-import { dateOfDay, type Day } from './plan-rules'
-import type { DateLine } from './timeline-model'
+import { dateOfDay, type Day } from './release-plan'
+
+/** A vertical line down the chart at the start of a day, labeled on the time scale. */
+export interface DateLine {
+  id: string
+  label: string
+  /** `released`: a past release (GitHub); `release`: a planned one. */
+  kind: 'release' | 'released' | 'today'
+  at: Day
+}
 
 type Scales = NonNullable<IData['_scales']>
 
@@ -22,7 +30,7 @@ export interface ChartArea {
  * with the same scale math SVAR uses for bars:
  * `round(_scales.diff(date, _scales.start, lengthUnit) * cellWidth)`. Re-found whenever the
  * scale (zoom), the visible rows or the panel layout changes. This relies on SVAR's internal
- * `_scales`/`_tasks` state: the version is pinned (2.8.3) and an e2e check guards line x == bar edge.
+ * `_scales`/`_tasks` state: the version is pinned (2.8.3).
  */
 export function ChartOverlay({
   api,
@@ -60,7 +68,7 @@ export function ChartOverlay({
 }
 
 /**
- * Milestone targets (end of the target day) and today: SVAR MIT ignores `markers`. Lines run down
+ * Release days and today: SVAR MIT ignores `markers`. Lines run down
  * the rows; their labels sit on the time scale, where they never cover a bar's text.
  */
 export function DateLines({ lines, area }: { lines: readonly DateLine[]; area: ChartArea }) {

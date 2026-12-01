@@ -28,7 +28,6 @@ import {
   ask,
   createHostTickets,
   fallback,
-  replan,
   type HostTickets,
   type TicketsView,
 } from './host-tickets'
@@ -175,15 +174,6 @@ export function registerTicketsIpc(
       return { summary: res.summary }
     }),
   )
-  handle(ctx, 'tickets.replan', async (scope) => {
-    if (scope.instruction !== undefined) {
-      const board = await host.board()
-      if (!('ok' in board)) return board
-      if (board.status.features.replanInstructions !== true)
-        throw new Error('Update the Relay host to send planning instructions.')
-    }
-    return replan(host, scope)
-  })
 
   return () => {
     clearTimeout(timer ?? undefined)

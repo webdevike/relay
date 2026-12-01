@@ -12,7 +12,6 @@ import {
   TicketsServerFrames,
   TicketsStatus,
   type TicketBoardFacts,
-  type TicketPlanProposal,
   type TicketsOpKind,
 } from '@relay/protocol'
 import type { TicketsFallback, TicketsFallbackReason } from '@evaos/contract'
@@ -29,7 +28,6 @@ const TIMEOUT_MS: Partial<Record<TicketsOpKind, number>> = {
   ticket: 60_000, // A fresh detail can also localize its provider attachments.
   summary: 60_000,
   commit: 60_000,
-  replan: 120_000,
 }
 export const DEFAULT_TICKETS_TIMEOUT_MS = 20_000
 
@@ -76,23 +74,6 @@ export async function ask<T extends object>(
 ): Promise<({ source: 'host' } & T) | TicketsFallback> {
   const a = await host.req(op)
   return 'ok' in a ? { source: 'host', ...pick(a.res) } : a
-}
-
-type Refusal = NonNullable<TicketsResult['refused']>
-
-/** `tickets.replan`: Astra's validated proposal, or the host's refusal (not a readable plan). */
-export function replan(
-  host: Pick<HostTickets, 'req'>,
-  scope: { projectId: string; milestoneId?: string | undefined; instruction?: string | undefined },
-): Promise<
-  ({ source: 'host' } & ({ refused: Refusal } | { proposal: TicketPlanProposal })) | TicketsFallback
-> {
-  const op: TicketsOp = { kind: 'replan', ...scope }
-  return ask<{ refused: Refusal } | { proposal: TicketPlanProposal }>(host, op, (res) => {
-    if (res.refused) return { refused: res.refused }
-    if (!res.proposal) throw new Error('The Mini’s Relay Host sent no plan.')
-    return { proposal: res.proposal }
-  })
 }
 
 export function createHostTickets(

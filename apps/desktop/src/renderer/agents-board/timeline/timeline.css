@@ -1,58 +1,28 @@
-/* The Board's Timeline: SVAR's theme plus the Relay task and summary templates. */
+/* The Board's Timeline: Isaac's tickets by release window, on SVAR's gantt with Relay templates. */
 
-.rb-timeline {
-  height: 100%;
+/* The Board page's Timeline view: fills the page under the header. */
+.rb-timeline-pane {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.rb-timeline-note {
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-md) 0;
+}
+
+.rb-release {
+  flex: 1 1 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
   gap: var(--mantine-spacing-xs);
-  padding: var(--mantine-spacing-sm);
-  box-sizing: border-box;
-  outline: none;
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-md) var(--mantine-spacing-md);
 }
 
-.rb-timeline-bar {
+.rb-release-summary {
   display: flex;
-  align-items: center;
-  gap: var(--mantine-spacing-sm);
-  flex-wrap: wrap;
-}
-
-.rb-timeline-legend {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--mantine-spacing-xs);
-}
-.rb-timeline-legend {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  color: var(--mantine-color-dimmed);
-  font-size: var(--eva-fz-label);
-}
-.rb-timeline-legend li {
-  display: inline-flex;
-  align-items: center;
-  gap: calc(var(--mantine-spacing-xs) / 2);
-}
-.rb-timeline-legend i {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-}
-.rb-timeline-hint {
-  margin-inline-start: auto;
-}
-
-.rb-timeline-body {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  gap: var(--mantine-spacing-sm);
-}
-
-.rb-timeline[data-narrow] .rb-timeline-body {
   flex-direction: column;
 }
 
@@ -64,34 +34,6 @@
   border: 1px solid var(--mantine-color-default-border);
   border-radius: var(--mantine-radius-md);
   overflow: hidden;
-}
-
-.rb-timeline-nodate {
-  flex: 0 0 220px;
-  min-height: 0;
-  overflow: auto;
-  display: flex;
-  flex-direction: column;
-  gap: var(--mantine-spacing-xs);
-  padding: var(--mantine-spacing-xs);
-  border: 1px solid var(--mantine-color-default-border);
-  border-radius: var(--mantine-radius-md);
-}
-
-.rb-timeline[data-narrow] .rb-timeline-nodate {
-  flex: 0 0 auto;
-  max-height: 30%;
-}
-
-.rb-nodate-item {
-  display: flex;
-  flex-direction: column;
-  padding: var(--mantine-spacing-xs);
-  border-radius: var(--mantine-radius-sm);
-}
-
-.rb-nodate-item:hover {
-  background: var(--mantine-color-default-hover);
 }
 
 .rb-timeline-chart .wx-willow-dark-theme {
@@ -114,9 +56,9 @@
   --wx-gantt-task-color: transparent;
   --wx-gantt-task-fill-color: transparent;
   --wx-gantt-task-border-color: transparent;
-  --wx-gantt-summary-color: var(--mantine-color-dark-5);
-  --wx-gantt-summary-fill-color: var(--mantine-color-dark-5);
-  --wx-gantt-summary-border-color: var(--mantine-color-dark-4);
+  --wx-gantt-summary-color: var(--mantine-color-gray-2);
+  --wx-gantt-summary-fill-color: var(--mantine-color-gray-2);
+  --wx-gantt-summary-border-color: var(--mantine-color-gray-3);
   --wx-gantt-bar-border-radius: var(--mantine-radius-sm);
   --wx-gantt-bar-shadow: none;
   --wx-gantt-holiday-background: var(--eva-color-surface);
@@ -141,16 +83,14 @@
 .rb-timeline-chart .wx-col-text .wx-text {
   display: flex;
   align-items: center;
-  gap: calc(var(--mantine-spacing-xs) / 2);
   min-width: 0;
 }
-.rb-timeline-chart .wx-col-text .wx-text > span,
-.rb-timeline-ticket {
+.rb-timeline-ticket,
+.rb-release-group {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.rb-timeline-toggle,
 .rb-timeline-ticket {
   border: 0;
   padding: 0;
@@ -158,32 +98,22 @@
   color: inherit;
   font: inherit;
   cursor: pointer;
-}
-.rb-timeline-toggle {
-  flex: none;
-  display: inline-grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  border-radius: var(--mantine-radius-sm);
-}
-.rb-timeline-toggle:hover {
-  background: var(--mantine-color-default-hover);
-}
-.rb-timeline-toggle svg {
-  pointer-events: none;
-}
-.rb-timeline-ticket {
   text-align: start;
 }
 .rb-timeline-ticket:hover {
   text-decoration: underline;
 }
-.rb-timeline-ticket:focus-visible,
-.rb-timeline-toggle:focus-visible {
+.rb-timeline-ticket:focus-visible {
   outline: 2px solid var(--eva-c-ring);
   outline-offset: -2px;
 }
+.rb-release-group {
+  font-weight: var(--eva-fw-semibold);
+}
+.rb-release-group[data-tentative] {
+  color: var(--mantine-color-orange-text);
+}
+
 .rb-timeline-task-bar,
 .rb-timeline-summary-bar {
   display: flex;
@@ -207,9 +137,10 @@
   border-inline-start: 3px solid var(--rb-task-color);
   border-radius: var(--mantine-radius-sm);
 }
-.rb-timeline-task-bar[data-projected] {
-  border: 1px dashed var(--rb-task-color);
-  border-inline-start-width: 3px;
+/* Crosses a regression cutoff: started for one release, ships in the next. */
+.rb-timeline-task-bar[data-spills] {
+  outline: 1px dashed var(--mantine-color-orange-filled);
+  outline-offset: -1px;
 }
 .rb-timeline-task-bar svg {
   flex: none;
@@ -219,15 +150,14 @@
   text-overflow: ellipsis;
 }
 
-/* Milestone targets and today, portaled into SVAR's .wx-area by DateLines; their labels go on
-   the sticky .wx-scale (the time scale), centered on the line in its last row: an empty band
-   (TimelineView's LABEL_BAND) below the dates, so a label never covers a tick or a date. */
+/* Release lines and today, portaled into SVAR's .wx-area by DateLines; their labels go on the
+   sticky .wx-scale (the time scale), in its last row: an empty band below the dates, so a label
+   never covers a tick or a date. */
 .rb-timeline-chart .wx-scale > .wx-row:last-of-type .wx-cell {
   border-right-color: transparent;
 }
 
-/* Date lines and the draft's ghosts run beneath the bars: SVAR's bar layer is lifted above them,
-   so a bar and its label always cover a line or ghost that crosses it. */
+/* Lines, bands and stripes run beneath the bars: SVAR's bar layer is lifted above them. */
 .rb-timeline-chart .wx-area > .wx-bars {
   z-index: 2;
 }
@@ -240,11 +170,12 @@
   z-index: 1;
   pointer-events: none;
 }
-
 .rb-line-release {
   border-left: 2px dashed var(--mantine-color-violet-filled);
 }
-
+.rb-line-released {
+  border-left: 2px dashed var(--mantine-color-gray-6);
+}
 .rb-line-today {
   border-left: 2px solid var(--mantine-color-red-filled);
 }
@@ -263,76 +194,44 @@
   background: var(--mantine-color-body);
   pointer-events: none;
 }
-
 .rb-line-label-release {
   color: var(--mantine-color-violet-text);
 }
-
+.rb-line-label-released {
+  color: var(--mantine-color-dimmed);
+}
 .rb-line-label-today {
   color: var(--mantine-color-red-text);
 }
 
-/* The draft's ghost bars at their new dates, under the bars (over the date lines). */
-.rb-ghost {
+/* A release window's dev days, alternating tints; a holiday week is hatched. */
+.rb-release-band {
   position: absolute;
-  z-index: 1;
-  box-sizing: border-box;
-  border: 1px dashed var(--mantine-color-violet-filled);
-  border-radius: var(--mantine-radius-sm);
-  background: color-mix(in srgb, var(--mantine-color-violet-filled) 20%, transparent);
+  top: 0;
+  bottom: 0;
+  min-height: 100%;
+  background: color-mix(in srgb, var(--mantine-color-teal-filled) 6%, transparent);
   pointer-events: none;
 }
-
-.rb-ghost[data-error] {
-  border-color: var(--mantine-color-red-filled);
-  background: color-mix(in srgb, var(--mantine-color-red-filled) 20%, transparent);
+.rb-release-band[data-odd] {
+  background: color-mix(in srgb, var(--mantine-color-blue-filled) 6%, transparent);
+}
+.rb-release-band[data-tentative] {
+  background: repeating-linear-gradient(
+    45deg,
+    transparent 0 6px,
+    color-mix(in srgb, var(--mantine-color-orange-filled) 10%, transparent) 6px 12px
+  );
 }
 
-.rb-plan {
-  display: flex;
-  flex-direction: column;
-  gap: var(--mantine-spacing-xs);
-  padding: var(--mantine-spacing-xs) var(--mantine-spacing-sm);
-  border: 1px solid var(--mantine-color-violet-outline);
-  border-radius: var(--mantine-radius-md);
-  background: var(--eva-color-surface);
-}
-
-.rb-plan-rows {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  max-height: 160px;
-  overflow: auto;
-  display: flex;
-  flex-direction: column;
-  gap: var(--mantine-spacing-xs);
-}
-
-.rb-plan-key {
-  font-size: var(--eva-fz-label);
-  font-weight: var(--eva-fw-semibold);
-}
-
-.rb-plan-reason {
-  color: var(--mantine-color-dimmed);
-  font-style: italic;
-}
-
-/* The Board page's Timeline view: fills the page under the header. */
-.rb-timeline-pane {
-  flex: 1 1 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.rb-timeline-pane > .rb-timeline {
-  flex: 1 1 0;
-}
-
-.rb-timeline-note {
-  padding: var(--mantine-spacing-xs) var(--mantine-spacing-md) 0;
+/* Regression day: code must be on stage before it starts. */
+.rb-release-regression {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  min-height: 100%;
+  background: color-mix(in srgb, var(--mantine-color-orange-filled) 14%, transparent);
+  pointer-events: none;
 }
 
 /* SVAR's bundled themes name Open Sans and Roboto from its CDN (no network from here, and the CSP

@@ -27,6 +27,7 @@ import { activityEvents, activityInvoke } from './activity'
 import { studioEvents, studioInvoke } from './studio'
 import { draftsInvoke } from './drafts'
 import { linearInvoke } from './linear'
+import { timelineInvoke } from './timeline'
 import { linksEvents, linksInvoke } from './links'
 import { reviewsEvents, reviewsInvoke } from './reviews'
 import { roomsEvents, roomsInvoke } from './rooms'
@@ -66,6 +67,7 @@ export * from './activity'
 export * from './studio'
 export * from './drafts'
 export * from './linear'
+export * from './timeline'
 export * from './links'
 export * from './reviews'
 export * from './rooms'
@@ -114,6 +116,7 @@ export * from './agent-presence'
 
 export const invokeContract = {
   ...linearInvoke,
+  ...timelineInvoke,
   ...linksInvoke,
   ...reviewsInvoke,
   ...appInvoke,

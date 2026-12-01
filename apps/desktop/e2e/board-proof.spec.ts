@@ -19,14 +19,12 @@ import { pickScheme } from './helpers/appearance'
 import { makeEvaFixture } from './helpers/eva-fixture'
 import { FakeRelayHost } from './helpers/fake-relay-host'
 import { REPO_ROOT } from './helpers/paths'
-import { hostProposal, hostViewerId } from './helpers/timeline-proposal'
 
 const PHASE = process.env['PROOF_PHASE'] === 'before' ? 'before' : 'after'
 const AFTER = PHASE === 'after'
 const OUT = path.join(process.env['PROOF_DIR'] ?? path.join(REPO_ROOT, 'proof/linear-board'), PHASE)
 const NOW = '2026-11-27T18:00:00Z'
 const NOW_MS = Date.parse(NOW)
-const DAY_MS = 86_400_000
 const SIZE = { width: 1440, height: 900 }
 // Feature names as strings: the baseline's protocol package doesn't export them.
 const TICKETS = 'tickets'
@@ -195,31 +193,6 @@ function writeLedger(root: string): void {
   }
 }
 
-/** A local calendar day `days` from NOW (`YYYY-MM-DD`). */
-function dayFromNow(days: number): string {
-  const d = new Date(NOW_MS + days * DAY_MS)
-  const pad = (n: number): string => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
-}
-
-/** The Timeline's tickets: "+N" in the fixture is N days from NOW. */
-function timelineTickets(): Json[] {
-  const relative = (v: unknown): unknown =>
-    typeof v === 'string' && /^\+\d+$/.test(v) ? dayFromNow(Number(v.slice(1))) : v
-  const { tickets } = readJson(path.join(TICKET_FIXTURES, 'timeline-board.json')) as {
-    tickets: Json[]
-  }
-  return tickets.map((t) => ({
-    ...t,
-    dueDate: relative(t['dueDate']),
-    startedAt: t['dueDate'] === null ? null : NOW_MS - 3 * DAY_MS,
-    milestone: {
-      ...(t['milestone'] as Json),
-      targetDate: relative((t['milestone'] as Json)['targetDate']),
-    },
-  }))
-}
-
 /** A 1x1 PNG, for the ticket fixtures' drop images. */
 const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
@@ -228,7 +201,7 @@ const PNG = Buffer.from(
 
 let host: FakeRelayHost
 
-type HostMode = 'tickets' | 'fallback' | 'timeline'
+type HostMode = 'tickets' | 'fallback'
 
 const test = base.extend<{ hostMode: HostMode }>({
   hostMode: ['tickets', { option: true }],
@@ -243,13 +216,7 @@ const test = base.extend<{ hostMode: HostMode }>({
       if (hostMode !== 'fallback') host.features.push(TICKETS, TICKETS_WRITES)
     }
     const tickets = boardTickets()
-    host.tickets.board.tickets = hostMode === 'timeline' ? timelineTickets() : tickets
-    // Astra's answer as the host sends it: with its baseline and the account it read the board as.
-    if (hostMode === 'timeline')
-      host.replanProposal = hostProposal(
-        host.tickets.board.tickets,
-        hostViewerId(host.tickets.status),
-      )
+    host.tickets.board.tickets = tickets
     const freshness = host.tickets.status['freshness'] as Json
     freshness['lastSyncAt'] = NOW_MS - 120_000
     host.serveReviews(PR_FIXTURES)
@@ -496,47 +463,6 @@ test.describe('a host without tickets', () => {
     ).toHaveCount(0)
     await shot(shell, 'fallback')
     expect(host.ticketFrames).toEqual([])
-    expectHermetic()
-  })
-})
-
-test.describe('the Timeline', () => {
-  test.use({ hostMode: 'timeline' })
-  // The Timeline lands in its own slice (its fixtures with it): on a branch without it, skip.
-  test.skip(
-    !fs.existsSync(path.join(TICKET_FIXTURES, 'timeline-board.json')),
-    'no Timeline on this branch',
-  )
-
-  test('bars by due date, and Ask Astra to re-plan', async ({ app, shell }) => {
-    test.skip(!AFTER, 'after only')
-    test.setTimeout(120_000)
-    await setup(app, shell)
-    await openPlace(shell, 'board')
-    await expect(shell.locator(sel('agents-board'))).toBeVisible({ timeout: 30_000 })
-    // The Timeline lands in its own slice: without its switch there is nothing to show here.
-    const timelineSwitch = shell.locator(sel('agents-view-timeline'))
-    test.skip((await timelineSwitch.count()) === 0, 'no Timeline on this branch')
-    await timelineSwitch.click()
-    const timeline = shell.locator(sel('timeline'))
-    await expect(timeline).toBeVisible()
-    await expect(shell.locator('.wx-bar[data-id=":ENG-9001"]')).toBeVisible({ timeout: 30_000 })
-    await expect(timeline.locator('.wx-bar[data-id=":ENG-9004"] [data-projected]')).toBeVisible()
-    // Today's label sits on the time scale, never over a bar's text.
-    await expect(shell.locator('.wx-scale [data-line-label="today"]')).toHaveText('Today')
-    await shot(shell, 'timeline')
-
-    await timeline
-      .getByText(/^Beta \(/)
-      .first()
-      .click()
-    await shell.getByRole('button', { name: 'Ask Astra to re-plan' }).click()
-    const panel = shell.locator(sel('plan-panel'))
-    await expect(panel).toHaveAttribute('data-plan', 'reviewingProposal', { timeout: 30_000 })
-    await expect(panel).toContainText('Land Beta by its target date')
-    await expect(panel.locator('[data-plan-row="ENG-9001"]')).toContainText('2027-01-08')
-    await shot(shell, 'timeline-proposal')
-    expect(host.mutations).toEqual([])
     expectHermetic()
   })
 })
