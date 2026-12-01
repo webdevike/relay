@@ -401,8 +401,24 @@ describe('buildBoard', () => {
   })
 
   it('marks old untouched items stale, owners from the registry, and drops old closed tickets', () => {
-    const cards = buildBoard(input())
-    expect(cards.find((c) => c.key === 'ENG-6900')).toMatchObject({ stale: true, agent: 'Nova' })
+    // A ledger ticket no auto-work watches takes its owner from the registry; auto-work's own
+    // agent wins over the registry for a ticket it flagged.
+    const old = item(
+      'ENG-6950',
+      'title: Old ticket\nstage: verify\nmove: isaac\nworkspace: ecardsystems\nlinear: https://linear.app/ecard-systems/issue/ENG-6950/x',
+      '2026-10-20',
+    )
+    const cards = buildBoard(
+      input({
+        items: [...input().items, old],
+        owners: new Map([
+          ['ENG-6950', 'Nova'],
+          ['ENG-6900', 'Nova'],
+        ]),
+      }),
+    )
+    expect(cards.find((c) => c.key === 'ENG-6950')).toMatchObject({ stale: true, agent: 'Nova' })
+    expect(cards.find((c) => c.key === 'ENG-6900')).toMatchObject({ stale: true, agent: 'Astra' })
     expect(cards.find((c) => c.key === 'ENG-6407')).toBeUndefined()
     expect(cards.find((c) => c.key === 'ENG-5000')).toMatchObject({
       column: 'done',

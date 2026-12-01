@@ -130,7 +130,7 @@ describe('board view', () => {
       done: 1,
     })
     const moved = byColumn(shown, (id) => (id === 'item:ENG-4' ? 'progress' : null))
-    expect(moved.progress.map((c) => c.key)).toEqual(['ENG-4', null])
+    expect(moved.progress.map((c) => c.key)).toEqual(['ENG-4', 'relay-board'])
     expect(moved.done).toEqual([])
   })
 
