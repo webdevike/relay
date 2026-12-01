@@ -1,10 +1,10 @@
 import {
   createContext,
-  useCallback,
   useContext,
-  useEffect,
+  useMemo,
   useState,
   type KeyboardEvent,
+  type ReactElement,
   type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
@@ -15,32 +15,34 @@ import type { AgentCard } from '@evaos/contract'
 import { placeOf } from '@evaos/shell-core'
 import { assistantTitle, sendToAssistant } from '../assistants/assistant-send'
 import { openPlace } from '../navigation/navigate'
-import { EvaMenu, EvaModal } from '../overlay'
+import { EvaMenu, EvaPopover } from '../overlay'
 import { COMMENT_AGENT, cardCommentMessage } from './card-comment'
 
 type OpenCardMenu = (card: AgentCard, x: number, y: number) => void
 
-const CardMenu = createContext<OpenCardMenu | null>(null)
+interface CardComments {
+  openMenu: OpenCardMenu
+  /** The card whose comment popover is open, if any. */
+  composing: string | null
+  close: () => void
+}
+
+const CardMenu = createContext<CardComments | null>(null)
 
 /** Opens the card menu at a viewport point; null outside the Board (the drag overlay). */
 export function useCardMenu(): OpenCardMenu | null {
-  return useContext(CardMenu)
+  return useContext(CardMenu)?.openMenu ?? null
 }
 
 /** The comment Isaac writes on a card for Astra. Enter sends, Shift+Enter starts a new line. */
-function CommentComposer({ card, onClose }: { card: AgentCard | null; onClose: () => void }) {
+function CommentComposer({ card, onClose }: { card: AgentCard; onClose: () => void }) {
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  useEffect(() => {
-    setText('')
-    setBusy(false)
-    setError(null)
-  }, [card?.id])
   const who = assistantTitle(COMMENT_AGENT)
   const empty = text.trim() === ''
   const send = async (): Promise<void> => {
-    if (!card || busy || empty) return
+    if (busy || empty) return
     setBusy(true)
     setError(null)
     const failed = await sendToAssistant(COMMENT_AGENT, cardCommentMessage(card, text))
@@ -57,15 +59,10 @@ function CommentComposer({ card, onClose }: { card: AgentCard | null; onClose: (
     void send()
   }
   return (
-    <EvaModal
-      opened={card !== null}
-      onClose={onClose}
-      title={`Comment to ${who}`}
-      size={460}
-      testid="card-comment-modal"
-    >
-      <Text size="sm" c="dimmed" lineClamp={2} className="eva-ab-comment-card">
-        {card ? (card.key ? `${card.key} ${card.title}` : card.title) : ''}
+    <>
+      <Text size="sm" fw={600}>{`Comment to ${who}`}</Text>
+      <Text size="xs" c="dimmed" lineClamp={2} className="eva-ab-comment-card">
+        {card.key ? `${card.key} ${card.title}` : card.title}
       </Text>
       <Textarea
         data-autofocus
@@ -74,7 +71,7 @@ function CommentComposer({ card, onClose }: { card: AgentCard | null; onClose: (
         placeholder={`${who} gets the card's ticket and PR links with it`}
         autosize
         minRows={3}
-        maxRows={10}
+        maxRows={8}
         value={text}
         onChange={(e) => setText(e.currentTarget.value)}
         onKeyDown={onKey}
@@ -90,10 +87,11 @@ function CommentComposer({ card, onClose }: { card: AgentCard | null; onClose: (
         </Text>
       ) : null}
       <div className="eva-ab-comment-actions">
-        <Button variant="default" onClick={onClose}>
+        <Button size="xs" variant="default" onClick={onClose}>
           Cancel
         </Button>
         <Button
+          size="xs"
           loading={busy}
           disabled={empty}
           data-testid="card-comment-send"
@@ -102,22 +100,55 @@ function CommentComposer({ card, onClose }: { card: AgentCard | null; onClose: (
           Send
         </Button>
       </div>
-    </EvaModal>
+    </>
+  )
+}
+
+/**
+ * Wraps a Board card so its comment composer opens as a popover beside it, following the card as
+ * the board scrolls. Outside the Board (the drag overlay) it is just the card.
+ */
+export function CardCommentAnchor({ card, children }: { card: AgentCard; children: ReactElement }) {
+  const ctx = useContext(CardMenu)
+  if (!ctx) return children
+  const opened = ctx.composing === card.id
+  return (
+    <EvaPopover
+      opened={opened}
+      onChange={(o) => {
+        if (!o) ctx.close()
+      }}
+      position="right-start"
+      width={340}
+      trapFocus
+    >
+      <EvaPopover.Target>{children}</EvaPopover.Target>
+      <EvaPopover.Dropdown data-testid="card-comment-popover">
+        {opened ? <CommentComposer card={card} onClose={ctx.close} /> : null}
+      </EvaPopover.Dropdown>
+    </EvaPopover>
   )
 }
 
 /**
  * The Board cards' right-click menu (also Shift+F10 or the context-menu key on a focused card):
- * "Comment to Astra" opens a composer whose words go to Astra's thread as Isaac's turn, headed by
- * the card's key, title and links; then her chat opens for him to carry on there.
+ * "Comment to Astra" opens a composer popover at the card whose words go to Astra's thread as
+ * Isaac's turn, headed by the card's key, title and links; then her chat opens for him to carry on.
  */
 export function CardCommentMenu({ children }: { children: ReactNode }) {
   const [menu, setMenu] = useState<{ card: AgentCard; x: number; y: number } | null>(null)
-  const [composing, setComposing] = useState<AgentCard | null>(null)
-  const open = useCallback<OpenCardMenu>((card, x, y) => setMenu({ card, x, y }), [])
+  const [composing, setComposing] = useState<string | null>(null)
+  const value = useMemo<CardComments>(
+    () => ({
+      openMenu: (card, x, y) => setMenu({ card, x, y }),
+      composing,
+      close: () => setComposing(null),
+    }),
+    [composing],
+  )
   const who = assistantTitle(COMMENT_AGENT)
   return (
-    <CardMenu.Provider value={open}>
+    <CardMenu.Provider value={value}>
       {children}
       {/* Portalled to the body: a transformed ancestor would shift the fixed anchor off the pointer. */}
       {createPortal(
@@ -142,7 +173,7 @@ export function CardCommentMenu({ children }: { children: ReactNode }) {
               data-testid="card-menu-comment"
               leftSection={<IconMessageForward size={16} stroke={1.5} />}
               onClick={() => {
-                setComposing(menu?.card ?? null)
+                setComposing(menu?.card.id ?? null)
                 setMenu(null)
               }}
             >
@@ -152,7 +183,6 @@ export function CardCommentMenu({ children }: { children: ReactNode }) {
         </EvaMenu>,
         document.body,
       )}
-      <CommentComposer card={composing} onClose={() => setComposing(null)} />
     </CardMenu.Provider>
   )
 }

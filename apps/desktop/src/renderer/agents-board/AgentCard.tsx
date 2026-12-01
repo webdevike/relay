@@ -10,7 +10,7 @@ import { cardPlace, waitingPlace } from '../tickets/ticket-place'
 import { CardChips, CardKeyRow, PILL_TONE, StatusCircle } from './CardChips'
 import { WaitChip } from './WaitChip'
 import { useAgentsBoard } from './agents-store'
-import { useCardMenu } from './CardCommentMenu'
+import { CardCommentAnchor, useCardMenu } from './CardCommentMenu'
 import { footLabel, needsOf, waitingOf } from './board-view'
 
 /** The drag sensor's start distance: a press that moves less is a click. */
@@ -165,48 +165,52 @@ export function AgentCardView({
     }
   }
   return (
-    <Tooltip label={card.dragBlock ?? ''} opened={why && blocked} multiline maw={280}>
-      <div
-        ref={drag.setNodeRef}
-        {...drag.attributes}
-        role="button"
-        tabIndex={0}
-        aria-roledescription={blocked ? undefined : 'draggable card'}
-        // Can't be dragged, but still opens: not a disabled control.
-        aria-disabled={undefined}
-        className="eva-ab-card"
-        data-active={active || undefined}
-        data-dragging={drag.isDragging || undefined}
-        data-drag-block={blocked || undefined}
-        data-testid={`agents-card-${card.key}`}
-        onClick={(event) => {
-          if (event.detail === 0 || !blockedDrag.current) onOpen()
-        }}
-        onKeyDown={onKey}
-        onContextMenu={onContextMenu}
-        onMouseDown={(event) => {
-          if (!(event.target as Element).closest('button, a')) drag.listeners?.onMouseDown?.(event)
-        }}
-        onTouchStart={(event) => {
-          if (!(event.target as Element).closest('button, a')) drag.listeners?.onTouchStart?.(event)
-        }}
-        onPointerDown={(e) => {
-          if ((e.target as Element).closest('button, a')) return
-          blockedDrag.current = false
-          setWhy(false)
-          press.current = { x: e.clientX, y: e.clientY }
-        }}
-        onPointerMove={onMove}
-        onPointerUp={() => {
-          press.current = null
-        }}
-        onPointerLeave={() => {
-          press.current = null
-          setWhy(false)
-        }}
-      >
-        <CardFace card={card} now={now} onOpen={onOpen} />
-      </div>
-    </Tooltip>
+    <CardCommentAnchor card={card}>
+      <Tooltip label={card.dragBlock ?? ''} opened={why && blocked} multiline maw={280}>
+        <div
+          ref={drag.setNodeRef}
+          {...drag.attributes}
+          role="button"
+          tabIndex={0}
+          aria-roledescription={blocked ? undefined : 'draggable card'}
+          // Can't be dragged, but still opens: not a disabled control.
+          aria-disabled={undefined}
+          className="eva-ab-card"
+          data-active={active || undefined}
+          data-dragging={drag.isDragging || undefined}
+          data-drag-block={blocked || undefined}
+          data-testid={`agents-card-${card.key}`}
+          onClick={(event) => {
+            if (event.detail === 0 || !blockedDrag.current) onOpen()
+          }}
+          onKeyDown={onKey}
+          onContextMenu={onContextMenu}
+          onMouseDown={(event) => {
+            if (!(event.target as Element).closest('button, a'))
+              drag.listeners?.onMouseDown?.(event)
+          }}
+          onTouchStart={(event) => {
+            if (!(event.target as Element).closest('button, a'))
+              drag.listeners?.onTouchStart?.(event)
+          }}
+          onPointerDown={(e) => {
+            if ((e.target as Element).closest('button, a')) return
+            blockedDrag.current = false
+            setWhy(false)
+            press.current = { x: e.clientX, y: e.clientY }
+          }}
+          onPointerMove={onMove}
+          onPointerUp={() => {
+            press.current = null
+          }}
+          onPointerLeave={() => {
+            press.current = null
+            setWhy(false)
+          }}
+        >
+          <CardFace card={card} now={now} onOpen={onOpen} />
+        </div>
+      </Tooltip>
+    </CardCommentAnchor>
   )
 }
