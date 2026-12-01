@@ -106,13 +106,16 @@ export class FakeLinear {
     return [...this.members.values()].filter((n) => Date.parse(String(n["updatedAt"])) > after).sort((a, b) => Date.parse(String(b["updatedAt"])) - Date.parse(String(a["updatedAt"])));
   }
 
-  /** The issues of `pool` a by-key filter names (alone or inside an `and`); no keys: the whole pool. */
+  /** The issues of `pool` a by-key filter names (alone or inside an `and`, each key one `and`); no keys: the whole pool. */
   private keyed(pool: Map<string, Json>, v: Json): Json[] {
-    type KeyClause = { team?: { key: { eq: string } }; number?: { eq: number } };
+    type KeyPart = { team?: { key: { eq: string } }; number?: { eq: number } };
+    type KeyClause = KeyPart & { and?: KeyPart[] };
+    const part = (c: KeyClause): KeyPart => (c.and === undefined ? c : (Object.assign({}, ...c.and) as KeyPart));
     const filter = v["filter"] as { or?: KeyClause[]; and?: { or?: KeyClause[] }[] };
-    const clauses = [filter.or, ...(filter.and ?? []).map((f) => f.or)].find((or) => or?.[0]?.team !== undefined);
+    const clauses = [filter.or, ...(filter.and ?? []).map((f) => f.or)].find((or) => or?.[0] !== undefined && part(or[0]).team !== undefined);
     if (clauses === undefined) return [...pool.values()];
-    return clauses.flatMap((f) => {
+    return clauses.flatMap((c) => {
+      const f = part(c);
       const node = pool.get(`${f.team?.key.eq ?? ""}-${String(f.number?.eq)}`);
       return node === undefined ? [] : [node];
     });

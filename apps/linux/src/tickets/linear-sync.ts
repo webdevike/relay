@@ -2,15 +2,15 @@
 // he follows or whose comments link his profile, changed since the watermark (30 days back on a
 // first run, plus his open assigned ones), 25 per page and at most 8 pages a cycle. The watermark
 // (newest updatedAt - 60 s) moves only after a full pass; a cut-short pass resumes from its cursor
-// with the same filter next cycle. Every cycle also lists his open assigned issues (id-only, 100 a
-// page) and reads the ones the store lacks by key, so his whole open queue (with estimates) is on the
-// board however old it is. Watched keys (agent cards) are read by key each cycle; the
+// with the same filter next cycle. Watched keys (agent cards) are read by key each cycle; the
 // notifications (100) are read each cycle for attention, and the issues they touched since the
 // notice checkpoint (stored ones, and new ones that mention Isaac) are read by key before the
-// checkpoint moves past them. Every 30 minutes the stored keys are checked against the same
-// membership in batches of 50 (id-only), so it completes however many issues Isaac has, and what
-// left is tombstoned (never an open assigned one); a key Linear no longer answers (access lost) is
-// tombstoned when seen.
+// checkpoint moves past them. Every 30 minutes the membership pass lists his open assigned issues
+// (id-only, 100 a page) and reads the ones the store lacks by key, so his whole open queue (with
+// estimates) is on the board however old it is; then the other stored keys are checked against the
+// same membership in batches of 50 (id-only), so it completes however many issues Isaac has, and
+// what left is tombstoned (never an open assigned one); a key Linear no longer answers (access
+// lost) is tombstoned when seen.
 
 import { TERMINAL_TICKET_STATE_TYPES, type Ticket, type TicketComment, type TicketDetail, type TicketPrRef, type TicketStateType } from "@relay/protocol";
 import { redactUrls, rewriteImages } from "@relay/protocol/markdown-images";
@@ -35,7 +35,7 @@ const MAX_KEY_CALLS = 2;
 const RECONCILE_KEYS = 50;
 const KEPT_COMMENTS = 50;
 const MAX_TEAMS = 20;
-/** Open assigned issues listed per page, and pages a cycle (MAX_TICKETS). */
+/** Open assigned issues listed per page, and pages a membership pass (MAX_TICKETS). */
 const ASSIGNED_PAGE = 100;
 const ASSIGNED_MAX_PAGES = 5;
 
@@ -380,16 +380,11 @@ export async function readIssueDetail(gql: LinearGql, key: string, viewerId: str
 }
 
 export class LinearSync {
-  /** The open assigned keys the last cycle listed; the membership pass never drops them. */
-  private openAssigned: ReadonlySet<string> = new Set();
-
   constructor(private readonly deps: LinearSyncDeps) {}
 
   /** One cycle's Linear reads; answers whether the membership pass is due. */
   async pass(viewer: LinearViewer, watched: readonly string[], signal?: AbortSignal): Promise<{ reconcileDue: boolean }> {
     await this.changed(viewer, signal);
-    abortIf(signal);
-    await this.assigned(viewer, signal);
     abortIf(signal);
     await this.byKeys(viewer, watched);
     abortIf(signal);
@@ -425,11 +420,11 @@ export class LinearSync {
   }
 
   /**
-   * Every open issue assigned to the viewer, listed id-only each cycle; the ones the store lacks are
-   * read by key (at most 100 a cycle, the rest the next). Once stored they are members, so the
-   * changed pass brings their later changes.
+   * Every open issue assigned to the viewer, listed id-only; the ones the store lacks are read by
+   * key (at most 100 a pass, the rest the next). Once stored they are members, so the changed pass
+   * brings their later changes. Answers the listed keys.
    */
-  private async assigned(viewer: LinearViewer, signal: AbortSignal | undefined): Promise<void> {
+  private async assigned(viewer: LinearViewer, signal: AbortSignal | undefined): Promise<string[]> {
     const keys: string[] = [];
     let after: string | null = null;
     for (let page = 0; page < ASSIGNED_MAX_PAGES; page++) {
@@ -439,9 +434,9 @@ export class LinearSync {
       if (!issues.pageInfo.hasNextPage) break;
       after = issues.pageInfo.endCursor;
     }
-    this.openAssigned = new Set(keys);
     const missing = keys.filter((k) => this.deps.store.issue(k) === undefined);
     if (missing.length > 0) await this.byKeys(viewer, missing);
+    return keys;
   }
 
   /**
@@ -511,14 +506,17 @@ export class LinearSync {
   }
 
   /**
-   * Id-only membership (the first-pass filter from now) of the stored keys, 50 per call: stored
-   * issues outside it are tombstoned, except watched ones and those a kept notification mentions
-   * Isaac on. Bounded by the store's size, so it finishes whatever Isaac's membership is.
+   * Isaac's open assigned issues (`assigned`), then id-only membership (the first-pass filter from
+   * now) of the other stored keys, 50 per call: stored issues outside it are tombstoned, except
+   * watched ones and those a kept notification mentions Isaac on. Bounded by the store's size, so it
+   * finishes whatever Isaac's membership is. While the first full pass runs, its filter is already
+   * bringing every open assigned issue, so the listing waits for it.
    */
   async reconcile(viewer: LinearViewer, watched: readonly string[], signal?: AbortSignal): Promise<void> {
     const store = this.deps.store;
+    const assigned = store.sync.cursor?.first === true ? [] : await this.assigned(viewer, signal);
     const membershipNow = issueFilter(viewer, this.deps.now() - LOOKBACK_MS, true);
-    const keep = new Set([...watched, ...this.openAssigned, ...store.sync.notices.filter((n) => MENTION_NOTICES.has(n.type)).map((n) => n.issueKey)]);
+    const keep = new Set([...watched, ...assigned, ...store.sync.notices.filter((n) => MENTION_NOTICES.has(n.type)).map((n) => n.issueKey)]);
     const stored = store.keys().filter((k) => !keep.has(k));
     const members = new Set<string>();
     for (let i = 0; i < stored.length; i += RECONCILE_KEYS) {

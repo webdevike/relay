@@ -838,12 +838,12 @@ the current device. They never use either provider's write gate.
   is reconciled and never reapplied, except a stable-id create (comment, new issue) at its approved revision.
   Confirms name the live target and show the full text and every plan row; a change too large to show is refused.
 - Sync (`docs/state-machines/tickets-sync.md`): every 120 s +-10%; Linear issues assigned to, followed by or
-  mentioning Isaac, 25 per page and at most 8 pages a cycle (30 days back on the first pass), every open issue
-  assigned to him (listed id-only, the ones not stored read by key), watched keys, the last 100 notifications
-  (their issues read before the checkpoint moves) and team states; every 30 minutes the stored keys are checked
-  against membership 50 per call and what left is tombstoned (never an open assigned one). A ticket Linear refuses
-  to show is evicted; only outages serve the stored copy. GitHub: one batched probe per 20 linked PRs, full facts
-  only when a PR's fingerprint changed.
+  mentioning Isaac, 25 per page and at most 8 pages a cycle (30 days back on the first pass), watched keys, the
+  last 100 notifications (their issues read before the checkpoint moves) and team states; every 30 minutes every
+  open issue assigned to him is listed id-only (100 per call, the ones not stored read by key, after the first
+  pass finished), the other stored keys are checked against membership 50 per call and what left is tombstoned
+  (never an open assigned one). A ticket Linear refuses to show is evicted; only outages serve the stored copy.
+  GitHub: one batched probe per 20 linked PRs, full facts only when a PR's fingerprint changed.
 - Releases (`{kind:"releases"}`, advertised as `tickets.releases` with the synced board): the Board Timeline's
   release facts. Days of successful `Production Deployment` runs on main of
   `eCardSystems/node-client-api-service` (`gh run list`, the host's local days, kept 10 minutes) and the cadence
