@@ -40,6 +40,7 @@ import {
   type SyncedTickets,
 } from './derive'
 import type { LinearStates } from './linear-states'
+import { agentHandled } from './agent-handled'
 
 /** File and source bursts become one `agents.changed`. */
 const CHANGED_DEBOUNCE_MS = 400
@@ -336,6 +337,7 @@ export function registerAgentsBoard(
       linear: (key) => (synced ? null : linear.get(key)),
       linearStarted: synced ? [] : linear.started(),
       tickets: synced,
+      agentHandled: agentHandled(ctx.config),
     })
     if (synced) watch(watchKeys(cards))
     else linear.want(linearKeys(cards))

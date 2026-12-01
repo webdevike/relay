@@ -358,6 +358,8 @@ export interface BoardInput {
   /** Isaac's In Progress Linear tickets (the ones auto-work would pick up; fallback only). */
   linearStarted: readonly LinearIssue[]
   tickets: SyncedTickets | null
+  /** Agent Needs reasons Isaac marked handled: ticket key to the reason's evidence. */
+  agentHandled: ReadonlyMap<string, string>
 }
 
 const ENG_KEY = /^[A-Z][A-Z0-9]*-\d+$/
@@ -463,24 +465,40 @@ function waitingOf(w: WaitingMention | undefined): CardTicket['waiting'] {
   }
 }
 
-/** The host's Needs you, else the agent card's own Needs reason (evidence: the reason's hash). */
-function needsYouOf(n: NeedsYou | null, agentReason: string | null): CardTicket['needsYou'] {
+/**
+ * The host's Needs you, else the agent card's own Needs reason (evidence: the reason's hash),
+ * unless Isaac marked that same reason handled (`handled`: its evidence).
+ */
+function needsYouOf(
+  n: NeedsYou | null,
+  agentReason: string | null,
+  handled: string | null,
+): CardTicket['needsYou'] {
   if (n) {
     const action = { kind: n.action.kind, label: cut(n.action.label, 200), pr: n.action.pr ?? null }
     return { kind: n.kind, text: cut(n.text, 200), action, evidence: n.evidence }
   }
   if (!agentReason) return null
   const hash = createHash('sha256').update(agentReason).digest('hex').slice(0, 16)
+  const evidence = `agent:${hash}`
+  if (evidence === handled) return null
   return {
     kind: 'agent',
     text: cut(agentReason, 200),
     action: { kind: 'open', label: 'Open', pr: null },
-    evidence: `agent:${hash}`,
+    evidence,
   }
 }
 
-/** A card's ticket facts from the host's board; `agentReason`: the agent card's Needs reason. */
-export function cardTicket(t: TicketBoardFacts, agentReason: string | null): CardTicket {
+/**
+ * A card's ticket facts from the host's board; `agentReason`: the agent card's Needs reason,
+ * `handled`: the evidence of the agent reason Isaac marked handled on this ticket.
+ */
+export function cardTicket(
+  t: TicketBoardFacts,
+  agentReason: string | null,
+  handled: string | null = null,
+): CardTicket {
   const { project: p, milestone: m, parent, children } = t
   const done = children.filter((c) => c.done).length
   return {
@@ -503,7 +521,7 @@ export function cardTicket(t: TicketBoardFacts, agentReason: string | null): Car
     updatedAt: t.updatedAt,
     prs: t.prFacts.map(cardPr),
     waiting: waitingOf(t.attention.waiting[0]),
-    needsYou: needsYouOf(t.attention.needsYou, agentReason),
+    needsYou: needsYouOf(t.attention.needsYou, agentReason, handled),
   }
 }
 
@@ -789,7 +807,13 @@ function itemCard(key: string, ctx: Ctx): AgentCard | null {
     running: step === 'working',
     links: [...links.flat(), ...ledgerLinks(key, f.facts.item)].slice(0, 12),
     // Waiting on Isaac is no column of its own: the card's Needs you chip says it.
-    ticket: t ? cardTicket(t, step === 'needs' ? place.reason : null) : null,
+    ticket: t
+      ? cardTicket(
+          t,
+          step === 'needs' ? place.reason : null,
+          ctx.input.agentHandled.get(key) ?? null,
+        )
+      : null,
     openTarget: ENG_KEY.test(key) ? { kind: 'ticket', key } : { kind: 'item', id: key },
     dragBlock: itemDragBlock(key, ctx),
   }

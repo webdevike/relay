@@ -331,6 +331,7 @@ describe('buildBoard', () => {
     linear: () => null,
     linearStarted: [],
     tickets: null,
+    agentHandled: new Map(),
     ...over,
   })
 

@@ -24,6 +24,7 @@ import {
   REVIEWS_MEDIA_DIR,
   UNAVAILABLE_MEDIA,
 } from '../reviews/review-media'
+import { isAgentNeeds, markAgentHandled } from '../agents-board/agent-handled'
 import {
   ask,
   createHostTickets,
@@ -142,9 +143,13 @@ export function registerTicketsIpc(
       previousSeenAt: res.previousSeenAt ?? null,
     })),
   )
-  handle(ctx, 'tickets.handled', ({ target, undo }) =>
-    ask(host, { kind: 'handled', target: HandledTarget.parse(target), undo }, () => ({})),
-  )
+  handle(ctx, 'tickets.handled', ({ target, undo }) => {
+    const t = HandledTarget.parse(target)
+    if (!isAgentNeeds(t)) return ask(host, { kind: 'handled', target: t, undo }, () => ({}))
+    // The host never sees an agent card's own reason: main keeps its Mark as handled.
+    markAgentHandled(ctx.config, t, undo)
+    return { source: 'host' as const }
+  })
   const write = (op: Extract<TicketsOp, { kind: 'prepare' | 'commit' }>) => {
     if (frames.hostHas(TICKETS_DISCUSSION_FEATURE) && !ticketDiscussionMutation(op.mutation.kind)) {
       return {
