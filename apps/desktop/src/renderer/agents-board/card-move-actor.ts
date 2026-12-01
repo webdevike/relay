@@ -17,7 +17,7 @@ import {
   type PrepareResult,
   type SetStateMutation,
 } from './card-move.machine'
-import { staysPut, targetState, type TeamState } from './column-states'
+import { targetState, type TeamState } from './column-states'
 import { agentsBoardStore } from './agents-store'
 
 /** The Linear account the Board shows (the host's `tickets.status` identity); writes carry it. */
@@ -85,8 +85,7 @@ async function resolve(card: AgentCard, to: AgentColumn): Promise<MoveResolution
   if (target.kind === 'none') return { kind: 'stays', message: target.message }
   if (target.kind === 'ambiguous') return target
   const { id, name, type } = target
-  const message = staysPut(card, to, target)
-  return message ? { kind: 'stays', message } : { kind: 'state', state: { id, name, type } }
+  return { kind: 'state', state: { id, name, type } }
 }
 
 async function prepare(mutation: SetStateMutation): Promise<PrepareResult> {

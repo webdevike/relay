@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import type { ActivityItem } from '@evaos/chat-core/activity'
 import type { LinearIssue } from '@evaos/contract'
-import { TicketBoardFacts, type TicketPrFacts } from '@relay/protocol'
+import { TicketBoardFacts, TicketTeam, type TicketPrFacts } from '@relay/protocol'
 import type { PrFacts } from '../context-popover/gh'
 import { parseItem, type Item } from '../context-popover/items'
 import {
@@ -120,8 +121,30 @@ const ticket = (key: string, s: { state?: string; type?: string }): TicketBoardF
     attention: { waiting: [], needsYou: null },
   })
 
-describe('placeTicket', () => {
-  it('puts a ticket Linear finished in Done, whatever else is true', () => {
+/** eCard's ENG workflow as the host syncs it (TicketTeam.states, with Linear's positions). */
+const ENG_TEAM = TicketTeam.parse({
+  id: 'team-eng',
+  key: 'ENG',
+  states: (
+    [
+      ['Design Review', 'started', -1001.47],
+      ['Triage', 'triage', 0],
+      ['Backlog', 'backlog', 0],
+      ['Todo', 'unstarted', 1],
+      ['In Progress', 'started', 2],
+      ['Done', 'completed', 3],
+      ['Canceled', 'canceled', 4],
+      ['In Review', 'started', 1002],
+      ['In QA', 'started', 1088.69],
+      ['Approval Required', 'started', 2022.16],
+      ['Parking Lot', 'backlog', 2963.84],
+    ] as const
+  ).map(([name, type, position]) => ({ id: `state-${name}`, name, type, color: '#fff', position })),
+})
+const ENG_STATES = ENG_TEAM.states
+
+describe('placeTicket (agent facts; a Linear state, when there is one, picks the column)', () => {
+  it('calls a ticket Linear finished done, whatever else is true', () => {
     const p = placeTicket(
       facts({
         item: item('ENG-1', 'stage: 9 PR\nmove: isaac'),
@@ -129,27 +152,27 @@ describe('placeTicket', () => {
         run: run(),
       }),
     )
-    expect(p.column).toBe('done')
+    expect(p.step).toBe('done')
     expect(p.pill.label).toBe('Done')
   })
 
-  it('puts a ticket with a session waiting on Isaac in Needs Isaac, a running one in Working', () => {
+  it('marks a ticket with a session waiting on Isaac as needing him, a running one as working', () => {
     const waiting = placeTicket(
       facts({
         item: item('ENG-1', 'move: eva'),
         run: run({ status: 'waiting', intent: 'Pick a design' }),
       }),
     )
-    expect(waiting).toMatchObject({ column: 'needs', reason: 'Pick a design' })
+    expect(waiting).toMatchObject({ step: 'needs', reason: 'Pick a design' })
     const working = placeTicket(
       facts({ item: item('ENG-1', 'move: isaac'), watch: { phase: 'pre-review' }, run: run() }),
     )
-    expect(working).toMatchObject({ column: 'working', pill: { label: 'Pre-review' } })
+    expect(working).toMatchObject({ step: 'working', pill: { label: 'Pre-review' } })
   })
 
-  it('counts an auto-work kickoff still running as Working with no run listed', () => {
+  it('counts an auto-work kickoff still running as working with no run listed', () => {
     const p = placeTicket(facts({ kickoff: { state: 'running', phase: 'intake' } }))
-    expect(p).toMatchObject({ column: 'working', pill: { label: 'Intake' } })
+    expect(p).toMatchObject({ step: 'working', pill: { label: 'Intake' } })
   })
 
   it('asks Isaac when restarts ran out, QA bounced, or the ledger says his move', () => {
@@ -172,7 +195,7 @@ describe('placeTicket', () => {
       }),
     )
     expect(bounced).toMatchObject({
-      column: 'needs',
+      step: 'needs',
       pill: { label: 'QA bounced' },
       reason: 'Steve: broken',
     })
@@ -180,21 +203,21 @@ describe('placeTicket', () => {
       facts({ item: item('ENG-1', 'stage: 9 PR\nmove: isaac\nnext: Review draft #253') }),
     )
     expect(mine).toMatchObject({
-      column: 'needs',
+      step: 'needs',
       pill: { label: 'Review' },
       reason: 'Review draft #253',
     })
   })
 
-  it('puts merged work, post-review and Linear In QA in Merged/QA', () => {
+  it('puts merged work, post-review and Linear In QA in QA', () => {
     expect(
       placeTicket(
         facts({ item: item('ENG-1', 'stage: 9 PR\nmove: eva'), pr: pr({ state: 'MERGED' }) }),
-      ).column,
+      ).step,
     ).toBe('qa')
     expect(
       placeTicket(facts({ item: item('ENG-1', 'move: eva'), watch: { phase: 'post-review' } }))
-        .column,
+        .step,
     ).toBe('qa')
     const qa = placeTicket(
       facts({
@@ -202,15 +225,15 @@ describe('placeTicket', () => {
         linear: { state: 'In QA', stateType: 'started' },
       }),
     )
-    expect(qa).toMatchObject({ column: 'qa', pill: { label: 'In QA' } })
+    expect(qa).toMatchObject({ step: 'qa', pill: { label: 'In QA' } })
     expect(
       placeTicket(facts({ item: item('ENG-1', 'stage: 11 After merge\nmove: steve') })).pill.label,
     ).toBe('Waiting on Steve')
   })
 
-  it('puts a ready PR, in-review phase or someone else reviewing in In review', () => {
+  it('puts a ready PR, in-review phase or someone else reviewing in review', () => {
     expect(
-      placeTicket(facts({ item: item('ENG-1', 'stage: 9 PR\nmove: eva'), pr: pr() })).column,
+      placeTicket(facts({ item: item('ENG-1', 'stage: 9 PR\nmove: eva'), pr: pr() })).step,
     ).toBe('review')
     const changes = placeTicket(
       facts({ item: item('ENG-1', 'move: eva'), pr: pr({ decision: 'CHANGES_REQUESTED' }) }),
@@ -219,33 +242,33 @@ describe('placeTicket', () => {
     const noah = placeTicket(
       facts({ item: item('ENG-1', 'stage: 10 Review\nmove: noah'), pr: pr({ draft: true }) }),
     )
-    expect(noah).toMatchObject({ column: 'review', pill: { label: 'Waiting on Noah' } })
+    expect(noah).toMatchObject({ step: 'review', pill: { label: 'Waiting on Noah' } })
   })
 
   it("queues the agent's own move with nothing running, and In Progress tickets with no work", () => {
     const draft = placeTicket(
       facts({ item: item('ENG-1', 'stage: 9 PR\nmove: eva'), pr: pr({ draft: true }) }),
     )
-    expect(draft).toMatchObject({ column: 'queued', pill: { label: 'Draft PR' } })
+    expect(draft).toMatchObject({ step: 'queued', pill: { label: 'Draft PR' } })
     const fresh = placeTicket(facts({ unstarted: true }))
-    expect(fresh).toMatchObject({ column: 'queued', pill: { label: 'Not started' } })
+    expect(fresh).toMatchObject({ step: 'queued', pill: { label: 'Not started' } })
   })
 
   it('calls a ticket with a closed ledger that auto-work stopped watching Done', () => {
-    expect(placeTicket(facts({ watch: { phase: 'unwatched' } })).column).toBe('done')
-    expect(placeTicket(facts({ watch: { phase: 'in-review' } })).column).toBe('review')
+    expect(placeTicket(facts({ watch: { phase: 'unwatched' } })).step).toBe('done')
+    expect(placeTicket(facts({ watch: { phase: 'in-review' } })).step).toBe('review')
   })
 })
 
 describe('runs', () => {
   it('places runs of their own by status', () => {
-    expect(placeRun(run()).column).toBe('working')
-    expect(placeRun(run({ status: 'waiting' })).column).toBe('needs')
+    expect(placeRun(run()).step).toBe('working')
+    expect(placeRun(run({ status: 'waiting' })).step).toBe('needs')
     expect(placeRun(run({ status: 'failed' }))).toMatchObject({
-      column: 'done',
+      step: 'done',
       pill: { label: 'Failed' },
     })
-    expect(placeRun(run({ status: 'done' })).column).toBe('done')
+    expect(placeRun(run({ status: 'done' })).step).toBe('done')
   })
 
   it('finds ticket keys in session and helper names', () => {
@@ -326,7 +349,12 @@ describe('buildBoard', () => {
     const cards = buildBoard(input())
     const ticket = cards.find((c) => c.key === 'ENG-6832')!
     // Fix254Review names the PR auto-work watches (#254), so it is working on this ticket.
-    expect(ticket).toMatchObject({ column: 'working', session: 'Fix254Review', agent: 'Astra' })
+    expect(ticket).toMatchObject({
+      column: 'progress',
+      running: true,
+      session: 'Fix254Review',
+      agent: 'Astra',
+    })
     // Every run opens something, so both runs on it are links.
     expect(ticket.links.map((l) => l.kind)).toEqual([
       'linear',
@@ -341,12 +369,48 @@ describe('buildBoard', () => {
     expect(own).toEqual(['AgentKanban'])
   })
 
+  it('leaves out an assistant’s own thread and keeps the runs she starts', () => {
+    const activity = (
+      id: string,
+      title: string,
+      open: ActivityItem['open'],
+      kind: Run['kind'] = 'session',
+    ): Run => {
+      const item: ActivityItem = {
+        id,
+        kind,
+        owner: 'assistant:nova',
+        title,
+        status: 'working',
+        intent: 'Talking with Isaac',
+        startedAt: NOW,
+        updatedAt: NOW,
+        open,
+      }
+      return run({ id, kind, title, open: { kind: 'activity', item } })
+    }
+    const runs = [
+      // The host lists Nova's thread as a working session titled "Nova" while she talks.
+      activity('session:t1', 'Nova', { to: 'chat', thread: 'assistant:nova', session: 't1' }),
+      // A session she started for work, and her helper.
+      activity('session:s2', 'Board pass', { to: 'chat', thread: 'session:s2', session: 's2' }),
+      activity(
+        'helper:/s/Spike.jsonl',
+        'Spike',
+        { to: 'subagent', file: '/s/Spike.jsonl', name: 'Spike' },
+        'helper',
+      ),
+    ]
+    const own = buildBoard(input({ runs })).filter((c) => c.key === null)
+    expect(own.map((c) => c.title).sort()).toEqual(['Board pass', 'Spike'])
+  })
+
   it('marks old untouched items stale, owners from the registry, and drops old closed tickets', () => {
     const cards = buildBoard(input())
     expect(cards.find((c) => c.key === 'relay-rooms')).toMatchObject({
       stale: true,
       agent: 'Nova',
-      column: 'needs',
+      column: 'progress',
     })
     expect(cards.find((c) => c.key === 'ENG-6407')).toBeUndefined()
     expect(cards.find((c) => c.key === 'ENG-5000')).toMatchObject({
@@ -363,7 +427,7 @@ describe('buildBoard', () => {
     expect(cards).toEqual([])
   })
 
-  it('queues flagged and Linear In Progress tickets that have no work yet', () => {
+  it('puts flagged tickets with no work in Todo, Linear In Progress ones in In Progress', () => {
     const started: LinearIssue = {
       identifier: 'ENG-7001',
       title: 'New ticket',
@@ -377,11 +441,11 @@ describe('buildBoard', () => {
     }
     const cards = buildBoard(input({ linearStarted: [started] }))
     expect(cards.find((c) => c.key === 'ENG-7001')).toMatchObject({
-      column: 'queued',
+      column: 'progress',
       title: 'New ticket',
     })
     expect(cards.find((c) => c.key === 'ENG-6900')).toMatchObject({
-      column: 'queued',
+      column: 'todo',
       pill: { label: 'Not started' },
     })
   })
@@ -412,9 +476,9 @@ describe('buildBoard', () => {
       }),
     )
     expect(asked).toEqual(['o/react#254'])
-    // Isaac's move wins over a merged PR: the ledger says he has to look.
+    // Linear's In Review wins over Isaac's move and the merged PR; his move stays on the pill.
     expect(cards.find((c) => c.key === 'ENG-6832')).toMatchObject({
-      column: 'needs',
+      column: 'review',
       linear: { state: 'In Review' },
     })
   })
@@ -424,7 +488,7 @@ describe('buildBoard', () => {
       tickets: TicketBoardFacts[],
       writes = true,
     ): Pick<BoardInput, 'tickets' | 'linear' | 'linearStarted'> => ({
-      tickets: { tickets, writes, viewerId: 'u-isaac' },
+      tickets: { tickets, teams: [ENG_TEAM], writes, viewerId: 'u-isaac' },
       linear: () => null,
       linearStarted: [],
     })
@@ -446,23 +510,27 @@ describe('buildBoard', () => {
       expect(cards.find((c) => c.key === 'ENG-8000')).toMatchObject({
         id: 'ticket:ENG-8000',
         kind: 'ticket',
-        column: 'working',
+        column: 'progress',
         title: 'Ticket ENG-8000',
         stale: false,
         ticket: { team: { key: 'ENG' }, sub: { done: 1, total: 2 } },
       })
     })
 
-    it('keeps an agent-driven card in its run’s column and blocks dragging it', () => {
+    it('puts an agent card in its Linear state’s column; its run shows and doesn’t block a move', () => {
       const agent = buildBoard(input(both)).find((c) => c.key === 'ENG-6832')!
-      // Linear says Todo; Fix254Review runs on it, so the column follows the run.
-      expect(agent.column).toBe('working')
-      expect(agent.dragBlock).toBe('Astra is working on this; the column follows her run')
+      // Linear says Todo while Fix254Review runs on it: Todo, with the run on its pill.
+      expect(agent).toMatchObject({
+        column: 'todo',
+        running: true,
+        pill: { label: 'Pre-review' },
+        dragBlock: null,
+      })
     })
 
-    it('gives an agent card in Needs its reason as Needs you, unless the host has one', () => {
+    it('gives an agent card waiting on Isaac its reason as Needs you, unless the host has one', () => {
       const idle = buildBoard(input({ ...both, runs: [] })).find((c) => c.key === 'ENG-6832')!
-      expect(idle).toMatchObject({ column: 'needs', dragBlock: null })
+      expect(idle).toMatchObject({ column: 'todo', running: false, dragBlock: null })
       expect(idle.ticket?.needsYou).toMatchObject({
         kind: 'agent',
         text: 'OK the draft',
@@ -516,7 +584,7 @@ describe('buildBoard', () => {
       ])
       expect(card.pr).toMatchObject({ number: 9, state: 'draft' })
       // A draft PR doesn't put it in review.
-      expect(card.column).toBe('working')
+      expect(card.column).toBe('progress')
       expect(card.links.map((l) => l.kind)).toEqual(['linear', 'pr'])
     })
 
@@ -591,11 +659,11 @@ describe('buildBoard', () => {
       unassigned.assignee = null
       const team = synced([mine, theirs, unassigned])
       const cards = buildBoard(input(team))
-      expect(cards.find((c) => c.key === 'ENG-7900')).toMatchObject({ column: 'working' })
+      expect(cards.find((c) => c.key === 'ENG-7900')).toMatchObject({ column: 'progress' })
       expect(cards.map((c) => c.key)).not.toContain('ENG-7918')
       expect(cards.map((c) => c.key)).not.toContain('ENG-7919')
       // Sessions are untouched.
-      expect(cards.some((c) => c.kind === 'helper' && c.column === 'working')).toBe(true)
+      expect(cards.some((c) => c.kind === 'helper' && c.column === 'progress')).toBe(true)
       // No resolved viewer: no ticket cards at all.
       const unknown = { ...team, tickets: { ...team.tickets!, viewerId: null } }
       expect(buildBoard(input(unknown)).some((c) => c.kind === 'ticket')).toBe(false)
@@ -604,27 +672,28 @@ describe('buildBoard', () => {
 })
 
 describe('placeSynced', () => {
-  const place = (name: string, type: string, prs: TicketPrFacts[] = []) => {
-    const t = ticket('ENG-1', { state: name, type })
-    return placeSynced({ ...t, prFacts: prs }).column
-  }
+  const place = (name: string, type: string, team = ENG_STATES) =>
+    placeSynced(ticket('ENG-1', { state: name, type }), team).column
 
-  it('places a synced issue with no agent work by its Linear state', () => {
+  it('puts a synced issue in its Linear state’s column, in its team’s order', () => {
+    expect(place('Triage', 'triage')).toBe('backlog')
+    expect(place('Backlog', 'backlog')).toBe('backlog')
+    expect(place('Parking Lot', 'backlog')).toBe('backlog')
+    expect(place('Todo', 'unstarted')).toBe('todo')
+    expect(place('Design Review', 'started')).toBe('progress')
+    expect(place('In Progress', 'started')).toBe('progress')
+    expect(place('In Review', 'started')).toBe('review')
+    expect(place('In QA', 'started')).toBe('qa')
+    // Linear orders it after In QA: the last gate before Done.
+    expect(place('Approval Required', 'started')).toBe('qa')
     expect(place('Done', 'completed')).toBe('done')
     expect(place('Canceled', 'canceled')).toBe('done')
-    expect(place('In QA', 'started')).toBe('qa')
-    expect(place('In Review', 'started')).toBe('review')
-    expect(place('Design Review', 'started')).toBe('needs')
-    expect(place('In Progress', 'started')).toBe('working')
-    expect(place('Todo', 'unstarted')).toBe('queued')
-    expect(place('Backlog', 'backlog')).toBe('queued')
-    expect(place('Triage', 'triage')).toBe('queued')
+    // Without the team's order, by name only.
+    expect(place('Approval Required', 'started', [])).toBe('progress')
   })
 
-  it('puts an issue with an open, non-draft PR in review', () => {
-    expect(place('In Progress', 'started', [prFacts()])).toBe('review')
-    expect(place('Todo', 'unstarted', [prFacts({ draft: true })])).toBe('queued')
-    expect(place('In Progress', 'started', [prFacts({ state: 'merged' })])).toBe('working')
-    expect(place('Done', 'completed', [prFacts()])).toBe('done')
+  it('keeps the Linear state’s column whatever its PRs say', () => {
+    const t = ticket('ENG-1', { state: 'In Progress', type: 'started' })
+    expect(placeSynced({ ...t, prFacts: [prFacts()] }, ENG_STATES).column).toBe('progress')
   })
 })

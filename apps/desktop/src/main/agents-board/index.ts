@@ -186,7 +186,7 @@ function syncedOf(view: TicketsView | TicketsFallback, host: RelayFeatures): Syn
   if ('source' in view) return null
   const writes = view.status.features.writes && host.hostHas(TICKETS_WRITES_FEATURE)
   const viewerId = view.status.identity.linear?.viewerId ?? null
-  return { tickets: view.board.tickets, writes, viewerId }
+  return { tickets: view.board.tickets, teams: view.board.teams ?? [], writes, viewerId }
 }
 
 function ticketsSource(

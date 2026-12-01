@@ -120,7 +120,7 @@ function IssueForm({ onClose, column, parent, onCreated }: NewIssueProps) {
   }, [])
   const teamId = parent?.team.id ?? choice ?? (teams.length === 1 ? teams[0]!.id : null)
   const team = teams.find((t) => t.id === teamId)
-  const suggested = targetState(column ?? 'queued', team?.states ?? [], '')
+  const suggested = targetState(column ?? 'todo', team?.states ?? [], '')
   const stateId = stateChoice ?? (suggested.kind === 'state' ? suggested.id : null)
   const submit = () => {
     if (teamId && stateId)

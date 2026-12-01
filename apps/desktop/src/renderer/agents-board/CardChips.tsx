@@ -2,7 +2,6 @@ import type { KeyboardEvent, MouseEvent, ReactNode } from 'react'
 import { Tooltip, UnstyledButton } from '@mantine/core'
 import {
   IconAlertSquareFilled,
-  IconBox,
   IconChevronRight,
   IconCircle,
   IconCircleCheck,
@@ -25,18 +24,17 @@ import {
 } from '@tabler/icons-react'
 import type { AgentCard, AgentColumn, AgentPr, ContextTone } from '@evaos/contract'
 import type { ListTone } from '../ui/list'
-import { agoLabel, type CardTicket } from './board-view'
+import { agoLabel } from './board-view'
 
-// The small pieces of a board card, after Linear's board: a status circle, priority bars, the
-// sub-issue ring and one chip per project, PR, label and session; plus the glyphs the ticket
-// page shares.
+// The small pieces of a board card, after Linear's board: a status circle, the sub-issue ring and
+// one chip per PR and session; plus the glyphs the ticket page and the Timeline share.
 
 /** Column glyphs, colored per column in agents-board.css (the shape carries it without color). */
 export const COLUMN_ICON: Record<AgentColumn, Icon> = {
-  queued: IconCircleDashed,
-  working: IconCircleHalf2,
-  needs: IconCircleDot,
-  review: IconCircleHalf2,
+  backlog: IconCircleDashed,
+  todo: IconCircle,
+  progress: IconCircleHalf2,
+  review: IconCircleDot,
   qa: IconCircleCheck,
   done: IconCircleCheckFilled,
 }
@@ -170,8 +168,6 @@ export function StatusCircle({ card }: { card: AgentCard }) {
   )
 }
 
-const PRIORITY = ['No priority', 'Urgent', 'High', 'Medium', 'Low'] as const
-
 /** Linear's priority: a filled alert for Urgent, three bars filling High to Low, dots for none. */
 export function PriorityGlyph({ level }: { level: number }) {
   if (level === 0) return <IconDots size={12} stroke={1.75} aria-hidden />
@@ -292,51 +288,9 @@ function PrChip({ pr, onOpen }: { pr: ChipPr; onOpen: (pr: ChipPr) => void }) {
   )
 }
 
-/** Priority and project: the ticket's chips before its PRs. */
-function TicketHead({ t }: { t: CardTicket }) {
-  return (
-    <>
-      <Tooltip label={PRIORITY[t.priority]} openDelay={400}>
-        <span className="eva-ab-chip" aria-label={PRIORITY[t.priority]}>
-          <PriorityGlyph level={t.priority} />
-        </span>
-      </Tooltip>
-      {t.project ? (
-        <span className="eva-ab-chip">
-          <IconBox size={12} stroke={1.75} aria-hidden />
-          <span className="eva-ab-chip-t">{t.project.name}</span>
-        </span>
-      ) : null}
-    </>
-  )
-}
-
-/** Sub-issues and labels: the ticket's chips after its PRs. */
-function TicketTail({ t }: { t: CardTicket }) {
-  return (
-    <>
-      {t.sub && t.sub.total > 0 ? (
-        <span
-          className="eva-ab-chip"
-          aria-label={`${t.sub.done} of ${t.sub.total} sub-issues done`}
-        >
-          <SubRing done={t.sub.done} total={t.sub.total} />
-          {t.sub.done}/{t.sub.total}
-        </span>
-      ) : null}
-      {t.labels.map((l) => (
-        <span key={l.name} className="eva-ab-chip">
-          <i className="eva-ab-dot" style={{ background: l.color }} aria-hidden />
-          <span className="eva-ab-chip-t">{l.name}</span>
-        </span>
-      ))}
-    </>
-  )
-}
-
 /**
- * Everything under the title but the waiting chip: `lead` (the agent's stage pill), priority,
- * project, PRs, sub-issues, labels, session.
+ * Everything under the title but the waiting chip: `lead` (the agent's stage pill), PRs,
+ * sub-issues, session. Priority, project and labels stay on the ticket page.
  */
 export function CardChips({
   card,
@@ -347,19 +301,24 @@ export function CardChips({
   onOpenPr: (pr: { repo: string; number: number }) => void
   lead?: ReactNode
 }) {
-  const t = card.ticket
   const Run = RUN_ICON[card.kind]
   const prs = prsOf(card)
+  const sub = card.ticket?.sub ?? null
+  const subs = sub !== null && sub.total > 0 ? sub : null
   const session = card.key === null ? card.session : null
-  if (!lead && !t && prs.length === 0 && session === null) return null
+  if (!lead && prs.length === 0 && subs === null && session === null) return null
   return (
     <div className="eva-ab-chips">
       {lead}
-      {t ? <TicketHead t={t} /> : null}
       {prs.map((pr) => (
         <PrChip key={`${pr.repo}#${pr.number}`} pr={pr} onOpen={onOpenPr} />
       ))}
-      {t ? <TicketTail t={t} /> : null}
+      {subs ? (
+        <span className="eva-ab-chip" aria-label={`${subs.done} of ${subs.total} sub-issues done`}>
+          <SubRing done={subs.done} total={subs.total} />
+          {subs.done}/{subs.total}
+        </span>
+      ) : null}
       {session !== null ? (
         <span className="eva-ab-chip" data-testid="agents-session-chip">
           <Run size={12} stroke={1.75} aria-hidden />

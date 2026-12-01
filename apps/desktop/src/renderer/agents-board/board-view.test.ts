@@ -18,7 +18,7 @@ const cards = [
     key: 'ENG-1',
     title: 'Fix versions',
     agent: 'Astra',
-    column: 'needs',
+    column: 'todo',
     ticket: ticketOf({ waiting: waitingFrom('Chris Doe') }),
   }),
   cardOf({ key: 'ENG-2', title: 'Old thing', agent: 'Astra', stale: true }),
@@ -43,7 +43,7 @@ const cards = [
     title: 'AgentKanban',
     session: 'BoardProto',
     agent: 'Nova',
-    column: 'working',
+    column: 'progress',
   }),
 ]
 
@@ -124,15 +124,15 @@ describe('board view', () => {
     const shown = visibleCards(cards, DEFAULT_FILTERS)
     const cols = byColumn(shown)
     expect(Object.fromEntries(Object.entries(cols).map(([k, v]) => [k, v.length]))).toEqual({
-      queued: 0,
-      working: 1,
-      needs: 1,
+      backlog: 0,
+      todo: 1,
+      progress: 1,
       review: 1,
       qa: 0,
       done: 1,
     })
-    const moved = byColumn(shown, (id) => (id === 'item:ENG-4' ? 'working' : null))
-    expect(moved.working.map((c) => c.key)).toEqual(['ENG-4', null])
+    const moved = byColumn(shown, (id) => (id === 'item:ENG-4' ? 'progress' : null))
+    expect(moved.progress.map((c) => c.key)).toEqual(['ENG-4', null])
     expect(moved.done).toEqual([])
   })
 

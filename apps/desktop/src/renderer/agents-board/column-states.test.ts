@@ -1,147 +1,65 @@
 import { describe, expect, it } from 'vitest'
-import type { AgentCard } from '@evaos/contract'
-import { staysPut, targetState, type TeamState } from './column-states'
+import { targetState, type TeamState } from './column-states'
 
-const S = (id: string, name: string, type: string): TeamState => ({ id, name, type })
+const S = (id: string, name: string, type: string, position: number): TeamState => ({
+  id,
+  name,
+  type,
+  position,
+})
+/** eCard's ENG workflow as the host syncs it (positions as Linear has them). */
 const ENG: TeamState[] = [
-  S('backlog', 'Backlog', 'backlog'),
-  S('todo', 'Todo', 'unstarted'),
-  S('progress', 'In Progress', 'started'),
-  S('design', 'Design Review', 'started'),
-  S('review', 'In Review', 'started'),
-  S('qa', 'In QA', 'started'),
-  S('done', 'Done', 'completed'),
-  S('canceled', 'Canceled', 'canceled'),
+  S('design', 'Design Review', 'started', -1001.47),
+  S('triage', 'Triage', 'triage', 0),
+  S('backlog', 'Backlog', 'backlog', 0),
+  S('todo', 'Todo', 'unstarted', 1),
+  S('progress', 'In Progress', 'started', 2),
+  S('done', 'Done', 'completed', 3),
+  S('canceled', 'Canceled', 'canceled', 4),
+  S('review', 'In Review', 'started', 1002),
+  S('qa', 'In QA', 'started', 1088.69),
+  S('approval', 'Approval Required', 'started', 2022.16),
+  S('parking', 'Parking Lot', 'backlog', 2963.84),
 ]
 
-const card = (over: Partial<AgentCard> = {}): AgentCard => ({
-  id: 'ticket:ENG-1',
-  kind: 'ticket',
-  key: 'ENG-1',
-  title: 'T',
-  column: 'queued',
-  pill: { label: 'Todo', tone: 'default' },
-  reason: 'Todo in Linear',
-  workspace: null,
-  agent: null,
-  session: null,
-  intent: null,
-  stage: null,
-  move: null,
-  next: null,
-  phase: null,
-  pr: null,
-  linear: { key: 'ENG-1', url: null, state: 'Todo', stateType: 'unstarted' },
-  activityAt: 1,
-  stale: false,
-  links: [],
-  ticket: {
-    id: 'issue-1',
-    state: { id: 'todo', name: 'Todo', type: 'unstarted', color: '#fff' },
-    team: { id: 'team-eng', key: 'ENG' },
-    priority: 0,
-    project: null,
-    milestone: null,
-    labels: [],
-    parent: null,
-    sub: null,
-    assignee: null,
-    createdAt: 1,
-    updatedAt: 1,
-    prs: [],
-    waiting: null,
-    needsYou: null,
-  },
-  openTarget: { kind: 'ticket', key: 'ENG-1' },
-  dragBlock: null,
-  ...over,
-})
-
 describe('targetState', () => {
-  it('maps each column to its state by exact name', () => {
+  it('writes the state each column is named after', () => {
     const name = (c: Parameters<typeof targetState>[0]) => {
-      const t = targetState(c, ENG, 'backlog')
+      const t = targetState(c, ENG, 'triage')
       return t.kind === 'state' ? t.name : t.kind
     }
-    expect(name('queued')).toBe('Todo')
-    expect(name('working')).toBe('In Progress')
-    expect(name('needs')).toBe('Design Review')
+    expect(name('backlog')).toBe('Backlog')
+    expect(name('todo')).toBe('Todo')
+    expect(name('progress')).toBe('In Progress')
     expect(name('review')).toBe('In Review')
     expect(name('qa')).toBe('In QA')
     expect(name('done')).toBe('Done')
   })
 
-  it('falls back to the one state of the column’s type, else asks or says none', () => {
+  it('falls back to the one state a column holds, else asks or says none', () => {
     const custom = [
-      S('a', 'Ready', 'unstarted'),
-      S('b', 'Doing', 'started'),
-      S('c', 'Shipped', 'completed'),
+      S('a', 'Ready', 'unstarted', 1),
+      S('b', 'Doing', 'started', 2),
+      S('c', 'Shipped', 'completed', 3),
     ]
-    expect(targetState('queued', custom, 'x')).toMatchObject({ kind: 'state', id: 'a' })
-    expect(targetState('working', custom, 'x')).toMatchObject({ kind: 'state', id: 'b' })
+    expect(targetState('todo', custom, 'x')).toMatchObject({ kind: 'state', id: 'a' })
+    expect(targetState('progress', custom, 'x')).toMatchObject({ kind: 'state', id: 'b' })
     expect(targetState('done', custom, 'x')).toMatchObject({ kind: 'state', id: 'c' })
-    const two = [...custom, S('d', 'Building', 'started')]
-    expect(targetState('working', two, 'x')).toEqual({
+    const two = [...custom, S('d', 'Building', 'started', 4)]
+    expect(targetState('progress', two, 'x')).toEqual({
       kind: 'ambiguous',
-      options: [S('b', 'Doing', 'started'), S('d', 'Building', 'started')],
+      options: [S('b', 'Doing', 'started', 2), S('d', 'Building', 'started', 4)],
     })
-    expect(targetState('qa', custom, 'x')).toMatchObject({ kind: 'none' })
-    expect(targetState('needs', custom, 'x').kind).toBe('none')
+    expect(targetState('qa', custom, 'x')).toEqual({
+      kind: 'none',
+      message: 'No Linear state goes in In QA for this team',
+    })
   })
 
   it('writes nothing when the card is already in that state', () => {
-    expect(targetState('working', ENG, 'progress')).toEqual({
+    expect(targetState('progress', ENG, 'progress')).toEqual({
       kind: 'none',
       message: "It's already In Progress",
     })
-  })
-})
-
-describe('staysPut', () => {
-  const state = (id: string) => ENG.find((s) => s.id === id)!
-
-  it('lets a synced issue move where its new state places it', () => {
-    expect(staysPut(card(), 'working', state('progress'))).toBeNull()
-    expect(staysPut(card(), 'done', state('canceled'))).toBeNull()
-    expect(staysPut(card(), 'needs', state('design'))).toBeNull()
-    expect(staysPut(card(), 'qa', state('qa'))).toBeNull()
-  })
-
-  it('keeps a synced issue with an open PR in review', () => {
-    const pr = {
-      repo: 'o/r',
-      number: 9,
-      url: 'https://github.com/o/r/pull/9',
-      title: 'p',
-      state: 'open' as const,
-      checks: 'pass' as const,
-      decision: null,
-    }
-    const withPr = card({ ticket: { ...card().ticket!, prs: [pr] } })
-    expect(staysPut(withPr, 'working', state('progress'))).toBe(
-      'This card stays in In review: PR #9 is open',
-    )
-    expect(staysPut(withPr, 'review', state('review'))).toBeNull()
-  })
-
-  it('refuses an agent-driven card and one with no Linear issue', () => {
-    const driven = card({ dragBlock: 'Astra is working on this; the column follows her run' })
-    expect(staysPut(driven, 'done', state('done'))).toBe(
-      'This card stays in Queued: Astra is working on this; the column follows her run',
-    )
-    expect(staysPut(card({ ticket: null }), 'working', state('progress'))).toContain(
-      'No Linear issue',
-    )
-  })
-
-  it('keeps an agent card where its agent facts put it, unless Linear decides', () => {
-    const needs = card({ kind: 'item', column: 'needs', reason: 'Pick a design' })
-    expect(staysPut(needs, 'working', state('progress'))).toBe(
-      'This card stays in Needs Isaac: Pick a design',
-    )
-    expect(staysPut(needs, 'done', state('done'))).toBeNull()
-    const queued = card({ kind: 'item', column: 'queued' })
-    expect(staysPut(queued, 'review', state('review'))).toBeNull()
-    expect(staysPut(queued, 'working', state('progress'))).toContain('stays in Queued')
   })
 })

@@ -151,18 +151,17 @@ function AgentRow({ card, linearUrl }: { card: AgentCard; linearUrl: string | nu
 }
 
 function SessionRow({ card, link, now }: { card: AgentCard; link: AgentLink; now: number }) {
-  const running = card.column === 'working'
   const sub = card.intent ?? link.sub ?? 'No status yet'
   return (
     <UnstyledButton
       className="eva-tk-resrow"
-      data-running={running || undefined}
+      data-running={card.running || undefined}
       onClick={(e) => openAgentLink(link.open, openTargetOf(e))}
       data-testid="ticket-session"
     >
       <IconMessageCircle size={15} stroke={1.5} className="eva-tk-dim" aria-hidden />
       <span className="eva-tk-res-t">
-        {running ? <span className="eva-tk-live" aria-label="Running" /> : null}
+        {card.running ? <span className="eva-tk-live" aria-label="Running" /> : null}
         {link.label}
         <span className="eva-tk-dim"> {sub}</span>
       </span>

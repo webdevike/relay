@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto'
 import {
   ItemKeySchema,
+  stateColumn,
   type AgentBoard,
   type AgentCard,
   type AgentColumn,
@@ -21,6 +22,7 @@ import type {
   TicketActor,
   TicketBoardFacts,
   TicketPrFacts,
+  TicketTeam,
   WaitingMention,
 } from '@relay/protocol'
 import type { PrFacts } from '../context-popover/gh'
@@ -81,8 +83,24 @@ export interface Run {
   open: AgentOpen
 }
 
+/**
+ * Where agent facts alone put a ticket or run. The board column comes from the Linear state when
+ * there is one; otherwise STEP_COLUMN: waiting on Isaac (`needs`) and running (`working`) are both
+ * In Progress, the agent's own move with nothing running (`queued`) is Todo.
+ */
+export type AgentStep = 'queued' | 'working' | 'needs' | 'review' | 'qa' | 'done'
+
+const STEP_COLUMN: Readonly<Record<AgentStep, AgentColumn>> = {
+  queued: 'todo',
+  working: 'progress',
+  needs: 'progress',
+  review: 'review',
+  qa: 'qa',
+  done: 'done',
+}
+
 export interface Placement {
-  column: AgentColumn
+  step: AgentStep
   pill: AgentPill
   reason: string
 }
@@ -107,21 +125,21 @@ const PHASE_LABEL: Record<string, string> = {
   'post-review': 'Post-review',
 }
 
-/** The column a ticket or work item belongs in, the small pill on its card and why. */
+/** Where a ticket or work item's agent facts put it, the small pill on its card and why. */
 export function placeTicket(f: TicketFacts): Placement {
   const { item, watch, kickoff, pr, linear, run } = f
   const stage = item?.stage?.trim() ?? ''
   const move = item?.move ?? ''
   if (linear && (linear.stateType === 'completed' || linear.stateType === 'canceled')) {
     return {
-      column: 'done',
+      step: 'done',
       pill: { label: linear.state, tone: linear.stateType === 'completed' ? 'success' : 'default' },
       reason: `${linear.state} in Linear`,
     }
   }
   if (/^(done|closed)\b/i.test(stage)) {
     return {
-      column: 'done',
+      step: 'done',
       pill: { label: 'Done', tone: 'success' },
       reason: `Ledger stage ${stage}`,
     }
@@ -136,14 +154,14 @@ export function placeTicket(f: TicketFacts): Placement {
     (watch === null || watch.phase === 'unwatched')
   ) {
     return {
-      column: 'done',
+      step: 'done',
       pill: { label: 'Closed', tone: 'default' },
       reason: 'Its ledger is closed and auto-work no longer watches it',
     }
   }
   if (run?.status === 'waiting') {
     return {
-      column: 'needs',
+      step: 'needs',
       pill: { label: 'Asking you', tone: 'warning' },
       reason: run.intent || `${run.title} waits on you`,
     }
@@ -151,28 +169,28 @@ export function placeTicket(f: TicketFacts): Placement {
   if (run?.status === 'working' || kickoffLive) {
     const phase = watch?.phase ?? kickoff?.phase
     return {
-      column: 'working',
+      step: 'working',
       pill: { label: (phase && PHASE_LABEL[phase]) || 'Running', tone: 'info' },
       reason: run ? `${run.title} is running` : `Auto-work session ${kickoff?.state}`,
     }
   }
   if (kickoff?.escalatedAt) {
     return {
-      column: 'needs',
+      step: 'needs',
       pill: { label: 'Stuck', tone: 'danger' },
       reason: 'Its session failed and the restarts ran out; auto-work asked you',
     }
   }
   if (watch?.bouncedAt) {
     return {
-      column: 'needs',
+      step: 'needs',
       pill: { label: 'QA bounced', tone: 'danger' },
       reason: watch.bounceNote || 'Bounced back from QA; needs a fix pass',
     }
   }
   if (move === 'isaac') {
     return {
-      column: 'needs',
+      step: 'needs',
       pill: { label: item && itemReady(item) ? 'Review' : 'Your move', tone: 'warning' },
       reason: item?.next || 'Your move',
     }
@@ -187,7 +205,7 @@ export function placeTicket(f: TicketFacts): Placement {
     (item !== null && itemFinished(item))
   ) {
     return {
-      column: 'qa',
+      step: 'qa',
       pill: {
         label:
           qaState ??
@@ -215,53 +233,53 @@ export function placeTicket(f: TicketFacts): Placement {
           : waitingOn
             ? { label: `Waiting on ${waitingOn}`, tone: 'default' }
             : { label: 'In review', tone: 'info' }
-    return { column: 'review', pill, reason: item?.next || 'Out for review' }
+    return { step: 'review', pill, reason: item?.next || 'Out for review' }
   }
   if (item === null && f.unstarted) {
     return {
-      column: 'queued',
+      step: 'queued',
       pill: { label: 'Not started', tone: 'default' },
       reason: 'In Progress in Linear with no work item yet',
     }
   }
   if (waitingOn) {
     return {
-      column: 'queued',
+      step: 'queued',
       pill: { label: `Waiting on ${waitingOn}`, tone: 'default' },
       reason: item?.next || `Waiting on ${waitingOn}`,
     }
   }
   return {
-    column: 'queued',
+    step: 'queued',
     pill: { label: pr?.draft ? 'Draft PR' : stage ? stage : 'Queued', tone: 'default' },
     reason: item?.next || "The agent's move; nothing is running on it",
   }
 }
 
-/** Where a run of its own (no ticket) belongs. */
+/** Where a run of its own (no ticket) belongs by its agent facts. */
 export function placeRun(r: Run): Placement {
   switch (r.status) {
     case 'working':
       return {
-        column: 'working',
+        step: 'working',
         pill: { label: 'Running', tone: 'info' },
         reason: r.intent || 'Working',
       }
     case 'waiting':
       return {
-        column: 'needs',
+        step: 'needs',
         pill: { label: 'Asking you', tone: 'warning' },
         reason: r.intent || 'Waiting on you',
       }
     case 'failed':
       return {
-        column: 'done',
+        step: 'done',
         pill: { label: 'Failed', tone: 'danger' },
         reason: r.intent || 'Failed',
       }
     default:
       return {
-        column: 'done',
+        step: 'done',
         pill: { label: 'Done', tone: 'success' },
         reason: r.intent || 'Finished',
       }
@@ -348,6 +366,8 @@ const ms = (iso: string | undefined): number | null => {
 /** The host's synced Linear board; null when the board falls back to local Linear states. */
 export interface SyncedTickets {
   tickets: readonly TicketBoardFacts[]
+  /** The synced tickets' teams with their workflow states in Linear's order. */
+  teams: readonly TicketTeam[]
   /** The host advertises `tickets.writes`. */
   writes: boolean
   /** The Linear account the host syncs as; null when unresolved (no ticket cards then). */
@@ -408,28 +428,29 @@ export function watchKeys(cards: readonly AgentCard[]): string[] {
   return linearKeys(cards).filter((k) => !synced.has(k))
 }
 
-// A synced issue with no agent work: §2.4 of the board plan.
+// Columns follow Linear: a card with a Linear issue sits in its state's column.
 
-const namedState = (t: Pick<TicketBoardFacts, 'state'>, name: string): boolean =>
-  t.state.name.trim().toLowerCase() === name
+type TeamStates = TicketTeam['states']
 
-/** Where a synced Linear issue with no agent work belongs. */
-export function placeSynced(t: Pick<TicketBoardFacts, 'state' | 'prFacts'>): Placement {
+/** A synced issue's column: its Linear state's, in its team's order (TicketTeam.states). */
+function syncedColumn(
+  t: Pick<TicketBoardFacts, 'state'>,
+  team: TeamStates = [],
+): AgentColumn {
+  const position = team.find((s) => s.id === t.state.id)?.position
+  return stateColumn({ name: t.state.name, type: t.state.type, position }, team)
+}
+
+/** Where a synced Linear issue with no agent work belongs: its state's column, named on its pill. */
+export function placeSynced(
+  t: Pick<TicketBoardFacts, 'state'>,
+  team: TeamStates = [],
+): { column: AgentColumn; pill: AgentPill; reason: string } {
   const { name, type } = t.state
-  const at = (column: AgentColumn, tone: AgentPill['tone']): Placement => ({
-    column,
-    pill: { label: name, tone },
-    reason: `${name} in Linear`,
-  })
-  if (type === 'completed') return at('done', 'success')
-  if (type === 'canceled') return at('done', 'default')
-  if (namedState(t, 'in qa')) return at('qa', 'info')
-  if (namedState(t, 'in review')) return at('review', 'info')
-  const pr = t.prFacts.find((p) => p.state === 'open' && !p.draft)
-  if (pr) return { ...at('review', 'info'), reason: `PR #${pr.number} is open` }
-  if (namedState(t, 'design review')) return at('needs', 'warning')
-  if (type === 'started') return at('working', 'info')
-  return at('queued', 'default')
+  const column = syncedColumn(t, team)
+  const quiet = type === 'canceled' || column === 'backlog' || column === 'todo'
+  const tone = type === 'completed' ? 'success' : quiet ? 'default' : 'info'
+  return { column, pill: { label: name, tone }, reason: `${name} in Linear` }
 }
 
 const cut = (s: string, n: number): string => (s.length > n ? s.slice(0, n) : s)
@@ -533,6 +554,8 @@ interface Ctx {
   prsOf: ReadonlyMap<string, PrRef[]>
   runsOf: ReadonlyMap<string, Run[]>
   synced: ReadonlyMap<string, TicketBoardFacts>
+  /** Each synced team's workflow states, by team id. */
+  teams: ReadonlyMap<string, TeamStates>
 }
 
 function autoByKey(autoWork: readonly AutoWork[]): Map<string, AutoEntry> {
@@ -732,18 +755,14 @@ function syncedDragBlock(t: TicketBoardFacts | null, s: SyncedTickets): string |
   return s.writes ? null : DRAG_BLOCK.writesOff
 }
 
-/** An agent card can't be dragged while its agent runs it: the column follows the run. */
-function itemDragBlock(f: ItemFacts, ctx: Ctx, agent: string | null): string | null {
+/** Under the host's board an agent card moves like any ticket: its column is its Linear state. */
+function itemDragBlock(key: string, ctx: Ctx): string | null {
   if (!ctx.input.tickets) return DRAG_BLOCK.fallback
-  const k = f.facts.kickoff?.state
-  if (isLive(f.facts.run) || k === 'running' || k === 'starting') {
-    return `${agent ?? 'Astra'} is working on this; the column follows her run`
-  }
-  return syncedDragBlock(ctx.synced.get(f.facts.key) ?? null, ctx.input.tickets)
+  return syncedDragBlock(ctx.synced.get(key) ?? null, ctx.input.tickets)
 }
 
-const oldDone = (place: Placement, at: number | null, now: number): boolean =>
-  place.column === 'done' && (at === null || now - at > DONE_MS)
+const oldDone = (column: AgentColumn, at: number | null, now: number): boolean =>
+  column === 'done' && (at === null || now - at > DONE_MS)
 
 const NO_LEDGER = { title: null, workspace: null, stage: null, move: null, next: null }
 
@@ -772,22 +791,30 @@ function runText(key: string, f: ItemFacts, ctx: Ctx) {
   }
 }
 
-/** One ticket or work item with agent work: placed by its agent facts, synced facts attached. */
+/**
+ * One ticket or work item with agent work, synced facts attached. Its Linear state picks the
+ * column (the host's synced one, else the local fallback's); with none, its agent step does.
+ */
 function itemCard(key: string, ctx: Ctx): AgentCard | null {
   const f = itemFacts(key, ctx)
-  const place = placeTicket(f.facts)
-  if (oldDone(place, f.activityAt, ctx.input.now)) return null
+  const { step, ...place } = placeTicket(f.facts)
   const t = ctx.synced.get(key)
-  const text = runText(key, f, ctx)
-  const links = [linearLink(key, f), f.refs.map(prLink), sessionLinks(key, f)]
   const issue = f.issue
+  const column = t
+    ? syncedColumn(t, ctx.teams.get(t.team.id))
+    : issue
+      ? stateColumn({ name: issue.state, type: issue.stateType })
+      : STEP_COLUMN[step]
+  if (oldDone(column, f.activityAt, ctx.input.now)) return null
+  const links = [linearLink(key, f), f.refs.map(prLink), sessionLinks(key, f)]
   return {
     id: `item:${key}`,
     kind: 'item',
     key,
+    column,
     ...place,
     ...ledgerText(key, f),
-    ...text,
+    ...runText(key, f, ctx),
     pr: f.refs[0] ? agentPr(f.refs[0], f.facts.pr) : null,
     linear: issue && {
       key,
@@ -797,10 +824,12 @@ function itemCard(key: string, ctx: Ctx): AgentCard | null {
     },
     activityAt: f.activityAt,
     stale: f.stale,
+    running: step === 'working',
     links: [...links.flat(), ...ledgerLinks(key, f.facts.item)].slice(0, 12),
-    ticket: t ? cardTicket(t, place.column === 'needs' ? place.reason : null) : null,
+    // Waiting on Isaac is no column of its own: the card's Needs you chip says it.
+    ticket: t ? cardTicket(t, step === 'needs' ? place.reason : null) : null,
     openTarget: ENG_KEY.test(key) ? { kind: 'ticket', key } : { kind: 'item', id: key },
-    dragBlock: itemDragBlock(f, ctx, text.agent),
+    dragBlock: itemDragBlock(key, ctx),
   }
 }
 
@@ -821,9 +850,9 @@ function syncedLinks(t: TicketBoardFacts): AgentLink[] {
 }
 
 /** A synced Linear issue with no agent work: kind `ticket`, placed by its Linear state. */
-function syncedCard(t: TicketBoardFacts, s: SyncedTickets, now: number): AgentCard | null {
-  const place = placeSynced(t)
-  if (oldDone(place, t.updatedAt, now)) return null
+function syncedCard(t: TicketBoardFacts, ctx: Ctx, s: SyncedTickets): AgentCard | null {
+  const place = placeSynced(t, ctx.teams.get(t.team.id))
+  if (oldDone(place.column, t.updatedAt, ctx.input.now)) return null
   return {
     id: `ticket:${t.key}`,
     kind: 'ticket',
@@ -847,6 +876,7 @@ function syncedCard(t: TicketBoardFacts, s: SyncedTickets, now: number): AgentCa
     },
     activityAt: t.updatedAt,
     stale: false,
+    running: false,
     links: syncedLinks(t),
     ticket: cardTicket(t, null),
     openTarget: { kind: 'ticket', key: t.key },
@@ -856,13 +886,15 @@ function syncedCard(t: TicketBoardFacts, s: SyncedTickets, now: number): AgentCa
 
 /** A run of its own (no ticket): a helper, session, harness pane or canvas room. */
 function runCard(r: Run, ctx: Ctx): AgentCard | null {
-  const place = placeRun(r)
-  if (place.column === 'done' && ctx.input.now - r.at > DONE_MS) return null
+  const { step, ...place } = placeRun(r)
+  const column = STEP_COLUMN[step]
+  if (column === 'done' && ctx.input.now - r.at > DONE_MS) return null
   return {
     id: `run:${r.id}`,
     kind: r.kind,
     key: null,
     title: r.title || 'Untitled run',
+    column,
     ...place,
     workspace: null,
     agent: r.agent,
@@ -876,11 +908,23 @@ function runCard(r: Run, ctx: Ctx): AgentCard | null {
     linear: null,
     activityAt: r.at,
     stale: false,
+    running: step === 'working',
     links: [runLink(r)],
     ticket: null,
     openTarget: { kind: 'link', open: r.open },
     dragBlock: ctx.input.tickets ? DRAG_BLOCK.noIssue : DRAG_BLOCK.fallback,
   }
+}
+
+/**
+ * An assistant's own long-lived thread (the host lists Nova's or Astra's thread as a working
+ * session titled with her name while she talks): the assistant itself, not a run of work. The
+ * sessions and helpers she starts are their own activity items and stay.
+ */
+function isAssistantThread(r: Run): boolean {
+  if (r.kind !== 'session' || r.open.kind !== 'activity') return false
+  const open = r.open.item.open
+  return open.to === 'chat' && open.thread.startsWith('assistant:')
 }
 
 /**
@@ -893,18 +937,20 @@ export function buildBoard(input: BoardInput): AgentBoard['cards'] {
   const items = new Map(input.items.map((i) => [i.key, i]))
   const auto = autoByKey(input.autoWork)
   const prsOf = prsByKey(keys, auto, items)
-  const { runsOf, loose } = assignRuns(input.runs, runIndex(keys, prsOf, auto))
+  const runs = input.runs.filter((r) => !isAssistantThread(r))
+  const { runsOf, loose } = assignRuns(runs, runIndex(keys, prsOf, auto))
   const s = input.tickets
   const synced = new Map((s?.tickets ?? []).map((t) => [t.key, t]))
+  const teams = new Map((s?.teams ?? []).map((t) => [t.id, t.states]))
   const started = new Set(input.linearStarted.map((l) => l.identifier))
-  const ctx: Ctx = { input, items, auto, started, prsOf, runsOf, synced }
+  const ctx: Ctx = { input, items, auto, started, prsOf, runsOf, synced, teams }
   const viewer = s?.viewerId ?? null
   const pure = s
     ? s.tickets.filter((t) => !keys.has(t.key) && viewer !== null && t.assignee?.id === viewer)
     : []
   const cards = [
     ...[...keys].map((k) => itemCard(k, ctx)),
-    ...pure.map((t) => syncedCard(t, s!, input.now)),
+    ...pure.map((t) => syncedCard(t, ctx, s!)),
     ...loose.map((r) => runCard(r, ctx)),
   ].filter((c): c is AgentCard => c !== null)
   cards.sort((a, b) => (b.activityAt ?? 0) - (a.activityAt ?? 0))

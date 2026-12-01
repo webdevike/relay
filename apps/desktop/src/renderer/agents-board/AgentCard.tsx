@@ -28,17 +28,18 @@ export function useCardSensors() {
 
 /**
  * The agent's stage pill (`Asking you`, `Stuck`, `QA bounced`, `Pre-review`, `Waiting on Noah`),
- * spinning while it runs, with why it sits in its column on hover; as the board always had it.
+ * spinning while it runs, with what its agent facts say on hover; as the board always had it.
  */
 function StagePill({ card }: { card: AgentCard }) {
-  const running = card.column === 'working'
   return (
     <Tooltip label={card.reason} openDelay={400} multiline maw={320} disabled={!card.reason}>
       <span className="eva-ab-stage" data-testid="agents-card-pill">
         <ListPill
           tone={PILL_TONE[card.pill.tone]}
           icon={
-            running ? <IconLoader2 size={12} className="eva-list-spin" aria-hidden /> : undefined
+            card.running ? (
+              <IconLoader2 size={12} className="eva-list-spin" aria-hidden />
+            ) : undefined
           }
         >
           {card.pill.label}
@@ -115,7 +116,7 @@ export function CardFace({
 
 /**
  * One board card (after Linear's): key, parent and whose it is; status circle and title; the
- * waiting chip; priority, project, PRs, sub-issues, labels and session; when it was created.
+ * waiting chip; stage pill, PRs, sub-issues and session; when it was created.
  * Picked up by a press that moves (a card that can't move says why instead); a click opens it.
  */
 export function AgentCardView({

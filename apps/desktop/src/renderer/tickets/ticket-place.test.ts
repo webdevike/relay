@@ -88,20 +88,20 @@ describe('ticket places', () => {
   })
 
   it('orders the board shown columns first, each top to bottom', () => {
-    const c = (key: string, column: 'queued' | 'working' | 'done') =>
+    const c = (key: string, column: 'todo' | 'progress' | 'done') =>
       cardOf({ key, column, ticket: ticketOf() })
-    const cards = [c('A-1', 'done'), c('A-2', 'working'), c('A-3', 'queued'), c('A-4', 'working')]
+    const cards = [c('A-1', 'done'), c('A-2', 'progress'), c('A-3', 'todo'), c('A-4', 'progress')]
     expect(boardOrder(cards, ['done']).map((x) => x.key)).toEqual(['A-3', 'A-2', 'A-4', 'A-1'])
   })
 
   it('steps over a run that opens its own target, so i / n counts pages only', () => {
-    const page = (key: string, column: 'queued' | 'needs') => cardOf({ key, column })
+    const page = (key: string, column: 'todo' | 'review') => cardOf({ key, column })
     const run = cardOf({
       id: 'run:helper',
-      column: 'working',
+      column: 'progress',
       openTarget: { kind: 'link', open: { kind: 'url', url: 'https://x.test' } } as never,
     })
-    const order = boardOrder([page('A-1', 'queued'), run, page('A-2', 'needs')], [])
+    const order = boardOrder([page('A-1', 'todo'), run, page('A-2', 'review')], [])
     // Next from A-1 is A-2 (the run between them is not a page), and n is 2.
     expect(order.map((x) => x.key)).toEqual(['A-1', 'A-2'])
   })

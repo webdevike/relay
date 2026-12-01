@@ -40,7 +40,7 @@ const test = base.extend<{ hostTickets: boolean }>({
       ),
     )
     fs.writeFileSync(path.join(items, 'relay-demo.md'), ledger('relay-demo', 'Relay demo item'))
-    // The fallback board's third page, in Needs Isaac (after a run card in Working).
+    // The fallback board's third page, Isaac's move, in In Progress beside a run card.
     if (!hostTickets)
       fs.writeFileSync(
         path.join(items, 'ENG-9005.md'),
@@ -147,7 +147,7 @@ test('the board shows synced tickets beside agent work; hide, filter, handle, mo
   await shell.getByRole('button', { name: 'New task', exact: true }).click()
   await expect(newTask.getByLabel('Status')).toHaveValue('Todo')
   await newTask.getByRole('button', { name: 'Cancel' }).click()
-  await shell.locator(sel('agents-add-working')).click()
+  await shell.locator(sel('agents-add-progress')).click()
   await expect(newTask.getByLabel('Status')).toHaveValue('In Progress')
   await newTask.getByRole('button', { name: 'Cancel' }).click()
   expect(host.mutations).toEqual([])
@@ -216,9 +216,9 @@ test('the board shows synced tickets beside agent work; hide, filter, handle, mo
   await expect(shell.locator(sel('agents-waiting-count'))).toHaveText('1')
   expect(host.mutations).toEqual([])
 
-  // Drag the Todo ticket to Working: the host's gate gets the state write; no card opened.
-  await drag(shell, eng2, col(shell, 'working'))
-  await expect(col(shell, 'working').locator(sel('agents-card-ENG-9002'))).toBeVisible()
+  // Drag the Todo ticket to In Progress: the host's gate gets the state write; no card opened.
+  await drag(shell, eng2, col(shell, 'progress'))
+  await expect(col(shell, 'progress').locator(sel('agents-card-ENG-9002'))).toBeVisible()
   await expect
     .poll(() =>
       mutations()
@@ -245,12 +245,12 @@ test('the board shows synced tickets beside agent work; hide, filter, handle, mo
   host.refuseNext('conflict')
   await drag(
     shell,
-    col(shell, 'working').locator(sel('agents-card-ENG-9002')),
+    col(shell, 'progress').locator(sel('agents-card-ENG-9002')),
     col(shell, 'review'),
   )
   await expect.poll(() => host.mutations.length).toBeGreaterThan(before)
   await expect(shell.getByText('Refused: conflict')).toBeVisible()
-  await expect(col(shell, 'working').locator(sel('agents-card-ENG-9002'))).toBeVisible()
+  await expect(col(shell, 'progress').locator(sel('agents-card-ENG-9002'))).toBeVisible()
   await expect(col(shell, 'review').locator(sel('agents-card-ENG-9002'))).toHaveCount(0)
   await expect(shell.locator(sel('ticket-page'))).toHaveCount(0)
 
@@ -321,8 +321,8 @@ test('the narrow board switches columns and handles an actual Needs you reason',
   await expect(eng2).toBeVisible()
   expect(host.mutations).toEqual([])
 
-  await page.locator(sel('agents-compact-queued')).click()
-  await expect(col(shell, 'queued').locator(sel('agents-card-ENG-9002'))).toBeVisible()
+  await page.locator(sel('agents-compact-todo')).click()
+  await expect(col(shell, 'todo').locator(sel('agents-card-ENG-9002'))).toBeVisible()
   await page.locator(sel('agents-compact-hidden')).click()
   await shell.locator(sel('agents-preview-done')).click()
   await expect(col(shell, 'done')).toBeVisible()
@@ -338,16 +338,16 @@ test('the narrow board switches columns and handles an actual Needs you reason',
   fs.mkdirSync(SHOTS, { recursive: true })
   await shell.screenshot({ path: path.join(SHOTS, 'board-narrow.png') })
 
-  const queued = page.locator(sel('agents-compact-queued'))
-  const working = page.locator(sel('agents-compact-working'))
-  await queued.click()
-  await working.scrollIntoViewIfNeeded()
-  await drag(shell, eng2, working)
+  const todo = page.locator(sel('agents-compact-todo'))
+  const progress = page.locator(sel('agents-compact-progress'))
+  await todo.click()
+  await progress.scrollIntoViewIfNeeded()
+  await drag(shell, eng2, progress)
   await expect
     .poll(() => mutations().map((m) => [m.kind, m.mutation?.kind]))
     .toEqual([['commit', 'setState']])
-  await working.click()
-  await expect(col(shell, 'working').locator(sel('agents-card-ENG-9002'))).toBeVisible()
+  await progress.click()
+  await expect(col(shell, 'progress').locator(sel('agents-card-ENG-9002'))).toBeVisible()
   await expect(shell.locator(sel('ticket-page'))).toHaveCount(0)
 })
 

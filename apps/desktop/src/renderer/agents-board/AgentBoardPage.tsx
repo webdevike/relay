@@ -24,7 +24,6 @@ import {
   type DragStartEvent,
 } from '@dnd-kit/core'
 import {
-  IconAlertTriangle,
   IconAt,
   IconDots,
   IconEyeOff,
@@ -182,9 +181,6 @@ function ColumnHead({
     <div className="eva-ab-colhead" data-column={column} data-testid={`agents-col-${column}`}>
       <Glyph size={16} stroke={1.75} className="eva-ab-colicon" aria-hidden />
       <span className="eva-ab-colname">{COLUMN_TITLE[column]}</span>
-      {column === 'needs' ? (
-        <IconAlertTriangle size={13} stroke={1.75} className="eva-ab-warn" aria-hidden />
-      ) : null}
       <span className="eva-ab-count" data-testid={`agents-count-${column}`}>
         {count}
       </span>

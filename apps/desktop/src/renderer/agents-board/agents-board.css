@@ -159,10 +159,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.eva-ab-warn {
-  flex: none;
-  color: var(--mantine-color-orange-filled);
-}
 .eva-ab-search {
   width: 220px;
 }
@@ -259,13 +255,13 @@
   flex: none;
   color: var(--eva-c-muted-foreground);
 }
-[data-column='working'] .eva-ab-colicon,
-.eva-ab-status[data-column='working'] {
-  color: var(--mantine-color-yellow-filled);
+[data-column='todo'] .eva-ab-colicon,
+.eva-ab-status[data-column='todo'] {
+  color: var(--eva-c-foreground);
 }
-[data-column='needs'] .eva-ab-colicon,
-.eva-ab-status[data-column='needs'] {
-  color: var(--mantine-color-violet-4);
+[data-column='progress'] .eva-ab-colicon,
+.eva-ab-status[data-column='progress'] {
+  color: var(--mantine-color-yellow-filled);
 }
 [data-column='review'] .eva-ab-colicon,
 .eva-ab-status[data-column='review'] {

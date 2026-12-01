@@ -3,11 +3,12 @@ import type { AgentCard, AgentColumn } from '@evaos/contract'
 
 /**
  * Dragging a Board card to another column (docs/state-machines/card-move.md): the drop resolves the
- * column to one of the team's Linear states and refuses a move the board would undo ("stays put");
- * several matching states open a picker; Done and Canceled are confirmed and approved by the host's
- * gate (`prepare`) before the write. The write (`commit`) carries an opId minted at the drop and
- * reused on retry, so a lost response never writes twice: the move is `unknown` until `reconcile`
- * reads the ticket's state again. A settled move can be undone for UNDO_WINDOW by the swapped move.
+ * column to the team's Linear state of that column and refuses a card that can't move ("stays
+ * put"); several matching states open a picker; Done and Canceled are confirmed and approved by
+ * the host's gate (`prepare`) before the write. The write (`commit`) carries an opId minted at the
+ * drop and reused on retry, so a lost response never writes twice: the move is `unknown` until
+ * `reconcile` reads the ticket's state again. A settled move can be undone for UNDO_WINDOW by the
+ * swapped move.
  * The runtime (card-move-actor.ts) provides `resolve`, `prepare`, `commit` and `reconcile`.
  */
 

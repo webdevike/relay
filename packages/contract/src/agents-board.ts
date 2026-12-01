@@ -4,13 +4,56 @@ import { ContextOpenSchema, ContextToneSchema, ItemKeySchema, RepoSchema } from 
 
 // The Board page: one Linear-style board of everything Eva's agents work on. Main joins the work
 // item ledgers, Astra's auto-work state, the host's activity list (helpers, sessions, harnesses),
-// PR facts and Linear states into cards, each in the column its facts put it; the renderer only
-// draws, filters and opens them.
+// PR facts and Linear states into cards, each in the column of its Linear state (or, with no
+// Linear issue, the one its agent facts are closest to); the renderer only draws, filters and
+// opens them.
 
-/** Board columns, left to right. */
-export const AGENT_COLUMNS = ['queued', 'working', 'needs', 'review', 'qa', 'done'] as const
+/**
+ * Board columns, left to right: the Linear workflow of the synced teams (eCard's ENG and OPS),
+ * Triage and Parking Lot folded into Backlog, Canceled into Done.
+ */
+export const AGENT_COLUMNS = ['backlog', 'todo', 'progress', 'review', 'qa', 'done'] as const
 export const AgentColumnSchema = z.enum(AGENT_COLUMNS)
 export type AgentColumn = z.infer<typeof AgentColumnSchema>
+
+/** A Linear workflow state as the board reads it (protocol TicketState; `position` from TicketTeam.states). */
+export interface WorkflowState {
+  name: string
+  type: string
+  position?: number | undefined
+}
+
+const TYPE_COLUMN: Readonly<Record<string, AgentColumn>> = {
+  triage: 'backlog',
+  backlog: 'backlog',
+  unstarted: 'todo',
+  completed: 'done',
+  canceled: 'done',
+}
+
+const isNamed = (s: Pick<WorkflowState, 'name'>, name: string): boolean =>
+  s.name.trim().toLowerCase() === name
+
+/**
+ * The column a Linear state belongs in. Its type decides, except for started states: In Review
+ * and In QA by name, a started state Linear orders after one of them goes with it (eCard's
+ * Approval Required, after In QA), every other started state is In Progress (Design Review too).
+ * `team`: the state's team's states with their positions; without them, names only.
+ */
+export function stateColumn(
+  state: WorkflowState,
+  team: readonly WorkflowState[] = [],
+): AgentColumn {
+  const byType = TYPE_COLUMN[state.type]
+  if (byType) return byType
+  const started = team.filter((s) => s.type === 'started')
+  const qa = started.find((s) => isNamed(s, 'in qa'))?.position ?? Infinity
+  const review = started.find((s) => isNamed(s, 'in review'))?.position ?? Infinity
+  const at = state.position ?? -Infinity
+  if (isNamed(state, 'in qa') || at > qa) return 'qa'
+  if (isNamed(state, 'in review') || at > review) return 'review'
+  return 'progress'
+}
 
 /** What clicking a link opens: a context-popover target, or a live activity item (chat, transcript, pane). */
 export const AgentOpenSchema = z.union([
@@ -147,13 +190,11 @@ export const AgentCardSchema = z.object({
   title: z.string().max(400),
   column: AgentColumnSchema,
   pill: AgentPillSchema,
-  /** Why it sits in its column, one line. */
+  /** What its agent facts say (the pill's why); with a Linear issue its column is that state's. */
   reason: z.string().max(400),
   workspace: z.string().max(120).nullable(),
   /** Who runs it: an assistant (`Astra`) or the chat that started a helper. */
   agent: z.string().max(200).nullable(),
-  /** The agent session on it now (or last), by name. */
-  session: z.string().max(300).nullable(),
   /** Its latest status line or tool intent. */
   intent: z.string().max(400).nullable(),
   stage: z.string().max(120).nullable(),
@@ -174,11 +215,13 @@ export const AgentCardSchema = z.object({
   activityAt: z.number().finite().nullable(),
   /** Untouched for a week and nothing running: the renderer leaves it out. */
   stale: z.boolean(),
+  /** An agent session or auto-work run is working on it now. */
+  running: z.boolean(),
   links: z.array(AgentLinkSchema).max(12),
   /** The synced Linear issue's facts; null without host sync or a Linear key. */
   ticket: CardTicketSchema.nullable(),
   openTarget: CardOpenTargetSchema,
-  /** Why the card can't be dragged, or null when it can (agent-driven, no Linear issue, writes off, fallback). */
+  /** Why the card can't be dragged, or null when it can (no Linear issue, writes off, fallback). */
   dragBlock: z.string().max(200).nullable(),
 })
 export type AgentCard = z.infer<typeof AgentCardSchema>

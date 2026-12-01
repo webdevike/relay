@@ -1,12 +1,13 @@
 import { AGENT_COLUMNS, type AgentBoard, type AgentCard, type AgentColumn } from '@evaos/contract'
 import type { HandledTarget } from '@relay/protocol'
 
+/** Each column's title: the Linear state it is named after (a drop there writes that state). */
 export const COLUMN_TITLE: Record<AgentColumn, string> = {
-  queued: 'Queued',
-  working: 'Working',
-  needs: 'Needs Isaac',
-  review: 'In review',
-  qa: 'Merged/QA',
+  backlog: 'Backlog',
+  todo: 'Todo',
+  progress: 'In Progress',
+  review: 'In Review',
+  qa: 'In QA',
   done: 'Done',
 }
 

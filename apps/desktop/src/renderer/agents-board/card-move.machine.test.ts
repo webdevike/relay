@@ -15,7 +15,7 @@ const card = (over: Partial<AgentCard> = {}): AgentCard => ({
   kind: 'ticket',
   key: 'ENG-1',
   title: 'T',
-  column: 'queued',
+  column: 'todo',
   pill: { label: 'Todo', tone: 'default' },
   reason: 'Todo in Linear',
   workspace: null,
@@ -30,6 +30,7 @@ const card = (over: Partial<AgentCard> = {}): AgentCard => ({
   linear: null,
   activityAt: 1,
   stale: false,
+  running: false,
   links: [],
   ticket: {
     id: 'issue-1',
@@ -93,7 +94,7 @@ function start(stubs: Stubs, clock?: SimulatedClock) {
   return { actor, calls }
 }
 
-const drop = (to: AgentCard['column'] = 'working', over: Partial<AgentCard> = {}) =>
+const drop = (to: AgentCard['column'] = 'progress', over: Partial<AgentCard> = {}) =>
   ({ type: 'move.drop', card: card(over), to, opId: 'op-1' }) as const
 
 describe('cardMoveMachine', () => {
@@ -114,33 +115,33 @@ describe('cardMoveMachine', () => {
         },
       },
     ])
-    expect(s.context.write?.column).toBe('working')
+    expect(s.context.write?.column).toBe('progress')
     expect(s.can({ type: 'move.undo', currentStateId: null, opId: 'op-2' })).toBe(true)
   })
 
-  it('refuses an agent-driven card without resolving or writing', () => {
+  it('refuses a card that can’t move without resolving or writing', () => {
     const { actor, calls } = start({})
-    actor.send(drop('done', { dragBlock: 'Astra is working on this; the column follows her run' }))
+    actor.send(drop('done', { dragBlock: 'Writes are off on the host' }))
     const s = actor.getSnapshot()
     expect(s.matches({ ready: 'staysPut' })).toBe(true)
-    expect(s.context.message).toContain('Astra is working on this')
+    expect(s.context.message).toBe('This card stays put: Writes are off on the host')
     expect(calls.resolve + calls.commit.length).toBe(0)
   })
 
   it('ignores a drop on the card’s own column', () => {
     const { actor, calls } = start({})
-    actor.send(drop('queued'))
+    actor.send(drop('todo'))
     expect(actor.getSnapshot().matches({ ready: 'idle' })).toBe(true)
     expect(calls.resolve).toBe(0)
   })
 
   it('shows a stays-put refusal from the resolver and writes nothing', async () => {
     const { actor, calls } = start({
-      resolve: { kind: 'stays', message: 'This card stays in In review: PR #9 is open' },
+      resolve: { kind: 'stays', message: 'No Linear state goes in In QA for this team' },
     })
     actor.send(drop())
     const s = await waitFor(actor, (x) => x.matches({ ready: 'staysPut' }))
-    expect(s.context.message).toBe('This card stays in In review: PR #9 is open')
+    expect(s.context.message).toBe('No Linear state goes in In QA for this team')
     expect(calls.commit).toHaveLength(0)
   })
 
@@ -239,7 +240,7 @@ describe('cardMoveMachine', () => {
         toStateId: 'todo',
       },
     })
-    expect(s.context.write?.column).toBe('queued')
+    expect(s.context.write?.column).toBe('todo')
     expect(s.can({ type: 'move.undo', currentStateId: null, opId: 'op-3' })).toBe(false)
   })
 
