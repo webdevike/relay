@@ -2,9 +2,9 @@
 // reason (the Board then keeps its local agent cards). Pushes become one debounced
 // `tickets.changed`; main/agents-board reads the board with `ticketsSnapshot()` and refreshes on
 // `onTicketsChanged`. `timeline.facts` (the Board Timeline's release days and cadence) asks the
-// same host, so every Mac plans on the Mini's GitHub reads.
+// same host, so every Mac plans on the Mini's GitHub reads, joined to Isaac's shipped work.
 import { join } from 'node:path'
-import { DEFAULT_RELEASE_CADENCE, type TimelineFacts } from '@evaos/contract'
+import { DEFAULT_RELEASE_CADENCE, type ShippedFacts, type TimelineFacts } from '@evaos/contract'
 import { isHostRecordMedia, recordWebLink } from '@relay/protocol/record-media'
 import {
   HandledTarget,
@@ -28,6 +28,7 @@ import {
   UNAVAILABLE_MEDIA,
 } from '../reviews/review-media'
 import { isAgentNeeds, markAgentHandled } from '../agents-board/agent-handled'
+import type { ShippedRead } from '../timeline/shipped'
 import {
   ask,
   createHostTickets,
@@ -41,7 +42,9 @@ const CHANGED_DEBOUNCE_MS = 400
 /** A watch outlives a few board loads; the board refreshes it well before. */
 const WATCH_TTL_MS = Math.min(10 * 60_000, MAX_TICKET_WATCH_TTL_MS)
 
-const noReleases = (why: string): TimelineFacts => ({
+type ReleaseFacts = Omit<TimelineFacts, keyof ShippedFacts>
+
+const noReleases = (why: string): ReleaseFacts => ({
   releases: null,
   ...DEFAULT_RELEASE_CADENCE,
   notes: [why],
@@ -102,6 +105,8 @@ export function registerTicketsIpc(
   ctx: MainContext,
   frames: RelayFrames & RelayFeatures & Pick<RelaySource, 'onChange'>,
   origin: () => string | null,
+  /** Isaac's shipped work for the Timeline (main/timeline/shipped.ts). */
+  shipped: () => Promise<ShippedRead>,
 ): () => void {
   const host = createHostTickets(frames)
   bridge = host
@@ -189,7 +194,7 @@ export function registerTicketsIpc(
     }),
   )
   // The Board Timeline's release facts, from the host on every Mac (it reads GitHub with its gh).
-  handle(ctx, 'timeline.facts', async () => {
+  const releases = async (): Promise<ReleaseFacts> => {
     if (!frames.hostHas(TICKETS_RELEASES_FEATURE))
       return noReleases('This Relay Host serves no release history (update it)')
     const a = await host.req({ kind: 'releases' })
@@ -202,6 +207,10 @@ export function registerTicketsIpc(
       regressionDay: r.regressionDay,
       notes: r.error ? [r.error] : [],
     }
+  }
+  handle(ctx, 'timeline.facts', async () => {
+    const [r, s] = await Promise.all([releases(), shipped()])
+    return { ...r, ...s, notes: [...r.notes, ...s.notes] }
   })
 
   return () => {

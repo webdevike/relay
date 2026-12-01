@@ -1,4 +1,4 @@
-/* The Board's Timeline: Isaac's tickets by release window, on SVAR's gantt with Relay templates. */
+/* The Board's Timeline: releases on a zoomable time axis, Isaac's work in each. */
 
 /* The Board page's Timeline view: fills the page under the header. */
 .rb-timeline-pane {
@@ -12,232 +12,277 @@
   padding: var(--mantine-spacing-xs) var(--mantine-spacing-md) 0;
 }
 
-.rb-release {
+.rb-tl {
   flex: 1 1 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--mantine-spacing-xs);
-  padding: var(--mantine-spacing-sm) var(--mantine-spacing-md) var(--mantine-spacing-md);
 }
 
-.rb-release-summary {
+.rb-tl-head {
+  padding: var(--mantine-spacing-lg) var(--mantine-spacing-md) var(--mantine-spacing-md);
+}
+
+.rb-tl-hero {
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+}
+
+.rb-tl-frame {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  border-top: 1px solid var(--mantine-color-default-border);
+  border-bottom: 1px solid var(--mantine-color-default-border);
+}
+
+/* Scrolls the lanes up and down; time pans and zooms through the view, not scrolling. */
+.rb-tl-chart {
+  position: absolute;
+  inset: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  user-select: none;
+  cursor: grab;
+  touch-action: none;
+}
+.rb-tl-chart:active {
+  cursor: grabbing;
+}
+
+.rb-tl-axis {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  overflow: hidden;
+  background: var(--mantine-color-body);
+  border-bottom: 1px solid var(--mantine-color-default-border);
+}
+.rb-tl-month {
+  position: absolute;
+  top: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.rb-tl-tick {
+  position: absolute;
+  bottom: 0;
+  height: 18px;
+  border-left: 1px solid var(--mantine-color-default-border);
+}
+.rb-tl-tick[data-major] {
+  border-left-color: color-mix(in srgb, var(--mantine-color-dimmed) 55%, transparent);
+}
+.rb-tl-tick span {
+  position: absolute;
+  left: 4px;
+  bottom: 3px;
+  font-size: 11px;
+  color: var(--mantine-color-dimmed);
+  white-space: nowrap;
+}
+
+.rb-tl-body {
+  position: relative;
+  overflow: hidden;
+}
+
+/* A release's window: the week before its release day. The next release Isaac can make stands out. */
+.rb-tl-win {
+  position: absolute;
+  top: 0;
+}
+.rb-tl-win[data-kind='next'] {
+  background: color-mix(in srgb, var(--mantine-color-blue-filled) 16%, transparent);
+}
+.rb-tl-win[data-kind='regression'] {
+  background: color-mix(in srgb, var(--mantine-color-violet-filled) 9%, transparent);
+}
+.rb-tl-win-head {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  right: 8px;
   display: flex;
   flex-direction: column;
-}
-
-.rb-timeline-chart {
-  position: relative;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  border: 1px solid var(--mantine-color-default-border);
-  border-radius: var(--mantine-radius-md);
+  gap: 1px;
   overflow: hidden;
 }
-
-.rb-timeline-chart .wx-willow-dark-theme {
-  height: 100%;
-  --wx-font-family: var(--mantine-font-family);
-  --wx-background: var(--mantine-color-body);
-  --wx-background-alt: var(--eva-color-surface);
-  --wx-background-hover: var(--mantine-color-default-hover);
-  --wx-color-font: var(--mantine-color-text);
-  --wx-color-font-alt: var(--mantine-color-dimmed);
-  --wx-color-primary: var(--mantine-primary-color-filled);
-  --wx-border-color: var(--mantine-color-default-border);
-  --wx-border: 1px solid var(--wx-border-color);
-  --wx-border-light: 1px solid var(--wx-border-color);
-  --wx-gantt-border-color: var(--wx-border-color);
-  --wx-gantt-border: 1px solid var(--wx-border-color);
-  --wx-grid-body-row-border: 1px solid var(--wx-border-color);
-  --wx-timescale-border: 1px solid var(--wx-border-color);
-  --wx-gantt-select-color: var(--mantine-primary-color-light);
-  --wx-gantt-task-color: transparent;
-  --wx-gantt-task-fill-color: transparent;
-  --wx-gantt-task-border-color: transparent;
-  --wx-gantt-summary-color: var(--mantine-color-gray-2);
-  --wx-gantt-summary-fill-color: var(--mantine-color-gray-2);
-  --wx-gantt-summary-border-color: var(--mantine-color-gray-3);
-  --wx-gantt-bar-border-radius: var(--mantine-radius-sm);
-  --wx-gantt-bar-shadow: none;
-  --wx-gantt-holiday-background: var(--eva-color-surface);
-}
-[data-mantine-color-scheme='dark'] .rb-timeline-chart .wx-willow-dark-theme {
-  --wx-background: #0f0f10;
-  --wx-background-alt: #151517;
-  --wx-border-color: #232326;
-  --wx-color-font: #ececed;
-  --wx-gantt-summary-color: #242428;
-  --wx-gantt-summary-fill-color: #242428;
-  --wx-gantt-summary-border-color: #2a2a2d;
-}
-
-/* The unsupported progress and dependency handles never appear or take a pointer. */
-.rb-timeline-chart .wx-progress-marker,
-.rb-timeline-chart .wx-bar .wx-link,
-.rb-timeline-chart .wx-col-text .wx-toggle-icon,
-.rb-timeline-chart .wx-col-text .wx-toggle-placeholder {
-  display: none;
-}
-.rb-timeline-chart .wx-col-text .wx-text {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-}
-.rb-timeline-ticket,
-.rb-release-group {
+.rb-tl-win-date {
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.rb-timeline-ticket {
-  border: 0;
-  padding: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-  text-align: start;
-}
-.rb-timeline-ticket:hover {
-  text-decoration: underline;
-}
-.rb-timeline-ticket:focus-visible {
-  outline: 2px solid var(--eva-c-ring);
-  outline-offset: -2px;
-}
-.rb-release-group {
-  font-weight: var(--eva-fw-semibold);
-}
-.rb-release-group[data-tentative] {
-  color: var(--mantine-color-orange-text);
-}
-
-.rb-timeline-task-bar,
-.rb-timeline-summary-bar {
-  display: flex;
-  align-items: center;
-  gap: calc(var(--mantine-spacing-xs) / 2);
-  overflow: hidden;
-  white-space: nowrap;
-  width: 100%;
-  height: 100%;
-  padding-inline: var(--mantine-spacing-xs);
-  font-size: var(--eva-fz-label);
-  color: var(--mantine-color-text);
-}
-.rb-timeline-summary-bar {
-  display: block;
-  align-content: center;
-  text-overflow: ellipsis;
-}
-.rb-timeline-task-bar {
-  background: color-mix(in srgb, var(--rb-task-color) 24%, var(--mantine-color-body));
-  border-inline-start: 3px solid var(--rb-task-color);
-  border-radius: var(--mantine-radius-sm);
-}
-/* Crosses a regression cutoff: started for one release, ships in the next. */
-.rb-timeline-task-bar[data-spills] {
-  outline: 1px dashed var(--mantine-color-orange-filled);
-  outline-offset: -1px;
-}
-.rb-timeline-task-bar svg {
-  flex: none;
-}
-.rb-timeline-task-bar > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* Release lines and today, portaled into SVAR's .wx-area by DateLines; their labels go on the
-   sticky .wx-scale (the time scale), in its last row: an empty band below the dates, so a label
-   never covers a tick or a date. */
-.rb-timeline-chart .wx-scale > .wx-row:last-of-type .wx-cell {
-  border-right-color: transparent;
-}
-
-/* Lines, bands and stripes run beneath the bars: SVAR's bar layer is lifted above them. */
-.rb-timeline-chart .wx-area > .wx-bars {
-  z-index: 2;
-}
-
-.rb-line {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 0;
-  z-index: 1;
-  pointer-events: none;
-}
-.rb-line-release {
-  border-left: 2px dashed var(--mantine-color-violet-filled);
-}
-.rb-line-released {
-  border-left: 2px dashed var(--mantine-color-gray-6);
-}
-.rb-line-today {
-  border-left: 2px solid var(--mantine-color-red-filled);
-}
-
-.rb-line-label {
-  position: absolute;
-  bottom: 2px;
-  z-index: 1;
-  transform: translateX(-50%);
-  padding: 0 var(--mantine-spacing-xs);
-  white-space: nowrap;
-  font-size: var(--eva-fz-caption);
-  line-height: 18px;
-  border: 1px solid currentColor;
-  border-radius: var(--mantine-radius-sm);
-  background: var(--mantine-color-body);
-  pointer-events: none;
-}
-.rb-line-label-release {
-  color: var(--mantine-color-violet-text);
-}
-.rb-line-label-released {
   color: var(--mantine-color-dimmed);
 }
-.rb-line-label-today {
-  color: var(--mantine-color-red-text);
+.rb-tl-win-sub {
+  font-size: 11px;
+  color: var(--mantine-color-dimmed);
+  opacity: 0.8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rb-tl-win[data-kind='next'] .rb-tl-win-date {
+  color: var(--mantine-color-blue-text);
+  font-weight: 600;
+  font-size: 13px;
+}
+.rb-tl-win[data-kind='next'] .rb-tl-win-sub {
+  color: var(--mantine-color-blue-text);
+}
+.rb-tl-win[data-tentative] .rb-tl-win-date,
+.rb-tl-win[data-tentative] .rb-tl-win-sub {
+  font-style: italic;
 }
 
-/* A release window's dev days, alternating tints; a holiday week is hatched. */
-.rb-release-band {
+/* Release days, the next release's code cutoff and today. */
+.rb-tl-rel {
+  position: absolute;
+  top: 0;
+  width: 0;
+  border-left: 1px solid var(--mantine-color-default-border);
+}
+.rb-tl-rel[data-kind='next'] {
+  border-left: 2px solid var(--mantine-color-blue-filled);
+}
+.rb-tl-cutoff {
+  position: absolute;
+  top: 0;
+  width: 0;
+  border-left: 1px dashed var(--mantine-color-orange-filled);
+}
+/* A wider hover target for the cutoff's tooltip. */
+.rb-tl-cutoff::before {
+  content: '';
+  position: absolute;
+  left: -6px;
+  width: 12px;
+  top: 0;
+  bottom: 0;
+}
+.rb-tl-today {
+  position: absolute;
+  width: 0;
+  border-left: 1px solid var(--mantine-color-red-filled);
+  pointer-events: none;
+  z-index: 2;
+}
+.rb-tl-today span {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--mantine-color-red-text);
+  background: var(--mantine-color-body);
+  padding: 0 4px;
+}
+
+/* The office-closed weeks: hatched, their releases tentative. */
+.rb-tl-holiday {
   position: absolute;
   top: 0;
   bottom: 0;
-  min-height: 100%;
-  background: color-mix(in srgb, var(--mantine-color-teal-filled) 6%, transparent);
-  pointer-events: none;
-}
-.rb-release-band[data-odd] {
-  background: color-mix(in srgb, var(--mantine-color-blue-filled) 6%, transparent);
-}
-.rb-release-band[data-tentative] {
   background: repeating-linear-gradient(
-    45deg,
-    transparent 0 6px,
-    color-mix(in srgb, var(--mantine-color-orange-filled) 10%, transparent) 6px 12px
+    135deg,
+    color-mix(in srgb, var(--mantine-color-text) 5%, transparent) 0 6px,
+    transparent 6px 12px
   );
 }
-
-/* Regression day: code must be on stage before it starts. */
-.rb-release-regression {
+.rb-tl-holiday span {
   position: absolute;
-  top: 0;
-  bottom: 0;
-  min-height: 100%;
-  background: color-mix(in srgb, var(--mantine-color-orange-filled) 14%, transparent);
-  pointer-events: none;
+  bottom: 8px;
+  left: 8px;
+  font-size: 11px;
+  color: var(--mantine-color-dimmed);
+  white-space: nowrap;
 }
 
-/* SVAR's bundled themes name Open Sans and Roboto from its CDN (no network from here, and the CSP
-   blocks it): every SVAR theme, portals included, uses the app's font instead. */
-body .wx-willow-dark-theme,
-body .wx-willow-theme,
-body .wx-material-theme {
-  --wx-font-family: var(--mantine-font-family);
+/* A ticket in its release: status, key and as much title as fits. */
+.rb-tl-chip {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: 4px;
+  background: var(--mantine-color-default);
+  color: var(--mantine-color-text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  overflow: hidden;
+  white-space: nowrap;
+  text-align: left;
+  transition: border-color var(--eva-dur-fast);
+}
+.rb-tl-chip:hover {
+  border-color: var(--mantine-color-dimmed);
+}
+.rb-tl-chip-icon {
+  flex: none;
+}
+.rb-tl-chip-key {
+  flex: 0 0 auto;
+  color: var(--mantine-color-dimmed);
+  font-variant-numeric: tabular-nums;
+}
+.rb-tl-chip-title {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rb-tl-chip[data-kind='shipped'] {
+  background: transparent;
+  color: var(--mantine-color-dimmed);
+}
+.rb-tl-chip[data-kind='next'] {
+  background: color-mix(in srgb, var(--mantine-color-blue-filled) 14%, var(--mantine-color-body));
+  border-color: color-mix(in srgb, var(--mantine-color-blue-filled) 45%, transparent);
+  font-weight: 500;
+}
+.rb-tl-chip[data-kind='next']:hover {
+  border-color: var(--mantine-color-blue-filled);
+}
+.rb-tl-chip[data-risk] {
+  border-color: color-mix(in srgb, var(--mantine-color-orange-filled) 75%, transparent);
+}
+.rb-tl-chip-risk {
+  flex: none;
+  margin-left: auto;
+  color: var(--mantine-color-orange-filled);
+}
+.rb-tl-chip[data-selected] {
+  border-color: var(--mantine-color-blue-filled);
+}
+
+.rb-tl-pop {
+  position: absolute;
+  width: 320px;
+  z-index: 5;
+  box-shadow: var(--mantine-shadow-md);
+}
+.rb-tl-pop-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.rb-tl-pop-risk-icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--mantine-color-orange-filled);
+}
+
+.rb-tl-foot {
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-md) var(--mantine-spacing-md);
+  max-width: 880px;
+  line-height: 1.5;
 }

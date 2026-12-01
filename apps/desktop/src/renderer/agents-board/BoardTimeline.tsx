@@ -1,12 +1,14 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Text } from '@mantine/core'
 import { DEFAULT_RELEASE_CADENCE, type TimelineFacts } from '@evaos/contract'
 import { TERMINAL_TICKET_STATE_TYPES, TicketsBoard, type TicketBoardFacts } from '@relay/protocol'
 import { invoke, on } from '../ipc'
 import { openInApp } from '../navigation/open-in-app'
+import { openLink } from '../navigation/open-link'
 import { ticketPlace } from '../tickets/ticket-place'
 import { useAgentsBoard } from './agents-store'
 import { ReleaseTimeline } from './timeline/ReleaseTimeline'
+import { buildTimeline, type LaneInputs } from './timeline/release-lanes'
 
 interface HostTickets {
   tickets: TicketBoardFacts[]
@@ -45,16 +47,29 @@ function useHostTickets(): HostTickets | null {
   return data
 }
 
-/** eCard's release days and cadence, from the Relay Host. */
+const pad = (n: number): string => String(n).padStart(2, '0')
+const localDay = (d: Date): string =>
+  `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+
+/** eCard's release days and cadence from the Relay Host, and Isaac's shipped work. */
 function useTimelineFacts(): TimelineFacts | null {
   const [facts, setFacts] = useState<TimelineFacts | null>(null)
   useEffect(() => {
     let live = true
     void invoke('timeline.facts', {}).then((r) => {
-      if (live)
-        setFacts(
-          r.ok ? r.value : { releases: null, ...DEFAULT_RELEASE_CADENCE, notes: [r.error.message] },
-        )
+      if (!live) return
+      setFacts(
+        r.ok
+          ? r.value
+          : {
+              releases: null,
+              ...DEFAULT_RELEASE_CADENCE,
+              since: localDay(new Date(Date.now() - 49 * 86_400_000)),
+              storefrontDeploys: null,
+              prs: null,
+              notes: [r.error.message],
+            },
+      )
     })
     return () => {
       live = false
@@ -63,43 +78,75 @@ function useTimelineFacts(): TimelineFacts | null {
   return facts
 }
 
-const openTicket = (key: string): void => openInApp(ticketPlace(key))
+interface TimelineData {
+  inputs: LaneInputs
+  /** Where the data comes from and what couldn't be read. */
+  sourceNote: string
+  /** Why the host has no tickets. */
+  hostNote: string | null
+}
 
 /**
- * The Board's Timeline: Isaac's open tickets by release window, on every Mac from the Relay Host:
- * his open Linear issues (the host syncs all of them) and eCard's release days and cadence.
+ * Everything the Timeline shows, from one place: Isaac's open Linear issues (the Relay Host syncs
+ * all of them), eCard's release days and cadence (the host) and his shipped work
+ * (`timeline.facts`).
  */
-export function BoardTimeline() {
+function useTimelineData(): TimelineData | null {
   const host = useHostTickets()
   const facts = useTimelineFacts()
   const viewerId = useAgentsBoard((s) => s.board?.sources.tickets?.viewerId ?? null)
-  if (!host || !facts)
+  const [today] = useState(() => localDay(new Date()))
+  return useMemo(() => {
+    if (!host || !facts) return null
+    const tickets = host.tickets.filter(
+      (t) =>
+        (!viewerId || t.assignee?.id === viewerId) && !TERMINAL_TICKET_STATE_TYPES[t.state.type],
+    )
+    const sourceNote = [
+      `Your ${tickets.length} open Linear issues, synced by the Relay Host.`,
+      ...facts.notes.map((n) => `${n}.`),
+    ].join(' ')
+    return {
+      inputs: {
+        today,
+        releases: facts.releases,
+        releaseDay: facts.releaseDay,
+        regressionDay: facts.regressionDay,
+        storefrontDeploys: facts.storefrontDeploys,
+        prs: facts.prs,
+        since: facts.since,
+        tickets,
+      },
+      sourceNote,
+      hostNote: host.note,
+    }
+  }, [host, facts, viewerId, today])
+}
+
+const openTicket = (key: string): void => openInApp(ticketPlace(key))
+
+/** The Board's Timeline: Isaac's work by release, shipped and upcoming. */
+export function BoardTimeline() {
+  const data = useTimelineData()
+  const timeline = useMemo(() => (data ? buildTimeline(data.inputs) : null), [data])
+  if (!data || !timeline)
     return (
       <div className="eva-ab-loading" data-testid="timeline-loading">
         Reading tickets
       </div>
     )
-  const tickets = host.tickets.filter(
-    (t) => (!viewerId || t.assignee?.id === viewerId) && !TERMINAL_TICKET_STATE_TYPES[t.state.type],
-  )
-  const sourceNote = [
-    `Your ${tickets.length} open Linear issues, synced by the Relay Host.`,
-    ...facts.notes.map((n) => `${n}.`),
-  ].join(' ')
   return (
     <div className="rb-timeline-pane">
-      {host.note ? (
+      {data.hostNote ? (
         <Text size="xs" c="dimmed" className="rb-timeline-note" data-testid="timeline-fallback">
-          {host.note}
+          {data.hostNote}
         </Text>
       ) : null}
       <ReleaseTimeline
-        tickets={tickets}
-        history={facts.releases}
-        releaseDay={facts.releaseDay}
-        regressionDay={facts.regressionDay}
-        sourceNote={sourceNote}
-        onOpen={openTicket}
+        timeline={timeline}
+        sourceNote={data.sourceNote}
+        onOpenTicket={openTicket}
+        onOpenLink={openLink}
       />
     </div>
   )

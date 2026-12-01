@@ -11,6 +11,7 @@ import { registerChat } from './chat'
 import { registerEvaIpc } from './eva-ipc'
 import { registerCanvasIpc } from './canvas/canvas-ipc'
 import { registerTicketsIpc } from './tickets'
+import { shippedReader } from './timeline/shipped'
 import { registerLayoutIpc } from './layout-ipc'
 import { startWorkspaceMirror } from './workspace/mirror'
 import { registerDraftsIpc } from './drafts-ipc'
@@ -252,8 +253,14 @@ function bootstrap(): void {
       const evaWatch = startEvaWatch(ctx)
       ctx.onBeforeQuit(() => evaWatch.close())
       registerCanvasIpc(ctx, chat.frames)
-      // Synced Linear tickets from the host (only from one that serves them).
-      const offTickets = registerTicketsIpc(ctx, chat.frames, () => chat.canvas.canvasOrigin())
+      // Synced Linear tickets from the host (only from one that serves them), and the Timeline's
+      // shipped work read with this Mac's gh.
+      const offTickets = registerTicketsIpc(
+        ctx,
+        chat.frames,
+        () => chat.canvas.canvasOrigin(),
+        shippedReader(ctx, host ? null : run),
+      )
       ctx.onBeforeQuit(async () => offTickets())
       registerUsageIpc(ctx, chat.mini)
       registerLinearIpc(ctx, linear)
