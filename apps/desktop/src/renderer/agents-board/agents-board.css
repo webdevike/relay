@@ -653,3 +653,24 @@
     display: inline-flex;
   }
 }
+
+/* The card menu opens at the pointer (or the focused card's corner) through this zero-size anchor. */
+.eva-ab-menu-anchor {
+  position: fixed;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+.eva-ab-comment-card {
+  margin: 0 0 var(--mantine-spacing-sm);
+}
+.eva-ab-comment-error {
+  margin: var(--mantine-spacing-sm) 0 0;
+  color: var(--eva-c-danger-background);
+}
+.eva-ab-comment-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--mantine-spacing-sm);
+  margin-top: var(--mantine-spacing-md);
+}

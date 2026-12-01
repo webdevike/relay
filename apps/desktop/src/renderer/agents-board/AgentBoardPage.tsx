@@ -38,6 +38,7 @@ import { AGENT_COLUMNS, type AgentBoard, type AgentCard, type AgentColumn } from
 import { ListEmpty } from '../ui/list'
 import { EvaMenu, EvaModal } from '../overlay'
 import { AgentCardView, CardFace, useCardSensors } from './AgentCard'
+import { CardCommentMenu } from './CardCommentMenu'
 import { COLUMN_ICON } from './CardChips'
 import { CompactHiddenColumns, HiddenColumns, dropId } from './HiddenColumns'
 import { openAgentLink } from './agent-link'
@@ -603,109 +604,111 @@ function Board({
     move.drop(card, to)
   }
   return (
-    <DndContext
-      sensors={sensors}
-      collisionDetection={collide}
-      accessibility={{
-        screenReaderInstructions: {
-          draggable: 'Press Enter or Space to open this card. Drag it to a column to move it.',
-        },
-      }}
-      onDragStart={onDragStart}
-      onDragEnd={onDragEnd}
-      onDragCancel={() => {
-        setDragging(null)
-      }}
-    >
-      {compact ? (
-        <div className="eva-ab-compact-tabs" role="group" aria-label="Board columns">
-          <UnstyledButton
-            className="eva-ab-waittog"
-            aria-pressed={compactColumn === null}
-            data-on={compactColumn === null || undefined}
-            data-testid="agents-waiting"
-            onClick={() => selectCompactColumn(null)}
-          >
-            <IconAt size={13} stroke={2} aria-hidden />
-            Waiting on you
-            <span className="eva-ab-waitn" data-testid="agents-waiting-count">
-              {waiting}
-            </span>
-          </UnstyledButton>
-          {visible.map((column) => (
-            <CompactColumn
-              key={column}
-              column={column}
-              count={cols[column].length}
-              active={column === compactColumn}
-            />
-          ))}
-          <CompactHiddenColumns columns={hidden} cards={cols} active={compactColumn} />
-        </div>
-      ) : null}
-      <ScrollArea
-        className="eva-ab-board-frame"
-        classNames={{ content: 'eva-ab-board' }}
-        scrollbars={compact ? false : 'x'}
-        scrollbarSize={6}
-        scrollHideDelay={400}
-        viewportRef={compact ? undefined : scroll}
-        viewportProps={{ 'data-testid': 'agents-board' } as React.ComponentProps<'div'>}
+    <CardCommentMenu>
+      <DndContext
+        sensors={sensors}
+        collisionDetection={collide}
+        accessibility={{
+          screenReaderInstructions: {
+            draggable: 'Press Enter or Space to open this card. Drag it to a column to move it.',
+          },
+        }}
+        onDragStart={onDragStart}
+        onDragEnd={onDragEnd}
+        onDragCancel={() => {
+          setDragging(null)
+        }}
       >
         {compact ? (
-          compactColumn === null ? (
-            <section className="eva-ab-compact-waiting eva-ab-cards" aria-label="Waiting on you">
-              {waitingCards.map((card) => (
-                <AgentCardView
-                  key={card.id}
-                  card={card}
-                  now={now}
-                  active={card.id === selected}
-                  onOpen={() => openCard(card)}
-                />
-              ))}
-              {waitingCards.length === 0 ? (
-                <Text size="sm" c="dimmed" className="eva-ab-empty-column">
-                  Nothing is waiting on you.
-                </Text>
-              ) : null}
-            </section>
-          ) : (
-            <Column
-              key={compactColumn}
-              column={compactColumn}
-              cards={cols[compactColumn]}
-              selected={selected}
-              now={now}
-              onAdd={onAdd}
-              hidden={hidden.includes(compactColumn)}
-              compact
-            />
-          )
-        ) : (
-          <>
-            {visible.map((col) => (
+          <div className="eva-ab-compact-tabs" role="group" aria-label="Board columns">
+            <UnstyledButton
+              className="eva-ab-waittog"
+              aria-pressed={compactColumn === null}
+              data-on={compactColumn === null || undefined}
+              data-testid="agents-waiting"
+              onClick={() => selectCompactColumn(null)}
+            >
+              <IconAt size={13} stroke={2} aria-hidden />
+              Waiting on you
+              <span className="eva-ab-waitn" data-testid="agents-waiting-count">
+                {waiting}
+              </span>
+            </UnstyledButton>
+            {visible.map((column) => (
+              <CompactColumn
+                key={column}
+                column={column}
+                count={cols[column].length}
+                active={column === compactColumn}
+              />
+            ))}
+            <CompactHiddenColumns columns={hidden} cards={cols} active={compactColumn} />
+          </div>
+        ) : null}
+        <ScrollArea
+          className="eva-ab-board-frame"
+          classNames={{ content: 'eva-ab-board' }}
+          scrollbars={compact ? false : 'x'}
+          scrollbarSize={6}
+          scrollHideDelay={400}
+          viewportRef={compact ? undefined : scroll}
+          viewportProps={{ 'data-testid': 'agents-board' } as React.ComponentProps<'div'>}
+        >
+          {compact ? (
+            compactColumn === null ? (
+              <section className="eva-ab-compact-waiting eva-ab-cards" aria-label="Waiting on you">
+                {waitingCards.map((card) => (
+                  <AgentCardView
+                    key={card.id}
+                    card={card}
+                    now={now}
+                    active={card.id === selected}
+                    onOpen={() => openCard(card)}
+                  />
+                ))}
+                {waitingCards.length === 0 ? (
+                  <Text size="sm" c="dimmed" className="eva-ab-empty-column">
+                    Nothing is waiting on you.
+                  </Text>
+                ) : null}
+              </section>
+            ) : (
               <Column
-                key={col}
-                column={col}
-                cards={cols[col]}
+                key={compactColumn}
+                column={compactColumn}
+                cards={cols[compactColumn]}
                 selected={selected}
                 now={now}
                 onAdd={onAdd}
+                hidden={hidden.includes(compactColumn)}
+                compact
               />
-            ))}
-            <HiddenColumns columns={hidden} cards={cols} onOpen={openCard} />
-          </>
-        )}
-      </ScrollArea>
-      <DragOverlay dropAnimation={null}>
-        {dragging ? (
-          <div className="eva-ab-card" data-overlay inert>
-            <CardFace card={dragging} now={now} onOpen={() => undefined} />
-          </div>
-        ) : null}
-      </DragOverlay>
-    </DndContext>
+            )
+          ) : (
+            <>
+              {visible.map((col) => (
+                <Column
+                  key={col}
+                  column={col}
+                  cards={cols[col]}
+                  selected={selected}
+                  now={now}
+                  onAdd={onAdd}
+                />
+              ))}
+              <HiddenColumns columns={hidden} cards={cols} onOpen={openCard} />
+            </>
+          )}
+        </ScrollArea>
+        <DragOverlay dropAnimation={null}>
+          {dragging ? (
+            <div className="eva-ab-card" data-overlay inert>
+              <CardFace card={dragging} now={now} onOpen={() => undefined} />
+            </div>
+          ) : null}
+        </DragOverlay>
+      </DndContext>
+    </CardCommentMenu>
   )
 }
 

@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react'
 import { Tooltip } from '@mantine/core'
 import { IconLoader2 } from '@tabler/icons-react'
 import { MouseSensor, TouchSensor, useDraggable, useSensor, useSensors } from '@dnd-kit/core'
@@ -10,6 +10,7 @@ import { cardPlace, waitingPlace } from '../tickets/ticket-place'
 import { CardChips, CardKeyRow, PILL_TONE, StatusCircle } from './CardChips'
 import { WaitChip } from './WaitChip'
 import { useAgentsBoard } from './agents-store'
+import { useCardMenu } from './CardCommentMenu'
 import { footLabel, needsOf, waitingOf } from './board-view'
 
 /** The drag sensor's start distance: a press that moves less is a click. */
@@ -118,6 +119,7 @@ export function CardFace({
  * One board card (after Linear's): key, parent and whose it is; status circle and title; the
  * waiting chip; stage pill, PRs, sub-issues and session; when it was created.
  * Picked up by a press that moves (a card that can't move says why instead); a click opens it.
+ * Right-click, Shift+F10 or the context-menu key opens its menu.
  */
 export function AgentCardView({
   card,
@@ -136,10 +138,23 @@ export function AgentCardView({
   const [why, setWhy] = useState(false)
   const press = useRef<{ x: number; y: number } | null>(null)
   const blockedDrag = useRef(false)
+  const menu = useCardMenu()
   const onKey = (e: KeyboardEvent<HTMLDivElement>): void => {
-    if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return
+    if (e.target !== e.currentTarget) return
+    if (menu && ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu')) {
+      e.preventDefault()
+      // Mantine's menu closes on any keydown outside it, this one too as it bubbles: open next task.
+      const r = e.currentTarget.getBoundingClientRect()
+      setTimeout(() => menu(card, r.left, r.bottom), 0)
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault()
+      onOpen()
+    }
+  }
+  const onContextMenu = (e: MouseEvent<HTMLDivElement>): void => {
+    if (!menu) return
     e.preventDefault()
-    onOpen()
+    menu(card, e.clientX, e.clientY)
   }
   const onMove = (e: PointerEvent): void => {
     const p = press.current
@@ -168,6 +183,7 @@ export function AgentCardView({
           if (event.detail === 0 || !blockedDrag.current) onOpen()
         }}
         onKeyDown={onKey}
+        onContextMenu={onContextMenu}
         onMouseDown={(event) => {
           if (!(event.target as Element).closest('button, a')) drag.listeners?.onMouseDown?.(event)
         }}
