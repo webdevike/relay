@@ -109,7 +109,7 @@
   right: 8px;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: calc(var(--mantine-spacing-xs) * 0.1);
   overflow: hidden;
 }
 .rb-tl-win-date {
@@ -181,7 +181,7 @@
   font-weight: 500;
   color: var(--mantine-color-red-text);
   background: var(--mantine-color-body);
-  padding: 0 4px;
+  padding: 0 calc(var(--mantine-spacing-xs) * 0.4);
 }
 
 /* The office-closed weeks: hatched, their releases tentative. */
@@ -209,8 +209,8 @@
   position: absolute;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 0 8px;
+  gap: calc(var(--mantine-spacing-xs) * 0.6);
+  padding: 0 calc(var(--mantine-spacing-xs) * 0.8);
   border: 1px solid var(--mantine-color-default-border);
   border-radius: 4px;
   background: var(--mantine-color-default);
@@ -273,11 +273,11 @@
 .rb-tl-pop-link {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: calc(var(--mantine-spacing-xs) * 0.4);
 }
 .rb-tl-pop-risk-icon {
   flex: none;
-  margin-top: 2px;
+  margin-top: calc(var(--mantine-spacing-xs) * 0.2);
   color: var(--mantine-color-orange-filled);
 }
 

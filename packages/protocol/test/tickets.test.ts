@@ -161,7 +161,14 @@ const mutations: TicketMutation[] = [
   { kind: "subscribe", issueId: "issue-1", on: false },
   { kind: "issueReact", issueId: "issue-1", emoji: "+1", on: true },
   { kind: "addLabel", issueId: "issue-1", labelId: "label-2" },
-  { kind: "newIssue", teamId: "t1", stateId: "todo", parentId: "issue-1", title: "Child", description: "" },
+  {
+    kind: "newIssue",
+    teamId: "t1",
+    stateId: "todo",
+    parentId: "issue-1",
+    title: "Child",
+    description: "",
+  },
   { kind: "attachLink", issueId: "issue-1", title: "Design", url: "https://example.org/design" },
   {
     kind: "createIssue",
@@ -197,6 +204,7 @@ const ops: TicketsOp[] = [
   { kind: "subscribe", on: true },
   { kind: "watch", keys: ["ENG-1", "OPS-22"], ttlMs: 600_000 },
   { kind: "sync" },
+  { kind: "releases" },
   { kind: "seen", key: "ENG-1" },
   {
     kind: "handled",
@@ -364,11 +372,30 @@ describe("tickets frames", () => {
     expect(req({ kind: "commit", opId: "not-a-uuid", mutation: mutations[0] })).toBe(false);
     expect(req({ kind: "commit", opId: OP, mutation: { kind: "merge" } })).toBe(false);
     expect(req({ kind: "prepare", mutation: { kind: "applyPlan", rows: [] } })).toBe(false);
-    const startRow = { key: "ENG-1", issueId: "i1", opId: OP, baseUpdatedAt: 1, basePlannedStart: null };
+    const startRow = {
+      key: "ENG-1",
+      issueId: "i1",
+      opId: OP,
+      baseUpdatedAt: 1,
+      basePlannedStart: null,
+    };
     expect(
-      req({ kind: "prepare", viewerId: "u1", mutation: { kind: "applyPlan", rows: [{ ...startRow, plannedStart: "2026-11-21T00:00:00Z" }] } }),
+      req({
+        kind: "prepare",
+        viewerId: "u1",
+        mutation: {
+          kind: "applyPlan",
+          rows: [{ ...startRow, plannedStart: "2026-11-21T00:00:00Z" }],
+        },
+      }),
     ).toBe(false);
-    expect(req({ kind: "prepare", viewerId: "u1", mutation: { kind: "applyPlan", rows: [{ ...startRow, plannedStart: "2026-11-21" }] } })).toBe(true);
+    expect(
+      req({
+        kind: "prepare",
+        viewerId: "u1",
+        mutation: { kind: "applyPlan", rows: [{ ...startRow, plannedStart: "2026-11-21" }] },
+      }),
+    ).toBe(true);
     // Relay starts go only through the gate's applyPlan: there is no direct `plan` op.
     expect(req({ kind: "plan", rows: [{ key: "ENG-1", plannedStart: "2026-11-21" }] })).toBe(false);
     expect(req({ kind: "nope" })).toBe(false);
