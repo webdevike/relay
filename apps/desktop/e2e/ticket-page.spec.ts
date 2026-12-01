@@ -46,7 +46,11 @@ const test = base.extend({
         'linear: https://linear.app/acme/issue/ENG-9100/versions\npr: https://github.com/acme/app/pull/12\n',
       ),
     )
-    fs.writeFileSync(path.join(items, 'relay-demo.md'), ledger('relay-demo', 'Relay demo item'))
+    // A ledger with no Linear key shows only with a PR.
+    fs.writeFileSync(
+      path.join(items, 'relay-demo.md'),
+      ledger('relay-demo', 'Relay demo item', 'pr: https://github.com/acme/app/pull/13\n'),
+    )
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'evaos-ticket-page-'))
     const relayDir = path.join(root, 'relay')
     host = await FakeRelayHost.start(relayDir)
@@ -159,7 +163,7 @@ test('a ticket opens as its own page: step, fold, Esc back to the board, items a
   await expect(page(shell)).toHaveCount(0)
   await expect.poll(() => boardScroll(shell)).toBe(scrolled)
 
-  // A ledger-only work item opens its work-item page: the card's facts and links, no Linear.
+  // A ledger-only work item with a PR opens its work-item page: the card's facts and links, no Linear.
   await shell.locator(sel('agents-card-relay-demo')).click()
   await expect(page(shell)).toHaveAttribute('data-ticket', 'relay-demo')
   await expect(shell.locator(sel('ticket-agent'))).toBeVisible()
@@ -184,7 +188,7 @@ test('a ticket opens as its own page: step, fold, Esc back to the board, items a
   await esc(shell)
   await expect(shell.locator(sel('agents-board'))).toBeVisible()
 
-  // A run of its own (no key) opens its target, not a ticket page.
+  // A run of its own (no ticket, no PR) is no card.
   host.setActivity([
     {
       id: 'helper:board-proto',
@@ -199,11 +203,7 @@ test('a ticket opens as its own page: step, fold, Esc back to the board, items a
       open: { to: 'chat', thread: 'assistant:nova' },
     },
   ])
-  const run = shell.locator('[data-testid^="agents-card-run:"]')
-  await expect(run).toHaveCount(1)
-  await run.click()
-  await expect(shell.locator(sel('page-board'))).toBeHidden()
-  await expect(page(shell)).toHaveCount(0)
+  await expect(shell.locator(sel('agents-board')).getByText('BoardProto')).toHaveCount(0)
 
   // Compact pane: Properties opens a sheet; closing it keeps the same ticket.
   await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]!.setSize(820, 900))

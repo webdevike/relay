@@ -334,7 +334,7 @@ test('Board, ticket and PR', async ({ app, shell }) => {
   await expect(board).toBeVisible({ timeout: 30_000 })
   const eng1 = shell.locator(sel('agents-card-ENG-9001'))
   await expect(eng1).toBeVisible({ timeout: 30_000 })
-  await expect(shell.locator(sel('agents-card-relay-demo'))).toBeVisible()
+  await expect(shell.locator(sel('agents-card-relay-demo'))).toHaveCount(0)
 
   if (!AFTER) {
     // Today's agent board; a card opens its side panel with Reviews' Linear read and the PR.

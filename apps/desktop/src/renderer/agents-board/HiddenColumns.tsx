@@ -65,9 +65,9 @@ function HiddenRow({
                 setOpen(false)
                 onOpen(c)
               }}
-              data-testid={`agents-hidden-card-${c.key ?? c.id}`}
+              data-testid={`agents-hidden-card-${c.key}`}
             >
-              <span className="eva-ab-key">{c.key ?? 'Session'}</span>
+              <span className="eva-ab-key">{c.key}</span>
               <span className="eva-ab-hcard-t">{c.title}</span>
             </UnstyledButton>
           ))

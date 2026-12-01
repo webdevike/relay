@@ -37,9 +37,9 @@ export const waitingFrom = (name: string, commentId = 'c-1'): CardWaiting => ({
 })
 
 export const cardOf = (over: Partial<AgentCard>): AgentCard => ({
-  id: over.key ? `item:${over.key}` : 'run:x',
+  id: `item:${over.key ?? 'x'}`,
   kind: 'item',
-  key: null,
+  key: 'x',
   title: 'A card',
   column: 'todo',
   pill: { label: 'Queued', tone: 'default' },

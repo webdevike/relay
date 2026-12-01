@@ -178,7 +178,7 @@ export function AgentCardView({
         data-active={active || undefined}
         data-dragging={drag.isDragging || undefined}
         data-drag-block={blocked || undefined}
-        data-testid={`agents-card-${card.key ?? card.id}`}
+        data-testid={`agents-card-${card.key}`}
         onClick={(event) => {
           if (event.detail === 0 || !blockedDrag.current) onOpen()
         }}

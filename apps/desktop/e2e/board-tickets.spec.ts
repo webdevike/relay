@@ -40,7 +40,7 @@ const test = base.extend<{ hostTickets: boolean }>({
       ),
     )
     fs.writeFileSync(path.join(items, 'relay-demo.md'), ledger('relay-demo', 'Relay demo item'))
-    // The fallback board's third page, Isaac's move, in In Progress beside a run card.
+    // The fallback board's second page, Isaac's move, in In Progress.
     if (!hostTickets)
       fs.writeFileSync(
         path.join(items, 'ENG-9005.md'),
@@ -89,7 +89,7 @@ async function drag(shell: Page, card: Locator, target: Locator): Promise<void> 
 const col = (shell: Page, column: string): Locator =>
   shell.locator(`section.eva-ab-col[data-column="${column}"]`)
 
-/** A helper run of its own (no key): its card opens its target, never a ticket page. */
+/** A helper run of its own (no ticket, no PR): the Board shows no card for it. */
 const RUN = {
   id: 'helper:board-proto',
   kind: 'helper',
@@ -114,13 +114,13 @@ test('the board shows synced tickets beside agent work; hide, filter, handle, mo
   const board = shell.locator(sel('agents-board'))
   await expect(board).toBeVisible()
 
-  // One card per key: the ledger item and its synced ticket are one; the pure ticket and the
-  // ledger-only item sit beside it.
+  // One card per key: the ledger item and its synced ticket are one; the pure ticket sits beside
+  // it. A ledger with no Linear key or PR is no card.
   const eng1 = shell.locator(sel('agents-card-ENG-9001'))
   const eng2 = shell.locator(sel('agents-card-ENG-9002'))
   await expect(eng1).toBeVisible({ timeout: 30_000 })
   await expect(eng2).toBeVisible()
-  await expect(shell.locator(sel('agents-card-relay-demo'))).toBeVisible()
+  await expect(shell.locator(sel('agents-card-relay-demo'))).toHaveCount(0)
   await expect(shell.locator('[data-testid="agents-card-ENG-9001"]')).toHaveCount(1)
   await expect(eng1).toContainText('Waiting on you')
   await expect(eng1).toContainText('#42')
@@ -254,14 +254,10 @@ test('the board shows synced tickets beside agent work; hide, filter, handle, mo
   await expect(col(shell, 'review').locator(sel('agents-card-ENG-9002'))).toHaveCount(0)
   await expect(shell.locator(sel('ticket-page'))).toHaveCount(0)
 
-  // A run of its own (no key) opens its target directly, not a ticket page.
+  // A run of its own (no ticket, no PR) is no card.
   host.setActivity([RUN])
-  const run = shell.locator('[data-testid^="agents-card-run:"]')
-  await expect(run).toHaveCount(1)
-  await expect(run).toContainText('BoardProto')
-  await run.click()
-  await expect(shell.locator(sel('page-board'))).toBeHidden()
-  await expect(shell.locator(sel('ticket-page'))).toHaveCount(0)
+  await expect(shell.locator(sel('agents-card-ENG-9001'))).toBeVisible()
+  await expect(board.getByText('BoardProto')).toHaveCount(0)
 })
 
 test('the narrow board switches columns and handles an actual Needs you reason', async ({
@@ -354,30 +350,32 @@ test('the narrow board switches columns and handles an actual Needs you reason',
 test.describe('a host without tickets (the fallback board)', () => {
   test.use({ hostTickets: false })
 
-  test('agent cards keep their stage pills; prev/next steps over a run', async ({ app, shell }) => {
+  test('agent cards keep their stage pills; prev/next steps over tickets only', async ({
+    app,
+    shell,
+  }) => {
     await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]!.setSize(1440, 900))
     await shell.evaluate(() => (window as unknown as Shell).__evaosShell.openPlace('board'))
-    const demo = shell.locator(sel('agents-card-relay-demo'))
+    const eng1 = shell.locator(sel('agents-card-ENG-9001'))
     const eng5 = shell.locator(sel('agents-card-ENG-9005'))
-    await expect(demo).toBeVisible({ timeout: 30_000 })
-    // Today's meaning-bearing pills: the agent's move, Isaac's move, a live run.
-    await expect(demo.locator(sel('agents-card-pill'))).toHaveText('Waiting on Agent')
+    await expect(eng1).toBeVisible({ timeout: 30_000 })
+    // Today's meaning-bearing pills: the agent's move, Isaac's move.
+    await expect(eng1.locator(sel('agents-card-pill'))).toHaveText('Waiting on Agent')
     await expect(eng5.locator(sel('agents-card-pill'))).toHaveText(/^(Your move|Review)$/)
     host.setActivity([RUN])
-    const run = shell.locator('[data-testid^="agents-card-run:"]')
-    await expect(run.locator(sel('agents-card-pill'))).toHaveText('Running')
+    await expect(shell.getByText('BoardProto')).toHaveCount(0)
     fs.mkdirSync(SHOTS, { recursive: true })
     await shell.screenshot({ path: path.join(SHOTS, 'fallback-pills.png') })
 
-    // Three pages (the run is not one): the last is 3 / 3, and back from it skips the run.
+    // Two pages (no run, no keyless ledger): the last is 2 / 2.
     await eng5.dispatchEvent('click')
     const ticket = shell.locator(sel('ticket-page'))
     await expect(ticket).toHaveAttribute('data-ticket', 'ENG-9005')
-    await expect(shell.locator(sel('ticket-pos'))).toHaveText('3 / 3')
+    await expect(shell.locator(sel('ticket-pos'))).toHaveText('2 / 2')
     await expect(shell.locator(sel('ticket-next'))).toBeDisabled()
     await shell.locator(sel('ticket-prev')).click()
-    await expect(ticket).toHaveAttribute('data-ticket', /^(ENG-9001|relay-demo)$/)
-    await expect(shell.locator(sel('ticket-pos'))).toHaveText('2 / 3')
+    await expect(ticket).toHaveAttribute('data-ticket', 'ENG-9001')
+    await expect(shell.locator(sel('ticket-pos'))).toHaveText('1 / 2')
     // A host without `tickets` never hears a `tickets.*` frame.
     expect(host.ticketFrames).toEqual([])
   })

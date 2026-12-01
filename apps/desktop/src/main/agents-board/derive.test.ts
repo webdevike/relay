@@ -10,7 +10,6 @@ import {
   buildBoard,
   keysNamed,
   pickRun,
-  placeRun,
   placeSynced,
   placeTicket,
   watchKeys,
@@ -261,16 +260,6 @@ describe('placeTicket (agent facts; a Linear state, when there is one, picks the
 })
 
 describe('runs', () => {
-  it('places runs of their own by status', () => {
-    expect(placeRun(run()).step).toBe('working')
-    expect(placeRun(run({ status: 'waiting' })).step).toBe('needs')
-    expect(placeRun(run({ status: 'failed' }))).toMatchObject({
-      step: 'done',
-      pill: { label: 'Failed' },
-    })
-    expect(placeRun(run({ status: 'done' })).step).toBe('done')
-  })
-
   it('finds ticket keys in session and helper names', () => {
     const known = new Set(['ENG-6832', 'ENG-6328', 'relay-rooms'])
     expect(keysNamed('ENG-6328 auto-work', known)).toEqual(['ENG-6328'])
@@ -337,7 +326,7 @@ describe('buildBoard', () => {
       run({ id: 'helper:/s/AgentKanban.jsonl', title: 'AgentKanban', status: 'working' }),
       run({ id: 'session:idle', kind: 'session', title: 'Old chat', status: 'open' }),
     ],
-    owners: new Map([['relay-rooms', 'Nova']]),
+    owners: new Map([['ENG-6900', 'Nova']]),
     pr: () => null,
     linear: () => null,
     linearStarted: [],
@@ -345,7 +334,7 @@ describe('buildBoard', () => {
     ...over,
   })
 
-  it("folds a ticket's runs into its card and gives runs of their own a card each", () => {
+  it("folds a ticket's runs into its card; runs and ledgers with no ticket or PR are no card", () => {
     const cards = buildBoard(input())
     const ticket = cards.find((c) => c.key === 'ENG-6832')!
     // Fix254Review names the PR auto-work watches (#254), so it is working on this ticket.
@@ -365,11 +354,12 @@ describe('buildBoard', () => {
       'ledger',
     ])
     expect(ticket.pr).toMatchObject({ repo: 'o/react', number: 254, state: null })
-    const own = cards.filter((c) => c.key === null).map((c) => c.title)
-    expect(own).toEqual(['AgentKanban'])
+    const titles = cards.map((c) => c.title)
+    expect(titles).not.toContain('AgentKanban')
+    expect(cards.map((c) => c.key)).not.toContain('relay-rooms')
   })
 
-  it('leaves out an assistant’s own thread and keeps the runs she starts', () => {
+  it('never folds an assistant’s own thread into a ticket, and keeps the runs she starts', () => {
     const activity = (
       id: string,
       title: string,
@@ -390,28 +380,29 @@ describe('buildBoard', () => {
       return run({ id, kind, title, open: { kind: 'activity', item } })
     }
     const runs = [
-      // The host lists Nova's thread as a working session titled "Nova" while she talks.
-      activity('session:t1', 'Nova', { to: 'chat', thread: 'assistant:nova', session: 't1' }),
+      // The host lists Nova's thread as a working session titled with her name while she talks.
+      activity('session:t1', 'Nova ENG-6832', {
+        to: 'chat',
+        thread: 'assistant:nova',
+        session: 't1',
+      }),
       // A session she started for work, and her helper.
-      activity('session:s2', 'Board pass', { to: 'chat', thread: 'session:s2', session: 's2' }),
+      activity('session:s2', 'ENG-6832 pass', { to: 'chat', thread: 'session:s2', session: 's2' }),
       activity(
         'helper:/s/Spike.jsonl',
-        'Spike',
+        'ENG-6832 Spike',
         { to: 'subagent', file: '/s/Spike.jsonl', name: 'Spike' },
         'helper',
       ),
     ]
-    const own = buildBoard(input({ runs })).filter((c) => c.key === null)
-    expect(own.map((c) => c.title).sort()).toEqual(['Board pass', 'Spike'])
+    const card = buildBoard(input({ runs })).find((c) => c.key === 'ENG-6832')!
+    const sessions = card.links.filter((l) => l.kind === 'session').map((l) => l.label)
+    expect(sessions.sort()).toEqual(['ENG-6832 Spike', 'ENG-6832 pass'])
   })
 
   it('marks old untouched items stale, owners from the registry, and drops old closed tickets', () => {
     const cards = buildBoard(input())
-    expect(cards.find((c) => c.key === 'relay-rooms')).toMatchObject({
-      stale: true,
-      agent: 'Nova',
-      column: 'progress',
-    })
+    expect(cards.find((c) => c.key === 'ENG-6900')).toMatchObject({ stale: true, agent: 'Nova' })
     expect(cards.find((c) => c.key === 'ENG-6407')).toBeUndefined()
     expect(cards.find((c) => c.key === 'ENG-5000')).toMatchObject({
       column: 'done',
@@ -593,48 +584,20 @@ describe('buildBoard', () => {
       expect(watchKeys(buildBoard(input(synced([])))).sort()).toEqual(['ENG-5000', 'ENG-6832'])
     })
 
-    it('opens tickets, ledger-only items and runs of their own by kind', () => {
-      const runs = [
-        run({ id: 'helper:k', title: 'AgentKanban' }),
-        run({
-          id: 's',
-          kind: 'session',
-          title: 'Chat',
-          open: { kind: 'chat', file: '/s/c.jsonl' },
-        }),
-        run({ id: 'h', kind: 'harness', title: 'Pane', open: { kind: 'jobs' } }),
-        run({
-          id: 'c',
-          kind: 'canvas',
-          title: 'Room',
-          open: { kind: 'url', url: 'https://x.test' },
-        }),
-      ]
-      const cards = buildBoard(input({ ...both, runs }))
-      const target = (pred: (c: (typeof cards)[number]) => boolean) => cards.find(pred)?.openTarget
-      expect(target((c) => c.key === 'ENG-6832')).toEqual({ kind: 'ticket', key: 'ENG-6832' })
-      expect(target((c) => c.key === 'ENG-8000')).toEqual({ kind: 'ticket', key: 'ENG-8000' })
-      expect(target((c) => c.key === 'relay-rooms')).toEqual({ kind: 'item', id: 'relay-rooms' })
-      expect(target((c) => c.kind === 'helper')).toEqual({
-        kind: 'link',
-        open: { kind: 'chat', file: '/s/x.jsonl' },
-      })
-      expect(target((c) => c.kind === 'session')).toEqual({
-        kind: 'link',
-        open: { kind: 'chat', file: '/s/c.jsonl' },
-      })
-      expect(target((c) => c.kind === 'harness')).toEqual({ kind: 'link', open: { kind: 'jobs' } })
-      expect(target((c) => c.kind === 'canvas')).toEqual({
-        kind: 'link',
-        open: { kind: 'url', url: 'https://x.test' },
-      })
+    it('opens tickets by key and ledger-only items with a PR as items', () => {
+      const board = item('relay-board', 'title: Board\npr: https://github.com/o/relay/pull/9')
+      const cards = buildBoard(input({ ...both, items: [...input().items, board] }))
+      const target = (key: string) => cards.find((c) => c.key === key)?.openTarget
+      expect(target('ENG-6832')).toEqual({ kind: 'ticket', key: 'ENG-6832' })
+      expect(target('ENG-8000')).toEqual({ kind: 'ticket', key: 'ENG-8000' })
+      expect(target('relay-board')).toEqual({ kind: 'item', id: 'relay-board' })
+      expect(target('relay-rooms')).toBeUndefined()
     })
 
     it('says why a card can’t be dragged', () => {
       const off = buildBoard(input(synced([ticket('ENG-8000', {})], false)))
       expect(off.find((c) => c.key === 'ENG-8000')?.dragBlock).toBe(DRAG_BLOCK.writesOff)
-      expect(off.find((c) => c.key === 'relay-rooms')?.dragBlock).toBe(DRAG_BLOCK.noIssue)
-      expect(off.find((c) => c.kind === 'helper')?.dragBlock).toBe(DRAG_BLOCK.noIssue)
+      expect(off.find((c) => c.key === 'ENG-5000')?.dragBlock).toBe(DRAG_BLOCK.noIssue)
       const open = buildBoard(input(both))
       expect(open.find((c) => c.key === 'ENG-8000')?.dragBlock).toBeNull()
       const fallback = buildBoard(input())
@@ -662,8 +625,6 @@ describe('buildBoard', () => {
       expect(cards.find((c) => c.key === 'ENG-7900')).toMatchObject({ column: 'progress' })
       expect(cards.map((c) => c.key)).not.toContain('ENG-7918')
       expect(cards.map((c) => c.key)).not.toContain('ENG-7919')
-      // Sessions are untouched.
-      expect(cards.some((c) => c.kind === 'helper' && c.column === 'progress')).toBe(true)
       // No resolved viewer: no ticket cards at all.
       const unknown = { ...team, tickets: { ...team.tickets!, viewerId: null } }
       expect(buildBoard(input(unknown)).some((c) => c.kind === 'ticket')).toBe(false)

@@ -176,20 +176,18 @@ export const CardOpenTargetSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('ticket'), key: z.string().max(40) }),
   /** A ledger-only work item: `ticket:item/<id>` (M2; the side panel until then). */
   z.object({ kind: z.literal('item'), id: z.string().max(200) }),
-  /** A helper, session, harness or canvas run: its own target. */
-  z.object({ kind: z.literal('link'), open: AgentOpenSchema }),
 ])
 export type CardOpenTarget = z.infer<typeof CardOpenTargetSchema>
 
 export const AgentCardSchema = z.object({
   id: z.string().min(1).max(4300),
   /**
-   * A ticket or work item with agent work (ledger, auto-work), a synced Linear issue with none
-   * (`ticket`), or a run of its own (helper, session, harness pane, canvas room).
+   * A ticket or work item with agent work (ledger, auto-work) and a Linear key or PR, or a synced
+   * Linear issue with none (`ticket`). Runs with no ticket are no card.
    */
-  kind: z.enum(['item', 'ticket', 'helper', 'session', 'harness', 'canvas']),
-  /** Ledger or ticket key (`ENG-6832`, `relay-rooms`); null for a run with none. */
-  key: ItemKeySchema.nullable(),
+  kind: z.enum(['item', 'ticket']),
+  /** Ledger or ticket key (`ENG-6832`, `relay-rooms`). */
+  key: ItemKeySchema,
   title: z.string().max(400),
   column: AgentColumnSchema,
   pill: AgentPillSchema,

@@ -84,9 +84,9 @@ export interface Run {
 }
 
 /**
- * Where agent facts alone put a ticket or run. The board column comes from the Linear state when
- * there is one; otherwise STEP_COLUMN: waiting on Isaac (`needs`) and running (`working`) are both
- * In Progress, the agent's own move with nothing running (`queued`) is Todo.
+ * Where agent facts alone put a ticket. The board column comes from the Linear state when there
+ * is one; otherwise STEP_COLUMN: waiting on Isaac (`needs`) and running (`working`) are both In
+ * Progress, the agent's own move with nothing running (`queued`) is Todo.
  */
 export type AgentStep = 'queued' | 'working' | 'needs' | 'review' | 'qa' | 'done'
 
@@ -253,36 +253,6 @@ export function placeTicket(f: TicketFacts): Placement {
     step: 'queued',
     pill: { label: pr?.draft ? 'Draft PR' : stage ? stage : 'Queued', tone: 'default' },
     reason: item?.next || "The agent's move; nothing is running on it",
-  }
-}
-
-/** Where a run of its own (no ticket) belongs by its agent facts. */
-export function placeRun(r: Run): Placement {
-  switch (r.status) {
-    case 'working':
-      return {
-        step: 'working',
-        pill: { label: 'Running', tone: 'info' },
-        reason: r.intent || 'Working',
-      }
-    case 'waiting':
-      return {
-        step: 'needs',
-        pill: { label: 'Asking you', tone: 'warning' },
-        reason: r.intent || 'Waiting on you',
-      }
-    case 'failed':
-      return {
-        step: 'done',
-        pill: { label: 'Failed', tone: 'danger' },
-        reason: r.intent || 'Failed',
-      }
-    default:
-      return {
-        step: 'done',
-        pill: { label: 'Done', tone: 'success' },
-        reason: r.intent || 'Finished',
-      }
   }
 }
 
@@ -621,20 +591,13 @@ function runOwners(r: Run, ix: RunIndex): string[] {
   return owners
 }
 
-/** Runs go to the ticket they work on; the rest are cards of their own. */
-function assignRuns(
-  runs: readonly Run[],
-  ix: RunIndex,
-): { runsOf: Map<string, Run[]>; loose: Run[] } {
+/** Runs go to the ticket they work on; a run with none is no card (the Board is tickets and PRs). */
+function assignRuns(runs: readonly Run[], ix: RunIndex): Map<string, Run[]> {
   const runsOf = new Map<string, Run[]>()
-  const loose: Run[] = []
   for (const r of runs) {
-    const owners = runOwners(r, ix)
-    // Registered sessions that sit idle belong to a ticket or to nobody's board.
-    if (owners.length === 0 && r.status !== 'open') loose.push(r)
-    for (const k of owners) runsOf.set(k, [...(runsOf.get(k) ?? []), r])
+    for (const k of runOwners(r, ix)) runsOf.set(k, [...(runsOf.get(k) ?? []), r])
   }
-  return { runsOf, loose }
+  return runsOf
 }
 
 /** A key's Linear issue: the host's synced one, else (fallback) the local Linear states. */
@@ -790,10 +753,12 @@ function runText(key: string, f: ItemFacts, ctx: Ctx) {
 
 /**
  * One ticket or work item with agent work, synced facts attached. Its Linear state picks the
- * column (the host's synced one, else the local fallback's); with none, its agent step does.
+ * column (the host's synced one, else the local fallback's); with none, its agent step does. A
+ * ledger with no Linear key, issue or PR is no card.
  */
 function itemCard(key: string, ctx: Ctx): AgentCard | null {
   const f = itemFacts(key, ctx)
+  if (!ENG_KEY.test(key) && f.issue === null && !f.refs[0]) return null
   const { step, ...place } = placeTicket(f.facts)
   const t = ctx.synced.get(key)
   const issue = f.issue
@@ -881,42 +846,9 @@ function syncedCard(t: TicketBoardFacts, ctx: Ctx, s: SyncedTickets): AgentCard 
   }
 }
 
-/** A run of its own (no ticket): a helper, session, harness pane or canvas room. */
-function runCard(r: Run, ctx: Ctx): AgentCard | null {
-  const { step, ...place } = placeRun(r)
-  const column = STEP_COLUMN[step]
-  if (column === 'done' && ctx.input.now - r.at > DONE_MS) return null
-  return {
-    id: `run:${r.id}`,
-    kind: r.kind,
-    key: null,
-    title: r.title || 'Untitled run',
-    column,
-    ...place,
-    workspace: null,
-    agent: r.agent,
-    session: r.title || null,
-    intent: r.intent,
-    stage: null,
-    move: null,
-    next: null,
-    phase: null,
-    pr: null,
-    linear: null,
-    activityAt: r.at,
-    stale: false,
-    running: step === 'working',
-    links: [runLink(r)],
-    ticket: null,
-    openTarget: { kind: 'link', open: r.open },
-    dragBlock: ctx.input.tickets ? DRAG_BLOCK.noIssue : DRAG_BLOCK.fallback,
-  }
-}
-
 /**
  * An assistant's own long-lived thread (the host lists Nova's or Astra's thread as a working
- * session titled with her name while she talks): the assistant itself, not a run of work. The
- * sessions and helpers she starts are their own activity items and stay.
+ * session titled with her name while she talks): the assistant itself, never a ticket's run.
  */
 function isAssistantThread(r: Run): boolean {
   if (r.kind !== 'session' || r.open.kind !== 'activity') return false
@@ -925,9 +857,10 @@ function isAssistantThread(r: Run): boolean {
 }
 
 /**
- * The board: one card per ticket or work item with agent work (its runs and synced facts folded
- * in), one per synced Linear issue with none assigned to the viewer (same key: one card), one per
- * run of its own. The host also syncs issues Isaac follows or is mentioned in; those stay off.
+ * The board: Linear tickets and GitHub PRs only. One card per ticket or work item with agent work
+ * (its runs and synced facts folded in) that has a Linear key or PR, one per synced Linear issue
+ * with none assigned to the viewer (same key: one card). Runs with no ticket are no card. The host
+ * also syncs issues Isaac follows or is mentioned in; those stay off.
  */
 export function buildBoard(input: BoardInput): AgentBoard['cards'] {
   const keys = ticketKeys(input)
@@ -935,7 +868,7 @@ export function buildBoard(input: BoardInput): AgentBoard['cards'] {
   const auto = autoByKey(input.autoWork)
   const prsOf = prsByKey(keys, auto, items)
   const runs = input.runs.filter((r) => !isAssistantThread(r))
-  const { runsOf, loose } = assignRuns(runs, runIndex(keys, prsOf, auto))
+  const runsOf = assignRuns(runs, runIndex(keys, prsOf, auto))
   const s = input.tickets
   const synced = new Map((s?.tickets ?? []).map((t) => [t.key, t]))
   const teams = new Map((s?.teams ?? []).map((t) => [t.id, t.states]))
@@ -948,7 +881,6 @@ export function buildBoard(input: BoardInput): AgentBoard['cards'] {
   const cards = [
     ...[...keys].map((k) => itemCard(k, ctx)),
     ...pure.map((t) => syncedCard(t, ctx, s!)),
-    ...loose.map((r) => runCard(r, ctx)),
   ].filter((c): c is AgentCard => c !== null)
   cards.sort((a, b) => (b.activityAt ?? 0) - (a.activityAt ?? 0))
   return cards

@@ -15,11 +15,6 @@ import {
   IconGitPullRequest,
   IconGitPullRequestClosed,
   IconGitPullRequestDraft,
-  IconMessageCircle,
-  IconRobot,
-  IconSchema,
-  IconTerminal2,
-  IconTicket,
   type Icon,
 } from '@tabler/icons-react'
 import type { AgentCard, AgentColumn, AgentPr, ContextTone } from '@evaos/contract'
@@ -27,7 +22,7 @@ import type { ListTone } from '../ui/list'
 import { agoLabel } from './board-view'
 
 // The small pieces of a board card, after Linear's board: a status circle, the sub-issue ring and
-// one chip per PR and session; plus the glyphs the ticket page and the Timeline share.
+// one chip per PR; plus the glyphs the ticket page and the Timeline share.
 
 /** Column glyphs, colored per column in agents-board.css (the shape carries it without color). */
 export const COLUMN_ICON: Record<AgentColumn, Icon> = {
@@ -45,15 +40,6 @@ export const PILL_TONE: Record<ContextTone, ListTone> = {
   danger: 'bad',
   warning: 'warn',
   info: 'info',
-}
-
-export const RUN_ICON: Record<AgentCard['kind'], Icon> = {
-  item: IconMessageCircle,
-  ticket: IconTicket,
-  session: IconMessageCircle,
-  helper: IconRobot,
-  harness: IconTerminal2,
-  canvas: IconSchema,
 }
 
 export const PR_ICON: Record<NonNullable<AgentPr['state']>, Icon> = {
@@ -227,7 +213,7 @@ export function CardKeyRow({ card, now }: { card: AgentCard; now: number }) {
   const updated = agoLabel(card.ticket?.updatedAt ?? card.activityAt, now)
   return (
     <div className="eva-ab-r1">
-      <span className="eva-ab-key">{card.key ?? KIND_WORD[card.kind]}</span>
+      <span className="eva-ab-key">{card.key}</span>
       {parent ? (
         <Tooltip label={parent.title} openDelay={400} multiline maw={320}>
           <span className="eva-ab-parent">
@@ -252,16 +238,6 @@ export function CardKeyRow({ card, now }: { card: AgentCard; now: number }) {
     </div>
   )
 }
-
-const KIND_WORD: Record<AgentCard['kind'], string> = {
-  item: 'Work item',
-  ticket: 'Ticket',
-  helper: 'Helper',
-  session: 'Session',
-  harness: 'Harness',
-  canvas: 'Canvas',
-}
-
 /** The PRs a card links: the ticket's (Linear attachments), else the card's own. */
 function prsOf(card: AgentCard): ChipPr[] {
   if (card.ticket && card.ticket.prs.length > 0) return card.ticket.prs
@@ -289,8 +265,8 @@ function PrChip({ pr, onOpen }: { pr: ChipPr; onOpen: (pr: ChipPr) => void }) {
 }
 
 /**
- * Everything under the title but the waiting chip: `lead` (the agent's stage pill), PRs,
- * sub-issues, session. Priority, project and labels stay on the ticket page.
+ * Everything under the title but the waiting chip: `lead` (the agent's stage pill), PRs and
+ * sub-issues. Priority, project and labels stay on the ticket page.
  */
 export function CardChips({
   card,
@@ -301,12 +277,10 @@ export function CardChips({
   onOpenPr: (pr: { repo: string; number: number }) => void
   lead?: ReactNode
 }) {
-  const Run = RUN_ICON[card.kind]
   const prs = prsOf(card)
   const sub = card.ticket?.sub ?? null
   const subs = sub !== null && sub.total > 0 ? sub : null
-  const session = card.key === null ? card.session : null
-  if (!lead && prs.length === 0 && subs === null && session === null) return null
+  if (!lead && prs.length === 0 && subs === null) return null
   return (
     <div className="eva-ab-chips">
       {lead}
@@ -317,12 +291,6 @@ export function CardChips({
         <span className="eva-ab-chip" aria-label={`${subs.done} of ${subs.total} sub-issues done`}>
           <SubRing done={subs.done} total={subs.total} />
           {subs.done}/{subs.total}
-        </span>
-      ) : null}
-      {session !== null ? (
-        <span className="eva-ab-chip" data-testid="agents-session-chip">
-          <Run size={12} stroke={1.75} aria-hidden />
-          <span className="eva-ab-chip-t">{session}</span>
         </span>
       ) : null}
     </div>

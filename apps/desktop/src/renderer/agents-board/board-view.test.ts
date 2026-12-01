@@ -38,8 +38,7 @@ const cards = [
   }),
   cardOf({ key: 'ENG-4', title: 'Done already', column: 'done', ticket: ticketOf() }),
   cardOf({
-    id: 'run:helper',
-    kind: 'helper',
+    key: 'relay-board',
     title: 'AgentKanban',
     session: 'BoardProto',
     agent: 'Nova',
@@ -56,12 +55,11 @@ describe('board view', () => {
   })
 
   it('never shows stale cards, and searches key, title, session and agent', () => {
-    const keys = (f = DEFAULT_FILTERS): Array<string | null> =>
-      visibleCards(cards, f).map((c) => c.key ?? c.id)
-    expect(keys()).toEqual(['ENG-1', 'ENG-3', 'ENG-4', 'run:helper'])
+    const keys = (f = DEFAULT_FILTERS): string[] => visibleCards(cards, f).map((c) => c.key)
+    expect(keys()).toEqual(['ENG-1', 'ENG-3', 'ENG-4', 'relay-board'])
     expect(keys({ ...DEFAULT_FILTERS, query: 'eng-1 fix' })).toEqual(['ENG-1'])
-    expect(keys({ ...DEFAULT_FILTERS, query: 'boardproto' })).toEqual(['run:helper'])
-    expect(keys({ ...DEFAULT_FILTERS, query: 'nova' })).toEqual(['run:helper'])
+    expect(keys({ ...DEFAULT_FILTERS, query: 'boardproto' })).toEqual(['relay-board'])
+    expect(keys({ ...DEFAULT_FILTERS, query: 'nova' })).toEqual(['relay-board'])
     // A stale card stays hidden even when the search names it.
     expect(keys({ ...DEFAULT_FILTERS, query: 'old thing' })).toEqual([])
   })

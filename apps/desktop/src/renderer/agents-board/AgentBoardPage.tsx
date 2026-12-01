@@ -41,7 +41,6 @@ import { AgentCardView, CardFace, useCardSensors } from './AgentCard'
 import { CardCommentMenu } from './CardCommentMenu'
 import { COLUMN_ICON } from './CardChips'
 import { CompactHiddenColumns, HiddenColumns, dropId } from './HiddenColumns'
-import { openAgentLink } from './agent-link'
 import { useCardMove, type CardMove } from './card-move-actor'
 import { openPlace } from '../navigation/navigate'
 import { cardPlace } from '../tickets/ticket-place'
@@ -78,12 +77,8 @@ function useNow(): number {
   return now
 }
 
-/**
- * A card opens its own target (a helper's chat, a harness pane) or, for a ticket or work item, its
- * page; the board marks it as the one last opened.
- */
+/** A card opens its ticket or work item page; the board marks it as the one last opened. */
 function openCard(card: AgentCard): void {
-  if (card.openTarget.kind === 'link') return openAgentLink(card.openTarget.open, 'here')
   const place = cardPlace(card)
   if (place === null) return
   selectCard(card.id)
@@ -479,10 +474,7 @@ function useMoveToasts(move: CardMove, keyOf: (id: string) => string): void {
 /** A Done or Canceled move asks first; an ambiguous column asks which status. */
 function MoveDialogs({ move, cards }: { move: CardMove; cards: readonly AgentCard[] }) {
   const { view } = move
-  const keyOf = (id: string): string => {
-    const c = cards.find((x) => x.id === id)
-    return c?.key ?? c?.title ?? 'the card'
-  }
+  const keyOf = (id: string): string => cards.find((x) => x.id === id)?.key ?? 'the card'
   useMoveToasts(move, keyOf)
   const confirming = view.kind === 'confirming' ? view : null
   const picking = view.kind === 'pickState' ? view : null
