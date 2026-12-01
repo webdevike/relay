@@ -694,6 +694,7 @@ describe('placeSynced', () => {
 
   it('keeps the Linear state’s column whatever its PRs say', () => {
     const t = ticket('ENG-1', { state: 'In Progress', type: 'started' })
-    expect(placeSynced({ ...t, prFacts: [prFacts()] }, ENG_STATES).column).toBe('progress')
+    t.prFacts = [prFacts()]
+    expect(placeSynced(t, ENG_STATES).column).toBe('progress')
   })
 })

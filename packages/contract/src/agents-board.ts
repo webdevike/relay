@@ -16,7 +16,10 @@ export const AGENT_COLUMNS = ['backlog', 'todo', 'progress', 'review', 'qa', 'do
 export const AgentColumnSchema = z.enum(AGENT_COLUMNS)
 export type AgentColumn = z.infer<typeof AgentColumnSchema>
 
-/** A Linear workflow state as the board reads it (protocol TicketState; `position` from TicketTeam.states). */
+/**
+ * A Linear workflow state as the board reads it (protocol TicketState; `position` from
+ * TicketTeam.states).
+ */
 export interface WorkflowState {
   name: string
   type: string
@@ -195,6 +198,8 @@ export const AgentCardSchema = z.object({
   workspace: z.string().max(120).nullable(),
   /** Who runs it: an assistant (`Astra`) or the chat that started a helper. */
   agent: z.string().max(200).nullable(),
+  /** The agent session on it now (or last), by name. */
+  session: z.string().max(300).nullable(),
   /** Its latest status line or tool intent. */
   intent: z.string().max(400).nullable(),
   stage: z.string().max(120).nullable(),
