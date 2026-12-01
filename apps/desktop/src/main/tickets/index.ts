@@ -1,14 +1,17 @@
 // The `tickets.*` IPC: the host's synced Linear tickets through host-tickets.ts, or a fallback
 // reason (the Board then keeps its local agent cards). Pushes become one debounced
 // `tickets.changed`; main/agents-board reads the board with `ticketsSnapshot()` and refreshes on
-// `onTicketsChanged`.
+// `onTicketsChanged`. `timeline.facts` (the Board Timeline's release days and cadence) asks the
+// same host, so every Mac plans on the Mini's GitHub reads.
 import { join } from 'node:path'
+import { DEFAULT_RELEASE_CADENCE, type TimelineFacts } from '@evaos/contract'
 import { isHostRecordMedia, recordWebLink } from '@relay/protocol/record-media'
 import {
   HandledTarget,
   MAX_TICKET_WATCH,
   MAX_TICKET_WATCH_TTL_MS,
   TICKETS_DISCUSSION_FEATURE,
+  TICKETS_RELEASES_FEATURE,
   TicketMutation,
   ticketDiscussionMutation,
   type TicketsOp,
@@ -37,6 +40,12 @@ import {
 const CHANGED_DEBOUNCE_MS = 400
 /** A watch outlives a few board loads; the board refreshes it well before. */
 const WATCH_TTL_MS = Math.min(10 * 60_000, MAX_TICKET_WATCH_TTL_MS)
+
+const noReleases = (why: string): TimelineFacts => ({
+  releases: null,
+  ...DEFAULT_RELEASE_CADENCE,
+  notes: [why],
+})
 
 let bridge: HostTickets | null = null
 
@@ -179,6 +188,21 @@ export function registerTicketsIpc(
       return { summary: res.summary }
     }),
   )
+  // The Board Timeline's release facts, from the host on every Mac (it reads GitHub with its gh).
+  handle(ctx, 'timeline.facts', async () => {
+    if (!frames.hostHas(TICKETS_RELEASES_FEATURE))
+      return noReleases('This Relay Host serves no release history (update it)')
+    const a = await host.req({ kind: 'releases' })
+    if (!('ok' in a)) return noReleases(a.message)
+    const r = a.res.releases
+    if (!r) return noReleases('The Relay Host sent no release history')
+    return {
+      releases: r.days,
+      releaseDay: r.releaseDay,
+      regressionDay: r.regressionDay,
+      notes: r.error ? [r.error] : [],
+    }
+  })
 
   return () => {
     clearTimeout(timer ?? undefined)

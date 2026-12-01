@@ -7,6 +7,7 @@ import { ChartOverlay, DateLines, type DateLine } from './DateLines'
 import {
   addDays,
   buildReleasePlan,
+  cadenceLabel,
   dateOfDay,
   dayOfMs,
   SIZE_NOTE,
@@ -110,12 +111,17 @@ const COLUMNS = (onOpen: (key: string) => void): IColumnConfig[] =>
 export function ReleaseTimeline({
   tickets,
   history,
+  releaseDay,
+  regressionDay,
   sourceNote,
   onOpen,
 }: {
   tickets: readonly PlanTicket[]
-  /** GitHub prod deploy days, newest first; null when not readable here. */
+  /** GitHub prod deploy days, newest first; null when the host couldn't read them. */
   history: readonly Day[] | null
+  /** Weekday of the release and of regression (0 Sunday ... 6 Saturday), the host's setting. */
+  releaseDay: number
+  regressionDay: number
   /** Where the tickets come from and what couldn't be read. */
   sourceNote: string
   onOpen(key: string): void
@@ -124,8 +130,8 @@ export function ReleaseTimeline({
   const [api, setApi] = useState<IApi | null>(null)
   const [host, setHost] = useState<HTMLDivElement | null>(null)
   const plan = useMemo(
-    () => buildReleasePlan(tickets, { today, history }),
-    [tickets, today, history],
+    () => buildReleasePlan(tickets, { today, history, releaseDay, regressionDay }),
+    [tickets, today, history, releaseDay, regressionDay],
   )
   const rows = useMemo(() => rowsOf(plan.windows, plan.tickets), [plan])
   const columns = useMemo(() => COLUMNS(onOpen), [onOpen])
@@ -161,8 +167,8 @@ export function ReleaseTimeline({
           {first ? ` · your next ship: ${fmt(first.release)}` : ''}
         </Text>
         <Text size="xs" c="dimmed">
-          Weekly Wednesday release, regression Tuesday: code must be on stage when regression
-          starts. {SIZE_NOTE} {sourceNote}
+          {cadenceLabel(releaseDay, regressionDay)}: code must be on stage when regression starts.{' '}
+          {SIZE_NOTE} {sourceNote}
         </Text>
       </div>
       <div className="rb-timeline-chart" ref={setHost}>

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Text } from '@mantine/core'
-import type { TimelineFacts } from '@evaos/contract'
-import { TicketsBoard, type TicketBoardFacts } from '@relay/protocol'
+import { DEFAULT_RELEASE_CADENCE, type TimelineFacts } from '@evaos/contract'
+import { TERMINAL_TICKET_STATE_TYPES, TicketsBoard, type TicketBoardFacts } from '@relay/protocol'
 import { invoke, on } from '../ipc'
 import { openInApp } from '../navigation/open-in-app'
 import { ticketPlace } from '../tickets/ticket-place'
@@ -45,14 +45,16 @@ function useHostTickets(): HostTickets | null {
   return data
 }
 
-/** GitHub release history and every open Linear issue of Isaac's, read on this Mac. */
+/** eCard's release days and cadence, from the Relay Host. */
 function useTimelineFacts(): TimelineFacts | null {
   const [facts, setFacts] = useState<TimelineFacts | null>(null)
   useEffect(() => {
     let live = true
     void invoke('timeline.facts', {}).then((r) => {
       if (live)
-        setFacts(r.ok ? r.value : { releases: null, tickets: null, notes: [r.error.message] })
+        setFacts(
+          r.ok ? r.value : { releases: null, ...DEFAULT_RELEASE_CADENCE, notes: [r.error.message] },
+        )
     })
     return () => {
       live = false
@@ -64,8 +66,8 @@ function useTimelineFacts(): TimelineFacts | null {
 const openTicket = (key: string): void => openInApp(ticketPlace(key))
 
 /**
- * The Board's Timeline: Isaac's open tickets by release window. All his open Linear issues when
- * this Mac can read Linear, else the ones the host syncs; release days from GitHub when readable.
+ * The Board's Timeline: Isaac's open tickets by release window, on every Mac from the Relay Host:
+ * his open Linear issues (the host syncs all of them) and eCard's release days and cadence.
  */
 export function BoardTimeline() {
   const host = useHostTickets()
@@ -77,18 +79,16 @@ export function BoardTimeline() {
         Reading tickets
       </div>
     )
-  const fromLinear = facts.tickets !== null
-  const tickets =
-    facts.tickets ?? host.tickets.filter((t) => !viewerId || t.assignee?.id === viewerId)
+  const tickets = host.tickets.filter(
+    (t) => (!viewerId || t.assignee?.id === viewerId) && !TERMINAL_TICKET_STATE_TYPES[t.state.type],
+  )
   const sourceNote = [
-    fromLinear
-      ? `All ${tickets.length} of your open Linear issues.`
-      : `Only the ${tickets.length} of your tickets the Relay Host syncs.`,
+    `Your ${tickets.length} open Linear issues, synced by the Relay Host.`,
     ...facts.notes.map((n) => `${n}.`),
   ].join(' ')
   return (
     <div className="rb-timeline-pane">
-      {!fromLinear && host.note ? (
+      {host.note ? (
         <Text size="xs" c="dimmed" className="rb-timeline-note" data-testid="timeline-fallback">
           {host.note}
         </Text>
@@ -96,6 +96,8 @@ export function BoardTimeline() {
       <ReleaseTimeline
         tickets={tickets}
         history={facts.releases}
+        releaseDay={facts.releaseDay}
+        regressionDay={facts.regressionDay}
         sourceNote={sourceNote}
         onOpen={openTicket}
       />

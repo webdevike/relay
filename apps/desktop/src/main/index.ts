@@ -35,7 +35,6 @@ import {
 import { registerUsageIpc } from './usage/usage-ipc'
 import { registerMediaIpc } from './media/media-ipc'
 import { apiKey, linearReader, localLinearIssue, registerLinearIpc } from './linear/linear-ipc'
-import { registerTimelineIpc } from './timeline/timeline-ipc'
 import { registerReviewsIpc } from './reviews/reviews-ipc'
 import { hostLinearIssue, hostPrFacts } from './reviews/remote-reviews'
 import { createHostReviews } from './relay/host-reviews'
@@ -258,7 +257,6 @@ function bootstrap(): void {
       ctx.onBeforeQuit(async () => offTickets())
       registerUsageIpc(ctx, chat.mini)
       registerLinearIpc(ctx, linear)
-      registerTimelineIpc(ctx, host ? null : run)
       registerReviewsIpc(
         ctx,
         run,

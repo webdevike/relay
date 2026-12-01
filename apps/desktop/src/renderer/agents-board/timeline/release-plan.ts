@@ -1,9 +1,10 @@
 /**
- * Isaac's open tickets sequenced into eCard release windows, pure. eCard ships weekly: the
- * platform release is a Wednesday, regression the Tuesday before (from GitHub `Production
- * Deployment` runs and the eng standups). Past releases come from GitHub, the next one from a
- * meeting when one named it, later ones from the weekly cadence. A window's work must be on stage
- * before its regression day, so dev days are split at regression days.
+ * Isaac's open tickets sequenced into eCard release windows, pure. eCard ships weekly on the
+ * release weekday, regression on the regression weekday before it (the Relay Host's setting,
+ * Wednesday and Tuesday by default). Past releases come from GitHub `Production Deployment` runs
+ * (read by the host), the next one from a meeting when one named it, later ones from the weekly
+ * cadence. A window's work must be on stage before its regression day, so dev days are split at
+ * regression days.
  *
  * Dates are date-only `YYYY-MM-DD` local calendar days: arithmetic runs on UTC days and the gantt
  * gets local-midnight Dates, so no time zone ever shifts a day.
@@ -54,7 +55,7 @@ export const CLOSED_DAYS: ReadonlySet<Day> = new Set([
 export interface ReleaseWindow {
   id: string
   release: Day
-  /** The day before the release: code must be on stage when regression starts. */
+  /** Regression day before the release: code must be on stage when regression starts. */
   regression: Day
   source: Exclude<WindowSource, 'github'>
   /** Where the date comes from, in words. */
@@ -90,10 +91,28 @@ export interface ReleasePlan {
 
 export interface ReleaseInputs {
   today: Day
-  /** GitHub prod deploy days, newest first; null when GitHub isn't readable here. */
+  /** GitHub prod deploy days, newest first; null when the host couldn't read them. */
   history: readonly Day[] | null
+  /** Weekday of the release and of regression (0 Sunday ... 6 Saturday); default Wednesday, Tuesday. */
+  releaseDay?: number
+  regressionDay?: number
   meetings?: readonly MeetingRelease[]
   closed?: ReadonlySet<Day>
+}
+
+const WEEKDAY_NAMES = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+] as const
+
+/** "Weekly Wednesday release, regression Tuesday". */
+export function cadenceLabel(releaseDay = 3, regressionDay = 2): string {
+  return `Weekly ${WEEKDAY_NAMES[releaseDay] ?? '?'} release, regression ${WEEKDAY_NAMES[regressionDay] ?? '?'}`
 }
 
 const pad = (n: number): string => String(n).padStart(2, '0')
@@ -132,25 +151,21 @@ function weekday(day: Day): number {
   return new Date(Date.UTC(y, m - 1, d)).getUTCDay()
 }
 
-/** The first Wednesday on or after `day`. */
-function wednesdayFrom(day: Day): Day {
-  return addDays(day, (3 - weekday(day) + 7) % 7)
-}
-
-/** Weekly windows from today: a meeting's date replaces its week's Wednesday. */
+/** Weekly windows from today on `releaseDay`: a meeting's date replaces its week's release day. */
 function releaseDays(
   today: Day,
   lastRelease: Day | null,
   meetings: readonly MeetingRelease[],
   count: number,
+  releaseDay: number,
 ): { day: Day; meeting: MeetingRelease | null }[] {
-  let wed = wednesdayFrom(today)
-  // This week's release already shipped (Mon to Wed): the next one is next week's.
-  if (lastRelease && lastRelease >= addDays(wed, -2)) wed = addDays(wed, 7)
+  let rel = addDays(today, (releaseDay - weekday(today) + 7) % 7)
+  // This week's release already shipped (up to two days early): the next one is next week's.
+  if (lastRelease && lastRelease >= addDays(rel, -2)) rel = addDays(rel, 7)
   const out: { day: Day; meeting: MeetingRelease | null }[] = []
-  for (; out.length < count; wed = addDays(wed, 7)) {
-    const meeting = meetings.find((m) => m.day >= addDays(wed, -3) && m.day <= addDays(wed, 3))
-    const day = meeting?.day ?? wed
+  for (; out.length < count; rel = addDays(rel, 7)) {
+    const meeting = meetings.find((m) => m.day >= addDays(rel, -3) && m.day <= addDays(rel, 3))
+    const day = meeting?.day ?? rel
     if (day >= today) out.push({ day, meeting: meeting ?? null })
   }
   return out
@@ -158,18 +173,21 @@ function releaseDays(
 
 export function releaseWindows(inputs: ReleaseInputs, count: number): ReleaseWindow[] {
   const { today, history, meetings = MEETING_RELEASES, closed = CLOSED_DAYS } = inputs
+  const { releaseDay = 3, regressionDay = 2 } = inputs
+  // Days from regression to release: the regression weekday before the release weekday.
+  const lead = (releaseDay - regressionDay + 7) % 7 || 7
   const lastRelease = history?.[0] ?? null
   const isWorkDay = (day: Day): boolean => weekday(day) % 6 !== 0 && !closed.has(day)
   let from = today
-  return releaseDays(today, lastRelease, meetings, count).map(({ day, meeting }) => {
-    const regression = addDays(day, -1)
+  return releaseDays(today, lastRelease, meetings, count, releaseDay).map(({ day, meeting }) => {
+    const regression = addDays(day, -lead)
     const tentative = [-3, -2, -1, 0, 1, 2, 3].some((n) => closed.has(addDays(day, n)))
     const devDays: Day[] = []
     for (let d = from; d < regression; d = addDays(d, 1)) if (isWorkDay(d)) devDays.push(d)
     if (regression > from) from = regression
-    const cadence = lastRelease
-      ? `Weekly Wednesday release (GitHub prod deploys, last ${lastRelease})`
-      : 'Weekly Wednesday release (GitHub history not readable here)'
+    const cadence = `${cadenceLabel(releaseDay, regressionDay)} (${
+      lastRelease ? `GitHub prod deploys, last ${lastRelease}` : 'GitHub history not readable'
+    })`
     return {
       id: `rel-${day}`,
       release: day,
