@@ -29,6 +29,7 @@ import {
   dockShape,
   isAssistantWorkspace,
   isBareLayout,
+  isTicketWorkspace,
   isToolKind,
   migrateTiling,
   migrateWindowLayout,
@@ -498,7 +499,8 @@ const isDraftPlace = (p: Place | undefined): boolean =>
 
 /**
  * Leaves the workspace on screen for `ws`: its layout is kept, `ws`'s comes back as it was. A
- * chat or page workspace left with nothing but its tab closes that tab (it reopens on return).
+ * chat or page workspace left with nothing but its tab closes that tab (it reopens on return), and
+ * so does a ticket page whatever panes it had (its card opens just the page next time).
  */
 function swapTo(ws: string): void {
   if (!api) return
@@ -509,8 +511,9 @@ function swapTo(ws: string): void {
     else delete layouts[from]
   }
   show(ws, layouts[ws] ?? null)
-  if (from && from !== ws && own && isBareLayout(own) && !isAssistantWorkspace(from)) {
-    // Nothing of its own but its tab: it closes (and reopens on return). An empty new chat too.
+  const drop = own !== null && (isBareLayout(own) || isTicketWorkspace(from))
+  if (from && from !== ws && drop && !isAssistantWorkspace(from)) {
+    // Nothing of its own but its tab, or a ticket page: it closes. An empty new chat too.
     const empty = from.startsWith('draft:') && draftText(from).trim() === ''
     if (from.startsWith('chat:') || from.startsWith('page:') || empty) dropWorkspaceTabs(from)
   }

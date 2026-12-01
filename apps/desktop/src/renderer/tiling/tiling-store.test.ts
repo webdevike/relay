@@ -147,6 +147,19 @@ describe('workspaces', () => {
     expect(tabsStore.getState().tabs.list.map((t) => t.id)).toEqual([0, 1])
   })
 
+  it('a ticket page forgets the Files pane opened beside it, so its card opens just the page', () => {
+    mount()
+    const ticket = placeOf('ticket:ENG-7961')
+    navigateTo(ticket)
+    expect(ws()).toBe('page:ticket:ENG-7961')
+    // Its work item row opened Files beside it (ENG-7961: from then on the card opened Files).
+    openTab({ kind: 'files' })
+    navigateTo(NOVA)
+    navigateTo(ticket)
+    expect(ws()).toBe('page:ticket:ENG-7961')
+    expect(panes()).toEqual([`p1[tab:0,*tab:${activeId()}]`])
+  })
+
   it('restores saved workspaces without writing them back', () => {
     mount()
     openTab({ kind: 'terminal' })

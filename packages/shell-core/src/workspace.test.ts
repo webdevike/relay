@@ -355,4 +355,21 @@ describe('the saved record', () => {
     expect(kept).toContain('page:agent:astra')
     expect(kept).not.toContain(`chat:/s/${WORKSPACE_CAP}.jsonl`)
   })
+  it("drops a ticket page's saved panes unless it is the workspace in front", () => {
+    const ticket = 'page:ticket:ENG-7961'
+    const record = (front: string) => ({
+      v: 1,
+      front,
+      pinned: [],
+      layouts: { 'page:agent:nova': layout(1), [ticket]: layout(2) },
+      order: [front],
+    })
+    expect(Object.keys(readWorkspaces(record('page:agent:nova'))!.layouts)).toEqual([
+      'page:agent:nova',
+    ])
+    expect(Object.keys(readWorkspaces(record(ticket))!.layouts)).toEqual([
+      'page:agent:nova',
+      ticket,
+    ])
+  })
 })

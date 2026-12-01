@@ -58,6 +58,13 @@ export function workspaceOf(place: Place, tabId: number, ownerOf: OwnerOf): stri
 export const isAssistantWorkspace = (ws: string): boolean =>
   ws.startsWith(ASSISTANT) && ws.length > ASSISTANT.length
 
+/**
+ * A ticket page's workspace (`page:ticket:<id>`). A ticket page is the board's view of one card,
+ * so it keeps no panes once left: a card always opens just its page, never the Files (or any
+ * other) pane opened beside it last time.
+ */
+export const isTicketWorkspace = (ws: string): boolean => ws.startsWith('page:ticket:')
+
 /** The assistant id of an assistant's workspace, else null. */
 export function workspaceAgent(ws: string): string | null {
   return isAssistantWorkspace(ws) ? ws.slice(ASSISTANT.length) : null
@@ -391,9 +398,13 @@ const isDock = (v: unknown): v is DockJson =>
 /** The saved record, or null when there is none (or it is not one). Never throws. */
 export function readWorkspaces(v: unknown): Workspaces | null {
   if (!isObject(v) || v['v'] !== 1) return null
+  const front = typeof v['front'] === 'string' ? v['front'] : null
   const layouts: Record<string, DockJson> = {}
   if (isObject(v['layouts'])) {
-    for (const [ws, json] of Object.entries(v['layouts'])) if (isDock(json)) layouts[ws] = json
+    for (const [ws, json] of Object.entries(v['layouts'])) {
+      // A ticket page left with panes (saved before it forgot them, or on another Mac) drops them.
+      if (isDock(json) && (ws === front || !isTicketWorkspace(ws))) layouts[ws] = json
+    }
   }
   const pinned: ToolTab[] = []
   const seen = new Set<string>()
@@ -408,7 +419,7 @@ export function readWorkspaces(v: unknown): Workspaces | null {
     (x): x is string => typeof x === 'string',
   )
   return {
-    front: typeof v['front'] === 'string' ? v['front'] : null,
+    front,
     pinned,
     layouts,
     order,
