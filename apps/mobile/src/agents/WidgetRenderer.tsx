@@ -6,6 +6,8 @@
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { openWidgetUrl } from "@/lib/links";
+import { linkHold } from "@/lib/linkMenu";
+import { Holdable } from "@/ui/Holdable";
 import { loadSkia } from "@/dictation/skia";
 import { radii, spacing, tabularNumbers, type, useColors, type Colors } from "@/theme";
 import { Callout } from "@/ui/Callout";
@@ -84,7 +86,7 @@ export function Widget({ spec }: { spec: WidgetSpec }) {
 }
 
 /** A card's hairline frame; with a `url` the whole card is one tappable link (an in-app
- * `relay://` link stays in the app). */
+ * `relay://` link stays in the app) and holding a web one opens its link menu. */
 function CardFrame({ spec }: { spec: CardSpec }) {
   const colors = useColors();
   const url = spec.url;
@@ -95,17 +97,20 @@ function CardFrame({ spec }: { spec: CardSpec }) {
       </View>
     );
   }
+  const open = () => {
+    openWidgetUrl(url);
+  };
   return (
-    <Pressable
-      accessibilityRole="link"
-      accessibilityLabel={spec.title}
-      onPress={() => {
-        openWidgetUrl(url);
-      }}
-      style={({ pressed }) => [frame(colors), { opacity: pressed ? 0.7 : 1 }]}
-    >
-      <CardBody spec={spec} />
-    </Pressable>
+    <Holdable onHold={linkHold(url, open)}>
+      <Pressable
+        accessibilityRole="link"
+        accessibilityLabel={spec.title}
+        onPress={open}
+        style={({ pressed }) => [frame(colors), { opacity: pressed ? 0.7 : 1 }]}
+      >
+        <CardBody spec={spec} />
+      </Pressable>
+    </Holdable>
   );
 }
 

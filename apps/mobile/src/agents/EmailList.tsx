@@ -8,6 +8,8 @@ import { Pressable, View } from "react-native";
 import { SymbolView } from "expo-symbols";
 import { tapHaptic } from "@/lib/haptics";
 import { openExternal } from "@/lib/links";
+import { linkHold } from "@/lib/linkMenu";
+import { Holdable } from "@/ui/Holdable";
 import { spacing, useColors } from "@/theme";
 import { Text } from "@/ui/Text";
 import type { EmailSpec, EmailsSpec } from "./widget";
@@ -72,18 +74,30 @@ function EmailRow({ email, first }: { email: EmailSpec; first: boolean }) {
         )}
       </View>
       {email.url !== undefined && (
-        <Pressable
-          hitSlop={10}
-          onPress={() => {
-            tapHaptic();
-            if (email.url !== undefined) openExternal(email.url);
-          }}
-          style={({ pressed }) => ({ paddingTop: 2, opacity: pressed ? 0.6 : 1 })}
-          accessibilityLabel="Open message"
-        >
-          <SymbolView name="arrow.up.right.square" size={16} tintColor={colors.textMuted} />
-        </Pressable>
+        <EmailLink url={email.url} color={colors.textMuted} />
       )}
     </Pressable>
+  );
+}
+
+/** The row's open-in-mail icon; holding it opens the link menu. */
+function EmailLink({ url, color }: { url: string; color: string }) {
+  const open = () => {
+    openExternal(url);
+  };
+  return (
+    <Holdable onHold={linkHold(url, open)}>
+      <Pressable
+        hitSlop={10}
+        onPress={() => {
+          tapHaptic();
+          open();
+        }}
+        style={({ pressed }) => ({ paddingTop: 2, opacity: pressed ? 0.6 : 1 })}
+        accessibilityLabel="Open message"
+      >
+        <SymbolView name="arrow.up.right.square" size={16} tintColor={color} />
+      </Pressable>
+    </Holdable>
   );
 }

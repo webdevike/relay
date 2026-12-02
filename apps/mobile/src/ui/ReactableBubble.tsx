@@ -6,7 +6,8 @@
  * the overlay draws its lifted copy. The hold is a gesture-handler long press that fails as soon
  * as the finger moves, so scrolling, swipes and taps on links, images and widgets inside the
  * bubble go on as before; once it fires it cancels them, so a held link does not also open. A held
- * image or video inside (`ui/Holdable`, via `BubbleHoldContext`) opens its own menu instead.
+ * image, video or link button inside (`ui/Holdable`, via `BubbleHoldContext`) opens its own menu
+ * instead, and so does a held text link (`BubbleLinkContext`): the link menu, not the overlay.
  *
  * `style` takes the bubble's layout (alignSelf, maxWidth, margins); the bubble's own look stays on
  * its child, so the overlay can redraw the child at this exact width.
@@ -29,6 +30,22 @@ export const BUBBLE_HOLD_MS = 300;
 /** The hold of the bubble around the caller, so a hold inside it (`ui/Holdable`) can go first; null outside a bubble. */
 export const BubbleHoldContext = createContext<GestureType | null>(null);
 
+/**
+ * A text link touched inside the bubble (`agents/MessageText`): when, and its long-press menu.
+ * Nested text can't carry a gesture of its own, so a hold that starts on a link opens that link's
+ * menu instead of the reaction overlay.
+ */
+export interface HeldLink {
+  at: number;
+  menu: () => void;
+}
+
+/** Where a text link in the bubble records its touch; null outside a bubble. */
+export const BubbleLinkContext = createContext<{ current: HeldLink | null } | null>(null);
+
+/** A link touched longer ago than this (ms) did not start the current hold. */
+const LINK_HOLD_WINDOW_MS = BUBBLE_HOLD_MS + 400;
+
 export interface ReactableBubbleProps {
   children: ReactNode;
   style?: StyleProp<ViewStyle>;
@@ -49,6 +66,7 @@ export interface ReactableBubbleProps {
 
 export function ReactableBubble({ children, style, reactions, bare, enabled, lifted, ring, accessibilityLabel, onOpen }: ReactableBubbleProps) {
   const ref = useRef<View>(null);
+  const link = useRef<HeldLink | null>(null);
   const reducedMotion = useReducedMotion();
   const onOpenRef = useRef(onOpen);
   onOpenRef.current = onOpen;
@@ -65,7 +83,10 @@ export function ReactableBubble({ children, style, reactions, bare, enabled, lif
         .runOnJS(true)
         .onStart(() => {
           impactHaptic("medium");
-          open();
+          const held = link.current;
+          link.current = null;
+          if (held !== null && Date.now() - held.at < LINK_HOLD_WINDOW_MS) held.menu();
+          else open();
         }),
     [enabled, open],
   );
@@ -89,7 +110,9 @@ export function ReactableBubble({ children, style, reactions, bare, enabled, lif
             }
           : {})}
       >
-        <BubbleHoldContext.Provider value={hold}>{children}</BubbleHoldContext.Provider>
+        <BubbleHoldContext.Provider value={hold}>
+          <BubbleLinkContext.Provider value={link}>{children}</BubbleLinkContext.Provider>
+        </BubbleHoldContext.Provider>
         {reacted && <ReactionBadges reactions={reactions} bare={bare} ring={ring} onPress={open} reducedMotion={reducedMotion} />}
         {enabled && !grouped && (
           <Pressable accessibilityRole="button" accessibilityLabel="React to this message" onPress={open} style={styles.voiceOverOnly} />

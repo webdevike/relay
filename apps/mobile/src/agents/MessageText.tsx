@@ -6,6 +6,8 @@ import Animated, { FadeIn, ReduceMotion, useReducedMotion } from "react-native-r
 import { hostRecordMediaUrl, recordWebLink } from "@relay/protocol/record-media";
 import { liveQuery } from "@/connection";
 import { openChatLink, openExternal } from "@/lib/links";
+import { isWebUrl, showLinkMenu } from "@/lib/linkMenu";
+import { BubbleLinkContext } from "@/ui/ReactableBubble";
 import { useBoardsStore } from "@/state/boards";
 import { motion, radii, spacing, type, useColors } from "@/theme";
 import { BlockQuote } from "@/ui/BlockQuote";
@@ -404,6 +406,7 @@ function Inlines({
 }) {
   const colors = useColors();
   const record = useContext(RecordOrigin) !== undefined;
+  const bubbleLink = useContext(BubbleLinkContext);
   return (
     <Fragment>
       {runs.map((run, i) => {
@@ -423,19 +426,38 @@ function Inlines({
           if (run.code !== true)
             style.textDecorationLine = run.strike === true ? "underline line-through" : "underline";
         }
+        // A record link, or one written `[label](url "app")`, goes straight to iOS (a universal link
+        // opens its app); any other goes through the chat rule.
+        const open =
+          href === undefined
+            ? undefined
+            : () => {
+                if (record || (run.app === true && isWebUrl(href))) openExternal(href);
+                else openChatLink(href, true);
+              };
+        const menu = href !== undefined && open !== undefined && isWebUrl(href) ? () => { showLinkMenu(href, open); } : undefined;
         return (
           <RNText
             key={i}
             style={style}
             accessibilityRole={href === undefined ? undefined : "link"}
             onPress={
-              href === undefined
+              open === undefined
                 ? undefined
                 : () => {
-                    if (record) openExternal(href);
-                    else openChatLink(href, true);
+                    if (bubbleLink !== null) bubbleLink.current = null;
+                    open();
                   }
             }
+            // Inside a bubble its hold (300 ms) runs `menu` before this long press can; outside, this does.
+            onPressIn={
+              menu === undefined || bubbleLink === null
+                ? undefined
+                : () => {
+                    bubbleLink.current = { at: Date.now(), menu };
+                  }
+            }
+            onLongPress={menu}
           >
             {streaming ? <InlineContent text={run.text} /> : run.text}
           </RNText>

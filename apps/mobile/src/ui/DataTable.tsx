@@ -2,9 +2,11 @@ import { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import type { TableCellIcon } from "@relay/protocol";
 import { openExternal } from "@/lib/links";
+import { linkHold } from "@/lib/linkMenu";
 import { spacing, useColors, type ColorToken } from "@/theme";
 import { BrandIcon } from "./BrandIcon";
 import { Text } from "./Text";
+import { Holdable } from "./Holdable";
 
 const ICON_SIZE = 14;
 
@@ -141,21 +143,25 @@ function DataRow({ cells, columns, widths, first = false }: DataRowProps) {
           paddingRight: c === last ? 0 : spacing.sm,
         };
         const url = cell?.url;
-        return url === undefined ? (
-          <View key={c} style={style}>
-            {content}
-          </View>
-        ) : (
-          <Pressable
-            key={c}
-            accessibilityRole="link"
-            onPress={() => {
-              openExternal(url);
-            }}
-            style={({ pressed }) => [style, { opacity: pressed ? 0.6 : 1 }]}
-          >
-            {content}
-          </Pressable>
+        if (url === undefined)
+          return (
+            <View key={c} style={style}>
+              {content}
+            </View>
+          );
+        const open = () => {
+          openExternal(url);
+        };
+        return (
+          <Holdable key={c} onHold={linkHold(url, open)}>
+            <Pressable
+              accessibilityRole="link"
+              onPress={open}
+              style={({ pressed }) => [style, { opacity: pressed ? 0.6 : 1 }]}
+            >
+              {content}
+            </Pressable>
+          </Holdable>
         );
       })}
     </View>

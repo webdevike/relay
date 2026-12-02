@@ -14,6 +14,8 @@ import type { BackgroundIcon, BackgroundMessage, HeartbeatItem } from "@/lib/bac
 import { relativeTime } from "@/lib/format";
 import { tapHaptic } from "@/lib/haptics";
 import { openChatLink } from "@/lib/links";
+import { linkHold } from "@/lib/linkMenu";
+import { Holdable } from "@/ui/Holdable";
 import { radii, spacing, useColors } from "@/theme";
 import { Text } from "@/ui/Text";
 import { MessageText } from "./MessageText";
@@ -153,18 +155,20 @@ function ItemLine({ item, first }: { item: HeartbeatItem; first: boolean }) {
         {item.title}
       </Text>
       {link !== null ? (
-        <Pressable
-          accessibilityRole="link"
-          accessibilityLabel={`Open ${item.title}`}
-          hitSlop={8}
-          onPress={() => {
-            openChatLink(link, true);
-          }}
-        >
-          <Text variant="label" color="accent">
-            Open
-          </Text>
-        </Pressable>
+        <Holdable onHold={linkHold(link, () => { openChatLink(link, true); })}>
+          <Pressable
+            accessibilityRole="link"
+            accessibilityLabel={`Open ${item.title}`}
+            hitSlop={8}
+            onPress={() => {
+              openChatLink(link, true);
+            }}
+          >
+            <Text variant="label" color="accent">
+              Open
+            </Text>
+          </Pressable>
+        </Holdable>
       ) : (
         item.meta !== null && (
           <Text variant="caption" color="textFaint" numberOfLines={1} style={styles.meta}>

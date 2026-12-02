@@ -295,6 +295,10 @@ The body is an HTML fragment (markup, `<style>`, inline `<script>`) placed in th
 
 Where they render: Relay phone (TestFlight build 11+, both fences; JS updates arrive over the air) and Relay desktop (evaos-electron main 402ba81+, installed in ~/Applications/Relay.app). EvaOS native shows them as code. Source: `~/Eva/work/relay/packages/widget-runtime` (`src/frame.ts` pages, `src/runtime/` Mantine runtime, `src/theme.ts` the one theme shared with the desktop app; rebuild the bundle with `pnpm -C packages/widget-runtime build`).
 
+## Links that open in their native app: `[label](url "app")`
+
+A web link in a message opens Relay's way by default (on the phone a GitHub PR, Linear issue or Slack message opens in Reviews). When Isaac should land in the native app instead (the GitHub app for a PR, issue, commit or file), give that one link the markdown title `"app"`: `[PR #12](https://github.com/o/r/pull/12 "app")`. The phone hands it to iOS, so a universal link opens its app and anything else Safari; Relay desktop ignores the title and opens the link by its own link rules. Chat markdown only (not widget `url`s), http(s) only; Isaac can do the same for any link by holding it and choosing Open in App.
+
 ## Tap-to-answer replies: `[[replies: ...]]`
 
 When a message ends on a question to Isaac that he can answer in a few words from a small set of clear answers (yes or no, which of the options just named, a time or day), add one last line:

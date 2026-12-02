@@ -20,6 +20,8 @@ export interface Inline {
   strike?: boolean;
   code?: boolean;
   href?: string;
+  /** `[label](url "app")`: the writer asked for the link's native app (iOS hands it over), not Relay. */
+  app?: boolean;
 }
 
 export interface ListItem {
@@ -64,6 +66,7 @@ interface Style {
   italic?: boolean;
   strike?: boolean;
   href?: string;
+  app?: boolean;
 }
 
 const EMPHASIS: { marker: string; word: boolean; apply: (s: Style) => Style }[] = [
@@ -76,7 +79,8 @@ const EMPHASIS: { marker: string; word: boolean; apply: (s: Style) => Style }[] 
 
 /**
  * Splits prose into styled runs. Handles inline code (literal inside), bold/italic/strike
- * emphasis, and `[label](url)` links, recursing so styles nest. Underscore emphasis only
+ * emphasis, and `[label](url)` links (a `"title"` after the url is dropped; `"app"` marks the
+ * link `app`), recursing so styles nest. Underscore emphasis only
  * fires at word boundaries so snake_case identifiers survive. Unbalanced markers stay literal.
  */
 export function parseInline(text: string, style: Style = {}): Inline[] {
@@ -95,7 +99,12 @@ export function parseInline(text: string, style: Style = {}): Inline[] {
       const end = text.indexOf("`", i + 1);
       if (end > i + 1) {
         flush();
-        out.push({ text: text.slice(i + 1, end), code: true, ...(style.href !== undefined ? { href: style.href } : {}) });
+        out.push({
+          text: text.slice(i + 1, end),
+          code: true,
+          ...(style.href !== undefined ? { href: style.href } : {}),
+          ...(style.app === true ? { app: true } : {}),
+        });
         i = end + 1;
         continue;
       }
@@ -105,7 +114,7 @@ export function parseInline(text: string, style: Style = {}): Inline[] {
       const link = matchLink(text, i);
       if (link) {
         flush();
-        out.push(...parseInline(link.label, { ...style, href: link.href }));
+        out.push(...parseInline(link.label, { ...style, href: link.href, ...(link.app ? { app: true } : {}) }));
         i = link.end;
         continue;
       }
@@ -145,15 +154,17 @@ export function parseInline(text: string, style: Style = {}): Inline[] {
   return out;
 }
 
-function matchLink(text: string, at: number): { label: string; href: string; end: number } | null {
+function matchLink(text: string, at: number): { label: string; href: string; app: boolean; end: number } | null {
   const close = text.indexOf("]", at + 1);
   if (close === -1 || text[close + 1] !== "(") return null;
   const paren = text.indexOf(")", close + 2);
   if (paren === -1) return null;
   const label = text.slice(at + 1, close);
-  const href = text.slice(close + 2, paren).trim();
-  if (label.includes("\n") || href.includes("\n") || href.length === 0) return null;
-  return { label, href, end: paren + 1 };
+  const target = text.slice(close + 2, paren).trim();
+  if (label.includes("\n") || target.includes("\n") || target.length === 0) return null;
+  const titled = /^(\S+)\s+"([^"]*)"$/.exec(target);
+  const href = titled?.[1] ?? target;
+  return { label, href, app: titled?.[2]?.trim().toLowerCase() === "app", end: paren + 1 };
 }
 
 // http(s), www. and Relay's own relay:// app links (relay://open/settings, relay://assistant/nova).
