@@ -216,6 +216,7 @@ const ops: TicketsOp[] = [
     undo: true,
   },
   { kind: "summary", key: "ENG-1" },
+  { kind: "timeline", key: "ENG-1" },
   ...mutations.map((mutation) => ({ kind: "prepare" as const, viewerId: "u1", mutation })),
   ...mutations.map((mutation) => ({
     kind: "commit" as const,
