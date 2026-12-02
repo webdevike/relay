@@ -1081,6 +1081,7 @@ function serve(
   const ticketsDir = join(relayConfigDir(), "tickets");
   const ticketsWiring = hostTickets(config, process.env, {
     dir: ticketsDir,
+    agentHome,
     linearKey: () => linearKey(agentHome),
     gh: resolveGh(),
     run: bunRun,

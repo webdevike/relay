@@ -29,6 +29,7 @@ import {
   TICKETS_FEATURE,
   TICKETS_DISCUSSION_FEATURE,
   TICKETS_RELEASES_FEATURE,
+  TICKETS_TIMELINE_FEATURE,
   TICKETS_WRITES_FEATURE,
   REVIEWS_ACTIONS_FEATURE,
   REVIEWS_DISCUSSION_FEATURE,
@@ -1505,9 +1506,9 @@ export class ClientSession {
   private ticketsFeatures(): string[] {
     const tickets = this.deps.tickets ?? null;
     if (tickets === null) return [];
-    if (tickets.discussionOnly) return [...(tickets.syncs === false ? [] : [TICKETS_FEATURE, TICKETS_RELEASES_FEATURE]), TICKETS_DISCUSSION_FEATURE, ...(this.deps.reviews === null ? [] : [REVIEWS_DISCUSSION_FEATURE])];
-    if (!tickets.writes) return [TICKETS_FEATURE, TICKETS_RELEASES_FEATURE];
-    return [TICKETS_FEATURE, TICKETS_RELEASES_FEATURE, TICKETS_WRITES_FEATURE, ...(this.deps.reviews === null ? [] : [REVIEWS_ACTIONS_FEATURE, REVIEWS_DISCUSSION_FEATURE, REVIEWS_SUBMIT_FEATURE])];
+    if (tickets.discussionOnly) return [...(tickets.syncs === false ? [] : [TICKETS_FEATURE, TICKETS_RELEASES_FEATURE, TICKETS_TIMELINE_FEATURE]), TICKETS_DISCUSSION_FEATURE, ...(this.deps.reviews === null ? [] : [REVIEWS_DISCUSSION_FEATURE])];
+    if (!tickets.writes) return [TICKETS_FEATURE, TICKETS_RELEASES_FEATURE, TICKETS_TIMELINE_FEATURE];
+    return [TICKETS_FEATURE, TICKETS_RELEASES_FEATURE, TICKETS_TIMELINE_FEATURE, TICKETS_WRITES_FEATURE, ...(this.deps.reviews === null ? [] : [REVIEWS_ACTIONS_FEATURE, REVIEWS_DISCUSSION_FEATURE, REVIEWS_SUBMIT_FEATURE])];
   }
 
   private drops(): DropBox {
