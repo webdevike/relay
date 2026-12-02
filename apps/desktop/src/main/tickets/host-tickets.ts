@@ -28,6 +28,8 @@ const TIMEOUT_MS: Partial<Record<TicketsOpKind, number>> = {
   ticket: 60_000, // A fresh detail can also localize its provider attachments.
   summary: 60_000,
   commit: 60_000,
+  // Linear, GitHub and the agent's records, read fresh on the host.
+  timeline: 60_000,
 }
 export const DEFAULT_TICKETS_TIMEOUT_MS = 20_000
 

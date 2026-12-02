@@ -11,7 +11,9 @@ import {
   MAX_TICKET_WATCH,
   MAX_TICKET_WATCH_TTL_MS,
   TICKETS_DISCUSSION_FEATURE,
+  TICKETS_FEATURE,
   TICKETS_RELEASES_FEATURE,
+  TICKETS_TIMELINE_FEATURE,
   TicketMutation,
   ticketDiscussionMutation,
   type TicketsOp,
@@ -193,6 +195,20 @@ export function registerTicketsIpc(
       return { summary: res.summary }
     }),
   )
+  // A Board card's timeline: the host reads Linear, GitHub and the agent's records on the Mini, so
+  // every Mac shows the same.
+  handle(ctx, 'tickets.timeline', ({ key }) => {
+    if (frames.hostHas(TICKETS_FEATURE) && !frames.hostHas(TICKETS_TIMELINE_FEATURE))
+      return {
+        source: 'fallback' as const,
+        reason: 'oldHost' as const,
+        message: 'The Mini’s Relay Host can’t read card timelines yet. Update it to see them.',
+      }
+    return ask(host, { kind: 'timeline', key }, (res) => {
+      if (!res.timeline) throw new Error('The Mini’s Relay Host sent no timeline.')
+      return { timeline: res.timeline }
+    })
+  })
   // The Board Timeline's release facts, from the host on every Mac (it reads GitHub with its gh).
   const releases = async (): Promise<ReleaseFacts> => {
     if (!frames.hostHas(TICKETS_RELEASES_FEATURE))

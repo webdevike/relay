@@ -119,6 +119,11 @@ export const ticketsInvoke = {
     input: z.object({ key: TicketKey }).strict(),
     output: fromHost({ summary: z.looseObject({}) }),
   },
+  /** One card's timeline for the Board popover (protocol CardTimeline), read on the host. */
+  'tickets.timeline': {
+    input: z.object({ key: TicketKey }).strict(),
+    output: fromHost({ timeline: z.looseObject({ key: z.string() }) }),
+  },
 } as const
 
 export const ticketsEvents = {

@@ -20,6 +20,7 @@ import {
 import type { AgentCard, AgentColumn, AgentPr, ContextTone } from '@evaos/contract'
 import type { ListTone } from '../ui/list'
 import { agoLabel } from './board-view'
+import { CardTimelineButton } from './CardCommentMenu'
 
 // The small pieces of a board card, after Linear's board: a status circle, the sub-issue ring and
 // one chip per PR; plus the glyphs the ticket page and the Timeline share.
@@ -228,6 +229,7 @@ export function CardKeyRow({ card, now }: { card: AgentCard; now: number }) {
         </span>
       ) : null}
       <span className="eva-ab-spacer" />
+      <CardTimelineButton card={card} />
       {who ? (
         <Tooltip label={who.name} openDelay={400}>
           <span className="eva-ab-who">

@@ -1,0 +1,223 @@
+/* A Board card's timeline popover (design E). */
+.eva-ct {
+  display: flex;
+  flex-direction: column;
+}
+.eva-ct-head {
+  display: flex;
+  gap: var(--mantine-spacing-xs);
+  align-items: flex-start;
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-sm) var(--mantine-spacing-xs);
+  border-bottom: 1px solid var(--eva-border);
+}
+.eva-ct-headtext {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--mantine-spacing-xs) * 0.2);
+}
+/* ScrollArea content defaults to min-width: min-content, which lets nowrap rows push past the popover. */
+.eva-ct-scroll {
+  min-width: 0 !important;
+}
+.eva-ct-body {
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-sm) var(--mantine-spacing-sm);
+  display: flex;
+  flex-direction: column;
+  font-size: var(--mantine-font-size-xs);
+}
+.eva-ct-loading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-xs);
+  padding: calc(var(--mantine-spacing-xs) * 0.2) 0;
+}
+.eva-ct-note {
+  margin-top: var(--mantine-spacing-xs);
+}
+.eva-ct-mark {
+  display: inline-flex;
+  flex: none;
+}
+.eva-ct-initials {
+  font-size: 7px;
+  font-weight: 600;
+}
+.eva-ct-when {
+  flex: none;
+  color: var(--mantine-color-dimmed);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.eva-ct-more {
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--mantine-color-dimmed);
+}
+.eva-ct-more:hover {
+  color: var(--mantine-color-text);
+}
+.eva-ct-clamp {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.eva-ct-text {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.eva-ct-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  display: inline-block;
+}
+
+/* Phases on a Timeline */
+.eva-ct-item {
+  padding-left: calc(var(--mantine-spacing-xs) * 2.6);
+}
+.eva-ct-item:not(:first-of-type) {
+  margin-top: calc(var(--mantine-spacing-xs) * 0.6);
+}
+.eva-ct-bullet {
+  background: var(--eva-popover-bg);
+  border: 0;
+}
+.eva-ct-title {
+  margin-bottom: 0;
+  font-weight: 400;
+  font-size: var(--mantine-font-size-xs);
+  line-height: 22px;
+}
+.eva-ct-itembody {
+  font-size: var(--mantine-font-size-xs);
+}
+.eva-ct-row {
+  display: flex;
+  align-items: baseline;
+  gap: calc(var(--mantine-spacing-xs) * 0.6);
+  width: 100%;
+  min-width: 0;
+  font-size: var(--mantine-font-size-xs);
+  line-height: 22px;
+  color: var(--mantine-color-text);
+}
+.eva-ct-label {
+  flex: none;
+  font-weight: 500;
+}
+.eva-ct-sum {
+  flex: 1;
+  min-width: 0;
+  color: var(--mantine-color-dimmed);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.eva-ct-side {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--mantine-spacing-xs) * 0.6);
+}
+.eva-ct-count {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--mantine-spacing-xs) * 0.1);
+  min-width: 22px;
+  justify-content: flex-end;
+  font-size: 11px;
+  color: var(--mantine-color-dimmed);
+  font-variant-numeric: tabular-nums;
+}
+.eva-ct-row:hover .eva-ct-count {
+  color: var(--mantine-color-text);
+}
+.eva-ct-row[data-now] .eva-ct-label {
+  font-weight: 700;
+  font-size: var(--mantine-font-size-sm);
+}
+.eva-ct-row[data-now] .eva-ct-sum {
+  color: var(--mantine-color-text);
+  font-weight: 500;
+}
+.eva-ct-now-bullet {
+  outline: 1px solid var(--mantine-color-dimmed);
+  outline-offset: 2px;
+}
+.eva-ct-evs {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--mantine-spacing-xs) * 0.2);
+  padding: calc(var(--mantine-spacing-xs) * 0.2) 0 calc(var(--mantine-spacing-xs) * 0.4);
+}
+.eva-ct-ev {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--mantine-spacing-xs) * 0.6);
+  min-width: 0;
+  line-height: 20px;
+  color: var(--mantine-color-dimmed);
+}
+.eva-ct-nowblock {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--mantine-spacing-xs) * 0.3);
+  padding-top: calc(var(--mantine-spacing-xs) * 0.2);
+}
+.eva-ct-state {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--mantine-spacing-xs) * 0.6);
+  line-height: 18px;
+}
+.eva-ct-state b {
+  font-weight: 600;
+}
+.eva-ct-line {
+  display: flex;
+  gap: calc(var(--mantine-spacing-xs) * 0.6);
+  align-items: flex-start;
+  line-height: 1.4;
+}
+.eva-ct-line svg {
+  flex: none;
+  margin-top: calc(var(--mantine-spacing-xs) * 0.1);
+  color: var(--mantine-color-dimmed);
+}
+.eva-ct-line[data-tone='warn'],
+.eva-ct-line[data-tone='warn'] svg,
+.eva-ct-nextrow[data-tone='warn'] {
+  color: var(--mantine-color-orange-light-color);
+}
+.eva-ct-line[data-tone='ok'] svg {
+  color: var(--mantine-color-green-light-color);
+}
+.eva-ct-next,
+.eva-ct-nextrow {
+  color: var(--mantine-color-dimmed);
+}
+.eva-ct-nextrow {
+  display: flex;
+  min-width: 0;
+}
+.eva-ct-hollow {
+  box-sizing: border-box;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px dashed var(--eva-border);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--mantine-color-dimmed);
+  background: var(--eva-popover-bg);
+}
