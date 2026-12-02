@@ -30,6 +30,8 @@ export const TICKETS_WRITES_FEATURE = "tickets.writes";
 export const TICKETS_DISCUSSION_FEATURE = "tickets.discussion";
 /** `tickets.req {kind:"releases"}`: eCard's platform release days and the release cadence (the Board Timeline). */
 export const TICKETS_RELEASES_FEATURE = "tickets.releases";
+/** `tickets.req {kind:"timeline", key}`: one card's history (Linear, GitHub, releases, Astra's work) for the Board's timeline popover. */
+export const TICKETS_TIMELINE_FEATURE = "tickets.timeline";
 /** Reviews PR actions (merge, rerun, request review, reactions, inline comments) on `reviews.req`. */
 export const REVIEWS_ACTIONS_FEATURE = "reviews.actions";
 /** Gated PR discussion, including contextual conversation replies. */
@@ -531,6 +533,83 @@ export const TicketReleases = z.object({
 });
 export type TicketReleases = z.infer<typeof TicketReleases>;
 
+/** Events one card timeline carries at most. */
+export const MAX_TIMELINE_EVENTS = 400;
+const IsoTime = z.string().max(40);
+
+/**
+ * One thing that happened on a ticket. `kind`: created, state, assignee, comment, pr, review-request,
+ * review, approved, changes, merged, closed, deploy; `agent` / `agent-wait` for the agent's own work
+ * (actor Astra; agent-wait: it stopped for Isaac). `detail`: the full source line.
+ */
+export const CardTimelineEvent = z.object({
+  at: IsoTime,
+  kind: z.string().max(40),
+  actor: Name,
+  text: Short,
+  url: Url.optional(),
+  detail: Short.optional(),
+});
+export type CardTimelineEvent = z.infer<typeof CardTimelineEvent>;
+
+/** A PR linked on the ticket, as GitHub has it now. `tag`: `reports-app#253`. */
+export const CardTimelinePr = z.object({
+  tag: Name,
+  url: Url,
+  title: Name,
+  state: z.enum(["OPEN", "CLOSED", "MERGED"]),
+  draft: z.boolean(),
+  base: Name,
+  createdAt: IsoTime,
+  mergedAt: IsoTime.nullable(),
+  /** The head commit's check rollup (SUCCESS, FAILURE, PENDING, ERROR); null: none. */
+  ci: z.string().max(40).nullable(),
+  /** People asked to review and not answered yet, by display name. */
+  reviewers: z.array(Name).max(20),
+  approvals: z.array(Name).max(20),
+  changes: z.array(Name).max(20),
+});
+export type CardTimelinePr = z.infer<typeof CardTimelinePr>;
+
+/** The release a card's work went out in (`shipped`), is staged for (`on stage`) or aims at (`target`). */
+export const CardTimelineRelease = z.object({
+  date: TimelessDate,
+  /** Code cutoff: regression starts (ISO). */
+  cutoff: IsoTime,
+  status: z.enum(["shipped", "on stage", "target"]),
+});
+export type CardTimelineRelease = z.infer<typeof CardTimelineRelease>;
+
+export const CardTimeline = z.object({
+  key: TicketKey,
+  title: Name,
+  url: Url,
+  state: Name,
+  stateType: TicketStateType,
+  stateColor: z.string().max(40),
+  assignee: Name.nullable(),
+  /** When the ticket entered its current state (ISO). */
+  since: IsoTime,
+  /** The host's own Linear name: Isaac reads his board, so the timeline leaves his name out. */
+  me: Name.nullable(),
+  prs: z.array(CardTimelinePr).max(MAX_TICKET_PRS),
+  /** Eva's work-item ledger: whose move, the next steps, the latest open questions. */
+  ledger: z
+    .object({
+      move: Name.nullable(),
+      next: Short.nullable(),
+      open: z.array(z.object({ at: TimelessDate, text: Short })).max(3),
+    })
+    .nullable(),
+  release: CardTimelineRelease.nullable(),
+  /** Oldest first; similar steps already folded into one line. */
+  events: z.array(CardTimelineEvent).max(MAX_TIMELINE_EVENTS),
+  /** What could not be read this time (GitHub, Eva's records), one line each. */
+  notes: z.array(Short).max(6),
+  at: ms,
+});
+export type CardTimeline = z.infer<typeof CardTimeline>;
+
 export const TicketsOp = z.discriminatedUnion("kind", [
   /** The whole board; answers `board` and `rev`. */
   z.object({ kind: z.literal("board") }),
@@ -571,6 +650,8 @@ export const TicketsOp = z.discriminatedUnion("kind", [
   }),
   /** eCard's release days (GitHub prod deploys) and the release cadence; answers `releases`. */
   z.object({ kind: z.literal("releases") }),
+  /** One card's timeline (read-only, cached briefly); answers `timeline`. */
+  z.object({ kind: z.literal("timeline"), key: TicketKey }),
 ]);
 export type TicketsOp = z.infer<typeof TicketsOp>;
 export type TicketsOpKind = TicketsOp["kind"];
@@ -705,6 +786,7 @@ export const TicketsResult = z.object({
   status: TicketsStatus.optional(),
   proposal: TicketPlanProposal.optional(),
   releases: TicketReleases.optional(),
+  timeline: CardTimeline.optional(),
 });
 export type TicketsResult = z.infer<typeof TicketsResult>;
 
