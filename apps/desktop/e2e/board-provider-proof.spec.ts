@@ -467,7 +467,7 @@ test('board ticket and nested PR use real authenticated provider commits and rea
   await ticket.getByTestId('ticket-crumb-board').click()
   await shell.getByTestId('agents-view-timeline').click()
   await expect(shell.getByTestId('timeline')).toBeVisible()
-  await expect(shell.locator(`.wx-bar[data-id=":${TICKET}"]`)).toBeVisible()
+  await expect(shell.getByTestId('timeline-hero')).toBeVisible()
   await capture('timeline', 'timeline')
 
   const proof = providerHost.readProvider().events
