@@ -32,6 +32,7 @@ import { ActionCarousel, type CarouselAction } from "@/agents/ActionCarousel";
 import { ListeningOrb } from "@/dictation/ListeningOrb";
 import { SkillWheel, WHEEL_EXTENT } from "@/dictation/SkillWheel";
 import {
+  LAUNCH_PROFILE,
   pushDictationTarget,
   setLaunchListener,
   setLaunchThinkingLevel,
@@ -156,7 +157,10 @@ export function AgentScreen({ linkedId, pinnedId }: AgentScreenProps) {
   // Cleared on the phone: hidden at once, whether or not the session's bridge can drop them.
   const [cleared, setCleared] = useState<ReadonlySet<string>>(new Set());
   const subagents = useMemo(
-    () => (selectedId === undefined ? [] : subagentsOf(sessions, selectedId).filter((s) => !cleared.has(s.id))),
+    () =>
+      selectedId === undefined
+        ? []
+        : subagentsOf(sessions, selectedId).filter((s) => !cleared.has(s.id)),
     [sessions, selectedId, cleared],
   );
   const [subagentsOpen, setSubagentsOpen] = useState(false);
@@ -175,7 +179,9 @@ export function AgentScreen({ linkedId, pinnedId }: AgentScreenProps) {
   const parent = pinned ? sessions[sessions[pinnedId]?.parentId ?? ""] : undefined;
   // A session an assistant started (auto-work) leads back to that assistant's thread, where it is listed.
   const owner = pinned && parent === undefined ? sessions[pinnedId]?.owner : undefined;
-  const ownerTitle = useAssistantStore((state) => (owner === undefined ? null : agentTitle(state.agents, owner)));
+  const ownerTitle = useAssistantStore((state) =>
+    owner === undefined ? null : agentTitle(state.agents, owner),
+  );
   const backTitle = parent?.title ?? ownerTitle ?? "Parent session";
   const index = selectedId === undefined ? -1 : order.indexOf(selectedId);
   const lastIndex = useRef(index);
@@ -221,7 +227,9 @@ export function AgentScreen({ linkedId, pinnedId }: AgentScreenProps) {
         : conversations[selectedId]?.messages;
   // Words sent from this phone that the transcript does not carry yet.
   const echoKey = pending !== undefined ? LAUNCH_ECHO : selectedId;
-  const echoes = useAgentsStore((state) => (echoKey === undefined ? undefined : state.echoes[echoKey]));
+  const echoes = useAgentsStore((state) =>
+    echoKey === undefined ? undefined : state.echoes[echoKey],
+  );
   // A slash command sent from here that the session has not answered yet.
   const sent = useSentCommand(pending === undefined ? selectedId : undefined);
   // The session's skills and commands: the typed reply's "/" menu always has them; the wheel only
@@ -241,7 +249,11 @@ export function AgentScreen({ linkedId, pinnedId }: AgentScreenProps) {
   );
   const gateLocked = useGateStore((state) => state.gate?.locked === true);
   // The approval, ask or habit-gate card floats over the transcript.
-  useCoversContent(session !== undefined && ((selectedId !== undefined && pendingApproval !== undefined) || pendingAsk !== undefined) || gateLocked);
+  useCoversContent(
+    (session !== undefined &&
+      ((selectedId !== undefined && pendingApproval !== undefined) || pendingAsk !== undefined)) ||
+      gateLocked,
+  );
   const pendingAskId = pendingAsk?.id;
 
   // Subscriptions live on the socket: re-subscribe whenever focus or the connection changes.
@@ -262,7 +274,11 @@ export function AgentScreen({ linkedId, pinnedId }: AgentScreenProps) {
   useFocusEffect(
     useCallback(() => {
       if (selectedId === undefined) return;
-      return pushDictationTarget({ kind: "agent", sessionId: selectedId, ...(pendingAskId === undefined ? {} : { pendingAskId }) });
+      return pushDictationTarget({
+        kind: "agent",
+        sessionId: selectedId,
+        ...(pendingAskId === undefined ? {} : { pendingAskId }),
+      });
     }, [selectedId, pendingAskId]),
   );
 
@@ -320,6 +336,7 @@ export function AgentScreen({ linkedId, pinnedId }: AgentScreenProps) {
     const level = useSettingsStore.getState().defaultThinkingLevel;
     sendCommand({
       kind: "agent.start",
+      profile: LAUNCH_PROFILE,
       ...(level.length > 0 ? { thinkingLevel: level } : {}),
     }).catch((error: unknown) => {
       failLaunch(error instanceof Error ? error.message : "Couldn't start a session.");
@@ -334,7 +351,11 @@ export function AgentScreen({ linkedId, pinnedId }: AgentScreenProps) {
       setLaunchListener((prompt, delivery) => {
         beginLaunch(prompt);
         delivery.catch((error: unknown) => {
-          failLaunch(error instanceof Error && error.message !== "" ? error.message : "Couldn't start a session.");
+          failLaunch(
+            error instanceof Error && error.message !== ""
+              ? error.message
+              : "Couldn't start a session.",
+          );
         });
       });
       return () => {
@@ -418,10 +439,13 @@ export function AgentScreen({ linkedId, pinnedId }: AgentScreenProps) {
     setDraft("");
   };
   /** Reply from a bubble's menu: its text quoted into the typed reply, which opens focused. */
-  const replyWith = useCallback((quoted: string) => {
-    setDraft((current) => quoteIntoDraft(current, current.length, quoted).draft);
-    setTyping(true);
-  }, [setDraft]);
+  const replyWith = useCallback(
+    (quoted: string) => {
+      setDraft((current) => quoteIntoDraft(current, current.length, quoted).draft);
+      setTyping(true);
+    },
+    [setDraft],
+  );
 
   const [settingsFor, setSettingsFor] = useState<string | null>(null);
   const onHold = useCallback((slot: number) => {
@@ -514,7 +538,14 @@ export function AgentScreen({ linkedId, pinnedId }: AgentScreenProps) {
     (cy: number): Notch[] => [
       { cy, width: MIC_NOTCH_SIZE, height: MIC_NOTCH_SIZE },
       ...(subagentsShown
-        ? [{ cx: chatWidth / 2 + SUBAGENTS_OFFSET, cy, width: SUBAGENTS_NOTCH_SIZE, height: SUBAGENTS_NOTCH_SIZE }]
+        ? [
+            {
+              cx: chatWidth / 2 + SUBAGENTS_OFFSET,
+              cy,
+              width: SUBAGENTS_NOTCH_SIZE,
+              height: SUBAGENTS_NOTCH_SIZE,
+            },
+          ]
         : []),
     ],
     [subagentsShown, chatWidth],
@@ -533,7 +564,10 @@ export function AgentScreen({ linkedId, pinnedId }: AgentScreenProps) {
 
   const screen = (
     <SafeAreaView style={[styles.root, { backgroundColor: colors.bg }]} edges={["top", "bottom"]}>
-      <KeyboardAvoidingView style={[styles.root, { backgroundColor: colors.bg }]} behavior="padding">
+      <KeyboardAvoidingView
+        style={[styles.root, { backgroundColor: colors.bg }]}
+        behavior="padding"
+      >
         <View style={styles.stack}>
           {session === undefined ? (
             <View
@@ -606,13 +640,19 @@ export function AgentScreen({ linkedId, pinnedId }: AgentScreenProps) {
                       {...(pending === undefined ? {} : { activityLabel: "Starting omp" })}
                       sent={sent}
                       echoes={echoes}
-                      thread={session === undefined || pending !== undefined ? null : sessionReactionThread(session)}
+                      thread={
+                        session === undefined || pending !== undefined
+                          ? null
+                          : sessionReactionThread(session)
+                      }
                     />
                   </SessionWidgetActions>
                   <SessionActivity
                     session={session}
                     sent={sent}
-                    bottomInset={seamShown ? MIC_NOTCH_SIZE / 2 - spacing.sm / 2 + spacing.xs : spacing.md}
+                    bottomInset={
+                      seamShown ? MIC_NOTCH_SIZE / 2 - spacing.sm / 2 + spacing.xs : spacing.md
+                    }
                   />
                 </NotchedSurface>
               </GestureDetector>
@@ -680,7 +720,10 @@ export function AgentScreen({ linkedId, pinnedId }: AgentScreenProps) {
                               }}
                               style={[
                                 styles.chip,
-                                { borderColor: colors.hairline, backgroundColor: colors.surfaceRaised },
+                                {
+                                  borderColor: colors.hairline,
+                                  backgroundColor: colors.surfaceRaised,
+                                },
                               ]}
                             />
                             <Text variant="label" color="text" numberOfLines={1}>
@@ -757,7 +800,12 @@ export function AgentScreen({ linkedId, pinnedId }: AgentScreenProps) {
             </View>
           ) : session !== undefined && pendingAsk !== undefined ? (
             <View style={styles.askOverlay}>
-              <AskCard key={pendingAsk.id} ask={pendingAsk} onSubmit={answerAsk} onCancel={cancelAsk} />
+              <AskCard
+                key={pendingAsk.id}
+                ask={pendingAsk}
+                onSubmit={answerAsk}
+                onCancel={cancelAsk}
+              />
             </View>
           ) : (
             gateLocked && (
@@ -803,39 +851,46 @@ export function AgentScreen({ linkedId, pinnedId }: AgentScreenProps) {
                 </View>
               ) : pending !== undefined ? null : canRespond ? (
                 <>
-                <Cutout size={MIC_SIZE} style={styles.mic}>
-                  <ActionCarousel
-                    actions={seamActions}
-                    index={action}
-                    onChange={setAction}
-                    size={MIC_SIZE}
-                  />
-                </Cutout>
-                {subagentsShown && (
-                  <Cutout size={SUBAGENTS_SIZE} style={[styles.subagentsButton, { left: chatWidth / 2 + SUBAGENTS_OFFSET - SUBAGENTS_NOTCH_SIZE / 2 }]}>
-                    <GestureDetector gesture={subagentsTap}>
-                      <View
-                        accessible
-                        accessibilityRole="button"
-                        accessibilityLabel={`Subagents, ${String(subagents.length)}`}
-                        style={[styles.subagentsFace, { backgroundColor: colors.surfaceRaised }]}
-                      >
-                        <SymbolView
-                          name="person.2.fill"
-                          size={17}
-                          tintColor={subagents.some((s) => s.status === "working") ? colors.working : colors.textMuted}
-                        />
-                      </View>
-                    </GestureDetector>
+                  <Cutout size={MIC_SIZE} style={styles.mic}>
+                    <ActionCarousel
+                      actions={seamActions}
+                      index={action}
+                      onChange={setAction}
+                      size={MIC_SIZE}
+                    />
                   </Cutout>
-                )}
+                  {subagentsShown && (
+                    <Cutout
+                      size={SUBAGENTS_SIZE}
+                      style={[
+                        styles.subagentsButton,
+                        { left: chatWidth / 2 + SUBAGENTS_OFFSET - SUBAGENTS_NOTCH_SIZE / 2 },
+                      ]}
+                    >
+                      <GestureDetector gesture={subagentsTap}>
+                        <View
+                          accessible
+                          accessibilityRole="button"
+                          accessibilityLabel={`Subagents, ${String(subagents.length)}`}
+                          style={[styles.subagentsFace, { backgroundColor: colors.surfaceRaised }]}
+                        >
+                          <SymbolView
+                            name="person.2.fill"
+                            size={17}
+                            tintColor={
+                              subagents.some((s) => s.status === "working")
+                                ? colors.working
+                                : colors.textMuted
+                            }
+                          />
+                        </View>
+                      </GestureDetector>
+                    </Cutout>
+                  )}
                 </>
               ) : pinned ? null : (
                 <View style={styles.banner}>
-                  <Banner
-                    tone="warn"
-                    message="This session can't take replies."
-                  />
+                  <Banner tone="warn" message="This session can't take replies." />
                 </View>
               )
             }
@@ -847,7 +902,8 @@ export function AgentScreen({ linkedId, pinnedId }: AgentScreenProps) {
                 onPress={() => {
                   tapHaptic();
                   // Opened from somewhere else (an artifact, a cold start): still back to the owner's thread.
-                  if (owner !== undefined && !router.canGoBack()) router.replace({ pathname: "/eva", params: { agent: owner } });
+                  if (owner !== undefined && !router.canGoBack())
+                    router.replace({ pathname: "/eva", params: { agent: owner } });
                   else router.back();
                 }}
                 style={({ pressed }) => [styles.backRow, pressed && { opacity: 0.7 }]}
@@ -894,27 +950,27 @@ export function AgentScreen({ linkedId, pinnedId }: AgentScreenProps) {
         </View>
       </KeyboardAvoidingView>
       {subagentsOpen && subagents.length > 0 && (
-      <SubagentsSheet
-        visible
-        subagents={subagents}
-        onClose={() => {
-          setSubagentsOpen(false);
-        }}
-        onOpen={(id) => {
-          tapHaptic();
-          setSubagentsOpen(false);
-          router.push({ pathname: "/agents/[sessionId]", params: { sessionId: id } });
-        }}
-        onClear={(ids) => {
-          tapHaptic();
-          setCleared((prev) => new Set([...prev, ...ids]));
-          for (const id of ids) {
-            sendCommand({ kind: "agent.end", sessionId: id }).catch((error: unknown) => {
-              warn(`clear subagent ${id}: ${String(error)}`);
-            });
-          }
-        }}
-      />
+        <SubagentsSheet
+          visible
+          subagents={subagents}
+          onClose={() => {
+            setSubagentsOpen(false);
+          }}
+          onOpen={(id) => {
+            tapHaptic();
+            setSubagentsOpen(false);
+            router.push({ pathname: "/agents/[sessionId]", params: { sessionId: id } });
+          }}
+          onClear={(ids) => {
+            tapHaptic();
+            setCleared((prev) => new Set([...prev, ...ids]));
+            for (const id of ids) {
+              sendCommand({ kind: "agent.end", sessionId: id }).catch((error: unknown) => {
+                warn(`clear subagent ${id}: ${String(error)}`);
+              });
+            }
+          }}
+        />
       )}
       <AgentSettingsSheet
         sessionId={settingsFor}
@@ -926,7 +982,12 @@ export function AgentScreen({ linkedId, pinnedId }: AgentScreenProps) {
   );
   return (
     // Reactions belong to the session on screen (its assistant's thread when it runs one); none while one is launching.
-    <BubbleMenuProvider thread={session === undefined || pending !== undefined ? null : sessionReactionThread(session)} onReply={replyWith}>
+    <BubbleMenuProvider
+      thread={
+        session === undefined || pending !== undefined ? null : sessionReactionThread(session)
+      }
+      onReply={replyWith}
+    >
       {screen}
     </BubbleMenuProvider>
   );

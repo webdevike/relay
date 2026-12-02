@@ -86,7 +86,9 @@ describe("deliverDictation", () => {
       { text: "hello", submit: true, skill: null, images: [], pasted: null, launch: false },
       (cmd) => {
         sent.push(cmd);
-        return cmd.kind === "agent.ask.cancel" ? Promise.reject(new Error("ask k1 already resolved")) : Promise.resolve();
+        return cmd.kind === "agent.ask.cancel"
+          ? Promise.reject(new Error("ask k1 already resolved"))
+          : Promise.resolve();
       },
     );
     expect(sent.map((c) => c.kind)).toEqual(["agent.ask.cancel", "agent.reply"]);
@@ -237,7 +239,9 @@ describe("deliverDictation", () => {
       send,
     );
     expect(seen).toEqual(["/skill:hallmark plan the rework"]);
-    expect(sent).toEqual([{ kind: "agent.start", prompt: "/skill:hallmark plan the rework" }]);
+    expect(sent).toEqual([
+      { kind: "agent.start", profile: "personal", prompt: "/skill:hallmark plan the rework" },
+    ]);
     setLaunchListener(null);
   });
 
@@ -247,7 +251,7 @@ describe("deliverDictation", () => {
       { text: "", submit: false, skill: null, images: [], pasted: null, launch: true },
       send,
     );
-    expect(sent).toEqual([{ kind: "agent.start" }]);
+    expect(sent).toEqual([{ kind: "agent.start", profile: "personal" }]);
   });
 
   it("a launch carries the default thinking level when one is set", async () => {
@@ -257,7 +261,9 @@ describe("deliverDictation", () => {
       { text: "go", submit: false, skill: null, images: [], pasted: null, launch: true },
       send,
     );
-    expect(sent).toEqual([{ kind: "agent.start", prompt: `${TAG}go`, thinkingLevel: "high" }]);
+    expect(sent).toEqual([
+      { kind: "agent.start", profile: "personal", prompt: `${TAG}go`, thinkingLevel: "high" },
+    ]);
     setLaunchThinkingLevel("");
   });
 
@@ -287,11 +293,22 @@ describe("deliverDictation", () => {
     point({ kind: "assistant", agent: "nova" });
     const { sent, send } = recorder();
     await deliverDictation(
-      { text: "what did the run do", submit: true, skill: null, images: [], pasted: null, launch: false },
+      {
+        text: "what did the run do",
+        submit: true,
+        skill: null,
+        images: [],
+        pasted: null,
+        launch: false,
+      },
       send,
     );
     expect(sent).toHaveLength(1);
-    expect(sent[0]).toMatchObject({ kind: "assistant.turn", agent: "nova", text: "what did the run do" });
+    expect(sent[0]).toMatchObject({
+      kind: "assistant.turn",
+      agent: "nova",
+      text: "what did the run do",
+    });
     expect(Object.keys(sent[0] ?? {}).sort()).toEqual(["agent", "clientId", "kind", "text"]);
   });
 
@@ -305,7 +322,10 @@ describe("deliverDictation", () => {
       },
     });
     const { sent, send } = recorder();
-    await deliverDictation({ text: "hi", submit: true, skill: null, images: [], pasted: null, launch: false }, send);
+    await deliverDictation(
+      { text: "hi", submit: true, skill: null, images: [], pasted: null, launch: false },
+      send,
+    );
     const turn = sent[0];
     expect(turn?.kind === "assistant.turn" ? turn.clientId : undefined).toBe(named);
     expect(named).toMatch(/^[0-9a-z]+-[0-9a-z]+$/);

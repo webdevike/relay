@@ -392,6 +392,48 @@ function productKey(model: Model): string {
 }
 
 /**
+ * The Inbox's model policy (Isaac, 2026-12-01): no xAI (Grok) by any route, nothing served on this
+ * machine or the LAN (Ollama, LM Studio, mlx servers, Apple's on-device model), and Claude only
+ * through Anthropic itself, never a reseller such as OpenRouter. The phone lists only these, a
+ * pick outside them is refused, and a session that settles on one it did not name with `--model`
+ * (restored from its transcript, or omp's own pick) falls back to omp's default model.
+ */
+const DENIED_VENDORS: Readonly<Record<string, true>> = { xai: true };
+const LOCAL_APIS: Readonly<Record<string, true>> = {
+  "ollama-chat": true,
+  "apple-foundation-models": true,
+  "local-inference": true,
+};
+const LOCAL_HOST =
+  /^(localhost|0\.0\.0\.0|\[::1\]|127(\.\d+){3}|10(\.\d+){3}|192\.168(\.\d+){2}|172\.(1[6-9]|2\d|3[01])(\.\d+){2})$|\.local$/;
+/** `--model` on omp's command line is a deliberate choice (a job, a test bench arm): never overridden. */
+const EXPLICIT_MODEL = process.argv.some((arg) => arg === "--model" || arg.startsWith("--model="));
+
+function servedLocally(model: Model): boolean {
+  if (LOCAL_APIS[model.api] === true) return true;
+  try {
+    return LOCAL_HOST.test(new URL(model.baseUrl).hostname);
+  } catch {
+    return false; // no URL: a hosted provider's built-in endpoint
+  }
+}
+
+function offered(model: Model): boolean {
+  if (DENIED_VENDORS[model.provider] === true || DENIED_VENDORS[model.identity.class] === true)
+    return false;
+  if (model.identity.class === "anthropic" && model.provider !== "anthropic") return false;
+  return !servedLocally(model);
+}
+
+/** omp's configured default model when the policy allows it, else the first allowed one signed in. */
+function defaultOffered(context: ExtensionContext): Model | undefined {
+  const preferred = context.models.resolve("@default");
+  return preferred !== undefined && offered(preferred)
+    ? preferred
+    : context.models.list().find(offered);
+}
+
+/**
  * Models the phone can offer: one entry per product (date-stamped snapshots and reordered-name
  * aliases collapse into the shortest id), grouped by vendor with the newest revision first.
  */
@@ -1303,7 +1345,13 @@ export default function relayBridge(pi: ExtensionAPI): void {
     const last = history.at(-1);
     if (last?.error !== undefined && last.text === text) return;
     const failure = turnErrorOf(text, ctx.model?.provider, prompt);
-    const row: InboxMessage = { id: nextId(), role: "system", text, at: Date.now(), error: failure };
+    const row: InboxMessage = {
+      id: nextId(),
+      role: "system",
+      text,
+      at: Date.now(),
+      error: failure,
+    };
     try {
       pi.appendEntry(TURN_ERROR_TYPE, { text, ...failure });
     } catch {
@@ -1500,7 +1548,7 @@ export default function relayBridge(pi: ExtensionAPI): void {
         return images.get(frame.imageId) ?? null;
       case "options":
         return {
-          models: listModelOptions(ctx.modelRegistry.getAvailable()),
+          models: listModelOptions(ctx.modelRegistry.getAvailable().filter(offered)),
           skills: listSkillOptions(pi.getCommands()),
         };
       case "configure": {
@@ -1509,6 +1557,7 @@ export default function relayBridge(pi: ExtensionAPI): void {
           const model = ctx.modelRegistry.find(frame.model.provider, frame.model.id);
           if (model === undefined)
             throw new Error(`unknown model ${frame.model.provider}/${frame.model.id}`);
+          if (!offered(model)) throw new Error(`${model.name} is not offered in Relay`);
           if (!(await pi.setModel(model))) throw new Error(`no API key for ${model.name}`);
         }
         if (frame.thinkingLevel !== undefined) {
@@ -1898,7 +1947,8 @@ export default function relayBridge(pi: ExtensionAPI): void {
   delete process.env["RELAY_INITIAL_PROMPT"];
   // The phone's default thinking level for sessions it starts. ctx.model is unresolved during
   // session_start, so it is applied with the settled settings report; a level the model lacks
-  // is skipped, omp's own default stands.
+  // is skipped, omp's own default stands. A settled model the Inbox policy excludes (`offered`)
+  // that `--model` did not name moves to `defaultOffered` first.
   const initialThinkingLevel = process.env["RELAY_THINKING_LEVEL"];
   delete process.env["RELAY_THINKING_LEVEL"];
   const INITIAL_PROMPT_RETRY_MS = 300;
@@ -1952,17 +2002,22 @@ export default function relayBridge(pi: ExtensionAPI): void {
         offProgress();
       };
     }
-    if (initialThinkingLevel !== undefined) {
-      setTimeout(() => {
+    setTimeout(() => {
+      void (async () => {
         if (ctx !== context || context.model === undefined) return;
-        const level = thinkingLevelsFor(context.model).find(
-          (candidate) => candidate === initialThinkingLevel,
-        );
-        if (level === undefined) return;
-        pi.setThinkingLevel(level);
+        if (!EXPLICIT_MODEL && !offered(context.model)) {
+          const fallback = defaultOffered(context);
+          if (fallback !== undefined) await pi.setModel(fallback);
+        }
+        const model = context.model;
+        const level =
+          initialThinkingLevel === undefined || model === undefined
+            ? undefined
+            : thinkingLevelsFor(model).find((candidate) => candidate === initialThinkingLevel);
+        if (level !== undefined) pi.setThinkingLevel(level);
         sendStatus();
-      }, SETTINGS_SETTLE_MS).unref();
-    }
+      })();
+    }, SETTINGS_SETTLE_MS).unref();
     if (initialPrompt === undefined || initialPrompt.trim().length === 0 || initialPromptSent)
       return;
     initialPromptSent = true;
