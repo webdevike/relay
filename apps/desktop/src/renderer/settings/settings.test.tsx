@@ -43,7 +43,7 @@ beforeEach(() => {
       return { ok: true, value: { show_thinking: false, show_tools: false, harness: 'omp' } }
     if (c === 'chat.harnessStatus') return { ok: true, value: harnessStatus }
     if (c === 'links.get')
-      return { ok: true, value: { prefs: DEFAULT_LINK_PREFS, apps: ['Arc', 'Linear', 'Slack'] } }
+      return { ok: true, value: { prefs: DEFAULT_LINK_PREFS, apps: ['Dia', 'Linear', 'Slack'] } }
     if (c === 'links.set') return { ok: true, value: input.prefs }
     if (c === 'app.about')
       return {
@@ -351,7 +351,7 @@ describe('SettingsPage', () => {
     const rules = await screen.findByTestId('links-rules')
     for (const p of ['linear.app', 'slack.com', '*.slack.com', 'github.com'])
       expect(within(rules).getByTestId(`links-rule-${p}`)).toBeInTheDocument()
-    await waitFor(() => expect(screen.getByTestId('links-opener-github.com')).toHaveValue('Arc'))
+    await waitFor(() => expect(screen.getByTestId('links-opener-github.com')).toHaveValue('Dia'))
     expect(screen.getByTestId('links-opener-github.com/*/*/pull')).toHaveValue('Relay Reviews')
     expect(screen.getByTestId('links-opener-fallback')).toHaveValue('Relay browser')
 
