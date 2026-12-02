@@ -2243,14 +2243,14 @@ describe("tickets", () => {
     const read = fakeTickets(false);
     const h = harness({ tickets: read.tickets });
     pair(h);
-    expect(h.sink.last()).toMatchObject({ t: "welcome", features: ["tickets", "tickets.releases"] });
+    expect(h.sink.last()).toMatchObject({ t: "welcome", features: ["tickets", "tickets.releases", "tickets.timeline"] });
     h.session.receive({ t: "tickets.req", rid: "t1", op: { kind: "board" } });
     await Promise.resolve();
     expect(read.asked).toEqual([["phone-1", "board"]]);
     expect(h.sink.last()).toEqual({ t: "tickets.res", rid: "t1", ok: true, rev: 3 });
     const writes = harness({ tickets: fakeTickets(true).tickets });
     pair(writes);
-    expect(writes.sink.last()).toMatchObject({ t: "welcome", features: ["tickets", "tickets.releases", "tickets.writes"] });
+    expect(writes.sink.last()).toMatchObject({ t: "welcome", features: ["tickets", "tickets.releases", "tickets.timeline", "tickets.writes"] });
   });
 
   it("advertises reviews.actions only with the gate open and Reviews running, and hands PR ops the device id", async () => {
