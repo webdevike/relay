@@ -17,6 +17,11 @@ const targets = createActor(targetStackMachine).start();
 let nextOwner = 0;
 let onLaunch: ((prompt: string, delivery: Promise<void>) => void) | null = null;
 let launchThinkingLevel = "";
+/**
+ * The omp profile every session the phone starts runs on: the personal account, whose logins (native
+ * Anthropic among them) are the ones kept current. The host's own default profile is not.
+ */
+export const LAUNCH_PROFILE = "personal";
 
 /**
  * Points dictation at `target` until the returned release runs. Release drops only this entry
@@ -71,6 +76,7 @@ export function commandsFor(input: DeliverInput, to: DictationTarget, clientId: 
     return [
       {
         kind: "agent.start",
+        profile: LAUNCH_PROFILE,
         ...(text.length > 0 ? { prompt: tagged(text) } : {}),
         ...(launchThinkingLevel.length > 0 ? { thinkingLevel: launchThinkingLevel } : {}),
       },
@@ -79,7 +85,13 @@ export function commandsFor(input: DeliverInput, to: DictationTarget, clientId: 
   if (to.kind === "assistant") {
     const images = input.images.map(({ mimeType, data }) => ({ mimeType, data }));
     return [
-      { kind: "assistant.turn", agent: to.agent, text, clientId, ...(images.length > 0 ? { images } : {}) },
+      {
+        kind: "assistant.turn",
+        agent: to.agent,
+        text,
+        clientId,
+        ...(images.length > 0 ? { images } : {}),
+      },
     ];
   }
   if (to.kind === "agent") {
@@ -91,7 +103,9 @@ export function commandsFor(input: DeliverInput, to: DictationTarget, clientId: 
       submit: true,
       ...(images.length > 0 ? { images } : {}),
     };
-    return to.pendingAskId === undefined ? [reply] : [{ kind: "agent.ask.cancel", sessionId: to.sessionId, askId: to.pendingAskId }, reply];
+    return to.pendingAskId === undefined
+      ? [reply]
+      : [{ kind: "agent.ask.cancel", sessionId: to.sessionId, askId: to.pendingAskId }, reply];
   }
   const commands: Command[] = [{ kind: "text.insert", text }];
   if (input.submit) commands.push({ kind: "key.press", key: "return" });
