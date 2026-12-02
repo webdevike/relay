@@ -23,7 +23,7 @@ export const LinkOpenerSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('browser') }),
   /** macOS's default browser. */
   z.object({ kind: z.literal('system') }),
-  /** An installed app by name (`open -a <app>`): `Arc`, `Linear`, `Slack`. */
+  /** An installed app by name (`open -a <app>`): `Dia`, `Linear`, `Slack`. */
   z.object({ kind: z.literal('app'), app: z.string().min(1).max(100) }),
   /**
    * A custom URL scheme built from `template`: `{url}` the whole link, `{host}` its host,
@@ -65,7 +65,7 @@ export const REVIEW_LINK_RULES: LinkRule[] = [
 
 /**
  * Isaac's defaults: pull requests, Linear issues and Slack messages in Reviews, the rest of Linear
- * and Slack in their apps, GitHub in Arc, everything else in Relay's browser.
+ * and Slack in their apps, GitHub in Dia, everything else in Relay's browser.
  */
 export const DEFAULT_LINK_PREFS: LinkPrefs = {
   rules: [
@@ -73,7 +73,7 @@ export const DEFAULT_LINK_PREFS: LinkPrefs = {
     { pattern: 'linear.app', opener: { kind: 'app', app: 'Linear' } },
     { pattern: 'slack.com', opener: { kind: 'app', app: 'Slack' } },
     { pattern: '*.slack.com', opener: { kind: 'app', app: 'Slack' } },
-    { pattern: 'github.com', opener: { kind: 'app', app: 'Arc' } },
+    { pattern: 'github.com', opener: { kind: 'app', app: 'Dia' } },
   ],
   fallback: { kind: 'browser' },
   seeded: ['reviews'],
@@ -81,9 +81,21 @@ export const DEFAULT_LINK_PREFS: LinkPrefs = {
 
 /**
  * Saved prefs from before the Reviews rules: adds them once, above the first rule for
- * linear.app, slack.com or github.com (else first). Answers `prefs` itself when nothing changes.
+ * linear.app, slack.com or github.com (else first). Arc is retired: its rules open in Dia.
+ * Answers `prefs` itself when nothing changes.
  */
-export function seedLinkPrefs(prefs: LinkPrefs): LinkPrefs {
+export function seedLinkPrefs(saved: LinkPrefs): LinkPrefs {
+  const arc = (o: LinkOpener): boolean => o.kind === 'app' && o.app === 'Arc'
+  const prefs: LinkPrefs =
+    saved.rules.some((r) => arc(r.opener)) || arc(saved.fallback)
+      ? {
+          ...saved,
+          rules: saved.rules.map((r) =>
+            arc(r.opener) ? { ...r, opener: { kind: 'app', app: 'Dia' } } : r,
+          ),
+          fallback: arc(saved.fallback) ? { kind: 'app', app: 'Dia' } : saved.fallback,
+        }
+      : saved
   if (prefs.seeded?.includes('reviews')) return prefs
   const missing = REVIEW_LINK_RULES.filter((d) => !prefs.rules.some((r) => r.pattern === d.pattern))
   const at = prefs.rules.findIndex((r) =>
@@ -223,8 +235,8 @@ export const linksInvoke = {
       launched: z.boolean(),
     }),
   },
-  /** Option+click on a web link: opens it in Arc (`open -a Arc <url>`), http(s) only. */
-  'links.openInArc': {
+  /** Option+click on a web link: opens it in Dia (`open -a Dia <url>`), else the default browser; http(s) only. */
+  'links.openExternal': {
     input: z
       .object({
         url: z

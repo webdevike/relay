@@ -55,7 +55,7 @@ describe('normalizePattern', () => {
 })
 
 describe('resolveLink', () => {
-  it('opens Isaac’s defaults: items in Reviews, Linear and Slack in their apps, GitHub in Arc, the rest here', () => {
+  it('opens Isaac’s defaults: items in Reviews, Linear and Slack in their apps, GitHub in Dia, the rest here', () => {
     for (const url of [
       'https://linear.app/ecard/issue/ENG-6693/x?y=1',
       'https://ecard.slack.com/archives/C1ABC/p1730000000123456',
@@ -81,7 +81,7 @@ describe('resolveLink', () => {
     })
     expect(resolveLink(DEFAULT_LINK_PREFS, 'https://github.com/o/r/issues/1', all)).toEqual({
       to: 'app',
-      app: 'Arc',
+      app: 'Dia',
       url: 'https://github.com/o/r/issues/1',
     })
     expect(resolveLink(DEFAULT_LINK_PREFS, 'https://example.com/a', all)).toEqual({

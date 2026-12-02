@@ -152,7 +152,7 @@ export function PinRow({
           </Tooltip>
           {open !== null ? (
             <Tooltip
-              label={open === 'file' ? 'Open in Files' : 'Open (Option: in Arc)'}
+              label={open === 'file' ? 'Open in Files' : 'Open (Option: in your browser)'}
               openDelay={300}
               position="top"
             >

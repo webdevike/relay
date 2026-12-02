@@ -77,9 +77,9 @@ describe('openLink: web links', () => {
     expect(invoke).not.toHaveBeenCalled()
   })
 
-  it('Option opens http(s) in Arc through main, and nothing else', () => {
+  it('Option opens http(s) in Dia through main, and nothing else', () => {
     openLink('https://example.com/x', { target: 'external' })
-    expect(invoke).toHaveBeenCalledWith('links.openInArc', { url: 'https://example.com/x' })
+    expect(invoke).toHaveBeenCalledWith('links.openExternal', { url: 'https://example.com/x' })
     invoke.mockClear()
     openLink('mailto:a@b.c', { target: 'external' })
     openLink('file:///etc/passwd', { target: 'external' })

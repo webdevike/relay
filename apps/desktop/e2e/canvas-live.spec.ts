@@ -146,7 +146,7 @@ async function roomOnItsOwnAndBack(shell: Page, offset: boolean): Promise<void> 
 
   // The board on its own: the Canvas workspace (a sidebar visit to the board while its room is
   // live). The Join card has no click for this any more (plain = beside, Cmd = background,
-  // Cmd+Shift = split; Option means Arc for web links only).
+  // Cmd+Shift = split; Option means Dia for web links only).
   type Shell = { __evaosShell: { openPlace(p: string, n?: boolean, extra?: object): void } }
   await shell.evaluate(() =>
     (window as unknown as Shell).__evaosShell.openPlace('canvas', false, { canvas: 'mind-map' }),

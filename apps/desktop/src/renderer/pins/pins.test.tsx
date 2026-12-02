@@ -159,7 +159,7 @@ describe('a pin row', () => {
     expect(within(row).getByTestId('pin-copy').getAttribute('aria-label')).toBe('Copy Deploy')
   })
 
-  it('opens a link in the workspace on a click, with the click rules, and in Arc on Option+click', () => {
+  it('opens a link in the workspace on a click, with the click rules, and in the browser on Option+click', () => {
     ui(<PinsList scope={scopeOf()} />)
     const open = within(screen.getByTestId('pin-p1')).getByTestId('pin-open')
     fireEvent.click(open)

@@ -37,7 +37,7 @@ const isWeb = (href: string): boolean => /^https?:\/\//i.test(href)
  * Opens a link. A `relay://` address opens in the app per `target`. A web link goes where
  * Settings > Links says: an item in Reviews (in-app, per `target`), a page tab of this workspace
  * (per `target`), or (an app, a URL scheme, the default browser) through main. `external`
- * (Option+click) opens a web link in Arc. Other schemes go nowhere.
+ * (Option+click) opens a web link in Dia (else the default browser). Other schemes go nowhere.
  */
 export function openLink(href: string, opts: OpenLinkOptions = {}): void {
   const target = opts.target ?? 'here'
@@ -49,7 +49,7 @@ export function openLink(href: string, opts: OpenLinkOptions = {}): void {
     return
   }
   if (target === 'external') {
-    if (isWeb(href)) void invoke('links.openInArc', { url: new URL(href).href })
+    if (isWeb(href)) void invoke('links.openExternal', { url: new URL(href).href })
     return
   }
   const { prefs, apps } = linkPrefsStore.getState()
@@ -73,7 +73,7 @@ export function openLink(href: string, opts: OpenLinkOptions = {}): void {
 /** A web page as a page tab of this workspace: here (focused), in the background or a split. */
 function openWeb(url: string, target: OpenTarget): void {
   if (target === 'external') {
-    void invoke('links.openInArc', { url })
+    void invoke('links.openExternal', { url })
     return
   }
   void openWebPage({

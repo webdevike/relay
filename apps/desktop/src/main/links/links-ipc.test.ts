@@ -88,7 +88,7 @@ describe('links ipc', () => {
     expect(launch).toHaveBeenCalledTimes(1)
   })
 
-  it('opens http(s) links in Arc and nothing else', async () => {
+  it('opens http(s) links in Dia, else the default browser, and nothing else', async () => {
     const launch = vi.fn().mockResolvedValue(true)
     registerLinksIpc(
       { config: createConfigStore(dir), env: { e2e: false } } as never,
@@ -99,11 +99,11 @@ describe('links ipc', () => {
         platform: 'darwin',
       },
     )
-    expect(await call('links.openInArc', { url: 'https://example.com/a b' })).toEqual({
+    expect(await call('links.openExternal', { url: 'https://example.com/a b' })).toEqual({
       launched: true,
     })
-    expect(launch).toHaveBeenCalledWith({ to: 'app', app: 'Arc', url: 'https://example.com/a%20b' })
-    expect(await call('links.openInArc', { url: 'file:///etc/passwd' })).toEqual({
+    expect(launch).toHaveBeenCalledWith({ to: 'system', url: 'https://example.com/a%20b' })
+    expect(await call('links.openExternal', { url: 'file:///etc/passwd' })).toEqual({
       launched: false,
     })
     expect(launch).toHaveBeenCalledTimes(1)

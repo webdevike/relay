@@ -235,9 +235,12 @@ export function registerLinksIpc(
       return { to: route.to, launched: false }
     return { to: route.to, launched: await launch(route) }
   })
-  handle(ctx, 'links.openInArc', async ({ url }) => {
+  handle(ctx, 'links.openExternal', async ({ url }) => {
     const href = new URL(url)
     if (href.protocol !== 'http:' && href.protocol !== 'https:') return { launched: false }
-    return { launched: await launch({ to: 'app', app: 'Arc', url: href.href }) }
+    const route: LinkRoute = apps.includes('Dia')
+      ? { to: 'app', app: 'Dia', url: href.href }
+      : { to: 'system', url: href.href }
+    return { launched: await launch(route) }
   })
 }

@@ -12,7 +12,7 @@ import { saveLinkPrefs, startLinks, useLinkPrefs } from '../navigation/link-pref
 
 /** Browsers the picker lists apart from other apps. */
 const BROWSERS = new Set([
-  'Arc',
+  'Dia',
   'Google Chrome',
   'Safari',
   'Firefox',

@@ -114,7 +114,7 @@ export const browserInvoke = {
   'browser.openExternal': { input: tabOnly, output: okOut },
   /** Hides the tab's passkey bar. */
   'browser.dismissPasskey': { input: tabOnly, output: okOut },
-  /** The macOS default browser's name (`Arc`), for "Open in Arc"; null when unknown. */
+  /** The macOS default browser's name (`Dia`), for "Open in Dia"; null when unknown. */
   'browser.systemBrowser': {
     input: z.object({}).strict(),
     output: z.object({ name: z.string().nullable() }),
