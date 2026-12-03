@@ -23,7 +23,6 @@ talk, or double-tap fn for hands-free and tap fn again to finish. Runtime:
 - **error**: the indicator shows why for 3 s; fn starts again at once.
 
 <!-- diagram:start (generated from the machine by `pnpm machines:docs`; do not edit) -->
-
 ```mermaid
 stateDiagram-v2
   [*] --> idle
@@ -71,5 +70,4 @@ stateDiagram-v2
   error --> recording : fn.down
   error --> idle : after errorShown
 ```
-
 <!-- diagram:end -->
