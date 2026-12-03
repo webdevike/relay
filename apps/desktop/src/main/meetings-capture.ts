@@ -138,6 +138,8 @@ export interface MeetingsCapture {
   stop(id: string): void
   /** Recordings the host does not have yet. */
   pending(): string[]
+  /** A call is being recorded now (an update's idle restart waits for it to end). */
+  recording(): boolean
   /** The `meetings.snapshotChange` setting changed: every running recording uses it from now. */
   setSnapshotChange(percent: number): void
   /** Ends the helper (SIGTERM; it marks its spools ended) within 3 s. */
@@ -405,6 +407,10 @@ export function startMeetingsCapture(deps: MeetingsCaptureDeps): MeetingsCapture
     },
     pending() {
       return [...uploads.keys()]
+    },
+    recording() {
+      // Every live recording has a share runtime from `recording` until it stops.
+      return shares.size > 0
     },
     setSnapshotChange(percent) {
       snapshotChange = percent

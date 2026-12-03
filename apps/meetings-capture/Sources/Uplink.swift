@@ -141,8 +141,9 @@ final class Uplink {
     t.resume()
   }
 
+  /// Closes the socket; nothing is sent after this returns (a quit must not send `meeting.end`).
   func close() {
-    queue.async { self.finish(nil, notify: false) }
+    queue.sync { self.finish(nil, notify: false) }
   }
 
   /// The recording's health (Recording.swift `Health`) for the host's page.

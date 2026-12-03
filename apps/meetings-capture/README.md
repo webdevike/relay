@@ -47,8 +47,13 @@ tap records silence and reports no error.
   `meeting.hello`, `meeting.speakers`, `meeting.shot` (`shot`: a `shots.jsonl` line, `jpeg`: the
   image in base64, one per frame), `meeting.end` out and `ack`, `ack.speakers`, `ack.shots`,
   `meeting.done`, `meeting.stop` in. Sending starts at the host's acks, so a reconnect resends
-  what the host is missing; the spool is deleted on `meeting.done`. A spool left by a crash or an
-  away host is reported as `pending` on the next run.
+  what the host is missing; the spool is deleted on `meeting.done`. The socket is plain `ws://`
+  (loopback on the host's Mac, a Tailscale address on a thin client), so `Info.plist` allows it
+  past ATS. A spool left by a crash or an away host is reported as `pending` on the next run.
+- **Restarts**: quitting (Relay's quit or update restart) closes the uploads without
+  `meeting.end` and marks live spools `interrupted`. The next run takes up an interrupted spool
+  under the same id, padding the time it was down with silence, when its app is still in the
+  call and it ended within 10 minutes; so a restart never splits a meeting in two.
 - **Health**: a minute of digital silence on the app track while the app plays audio (`silent-app`:
   the grant is missing) or a mic track that stopped growing for 10 s despite the restarts
   (`no-mic`) is reported to Relay.

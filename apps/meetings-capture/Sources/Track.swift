@@ -128,6 +128,19 @@ final class Track {
     }
   }
 
+  /// Zeros up to sample `n` when the file holds fewer: a recording resumed after a restart mid-call
+  /// (the time Relay was down). Not counted as heard, so the health and capture checks never see it.
+  func pad(to n: Int64) {
+    queue.sync {
+      let k = min(n - samples, Int64(maxGapFill) * Int64(sampleRate))
+      guard k > 0, !closed else { return }
+      handle.write(Data(count: Int(k) * 2))
+      lock.lock()
+      _samples += k
+      lock.unlock()
+    }
+  }
+
   /// Appends 16 kHz s16 samples. Runs on `queue`; nothing is written once the track is closed.
   func append(_ p: UnsafePointer<Int16>, count n: Int) {
     guard !closed else { return }
@@ -170,6 +183,9 @@ struct SpoolMeta: Codable, Equatable {
   var globalTap: Bool?
   /// The capture check's verdict on the whole recording (Capture.swift), set when it stops.
   var capture: CaptureVerdict?
+  /// Ended because Relay quit or the helper died, not because the call ended: a call still on when
+  /// the helper starts again goes on in this spool (Daemon.loadLeftovers).
+  var interrupted: Bool?
 
   static func read(_ dir: URL) -> SpoolMeta? {
     guard let data = try? Data(contentsOf: dir.appendingPathComponent("meta.json")) else { return nil }

@@ -69,6 +69,9 @@ final class Recording {
   private let replaying: Bool
   private var held: (seq: Int, image: CGImage, host: UInt64, t: Double, hash: String)?
   private let shotQueue = DispatchQueue(label: "share.shots", qos: .utility)
+  /// Picked up again after a restart mid-call (Daemon.loadLeftovers): the spool held an earlier
+  /// run's audio, so the files, not this run's loudness, are judged at the stop.
+  private let resumed: Bool
 
   /// `onShare` runs on the main queue when sharing starts (true) or stops in the call.
   init(dir: URL, meta: SpoolMeta, app: MeetingApp?, replay: URL?, onShare: @escaping (Bool) -> Void = { _ in }) throws {
@@ -79,8 +82,20 @@ final class Recording {
     replaying = replay != nil
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     meta.write(dir)
-    self.app = try Track(id: 0, name: "app", url: dir.appendingPathComponent("app.pcm"))
-    mic = try Track(id: 1, name: "mic", url: dir.appendingPathComponent("mic.pcm"))
+    let appTrack = try Track(id: 0, name: "app", url: dir.appendingPathComponent("app.pcm"))
+    let micTrack = try Track(id: 1, name: "mic", url: dir.appendingPathComponent("mic.pcm"))
+    self.app = appTrack
+    mic = micTrack
+    resumed = appTrack.samples > 0 || micTrack.samples > 0
+    if resumed {
+      // It goes on where the last run stopped; the time Relay was down is silence, so both tracks
+      // stay on the wall clock, and the speaker and shot lines go on from their counts.
+      let wall = Int64((nowMs() - meta.startedAt) / 1000 * Double(sampleRate))
+      appTrack.pad(to: wall)
+      micTrack.pad(to: wall)
+      _speakerLines = Self.lineCount(speakersURL)
+      _shotLines = Self.lineCount(shotsURL)
+    }
     if let replay {
       try startReplay(replay)
     } else {
@@ -102,6 +117,7 @@ final class Recording {
     meetingApp = nil
     onShare = { _ in }
     replaying = false
+    resumed = false
     app = try Track(id: 0, name: "app", url: dir.appendingPathComponent("app.pcm"))
     mic = try Track(id: 1, name: "mic", url: dir.appendingPathComponent("mic.pcm"))
     _speakerLines = Self.lineCount(speakersURL)
@@ -565,8 +581,9 @@ final class Recording {
     return id == 0 ? nil : propString(id, kAudioObjectPropertyName)
   }
 
-  /// Stops capture, closes the files and marks the spool ended.
-  func stop() {
+  /// Stops capture, closes the files and marks the spool ended; `interrupted` when Relay quit or
+  /// the helper is going away mid-call (the next run may go on in this spool).
+  func stop(interrupted: Bool = false) {
     guard !meta.ended else { return }
     replayTimer?.cancel()
     replayTimer = nil
@@ -597,14 +614,18 @@ final class Recording {
     mic.close()
     var tb = mach_timebase_info_data_t()
     mach_timebase_info(&tb)
-    if app.firstHostTime > 0 && mic.firstHostTime > 0 {
+    // A resumed recording keeps the first run's lead: the mic track was aligned from that start.
+    if meta.micLeadMs == nil && app.firstHostTime > 0 && mic.firstHostTime > 0 {
       let ns = Double(Int64(app.firstHostTime) - Int64(mic.firstHostTime)) * Double(tb.numer) / Double(tb.denom)
       meta.micLeadMs = (ns / 1e6 * 10).rounded() / 10
     }
     meta.ended = true
+    meta.interrupted = interrupted ? true : nil
     meta.endedAt = (Date().timeIntervalSince1970 * 1000).rounded()
     meta.capture = Capture.verdict(
-      call: app.loudness, mic: mic.loudness, wall: (meta.endedAt! - meta.startedAt) / 1000, problems: problems
+      call: resumed ? Loudness.of(file: app.url) : app.loudness,
+      mic: resumed ? Loudness.of(file: mic.url) : mic.loudness,
+      wall: (meta.endedAt! - meta.startedAt) / 1000, problems: problems
     ).0
     meta.write(dir)
   }

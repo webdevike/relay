@@ -144,6 +144,14 @@ struct CallDetector {
   mutating func forget(_ app: String) {
     live.remove(app)
   }
+
+  /// Takes `app`'s call as already on (a recording a restart picked up again): no start for it,
+  /// and its end comes as for any call.
+  mutating func adopt(_ app: String, at now: TimeInterval) {
+    live.insert(app)
+    firstSeen[app] = now
+    lastSeen[app] = now
+  }
 }
 
 /// Titles a meeting app's own windows carry outside the call (lowercased): Teams names its main

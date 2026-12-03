@@ -58,7 +58,7 @@ import { createLinearStates, hostBatch, localBatch } from './agents-board/linear
 import { createPackagedUpdater, type PackagedUpdater } from './update/packaged'
 import { assistExecutable, startAssist } from './assist'
 import { registerMeetingsIpc } from './eva/meetings-ipc'
-import { meetingsExecutable, startMeetingsCapture } from './meetings-capture'
+import { meetingsExecutable, startMeetingsCapture, type MeetingsCapture } from './meetings-capture'
 import { registerDictation } from './dictation'
 import { dictationExecutable } from './dictation/helper'
 import { openAppLink, showNotice } from './notice'
@@ -316,9 +316,13 @@ function bootstrap(): void {
           : (process.env.RELAY_DICTATION_HELPER ??
               (app.isPackaged ? dictationExecutable(process.resourcesPath) : null)),
       )
+      // Started below with the packaged helpers; the idle restart reads it when it checks.
+      let meetings: MeetingsCapture | null = null
       const update = registerUpdate(ctx, {
-        // Hands-free dictation is minutes with no key pressed: the idle restart must not end it.
-        chatWorking: () => chat.anyWorking() || dictation.busy(),
+        // Hands-free dictation and a recorded call are minutes with no key pressed: the idle
+        // restart must not end either.
+        chatWorking: () =>
+          chat.anyWorking() || dictation.busy() || meetings?.recording() === true,
         restart: restartForUpdate,
         checkNow: async () => (await packagedUpdater?.checkNow()) ?? 'unavailable',
         changelog: async () => (await packagedUpdater?.changelog()) ?? [],
@@ -344,7 +348,7 @@ function bootstrap(): void {
         if (assist) ctx.onBeforeQuit(() => assist.stop())
         // Relay Meetings records calls and streams them to the Relay Host (meetings-capture.ts).
         if (ctx.env.profile === 'eva') {
-          const meetings = startMeetingsCapture({
+          meetings = startMeetingsCapture({
             executable: meetingsExecutable(process.resourcesPath),
             spoolDir: join(ctx.env.configDir, 'meetings', 'spool'),
             frames: chat.frames,
@@ -356,9 +360,10 @@ function bootstrap(): void {
             snapshotChange: loadSettings(ctx.config).meeting_snapshot_change,
           })
           if (meetings) {
+            const capture = meetings
             // A changed threshold applies to calls already being recorded, from their next sample.
-            settings.onSaved((s) => meetings.setSnapshotChange(s.meeting_snapshot_change))
-            ctx.onBeforeQuit(() => meetings.close())
+            settings.onSaved((s) => capture.setSnapshotChange(s.meeting_snapshot_change))
+            ctx.onBeforeQuit(() => capture.close())
           }
         }
         // The packaged app opens at login (and starts Assist); registered once, so turning it

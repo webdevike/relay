@@ -25,6 +25,10 @@ func emit(_ obj: [String: Any]) {
 
 func nowMs() -> Double { (Date().timeIntervalSince1970 * 1000).rounded() }
 
+/// A spool a restart cut off goes on when its app is still in the call and it ended this recently
+/// (a manual restart or an update's takes seconds to a minute).
+let resumeWithin = 600.0
+
 final class Daemon {
   private let spool: URL
   private let replay: URL?
@@ -65,16 +69,32 @@ final class Daemon {
     timers.append(t)
   }
 
+  /// Spools of earlier runs. One that Relay's quit (or a crash) cut off while its app is still in
+  /// the call goes on recording under the same id, so a restart never splits a meeting; the rest
+  /// are reported pending for upload.
   private func loadLeftovers() {
+    let inCall = detect ? appsUsingMic(audioProcesses()) : []
     let dirs = (try? FileManager.default.contentsOfDirectory(at: spool, includingPropertiesForKeys: nil)) ?? []
     for dir in dirs.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
       guard var meta = SpoolMeta.read(dir) else { continue }
       if !meta.ended {
         // The helper died mid-call: what is on disk is the recording.
         meta.ended = true
+        meta.interrupted = true
         let mtime = (try? FileManager.default.attributesOfItem(atPath: dir.appendingPathComponent("app.pcm").path)[.modificationDate] as? Date) ?? Date()
         meta.endedAt = (mtime.timeIntervalSince1970 * 1000).rounded()
         meta.write(dir)
+      }
+      if meta.interrupted == true, let end = meta.endedAt, nowMs() - end <= resumeWithin * 1000,
+        inCall.contains(meta.app), !appOf.values.contains(meta.app)
+      {
+        meta.ended = false
+        meta.endedAt = nil
+        meta.capture = nil
+        meta.interrupted = nil
+        detector.adopt(meta.app, at: Date().timeIntervalSince1970)
+        begin(dir: dir, meta: meta, app: meetingApp(named: meta.app))
+        continue
       }
       guard let rec = try? Recording(leftover: dir, meta: meta) else { continue }
       recordings[meta.id] = rec
@@ -98,9 +118,11 @@ final class Daemon {
     thread.start()
   }
 
-  /// Ends every recording (their spools stay for the next run to upload) and exits.
+  /// Ends every recording (their spools stay for the next run to upload, or to go on in when the
+  /// call is still on) and exits. The uploads close first: a stop mid-call is not the call's end.
   func shutdown() -> Never {
-    for rec in recordings.values { rec.stop() }
+    for uplink in uplinks.values { uplink.close() }
+    for rec in recordings.values { rec.stop(interrupted: true) }
     exit(0)
   }
 
@@ -134,14 +156,19 @@ final class Daemon {
   private func record(app name: String, title: String?) {
     if appOf.values.contains(name) { return }
     let id = UUID().uuidString.lowercased()
-    let dir = spool.appendingPathComponent(id)
     let app = meetingApp(named: name)
     let meta = SpoolMeta(id: id, app: name, title: title ?? app.flatMap(windowTitle), startedAt: nowMs(), ended: false)
+    begin(dir: spool.appendingPathComponent(id), meta: meta, app: app)
+  }
+
+  /// Records into `dir`: a new spool, or one a restart cut off (its files go on).
+  private func begin(dir: URL, meta: SpoolMeta, app: MeetingApp?) {
+    let id = meta.id
     do {
       let rec = try Recording(dir: dir, meta: meta, app: app, replay: replay) { [weak self] on in self?.shareChanged(id, on) }
       recordings[id] = rec
-      appOf[id] = name
-      var ev: [String: Any] = ["ev": "recording", "id": id, "app": name, "startedAt": meta.startedAt]
+      appOf[id] = meta.app
+      var ev: [String: Any] = ["ev": "recording", "id": id, "app": meta.app, "startedAt": meta.startedAt]
       if let t = meta.title { ev["title"] = t }
       emit(ev)
     } catch {

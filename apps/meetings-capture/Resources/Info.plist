@@ -20,6 +20,13 @@
 	<string>14.4</string>
 	<key>LSUIElement</key>
 	<true/>
+	<!-- The ingest socket is plain ws:// to the Relay Host: loopback on the host's own Mac, a
+	     Tailscale address on a thin client, where ATS refused it (-1022) and nothing uploaded. -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>Relay records the call audio of your meetings so it can transcribe them.</string>
 	<key>NSMicrophoneUsageDescription</key>
