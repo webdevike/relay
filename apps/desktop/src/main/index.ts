@@ -321,8 +321,7 @@ function bootstrap(): void {
       const update = registerUpdate(ctx, {
         // Hands-free dictation and a recorded call are minutes with no key pressed: the idle
         // restart must not end either.
-        chatWorking: () =>
-          chat.anyWorking() || dictation.busy() || meetings?.recording() === true,
+        chatWorking: () => chat.anyWorking() || dictation.busy() || meetings?.recording() === true,
         restart: restartForUpdate,
         checkNow: async () => (await packagedUpdater?.checkNow()) ?? 'unavailable',
         changelog: async () => (await packagedUpdater?.changelog()) ?? [],
