@@ -152,7 +152,7 @@ export const dictationMachine = setup({
       after: {
         transcribeTimeout: {
           target: 'error',
-          actions: { type: 'recordFailure', params: { error: 'Speech to text took too long.' } },
+          actions: { type: 'recordFailure', params: { error: 'Speech to text timed out (30 s)' } },
         },
       },
     },

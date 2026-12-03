@@ -26,8 +26,14 @@ const INDICATOR = { width: 260, height: 56, bottomGap: 28 }
 /** Lets the composer render the inserted words before Return reads them. */
 const SUBMIT_DELAY_MS = 80
 
-/** Starts dictation on this Mac. `executable` is null where there is no helper (dev, Linux). */
-export function registerDictation(ctx: MainContext, executable: string | null): void {
+/**
+ * Starts dictation on this Mac. `executable` is null where there is no helper (dev, Linux).
+ * `busy` is true from an fn press until the words are typed, so an update restart waits for it.
+ */
+export function registerDictation(
+  ctx: MainContext,
+  executable: string | null,
+): { busy(): boolean } {
   const stored = DictationSettingsSchema.partial().safeParse(ctx.config.readJson(FILE, {}))
   let settings: DictationSettings = {
     ...DEFAULT_DICTATION_SETTINGS,
@@ -43,6 +49,8 @@ export function registerDictation(ctx: MainContext, executable: string | null): 
   let indicator: BrowserWindow | null = null
   let transcriptWait: PromiseWithResolvers<string> | null = null
   let pasteWait: PromiseWithResolvers<void> | null = null
+  /** Percent of the first-use model download, while there is one. */
+  let modelDownload: number | null = null
 
   const setStatus = (patch: Partial<DictationStatus>): void => {
     Object.assign(status, patch)
@@ -79,6 +87,8 @@ export function registerDictation(ctx: MainContext, executable: string | null): 
         setStatus({ accessibility: e.accessibility, microphone: e.microphone })
         return
       case 'model':
+        modelDownload =
+          e.state === 'downloading' ? Math.round(Math.min(1, e.fraction ?? 0) * 100) : null
         setStatus({ model: e.state === 'downloading' ? 'loading' : e.state })
         return
     }
@@ -88,7 +98,12 @@ export function registerDictation(ctx: MainContext, executable: string | null): 
     ? startDictationHelper({
         executable,
         onEvent,
-        onStart: (send) => send({ cmd: 'monitor', on: settings.fn }),
+        onStart: (send) => {
+          // A (re)started helper loads the model again and reports when it is ready.
+          modelDownload = null
+          setStatus({ model: 'loading' })
+          send({ cmd: 'monitor', on: settings.fn })
+        },
         onExit: () => {
           const gone = new Error('Dictation restarted.')
           transcriptWait?.reject(gone)
@@ -108,6 +123,17 @@ export function registerDictation(ctx: MainContext, executable: string | null): 
       },
       actors: {
         transcribe: fromPromise(async () => {
+          // First use on a Mac downloads the model (about 470 MB) and readies it on the Neural
+          // Engine, minutes in all: say so at once rather than wait on it. A failed load is
+          // retried by the helper on this clip, so that one goes ahead.
+          if (status.model === 'loading') {
+            helper?.send({ cmd: 'cancel' })
+            throw new Error(
+              modelDownload === null
+                ? 'Speech model still loading'
+                : `Speech model downloading (${modelDownload}%)`,
+            )
+          }
           const wait = Promise.withResolvers<string>()
           transcriptWait = wait
           helper?.send({ cmd: 'stop' })
@@ -233,4 +259,10 @@ export function registerDictation(ctx: MainContext, executable: string | null): 
     indicator?.destroy()
     await helper?.stop()
   })
+  return {
+    busy: () => {
+      const s = actor.getSnapshot()
+      return !s.matches('idle') && !s.hasTag('error')
+    },
+  }
 }

@@ -13,7 +13,9 @@ talk, or double-tap fn for hands-free and tap fn again to finish. Runtime:
 - **tapped**: one short tap; a second press within 350 ms starts hands-free, else nothing happens.
 - **handsFree**: listening until fn is tapped again (`closing` waits for that tap's release, so no
   key is held while the words are typed), or for 10 minutes.
-- **transcribing**: Voz turns the clip into words; silence goes back to `idle`.
+- **transcribing**: Voz turns the clip into words; silence goes back to `idle`. While the model is
+  still downloading or loading (first use on a Mac, a few minutes) the clip is dropped and `error`
+  says so with the download percent; no answer in 30 s is `error` too, never a stuck spinner.
 - **cleaning**: the format-only cleanup pass (punctuation, fillers, lists); a failure types the
   words as heard.
 - **inserting**: the words go into the focused field (Relay directly, other apps by paste), with
