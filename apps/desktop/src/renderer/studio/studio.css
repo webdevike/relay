@@ -643,7 +643,7 @@
   pointer-events: auto;
 }
 .sl-composer {
-  width: min(760px, 100%);
+  width: min(820px, 100%);
   border-radius: 18px;
   background: var(--sl-pop-bg);
   box-shadow: var(--sl-pop-shadow);
@@ -688,10 +688,22 @@
   gap: calc(var(--mantine-spacing-xs) * 0.6);
   flex-wrap: wrap;
 }
+.sl-composer-end {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--mantine-spacing-xs) * 0.6);
+  margin-left: auto;
+  min-width: 0;
+}
 .sl-model-name {
   max-width: 220px;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.sl-price {
+  font-size: 12.5px;
+  color: var(--eva-c-muted-foreground);
+  font-variant-numeric: tabular-nums;
 }
 .sl-page .sl-chip-btn {
   white-space: nowrap;
@@ -1265,28 +1277,4 @@
   margin: 0;
   font-size: 14px;
   line-height: 1.5;
-}
-.sl-confirm {
-  display: flex;
-  flex-direction: column;
-  gap: var(--mantine-spacing-md);
-}
-.sl-ledger {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: calc(var(--mantine-spacing-xs) * 0.6) calc(var(--mantine-spacing-xs) * 1.6);
-  margin: 0;
-  font-size: 13.5px;
-}
-.sl-ledger dt {
-  color: var(--eva-c-muted-foreground);
-}
-.sl-ledger dd {
-  margin: 0;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-.sl-error {
-  color: var(--eva-c-danger);
-  font-size: 13px;
 }

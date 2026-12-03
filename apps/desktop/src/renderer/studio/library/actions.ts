@@ -20,6 +20,7 @@ import {
 } from '@evaos/contract'
 import { mediaUrl } from '../../chat/widgets/media-url'
 import { invoke } from '../../ipc'
+import { createPaid } from '../paid'
 import { downloadName } from '../studio-assets'
 import { applyStudioChange, studioRequest, studioStore, useStudio } from '../studio-store'
 import { localStore, openModal, openView, setSelected, type Toast } from './local'
@@ -190,25 +191,32 @@ export async function downloadAssets(ids: string[]): Promise<void> {
   else toast(`Saved ${assets.length - failed} of ${assets.length} to Downloads`, undefined, 8000)
 }
 
-/** Queues `count` jobs (one each); the host's refusal is a toast. The jobs show before their push. */
+/**
+ * Queues `count` jobs (one each); the host's refusal is a toast. The jobs show before their push. A
+ * paid job goes out at the host's own price, with no confirm step (paid.ts).
+ */
 export async function createJobs(op: {
   spec: StudioSpec
   count?: number
   project?: string
   parent?: StudioParent
 }): Promise<StudioAnswer> {
-  const a = await studioRequest({
-    kind: 'create',
+  const rest = {
     spec: op.spec,
-    ...(op.count !== undefined && op.count > 1 ? { count: op.count } : {}),
     ...(op.project === undefined ? {} : { project: op.project }),
     ...(op.parent === undefined ? {} : { parent: op.parent }),
-  })
-  if (!a.ok) {
-    toast(a.error ?? "Relay didn't queue the job", undefined, 8000)
-    return a
   }
+  const paid = studioStore.getState().view.backends.some((b) => b.id === op.spec.backend && b.paid)
+  const a = paid
+    ? await createPaid(rest, op.count ?? 1)
+    : await studioRequest({
+        kind: 'create',
+        ...rest,
+        ...(op.count !== undefined && op.count > 1 ? { count: op.count } : {}),
+      })
+  // A paid batch that stopped partway keeps the jobs it queued.
   for (const job of a.jobs ?? (a.job ? [a.job] : [])) applyStudioChange({ kind: 'job', job })
+  if (!a.ok) toast(a.error ?? "Relay didn't queue the job", undefined, 8000)
   return a
 }
 

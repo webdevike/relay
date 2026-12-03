@@ -14,6 +14,7 @@ import {
 import {
   studioFamily,
   studioJobActive,
+  studioPriceLabel,
   studioRootOf,
   studioVersions,
   type StudioJob,
@@ -22,8 +23,7 @@ import {
 import { DISMISS_PRIORITY, useDismissable } from '../../hotkeys/dismiss'
 import { cancelJob, createJobs, mediaSrc, toast, trashAssets, useLibrary } from '../library/actions'
 import { QueueIndicator } from '../library/menus'
-import { engineLabel } from '../library/create-models'
-import { StudioConfirm, type StudioQuote } from '../StudioConfirm'
+import { usePrice } from '../paid'
 import { applyStudioChange, studioRequest, useStudio } from '../studio-store'
 import { EditorBar } from './EditorBar'
 import { EditorCanvas } from './EditorCanvas'
@@ -111,10 +111,6 @@ export function StudioEditor({ assetId, onClose }: { assetId: string; onClose: (
     pickedEngine !== null && engines.some((e) => e.id === pickedEngine)
       ? pickedEngine
       : (made?.id ?? DEFAULT_EDIT_ENGINE)
-  /** A paid op waiting for Isaac to confirm its price. */
-  const [confirm, setConfirm] = useState<CreateOp | null>(null)
-  const [quote, setQuote] = useState<StudioQuote>({ state: 'asking' })
-  const [confirmError, setConfirmError] = useState<string | null>(null)
   const [refs, setRefs] = useState<string[]>([])
   const [picking, setPicking] = useState(false)
   const [segmentErrors, setSegmentErrors] = useState<Record<string, string>>({})
@@ -174,6 +170,23 @@ export function StudioEditor({ assetId, onClose }: { assetId: string; onClose: (
   const picked =
     segments?.state === 'done' ? segments.segments.find((s) => s.id === segment) : undefined
 
+  /** What Send makes: a combine with the @ picks, else an edit with the engine (in the picked object). */
+  const sendRecipe = (text: string): Recipe | undefined => {
+    if (!cur) return undefined
+    return refs.length > 0
+      ? combineRecipe(cur, lib.backends, { prompt: text, refs })
+      : editRecipe(cur, lib.backends, {
+          engine,
+          prompt: text,
+          ...(picked !== undefined && { mask: picked.id }),
+        })
+  }
+  // A paid engine's estimate shows before the edit is described: its price never depends on it.
+  const priced = isVideo ? undefined : sendRecipe(prompt.trim() || 'Price')
+  const priceSpec = priced?.ok && paidOp(priced.op, lib.backends) ? priced.op.spec : null
+  const price = usePrice(priceSpec)
+  const priceUnit = lib.backends.find((b) => b.id === priceSpec?.backend)?.unit
+
   const selectVersion = useCallback((id: string) => {
     setViewing(null)
     setSel(id)
@@ -229,14 +242,11 @@ export function StudioEditor({ assetId, onClose }: { assetId: string; onClose: (
 
   if (!cur) return <div className="ed" data-testid="studio-editor" />
 
-  const queue = async (op: CreateOp): Promise<boolean> => {
+  const queue = async (op: CreateOp): Promise<void> => {
     setSending(true)
     try {
       const a = await createJobs(op)
-      if (!a.ok) {
-        setConfirmError(a.error ?? null)
-        return false
-      }
+      if (!a.ok) return
       // Its progress is its own slot after the versions, shown at once; the versions stay one click away.
       setViewing((a.jobs?.[0] ?? a.job)?.id ?? null)
       setPrompt('')
@@ -244,50 +254,19 @@ export function StudioEditor({ assetId, onClose }: { assetId: string; onClose: (
       setSegment(null)
       setPicking(false)
       setCrop(null)
-      return true
     } finally {
       setSending(false)
     }
   }
+  /** Sends now; a paid engine goes out at the host's price (shown in the bar), with no confirm step. */
   const run = (recipe: Recipe): void => {
-    if (!recipe.ok) {
-      toast(recipe.problem)
-      return
-    }
-    if (!paidOp(recipe.op, lib.backends)) {
-      void queue(recipe.op)
-      return
-    }
-    // A paid model edits only at a price Isaac confirmed (the host refuses it otherwise).
-    const { spec } = recipe.op
-    setConfirm(recipe.op)
-    setConfirmError(null)
-    setQuote({ state: 'asking' })
-    void studioRequest({ kind: 'quote', spec }).then((a) =>
-      setQuote(
-        a.ok && a.credits !== undefined
-          ? {
-              state: 'ready',
-              credits: a.credits,
-              balance: a.balance ?? lib.backends.find((b) => b.id === spec.backend)?.balance,
-            }
-          : {
-              state: 'failed',
-              error: a.error ?? `${engineLabel(spec, lib.backends)} didn't give a price.`,
-            },
-      ),
-    )
+    if (!recipe.ok) toast(recipe.problem)
+    else void queue(recipe.op)
   }
-  const send = (): void =>
-    run(
-      refs.length > 0
-        ? combineRecipe(cur, lib.backends, { prompt, refs })
-        : editRecipe(cur, lib.backends, {
-            engine,
-            prompt,
-            ...(picked !== undefined && { mask: picked.id }),
-          }),
-    )
+  const send = (): void => {
+    const recipe = sendRecipe(prompt)
+    if (recipe) run(recipe)
+  }
   const remove = (): void => {
     // The version goes with the edits made from it; the original takes the whole image.
     const gone = studioFamily([cur.asset.id], lib.lineage)
@@ -482,6 +461,7 @@ export function StudioEditor({ assetId, onClose }: { assetId: string; onClose: (
           locked={isVideo ? 'Pick an image version to edit' : undefined}
           busy={busy}
           onSend={send}
+          price={price === null ? undefined : `~${studioPriceLabel(price, priceUnit)}`}
         />
       </div>
 
@@ -513,24 +493,6 @@ export function StudioEditor({ assetId, onClose }: { assetId: string; onClose: (
           onDelete={remove}
         />
       ) : null}
-      <StudioConfirm
-        opened={confirm !== null}
-        backend={confirm ? engineLabel(confirm.spec, lib.backends) : 'Paid'}
-        unit={lib.backends.find((b) => b.id === confirm?.spec.backend)?.unit}
-        quote={quote}
-        count={1}
-        busy={sending}
-        error={confirmError}
-        onClose={() => setConfirm(null)}
-        onConfirm={(credits) => {
-          if (!confirm) return
-          void queue({ ...confirm, spec: { ...confirm.spec, confirmCredits: credits } }).then(
-            (ok) => {
-              if (ok) setConfirm(null)
-            },
-          )
-        }}
-      />
     </div>
   )
 }

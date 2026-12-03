@@ -37,6 +37,8 @@ export interface EditorBarProps {
   /** A job of this version is queued or running, or an op is on its way. */
   busy: boolean
   onSend: () => void
+  /** A paid engine's estimate ("~$0.04"), shown beside send. */
+  price?: string | undefined
 }
 
 /** The describe-your-edit pill: suggestions, chips, the @ picker, the engine and send. */
@@ -165,6 +167,13 @@ export function EditorBar(p: EditorBarProps) {
           aria-label="Describe your edit"
           data-testid="studio-ed-prompt"
         />
+        {p.price !== undefined ? (
+          <Tooltip label="Estimated price" openDelay={300}>
+            <span className="ed-price" data-testid="studio-ed-price">
+              {p.price}
+            </span>
+          </Tooltip>
+        ) : null}
         <ActionIcon
           size={34}
           radius="xl"

@@ -412,11 +412,11 @@ describe('regenerateRecipe', () => {
     expect(op(regenerateRecipe(CUR, BACKENDS)).spec.seed).toBeUndefined()
   })
 
-  it('does not rerun paid jobs', () => {
+  it('reruns a paid job without the price confirmed for the old one', () => {
     const paid = item({
       spec: { ...CUR.job.spec, backend: 'higgsfield', model: undefined, confirmCredits: 40 },
     })
-    expect(regenerateRecipe(paid, BACKENDS).ok).toBe(false)
+    expect(op(regenerateRecipe(paid, BACKENDS)).spec).not.toHaveProperty('confirmCredits')
   })
 })
 

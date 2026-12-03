@@ -119,7 +119,7 @@ export function editEngines(made: EditEngineOption | undefined): EditEngineOptio
     : [...EDIT_ENGINES]
 }
 
-/** True when the engine's backend charges (the edit needs a confirmed price). */
+/** True when the engine's backend charges (the bar shows its estimate; it runs at the host's price). */
 export function paidOp(op: CreateOp, backends: readonly StudioBackend[]): boolean {
   return backends.find((b) => b.id === op.spec.backend)?.paid === true
 }
@@ -372,12 +372,11 @@ export function videoRecipe(
   })
 }
 
-/** Regenerate: the current version's own job again, with a new random seed. */
+/** Regenerate: the current version's own job again, with a new random seed (a paid one at today's price). */
 export function regenerateRecipe(cur: StudioItem, backends: readonly StudioBackend[]): Recipe {
   const backend = backends.find((b) => b.id === cur.job.spec.backend)
   if (!backend) return { ok: false, problem: 'Not on this host' }
   if (!backend.available) return { ok: false, problem: backend.reason ?? `${backend.label} is off` }
-  if (backend.paid) return { ok: false, problem: 'Paid engines run from the create bar' }
   const { seed: _seed, ...spec } = studioRemixSpec(cur.job)
   return { ok: true, op: withLineage(cur, spec, 'regenerate') }
 }

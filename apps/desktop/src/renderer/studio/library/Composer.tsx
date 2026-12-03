@@ -10,10 +10,14 @@ import {
   IconPlus,
   IconSparkles,
 } from '@tabler/icons-react'
-import { STUDIO_ASPECTS, STUDIO_UNSORTED, MAX_STUDIO_COUNT, type StudioSpec } from '@evaos/contract'
+import {
+  STUDIO_ASPECTS,
+  STUDIO_UNSORTED,
+  MAX_STUDIO_COUNT,
+  studioPriceLabel,
+} from '@evaos/contract'
 import { EvaMenu, EvaPopover } from '../../overlay'
-import { StudioConfirm, type StudioQuote } from '../StudioConfirm'
-import { studioRequest } from '../studio-store'
+import { usePrice } from '../paid'
 import { createJobs, newProjectModal, plural, projectName, toast, useLibrary } from './actions'
 import {
   createChoices,
@@ -48,10 +52,7 @@ export function Composer() {
   const [aspectOpen, setAspectOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [destOpen, setDestOpen] = useState(false)
-  const [confirm, setConfirm] = useState<RoutedCreate | null>(null)
-  const [quote, setQuote] = useState<StudioQuote>({ state: 'asking' })
   const [busy, setBusy] = useState(false)
-  const [confirmError, setConfirmError] = useState<string | null>(null)
   const ta = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => {
@@ -64,35 +65,33 @@ export function Composer() {
   const stepsInput = modelOf(backend, choice?.model)?.inputs?.find(
     (i) => i.id === 'steps' && i.kind === 'number',
   )
+  const input = {
+    prompt: c.prompt,
+    aspect: c.aspect,
+    refs: c.refs,
+    ...(c.seedMode === 'fixed' ? { seed: c.seed } : {}),
+    steps: c.steps,
+    seconds: c.seconds,
+  }
   const routed = choice
-    ? routeCreate(
-        {
-          choice,
-          prompt: c.prompt,
-          aspect: c.aspect,
-          refs: c.refs,
-          ...(c.seedMode === 'fixed' ? { seed: c.seed } : {}),
-          steps: c.steps,
-          seconds: c.seconds,
-        },
-        backends,
-        references,
-      )
+    ? routeCreate({ ...input, choice }, backends, references)
     : 'This Relay host has no models'
   const blocked = typeof routed === 'string' ? routed : (choice?.off ?? null)
+  // A paid model's estimate shows before the prompt is written: the price never depends on it.
+  const priced =
+    choice?.paid && choice.off === undefined
+      ? routeCreate({ ...input, choice, prompt: c.prompt.trim() || 'Price' }, backends, references)
+      : null
+  const price = usePrice(priced !== null && typeof priced !== 'string' ? priced.spec : null)
 
-  const queue = async (r: RoutedCreate, credits?: number): Promise<boolean> => {
-    const spec: StudioSpec = credits === undefined ? r.spec : { ...r.spec, confirmCredits: credits }
+  const queue = async (r: RoutedCreate): Promise<void> => {
     const a = await createJobs({
-      spec,
+      spec: r.spec,
       count: c.count,
       project: dest,
       ...(r.parent ? { parent: r.parent } : {}),
     })
-    if (!a.ok) {
-      setConfirmError(a.error ?? null)
-      return false
-    }
+    if (!a.ok) return
     setComposer({ prompt: '', refs: [] })
     if (ta.current) ta.current.style.height = 'auto'
     toast(`Queued ${plural(c.count, noun)}`, undefined, 2500)
@@ -107,27 +106,21 @@ export function Composer() {
       })
     }
     document.querySelector('.sl-feed')?.scrollTo({ top: 0, behavior: 'smooth' })
-    return true
   }
 
+  /** Sends now; a paid model goes out at the host's price, shown beside Generate. */
   const run = async (): Promise<void> => {
-    if (blocked !== null || typeof routed === 'string' || !choice) {
+    if (busy) return
+    if (blocked !== null || typeof routed === 'string') {
       if (blocked) toast(blocked, undefined, 3000)
       return
     }
-    if (!choice.paid) {
+    setBusy(true)
+    try {
       await queue(routed)
-      return
+    } finally {
+      setBusy(false)
     }
-    setConfirm(routed)
-    setConfirmError(null)
-    setQuote({ state: 'asking' })
-    const a = await studioRequest({ kind: 'quote', spec: routed.spec })
-    setQuote(
-      a.ok && a.credits !== undefined
-        ? { state: 'ready', credits: a.credits, balance: a.balance ?? backend?.balance }
-        : { state: 'failed', error: a.error ?? `${choice.label} didn't give a price.` },
-    )
   }
 
   const recent = items
@@ -354,85 +347,76 @@ export function Composer() {
             References use FLUX.2 klein
           </span>
         ) : null}
-        <span className="sl-grow" />
-        <EvaMenu opened={destOpen} onChange={setDestOpen} position="top-end" width={240}>
-          <EvaMenu.Target>
+        {/* Project, price and Generate stay together on the right, wrapping as one. */}
+        <div className="sl-composer-end">
+          <EvaMenu opened={destOpen} onChange={setDestOpen} position="top-end" width={240}>
+            <EvaMenu.Target>
+              <button
+                type="button"
+                className="sl-dest"
+                aria-label="Project"
+                data-testid="studio-dest"
+                onClick={() => setDestOpen((o) => !o)}
+              >
+                {dest === STUDIO_UNSORTED ? <IconInbox size={14} /> : <IconFolder size={14} />}
+                <span className="sl-dest-name">{projectName(dest, projects)}</span>
+                <IconChevronDown size={12} />
+              </button>
+            </EvaMenu.Target>
+            <EvaMenu.Dropdown>
+              <EvaMenu.Label>Save to</EvaMenu.Label>
+              <EvaMenu.Item
+                leftSection={<IconInbox size={15} />}
+                onClick={() => setComposer({ dest: STUDIO_UNSORTED })}
+                rightSection={dest === STUDIO_UNSORTED ? <IconCheck size={14} /> : null}
+              >
+                Unsorted
+              </EvaMenu.Item>
+              {projects.map((p) => (
+                <EvaMenu.Item
+                  key={p.id}
+                  leftSection={<IconFolder size={15} />}
+                  onClick={() => setComposer({ dest: p.id })}
+                  rightSection={dest === p.id ? <IconCheck size={14} /> : null}
+                >
+                  {p.name}
+                </EvaMenu.Item>
+              ))}
+              <EvaMenu.Divider />
+              <EvaMenu.Item
+                leftSection={<IconPlus size={15} />}
+                onClick={() => newProjectModal((id) => setComposer({ dest: id }))}
+              >
+                New project
+              </EvaMenu.Item>
+              <EvaMenu.Item
+                rightSection={c.dest === 'auto' ? <IconCheck size={14} /> : null}
+                onClick={() => setComposer({ dest: 'auto' })}
+              >
+                Follow the open project
+              </EvaMenu.Item>
+            </EvaMenu.Dropdown>
+          </EvaMenu>
+          {price !== null ? (
+            <Tooltip label={`Estimated price for ${plural(c.count, noun)}`} openDelay={300}>
+              <span className="sl-price" data-testid="studio-price">
+                ~{studioPriceLabel(price * c.count, backend?.unit)}
+              </span>
+            </Tooltip>
+          ) : null}
+          <Tooltip label={blocked ?? ''} disabled={blocked === null} position="top">
             <button
               type="button"
-              className="sl-dest"
-              aria-label="Project"
-              data-testid="studio-dest"
-              onClick={() => setDestOpen((o) => !o)}
+              className="sl-go"
+              aria-disabled={blocked !== null || busy}
+              data-testid="studio-generate"
+              onClick={() => void run()}
             >
-              {dest === STUDIO_UNSORTED ? <IconInbox size={14} /> : <IconFolder size={14} />}
-              <span className="sl-dest-name">{projectName(dest, projects)}</span>
-              <IconChevronDown size={12} />
+              <IconSparkles size={16} /> Generate {c.count}
             </button>
-          </EvaMenu.Target>
-          <EvaMenu.Dropdown>
-            <EvaMenu.Label>Save to</EvaMenu.Label>
-            <EvaMenu.Item
-              leftSection={<IconInbox size={15} />}
-              onClick={() => setComposer({ dest: STUDIO_UNSORTED })}
-              rightSection={dest === STUDIO_UNSORTED ? <IconCheck size={14} /> : null}
-            >
-              Unsorted
-            </EvaMenu.Item>
-            {projects.map((p) => (
-              <EvaMenu.Item
-                key={p.id}
-                leftSection={<IconFolder size={15} />}
-                onClick={() => setComposer({ dest: p.id })}
-                rightSection={dest === p.id ? <IconCheck size={14} /> : null}
-              >
-                {p.name}
-              </EvaMenu.Item>
-            ))}
-            <EvaMenu.Divider />
-            <EvaMenu.Item
-              leftSection={<IconPlus size={15} />}
-              onClick={() => newProjectModal((id) => setComposer({ dest: id }))}
-            >
-              New project
-            </EvaMenu.Item>
-            <EvaMenu.Item
-              rightSection={c.dest === 'auto' ? <IconCheck size={14} /> : null}
-              onClick={() => setComposer({ dest: 'auto' })}
-            >
-              Follow the open project
-            </EvaMenu.Item>
-          </EvaMenu.Dropdown>
-        </EvaMenu>
-        <Tooltip label={blocked ?? ''} disabled={blocked === null} position="top">
-          <button
-            type="button"
-            className="sl-go"
-            aria-disabled={blocked !== null}
-            data-testid="studio-generate"
-            onClick={() => void run()}
-          >
-            <IconSparkles size={16} /> Generate {c.count}
-          </button>
-        </Tooltip>
+          </Tooltip>
+        </div>
       </div>
-      <StudioConfirm
-        opened={confirm !== null}
-        backend={choice?.label ?? 'Paid'}
-        unit={backend?.unit}
-        quote={quote}
-        count={c.count}
-        busy={busy}
-        error={confirmError}
-        onClose={() => setConfirm(null)}
-        onConfirm={(credits) => {
-          if (!confirm) return
-          setBusy(true)
-          void queue(confirm, credits).then((ok) => {
-            setBusy(false)
-            if (ok) setConfirm(null)
-          })
-        }}
-      />
     </div>
   )
 }
