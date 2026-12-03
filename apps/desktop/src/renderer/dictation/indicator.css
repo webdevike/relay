@@ -20,10 +20,10 @@ body {
   --dictation-error: #ff5a5f;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--mantine-spacing-xs);
   height: 36px;
   max-width: calc(100vw - 16px);
-  padding: 0 14px 0 6px;
+  padding: 0 var(--mantine-spacing-sm) 0 var(--mantine-spacing-xs);
   border-radius: 18px;
   border: 1px solid var(--dictation-border);
   background: var(--dictation-pill);
