@@ -144,13 +144,16 @@
   place-items: center;
   color: var(--eva-c-muted-foreground);
 }
-.sl-rail-item:hover .sl-more {
+.sl-rail-item:hover .sl-more,
+.sl-rail-item .sl-more.open {
   display: grid;
 }
-.sl-rail-item:hover .sl-n.hasmore {
+.sl-rail-item:hover .sl-n.hasmore,
+.sl-rail-item:has(.sl-more.open) .sl-n.hasmore {
   display: none;
 }
-.sl-rail-item .sl-more:hover {
+.sl-rail-item .sl-more:hover,
+.sl-rail-item .sl-more.open {
   background: var(--sl-s3);
 }
 .sl-rail-cover {

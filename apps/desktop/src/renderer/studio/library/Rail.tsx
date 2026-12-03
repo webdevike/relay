@@ -108,11 +108,12 @@ function ProjectMenu({ id, name }: { id: string; name: string }) {
   const [opened, setOpened] = useState(false)
   return (
     <EvaMenu opened={opened} onChange={setOpened} position="right-start" width={170}>
+      {/* `open` keeps the trigger shown once the pointer leaves the row: a hidden target hides its menu. */}
       <EvaMenu.Target>
         <span
           role="button"
           tabIndex={0}
-          className="sl-more"
+          className={`sl-more${opened ? ' open' : ''}`}
           aria-label={`${name} menu`}
           onClick={(e) => {
             e.stopPropagation()
@@ -122,7 +123,8 @@ function ProjectMenu({ id, name }: { id: string; name: string }) {
           <IconDots size={15} />
         </span>
       </EvaMenu.Target>
-      <EvaMenu.Dropdown>
+      {/* Portaled, but React still bubbles its clicks to the row, which would open the view. */}
+      <EvaMenu.Dropdown onClick={(e) => e.stopPropagation()}>
         <EvaMenu.Item onClick={() => renameProjectModal(id)}>Rename</EvaMenu.Item>
         <EvaMenu.Item color="red" onClick={() => deleteProjectModal(id)}>
           Delete project

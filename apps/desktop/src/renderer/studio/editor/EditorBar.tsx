@@ -4,7 +4,7 @@ import { IconArrowUp, IconCheck, IconChevronDown } from '@tabler/icons-react'
 import type { StudioReference, StudioSegment } from '@evaos/contract'
 import { EvaMenu } from '../../overlay'
 import { AtPicker, RefChips } from '../library/menus'
-import { EDIT_ENGINES, type EditEngine } from './recipes'
+import type { EditEngine, EditEngineOption } from './recipes'
 
 const SUGGESTIONS = [
   'Make it night',
@@ -17,8 +17,12 @@ export interface EditorBarProps {
   input: RefObject<HTMLInputElement | null>
   prompt: string
   onPrompt: (prompt: string) => void
+  /** The picker's entries (the engine that made the image first, when it can edit). */
+  engines: readonly EditEngineOption[]
   engine: EditEngine
   onEngine: (engine: EditEngine) => void
+  /** The engine that made this version, marked in the picker. */
+  madeWith: EditEngine | undefined
   /** Asset ids picked with @: another version or a saved reference. */
   refs: readonly string[]
   onRefs: (refs: string[]) => void
@@ -38,7 +42,7 @@ export interface EditorBarProps {
 /** The describe-your-edit pill: suggestions, chips, the @ picker, the engine and send. */
 export function EditorBar(p: EditorBarProps) {
   const [engineMenu, setEngineMenu] = useState(false)
-  const engine = EDIT_ENGINES.find((e) => e.id === p.engine)!
+  const engine = p.engines.find((e) => e.id === p.engine) ?? p.engines[0]!
   const combining = p.refs.length > 0
   const chips = combining || p.segment !== undefined
   const canSend = p.locked === undefined && !p.busy && p.prompt.trim() !== ''
@@ -121,14 +125,17 @@ export function EditorBar(p: EditorBarProps) {
               </button>
             </EvaMenu.Target>
             <EvaMenu.Dropdown>
-              {EDIT_ENGINES.map((e) => (
+              {p.engines.map((e) => (
                 <EvaMenu.Item
                   key={e.id}
                   onClick={() => p.onEngine(e.id)}
                   rightSection={e.id === p.engine ? <IconCheck size={14} /> : null}
                   data-testid={`studio-ed-engine-${e.id}`}
                 >
-                  {e.label} <span className="ed-hint">{e.where}</span>
+                  {e.label}{' '}
+                  <span className="ed-hint">
+                    {e.id === p.madeWith ? `${e.where}, made this` : e.where}
+                  </span>
                 </EvaMenu.Item>
               ))}
             </EvaMenu.Dropdown>
