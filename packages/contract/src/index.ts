@@ -50,6 +50,7 @@ import { notificationsEvents, notificationsInvoke } from './notifications'
 import { ticketsEvents, ticketsInvoke } from './tickets'
 import { mediaInvoke } from './media'
 import { designEvents, designInvoke } from './design'
+import { dictationEvents, dictationInvoke } from './dictation'
 export * from './experiments'
 export * from './canvas'
 export * from './canvas-live'
@@ -91,6 +92,7 @@ export * from './skills'
 export * from './tickets'
 export * from './computer'
 export * from './design'
+export * from './dictation'
 
 export * from './result'
 export { AppInfoSchema, type AppInfo, AppAboutSchema, type AppAbout } from './app'
@@ -162,6 +164,7 @@ export const invokeContract = {
   ...designInvoke,
   ...agentPresenceInvoke,
   ...mediaInvoke,
+  ...dictationInvoke,
 }
 export const eventContract = {
   ...linksEvents,
@@ -200,6 +203,7 @@ export const eventContract = {
   ...notificationsEvents,
   ...computerEvents,
   ...designEvents,
+  ...dictationEvents,
 }
 
 export type InvokeChannel = keyof typeof invokeContract

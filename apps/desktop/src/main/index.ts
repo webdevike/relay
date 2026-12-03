@@ -59,6 +59,8 @@ import { createPackagedUpdater, type PackagedUpdater } from './update/packaged'
 import { assistExecutable, startAssist } from './assist'
 import { registerMeetingsIpc } from './eva/meetings-ipc'
 import { meetingsExecutable, startMeetingsCapture } from './meetings-capture'
+import { registerDictation } from './dictation'
+import { dictationExecutable } from './dictation/helper'
 import { openAppLink, showNotice } from './notice'
 import { registerSetup } from './setup'
 import { registerConnections } from './connections'
@@ -314,6 +316,15 @@ function bootstrap(): void {
       })
       registerTestHook('update', update)
       registerAboutIpc(ctx, chat.hostInfo)
+      // fn-key dictation (dictation/index.ts). The helper ships in the packaged macOS app only;
+      // RELAY_DICTATION_HELPER points a dev run at a local build (apps/dictation/build.sh).
+      registerDictation(
+        ctx,
+        process.platform !== 'darwin'
+          ? null
+          : (process.env.RELAY_DICTATION_HELPER ??
+              (app.isPackaged ? dictationExecutable(process.resourcesPath) : null)),
+      )
       // The packaged app is a signed macOS bundle: its self-updater swaps the .app, and Relay
       // Assist and Relay Meetings are macOS helper apps. A Linux install (Nix) updates with its
       // package manager and has none of the helpers.

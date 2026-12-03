@@ -82,6 +82,14 @@ export default defineConfig({
     },
     // One copy of DiceBear: the still portraits (ui/portrait.ts) and the motion rigs share it. One Yjs: see YJS.
     resolve: { dedupe: ['@dicebear/core', '@dicebear/micah', '@dicebear/notionists', ...YJS] },
-    build: { rollupOptions: { input: resolve(__dirname, 'src/renderer/index.html') } },
+    // `dictation` is the floating fn-dictation indicator's own window (src/main/dictation).
+    build: {
+      rollupOptions: {
+        input: {
+          index: resolve(__dirname, 'src/renderer/index.html'),
+          dictation: resolve(__dirname, 'src/renderer/dictation.html'),
+        },
+      },
+    },
   },
 })

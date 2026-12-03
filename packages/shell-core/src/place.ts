@@ -42,6 +42,7 @@ export const SETTINGS_SECTIONS = [
   'Links',
   'Notifications',
   'Meetings',
+  'Dictation',
   'Connections',
   'Usage',
   'Setup',

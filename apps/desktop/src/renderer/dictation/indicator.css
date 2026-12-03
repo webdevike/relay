@@ -1,0 +1,37 @@
+/* The indicator window is transparent; only the pill paints. */
+html,
+body {
+  background: transparent;
+  overflow: hidden;
+}
+
+#root {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100vh;
+}
+
+.relay-dictation {
+  display: flex;
+  align-items: center;
+  height: 32px;
+  max-width: calc(100vw - var(--eva-space-md));
+  padding: 0 var(--mantine-spacing-md) 0 var(--mantine-spacing-sm);
+}
+
+.relay-dictation-bars {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 18px;
+  height: 14px;
+}
+
+.relay-dictation-bars > span {
+  width: 2px;
+  min-height: 2px;
+  border-radius: 1px;
+  background: var(--mantine-primary-color-filled);
+  transition: height 80ms linear;
+}

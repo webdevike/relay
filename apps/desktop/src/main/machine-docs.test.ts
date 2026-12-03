@@ -22,6 +22,7 @@ import { cardMoveMachine } from '../renderer/agents-board/card-move.machine'
 import { prMergeMachine } from '../renderer/reviews/pr-merge.machine'
 import { reviewSubmitMachine } from '../renderer/reviews/review-submit.machine'
 import { assistantAskMachine } from '../renderer/tickets/assistant-ask.machine'
+import { dictationMachine } from './dictation/dictation.machine'
 
 const MACHINES: readonly { file: string; title: string; machine: AnyStateMachine }[] = [
   {
@@ -75,6 +76,11 @@ const MACHINES: readonly { file: string; title: string; machine: AnyStateMachine
     file: 'assistant-ask',
     title: 'A private ask to an assistant on a ticket (desktop)',
     machine: assistantAskMachine,
+  },
+  {
+    file: 'desktop-dictation',
+    title: 'fn-key dictation on the Mac (desktop)',
+    machine: dictationMachine,
   },
 ]
 

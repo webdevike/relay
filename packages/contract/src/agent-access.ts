@@ -36,6 +36,7 @@ export const AGENT_SETTINGS_SECTIONS = [
   'Links',
   'Notifications',
   'Meetings',
+  'Dictation',
   'Connections',
   'Usage',
   'Setup',
@@ -212,7 +213,7 @@ export const AGENT_PAGES: readonly AgentPageInfo[] = [
     key: 'settings',
     title: 'Settings',
     description:
-      'Theme (presets, colors, light or dark), Chat, Links, Notifications, Meetings, Connections, Setup, About, Changelog.',
+      'Theme (presets, colors, light or dark), Chat, Links, Notifications, Meetings, Dictation, Connections, Setup, About, Changelog.',
     link: 'relay://open/settings/<section>?setting=<key>',
     sections: AGENT_SETTINGS_SECTIONS,
     read: [...PANES, 'settings.get', 'connections.list'],

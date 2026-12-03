@@ -6,6 +6,7 @@ import { ChatSection } from './ChatSection'
 import { ConnectionsSection } from './ConnectionsSection'
 import { LinksSection } from './LinksSection'
 import { MeetingsSection } from './MeetingsSection'
+import { DictationSection } from './DictationSection'
 import { NotificationsSection } from './NotificationsSection'
 import { SetupSection } from '../setup/SetupSection'
 import { ThemeSection } from './ThemeSection'
@@ -24,6 +25,10 @@ const SECTIONS = {
   Meetings: {
     Body: MeetingsSection,
     desc: 'Live meeting recording on this Mac: when the shared screen is saved.',
+  },
+  Dictation: {
+    Body: DictationSection,
+    desc: 'Talk instead of type, in Relay or any app on this Mac. Hold fn to talk; double-tap fn to keep listening, then tap fn to finish.',
   },
   Connections: {
     Body: ConnectionsSection,

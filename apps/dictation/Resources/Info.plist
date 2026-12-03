@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>dev.eva.relay-dictation</string>
+	<key>CFBundleName</key>
+	<string>Relay Dictation</string>
+	<key>CFBundleDisplayName</key>
+	<string>Relay Dictation</string>
+	<key>CFBundleExecutable</key>
+	<string>RelayDictation</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.1.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>15.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Relay listens while you dictate with the fn key.</string>
+	<key>NSAccessibilityUsageDescription</key>
+	<string>Relay watches the fn key and types your dictation into the field you are in.</string>
+</dict>
+</plist>
