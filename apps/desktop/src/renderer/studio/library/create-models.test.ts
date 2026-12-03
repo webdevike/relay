@@ -56,7 +56,10 @@ const BACKENDS: StudioBackend[] = [
     mode: 'video',
     paid: true,
     resolutions: [],
-    models: [model('kling', 'Kling', 'video'), model('soul', 'Soul')],
+    models: [
+      { ...model('kling3_0', 'Kling 3.0', 'video'), seconds: [5, 10], frames: ['start'] },
+      model('soul', 'Soul'),
+    ],
   }),
 ]
 
@@ -85,26 +88,47 @@ const choices = createChoices(BACKENDS)
 const pick = (key: string): CreateChoice => choices.find((c) => c.key === key)!
 
 describe('createChoices', () => {
-  it('offers originals only: MOSS models, klein create, Codex image, paid image models', () => {
-    expect(choices.map((c) => c.key)).toEqual([
-      'moss:moss-image',
-      'moss:Jib_Mix',
-      'comfyui:klein-create',
-      'codex-image',
-      'higgsfield:soul',
+  it('lists images, edits and videos, never prompt-less tools or a mode the backend refuses', () => {
+    expect(choices.map((c) => [c.key, c.modalities.join('+')])).toEqual([
+      ['moss:moss-image', 'image'],
+      ['moss:Jib_Mix', 'image'],
+      ['comfyui:klein-create', 'image'],
+      ['comfyui:klein-edit', 'edit'],
+      ['comfyui:character', 'edit'],
+      ['comfyui:combine', 'edit'],
+      ['comfyui:upscale', 'edit'],
+      ['codex-image', 'image'],
+      ['codex-edit', 'edit'],
+      ['higgsfield:kling3_0', 'video'],
     ])
-    expect(pick('higgsfield:soul').paid).toBe(true)
+    expect(pick('higgsfield:kling3_0')).toMatchObject({
+      paid: true,
+      lab: { id: 'kling', name: 'Kling' },
+      where: 'Higgsfield',
+      can: 'Start frame',
+    })
   })
 
   it('labels a ComfyUI entry with where it runs, not the preset name alone ("Create")', () => {
-    expect(pick('comfyui:klein-create').label).toBe('FLUX.2 Klein (ComfyUI)')
+    expect(pick('comfyui:klein-create')).toMatchObject({
+      label: 'FLUX.2 Klein (ComfyUI)',
+      name: 'FLUX.2 Klein',
+      lab: { id: 'comfyui' },
+    })
     const more = createChoices([
       backend('comfyui', {
         refs: 4,
-        models: [{ ...model('poster', 'Poster'), refs: 0 }, model('relight', 'Relight')],
+        models: [
+          { ...model('poster', 'Poster'), refs: 0 },
+          model('relight', 'Relight'),
+          { ...model('upscale', 'Upscale'), prompt: false },
+        ],
       }),
     ])
-    expect(more.map((c) => [c.key, c.label])).toEqual([['comfyui:poster', 'Poster (ComfyUI)']])
+    expect(more.map((c) => [c.key, c.label])).toEqual([
+      ['comfyui:poster', 'Poster (ComfyUI)'],
+      ['comfyui:relight', 'Relight (ComfyUI)'],
+    ])
   })
 })
 
@@ -160,6 +184,35 @@ describe('routeCreate', () => {
     expect(route(['a1', 'a2', 'a3'])).toBe('FLUX.2 klein takes at most 2 references')
   })
 
+  it('makes a video with the first ref as its start frame, at the default length', () => {
+    const video = (refs: string[]) =>
+      routeCreate({ ...base, choice: pick('higgsfield:kling3_0'), refs }, BACKENDS, REFS)
+    expect(video(['a1'])).toEqual({
+      spec: {
+        mode: 'video',
+        backend: 'higgsfield',
+        model: 'kling3_0',
+        prompt: 'A lighthouse',
+        aspect: '1:1',
+        resolution: '1mp',
+        seconds: 5,
+        frames: { start: 'a1' },
+      },
+      parent: { asset: 'a1', how: 'video' },
+    })
+    expect(video(['a1', 'a2'])).toBe('Kling 3.0 takes a start frame')
+  })
+
+  it('sends an edit model the references itself, and asks for one without', () => {
+    const edit = (refs: string[]) =>
+      routeCreate({ ...base, choice: pick('comfyui:character'), refs }, BACKENDS, REFS)
+    expect(edit(['a1'])).toMatchObject({
+      spec: { backend: 'comfyui', model: 'character', refs: ['a1'] },
+      parent: { asset: 'a1', how: 'character' },
+    })
+    expect(edit([])).toBe('Add a reference image with @ to edit')
+  })
+
   it('says why it cannot run', () => {
     expect(
       routeCreate({ ...base, prompt: '  ', choice: pick('codex-image') }, BACKENDS, REFS),
@@ -189,10 +242,11 @@ describe('OpenRouter images', () => {
   const nano = list.find((c) => c.key === 'openrouter-image:google/nano')!
   const input = { choice: nano, prompt: 'make it night', aspect: '1:1' as const }
 
-  it('lists the models that make an original, with their price line, not the edit-only one', () => {
-    expect(list.map((c) => [c.key, c.note, c.group])).toEqual([
-      ['openrouter-image:google/nano', 'About $0.0387 per image', 'Paid'],
-      ['openrouter-image:acme/plain', 'Paid, priced before it runs', 'Paid'],
+  it('lists each model under its lab with its price, edit-capable ones under Edit too', () => {
+    expect(list.map((c) => [c.key, c.name, c.lab.name, c.where, c.modalities.join('+')])).toEqual([
+      ['openrouter-image:google/nano', 'Nano', 'Google', '$0.0387', 'image+edit'],
+      ['openrouter-image:acme/edit-only', 'Edit only', 'Acme', 'Paid', 'edit'],
+      ['openrouter-image:acme/plain', 'Plain', 'Acme', 'Paid', 'image'],
     ])
   })
 

@@ -55,6 +55,8 @@ export interface ComposerState {
   seed: number
   /** Steps, when the picked model has a `steps` input; null leaves the model's default. */
   steps: number | null
+  /** Video length in seconds; null takes the picked video model's default. */
+  seconds: number | null
   /** `auto` follows the open project; else STUDIO_UNSORTED or a project id. */
   dest: string
   /** Picked with @: saved reference asset ids or library image asset ids, in order. */
@@ -95,6 +97,7 @@ export const INITIAL_COMPOSER: ComposerState = {
   seedMode: 'random',
   seed: 0,
   steps: null,
+  seconds: null,
   dest: 'auto',
   refs: [],
   focus: 0,
@@ -140,7 +143,7 @@ bindPref(localStore, 'studio.date', {
 
 type SavedComposer = Pick<
   ComposerState,
-  'choice' | 'aspect' | 'count' | 'seedMode' | 'seed' | 'steps' | 'dest'
+  'choice' | 'aspect' | 'count' | 'seedMode' | 'seed' | 'steps' | 'seconds' | 'dest'
 >
 const parseComposer: Parse<SavedComposer> = (raw) => {
   if (typeof raw !== 'object' || raw === null) return null
@@ -154,6 +157,7 @@ const parseComposer: Parse<SavedComposer> = (raw) => {
     seedMode: parseOneOf<ComposerState['seedMode']>(['random', 'fixed'])(r['seedMode']) ?? 'random',
     seed: parseNumber(0, Number.MAX_SAFE_INTEGER)(r['seed']) ?? INITIAL_COMPOSER.seed,
     steps,
+    seconds: parseNumber(1, 60)(r['seconds']),
     dest: parseString(r['dest']) ?? INITIAL_COMPOSER.dest,
   }
 }
@@ -164,6 +168,7 @@ const SAVED_COMPOSER_KEYS = [
   'seedMode',
   'seed',
   'steps',
+  'seconds',
   'dest',
 ] as const
 bindPref<LocalState, SavedComposer>(localStore, 'studio.composer', {
@@ -174,6 +179,7 @@ bindPref<LocalState, SavedComposer>(localStore, 'studio.composer', {
     seedMode: c.seedMode,
     seed: c.seed,
     steps: c.steps,
+    seconds: c.seconds,
     dest: c.dest,
   }),
   apply: (c) => ({ composer: { ...localStore.getState().composer, ...c } }),

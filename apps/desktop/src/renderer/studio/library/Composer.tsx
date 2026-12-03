@@ -20,9 +20,11 @@ import {
   modelOf,
   refsUseKlein,
   routeCreate,
+  videoSeconds,
   type CreateChoice,
   type RoutedCreate,
 } from './create-models'
+import { LabMark, ModelPicker } from './ModelPicker'
 import { destinationOf, localStore, openView, setComposer, useLocal, VIEW_FAV } from './local'
 import { AtPicker, RefChips } from './menus'
 
@@ -42,6 +44,7 @@ export function Composer() {
   )
   const [at, setAt] = useState(false)
   const [modelOpen, setModelOpen] = useState(false)
+  const [secondsOpen, setSecondsOpen] = useState(false)
   const [aspectOpen, setAspectOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [destOpen, setDestOpen] = useState(false)
@@ -56,6 +59,8 @@ export function Composer() {
   }, [c.focus])
 
   const backend = choice ? backends.find((b) => b.id === choice.backend) : undefined
+  const clip = videoSeconds(choice, backends, c.seconds)
+  const noun = choice?.mode === 'video' ? 'video' : 'image'
   const stepsInput = modelOf(backend, choice?.model)?.inputs?.find(
     (i) => i.id === 'steps' && i.kind === 'number',
   )
@@ -68,11 +73,12 @@ export function Composer() {
           refs: c.refs,
           ...(c.seedMode === 'fixed' ? { seed: c.seed } : {}),
           steps: c.steps,
+          seconds: c.seconds,
         },
         backends,
         references,
       )
-    : 'This Relay host has no image models'
+    : 'This Relay host has no models'
   const blocked = typeof routed === 'string' ? routed : (choice?.off ?? null)
 
   const queue = async (r: RoutedCreate, credits?: number): Promise<boolean> => {
@@ -89,7 +95,7 @@ export function Composer() {
     }
     setComposer({ prompt: '', refs: [] })
     if (ta.current) ta.current.style.height = 'auto'
-    toast(`Queued ${plural(c.count, 'image')}`, undefined, 2500)
+    toast(`Queued ${plural(c.count, noun)}`, undefined, 2500)
     const s = localStore.getState()
     // The loading tile shows in the project the image lands in, so a create for a project opens it.
     if (dest !== STUDIO_UNSORTED && s.view !== dest) openView(dest)
@@ -124,7 +130,6 @@ export function Composer() {
     )
   }
 
-  const groups = [...new Set(choices.map((x) => x.group))]
   const recent = items
     .filter((i) => i.asset.kind === 'image')
     .slice(0, RECENT_IMAGES)
@@ -173,7 +178,13 @@ export function Composer() {
           aria-label="Prompt"
           data-testid="studio-prompt"
           placeholder={
-            c.refs.length ? 'Describe what to make with the references' : 'Describe what to make'
+            c.refs.length
+              ? 'Describe what to make with the references'
+              : choice?.mode === 'video'
+                ? 'Describe the clip'
+                : choice?.modalities.includes('image') === false
+                  ? 'Describe the edit, then add the image with @'
+                  : 'Describe what to make'
           }
           onChange={(e) => {
             const value = e.currentTarget.value
@@ -194,53 +205,59 @@ export function Composer() {
         />
       </div>
       <div className="sl-composer-row">
-        <span className="sl-dim sl-small sl-with">Create with</span>
-        <EvaPopover opened={modelOpen} onChange={setModelOpen} position="top-start" width={300}>
+        <EvaPopover opened={modelOpen} onChange={setModelOpen} position="top-start" width={440}>
           <EvaPopover.Target>
             <button
               type="button"
               className={`sl-chip-btn${modelOpen ? ' on' : ''}`}
               aria-label="Model"
+              aria-haspopup="dialog"
               data-testid="studio-model"
               onClick={() => setModelOpen((o) => !o)}
             >
-              {choice?.label ?? 'No model'}
+              {choice ? <LabMark lab={choice.lab} size="sm" /> : null}
+              <span className="sl-model-name">{choice?.label ?? 'No model'}</span>
               <IconChevronDown size={13} />
             </button>
           </EvaPopover.Target>
           <EvaPopover.Dropdown className="sl-pop">
-            <div className="sl-pop-list">
-              {groups.map((g) => (
-                <div key={g}>
-                  <div className="sl-menu-label">{g}</div>
-                  {choices
-                    .filter((x) => x.group === g)
-                    .map((x) => (
-                      <button
-                        type="button"
-                        key={x.key}
-                        disabled={x.off !== undefined}
-                        title={x.off}
-                        className={`sl-menu-item${x.key === choice?.key ? ' on' : ''}`}
-                        data-testid={`studio-model-${x.key}`}
-                        onClick={() => {
-                          setComposer({ choice: x.key, steps: null })
-                          setModelOpen(false)
-                        }}
-                      >
-                        <span className="sl-menu-main">
-                          <span>{x.label}</span>
-                          <span className="sl-dim sl-small">{x.off ?? x.note}</span>
-                        </span>
-                        {x.paid ? <span className="sl-badge">Paid</span> : null}
-                        {x.key === choice?.key ? <IconCheck size={15} /> : null}
-                      </button>
-                    ))}
-                </div>
-              ))}
-            </div>
+            <ModelPicker
+              choices={choices}
+              current={choice}
+              onPick={(x) => {
+                setComposer({ choice: x.key, steps: null, seconds: null })
+                setModelOpen(false)
+              }}
+            />
           </EvaPopover.Dropdown>
         </EvaPopover>
+        {clip.options.length > 1 ? (
+          <EvaMenu opened={secondsOpen} onChange={setSecondsOpen} position="top-start" width={120}>
+            <EvaMenu.Target>
+              <button
+                type="button"
+                className="sl-chip-btn"
+                aria-label="Clip length"
+                data-testid="studio-seconds"
+                onClick={() => setSecondsOpen((o) => !o)}
+              >
+                {clip.seconds} s
+                <IconChevronDown size={13} />
+              </button>
+            </EvaMenu.Target>
+            <EvaMenu.Dropdown>
+              {clip.options.map((s) => (
+                <EvaMenu.Item
+                  key={s}
+                  onClick={() => setComposer({ seconds: s })}
+                  rightSection={s === clip.seconds ? <IconCheck size={14} /> : null}
+                >
+                  {s} s
+                </EvaMenu.Item>
+              ))}
+            </EvaMenu.Dropdown>
+          </EvaMenu>
+        ) : null}
         <EvaMenu opened={aspectOpen} onChange={setAspectOpen} position="top-start" width={150}>
           <EvaMenu.Target>
             <button
