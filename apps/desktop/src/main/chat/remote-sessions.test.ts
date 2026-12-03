@@ -152,6 +152,21 @@ describe('RemoteSessions', () => {
     expect(fs.readFileSync(local('live.jsonl'), 'utf8')).toBe('{"a":1}\n{"b":2}\n')
   })
 
+  it('tails the sessions activity names by one read each, without asking for the whole list', () => {
+    host.files.set('2026_s1.jsonl', Buffer.from('{"a":1}\n'))
+    mirror.start()
+    host.files.set('2026_s1.jsonl', Buffer.from('{"a":1}\n{"b":2}\n'))
+    host.sent = []
+    host.push({ t: 'agent.message.update', sessionId: 's1', id: 'm1', text: 'x', streaming: true })
+    // A subagent's activity (`<parent>:<agent>`) names its parent's transcript.
+    host.push({ t: 'agents.delta', rev: 2, upsert: [{ id: 's1:Worker' }] })
+    vi.advanceTimersByTime(1000)
+    expect(host.sent).toEqual([
+      expect.objectContaining({ t: 'session.read', name: '2026_s1.jsonl', offset: 8 }),
+    ])
+    expect(fs.readFileSync(local('2026_s1.jsonl'), 'utf8')).toBe('{"a":1}\n{"b":2}\n')
+  })
+
   it('refetches a file the host truncated or rewrote, and drops one it removed', async () => {
     host.files.set('r.jsonl', Buffer.from('{"old":"long line"}\n'))
     host.files.set('gone.jsonl', Buffer.from('{}\n'))

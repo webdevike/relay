@@ -1,6 +1,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { SUBAGENT_STALE_MS } from '@evaos/chat-core/artifacts'
+import { sessionId } from '@evaos/chat-core/session-id'
 import { OMP_CHANGE_LOG } from '@relay/protocol/omp-files'
 import type { RelayFrames } from '../relay/client'
 
@@ -10,14 +11,24 @@ export const HEAD_BYTES = 16 * 1024
 export const RECENT_MS = 2 * 24 * 60 * 60 * 1000
 /** How long `open` and `blob` wait for the host before going on with what is there. */
 const WAIT_MS = 20_000
-/** Activity frames after which the host's list is asked for again (Q2: no push frame). */
+/**
+ * Activity frames (Q2: no push frame for a transcript's writes). The sessions they name are tailed
+ * by one `session.read` each; the host's whole list (every transcript it has, ~0.5 MB on the Mini)
+ * is asked for only when one names a session the mirror does not have yet.
+ */
 const ACTIVITY: Record<string, true> = {
   'agents.snapshot': true,
   'agents.delta': true,
   'agent.messages': true,
   'agent.message.update': true,
 }
+/** Activity is gathered this long before its sessions are tailed. */
 const RELIST_MS = 300
+/**
+ * The list asked for a session the mirror lacks waits this long after the last one: a session with
+ * no omp transcript (a Claude Code run, a harness) is named again and again and is never listed.
+ */
+const UNLISTED_GAP_MS = 5_000
 /** While a listed subagent runs, the host's list is asked for this often (its writes push no frame). */
 export const SUBS_POLL_MS = 2_000
 /** What a host lists of a subagent folder: transcripts and their result notes. */
@@ -30,6 +41,28 @@ const HASH = /^[0-9a-f]{64}$/
 export const MAX_READS = 4
 /** A read unanswered this long was dropped on the way: it is asked again from where the mirror is. */
 export const READ_TIMEOUT_MS = 20_000
+
+/**
+ * The omp sessions an activity frame names, a subagent's (`<parent>:<agent>`) as its parent's; null
+ * for a frame that names none, or every one (`agents.snapshot`): the whole list is asked for then.
+ */
+function activitySessions(f: Record<string, unknown>): string[] | null {
+  if (f.t === 'agents.snapshot') return null
+  const named: unknown[] =
+    f.t === 'agents.delta'
+      ? [
+          ...(Array.isArray(f.upsert)
+            ? f.upsert.map((s: unknown) =>
+                typeof s === 'object' && s !== null && 'id' in s ? s.id : null,
+              )
+            : []),
+          ...(Array.isArray(f.remove) ? f.remove : []),
+        ]
+      : [f.sessionId]
+  const ids: string[] = []
+  for (const id of named) if (typeof id === 'string' && id !== '') ids.push(id.split(':')[0]!)
+  return ids.length > 0 ? ids : null
+}
 
 /** `<userData>/remote-sessions`: one flat sessions dir and the blobs beside it (`<root>/blobs`). */
 export function remoteSessionsDir(configDir: string): string {
@@ -80,11 +113,11 @@ interface Read {
 /**
  * Mirrors the remote Relay Host's omp transcripts into `dir` so the file-based chat stack works
  * unchanged. Every file's head is fetched for the list; recent and opened files in full, then
- * tailed by offset when a re-list shows them grown. Host files share one dir by name
- * (`<stamp>_<id>.jsonl`), whatever their store or project dir. A recent session's subagent folder
- * (transcripts and result notes, as the host lists them) is mirrored beside it with the host's
- * times, so the composer's subagent chips, their transcripts and the Working list read the same
- * files as on the Mini.
+ * tailed by offset when activity names their session (or a re-list shows them grown). Host files
+ * share one dir by name (`<stamp>_<id>.jsonl`), whatever their store or project dir. A recent
+ * session's subagent folder (transcripts and result notes, as the host lists them) is mirrored
+ * beside it with the host's times, so the composer's subagent chips, their transcripts and the
+ * Working list read the same files as on the Mini.
  */
 export class RemoteSessions {
   private readonly entries = new Map<string, Entry>()
@@ -94,6 +127,24 @@ export class RemoteSessions {
   private readonly blobWaiters = new Map<string, Array<() => void>>()
   private readonly blobsDir: string
   private relistTimer: NodeJS.Timeout | undefined
+  /**
+   * A `sessions.list` is unanswered (its loss timer): the next waits for its answer. Asked after every
+   * bit of activity, ~0.5 MB lists queued up on a thin client's internet link ahead of the reads,
+   * and a reply reached the mirror 5 to 50 s after the host wrote it (2026-12-03).
+   */
+  private listing: NodeJS.Timeout | undefined
+  /** Another list was asked for while one was unanswered. */
+  private listAgain = false
+  /** When the last list was asked for (`now`). */
+  private listedAt = -Infinity
+  /** The mirrored transcript of each session id, the newest when a resumed omp wrote a second file. */
+  private readonly byId = new Map<string, Entry>()
+  /** Sessions activity named since the last tail, and whether a frame asked for the whole list. */
+  private readonly active = new Set<string>()
+  private activeAll = false
+  private activeTimer: NodeJS.Timeout | undefined
+  /** Entries activity named while their read was unanswered: tailed again once it is. */
+  private readonly retail = new Set<Entry>()
   private off: (() => void) | undefined
   /** Reads sent and not yet answered, each with its loss timer (at most MAX_READS). */
   private readonly asked = new Map<Entry | Sub, NodeJS.Timeout>()
@@ -113,13 +164,94 @@ export class RemoteSessions {
   start(): void {
     this.off = this.link.onFrame((f) => this.receive(f))
     // Already connected (started late): list now; otherwise `welcome` does.
-    this.link.sendFrame({ t: 'sessions.list' })
+    this.sendList()
   }
 
   stop(): void {
     this.off?.()
     clearTimeout(this.relistTimer)
+    clearTimeout(this.listing)
+    clearTimeout(this.activeTimer)
     this.forgetReads()
+  }
+
+  /** Asks for the host's list after `delay`, or once the unanswered one is answered. */
+  private relist(delay: number): void {
+    if (this.listing !== undefined) {
+      this.listAgain = true
+      return
+    }
+    this.relistTimer ??= setTimeout(() => {
+      this.relistTimer = undefined
+      this.sendList()
+    }, delay)
+  }
+
+  private sendList(): void {
+    if (this.listing !== undefined) {
+      this.listAgain = true
+      return
+    }
+    this.listedAt = this.now()
+    // Before sending: the answer may come back inside sendFrame. An answer the host dropped frees
+    // the way like a read's does.
+    this.listing = setTimeout(() => this.listAnswered(), READ_TIMEOUT_MS)
+    if (!this.link.sendFrame({ t: 'sessions.list' })) this.listAnswered()
+  }
+
+  /** The unanswered list is answered (or lost): an activity's list waiting for it is asked for. */
+  private listAnswered(): void {
+    clearTimeout(this.listing)
+    this.listing = undefined
+    if (!this.listAgain) return
+    this.listAgain = false
+    this.relist(RELIST_MS)
+  }
+
+  /** Notes the sessions an activity frame names; they are tailed together a moment later. */
+  private noteActivity(f: Record<string, unknown>): void {
+    const ids = activitySessions(f)
+    if (ids === null) this.activeAll = true
+    else for (const id of ids) this.active.add(id)
+    this.activeTimer ??= setTimeout(() => this.tailActive(), RELIST_MS)
+  }
+
+  /** Tails each session activity named; one the mirror lacks (a new chat) brings the host's list. */
+  private tailActive(): void {
+    this.activeTimer = undefined
+    let unlisted = false
+    for (const id of this.active) {
+      const e = this.byId.get(id)
+      if (e) this.tail(e)
+      else unlisted = true
+    }
+    this.active.clear()
+    if (this.activeAll) this.relist(0)
+    // An unanswered list may not have it yet; activity names a live session again soon enough.
+    else if (unlisted && this.listing === undefined)
+      this.relist(Math.max(0, this.listedAt + UNLISTED_GAP_MS - this.now()))
+    this.activeAll = false
+  }
+
+  /** Asks for what `e` gained past the mirror's end (no list says its size yet). */
+  private tail(e: Entry): void {
+    if (e.reading) {
+      this.retail.add(e)
+      return
+    }
+    e.full = true
+    e.reading = true
+    const frame = {
+      t: 'session.read',
+      dir: e.dir,
+      name: e.name,
+      offset: e.have,
+      ...(e.profile !== undefined && { profile: e.profile }),
+    }
+    const again = (): void => {
+      if (this.entries.get(e.name) === e) this.tail(e)
+    }
+    if (!this.ask({ item: e, frame, again })) e.reading = false
   }
 
   /** Sends `r` now when fewer than MAX_READS are unanswered, else queues it; false when the link is down. */
@@ -323,17 +455,20 @@ export class RemoteSessions {
 
   private receive(f: Record<string, unknown>): void {
     if (f.t === 'welcome') {
-      // A new connection: reads in flight on the old one are gone.
+      // A new connection: reads and the list in flight on the old one are gone.
       this.forgetReads()
       for (const e of this.entries.values()) e.reading = false
       for (const s of this.subs.values()) s.reading = false
-      this.link.sendFrame({ t: 'sessions.list' })
+      this.retail.clear()
+      clearTimeout(this.listing)
+      clearTimeout(this.relistTimer)
+      this.listing = this.relistTimer = undefined
+      this.listAgain = false
+      this.sendList()
     } else if (typeof f.t === 'string' && ACTIVITY[f.t] === true) {
-      this.relistTimer ??= setTimeout(() => {
-        this.relistTimer = undefined
-        this.link.sendFrame({ t: 'sessions.list' })
-      }, RELIST_MS)
+      this.noteActivity(f)
     } else if (f.t === 'sessions.list' && Array.isArray(f.files)) {
+      this.listAnswered()
       this.list(f.files as Array<Record<string, unknown>>)
     } else if (f.t === 'session.chunk') {
       // A host older than subagent reads answers a subagent read without `parent`.
@@ -385,6 +520,7 @@ export class RemoteSessions {
     for (const [name, e] of this.entries) {
       if (seen.has(name)) continue
       this.entries.delete(name)
+      this.retail.delete(e)
       e.reading = false
       this.settle(e)
       fs.rmSync(this.local(e), { force: true })
@@ -397,15 +533,16 @@ export class RemoteSessions {
         this.settle(s)
       }
     }
+    this.byId.clear()
+    for (const e of this.entries.values()) {
+      const id = sessionId(e.name)
+      const known = this.byId.get(id)
+      if (!known || e.mtime > known.mtime) this.byId.set(id, e)
+    }
     // Watched subagent transcripts grow with their chat: ask for what they gained.
     for (const s of this.subs.values()) if (!s.listed) this.pullSub(s)
     // A running subagent writes without a frame the host pushes: ask again soon.
-    if (running) {
-      this.relistTimer ??= setTimeout(() => {
-        this.relistTimer = undefined
-        this.link.sendFrame({ t: 'sessions.list' })
-      }, SUBS_POLL_MS)
-    }
+    if (running) this.relist(SUBS_POLL_MS)
   }
 
   /**
@@ -501,6 +638,7 @@ export class RemoteSessions {
     this.settle(e)
     if (typeof f.data !== 'string') {
       // Gone on the host since the list; the next list drops it.
+      this.retail.delete(e)
       for (const done of [...e.waiters]) done()
       return
     }
@@ -513,9 +651,11 @@ export class RemoteSessions {
       else bytes = bytes.subarray(0, end)
     }
     if (bytes.length > 0) fs.appendFileSync(this.local(e), bytes)
+    // Past the size the host last listed: a tail found it written just now (the list's mtime is older).
+    if (e.have + bytes.length > e.size) e.mtime = Math.max(e.mtime, this.now())
     e.have += bytes.length
     e.size = f.size
-    this.pull(e)
+    if (!this.pull(e) && this.retail.delete(e)) this.tail(e)
   }
 
   /** The host's mtime on the mirror, so the list orders and dates chats as the host has them. */
