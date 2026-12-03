@@ -91,7 +91,9 @@ export function Composer() {
     if (ta.current) ta.current.style.height = 'auto'
     toast(`Queued ${plural(c.count, 'image')}`, undefined, 2500)
     const s = localStore.getState()
-    if (s.view === VIEW_FAV) openView(dest === STUDIO_UNSORTED ? 'all' : dest)
+    // The loading tile shows in the project the image lands in, so a create for a project opens it.
+    if (dest !== STUDIO_UNSORTED && s.view !== dest) openView(dest)
+    else if (s.view === VIEW_FAV) openView('all')
     else if (s.view !== 'all' && s.view !== dest) {
       toast(`Queued in ${projectName(dest, projects)}`, {
         label: 'Open',
