@@ -22,7 +22,7 @@ import { dictationMachine } from './dictation.machine'
 import { startDictationHelper, type HelperEvent } from './helper'
 
 const FILE = 'dictation.json'
-const INDICATOR = { width: 260, height: 56, bottomGap: 28 }
+const INDICATOR = { width: 380, height: 60, bottomGap: 26 }
 /** Lets the composer render the inserted words before Return reads them. */
 const SUBMIT_DELAY_MS = 80
 
