@@ -261,6 +261,13 @@
       "notice": "That settings section is on desktop"
     },
     {
+      "what": "settings section: Dictation",
+      "params": { "page": "settings", "section": "Dictation" },
+      "url": "relay://open/settings/dictation",
+      "phone": "/settings",
+      "notice": "That settings section is on desktop"
+    },
+    {
       "what": "settings section: Connections",
       "params": { "page": "settings", "section": "Connections" },
       "url": "relay://open/settings/connections",
