@@ -22,6 +22,8 @@ import {
 import { DISMISS_PRIORITY, useDismissable } from '../../hotkeys/dismiss'
 import { cancelJob, createJobs, mediaSrc, toast, trashAssets, useLibrary } from '../library/actions'
 import { QueueIndicator } from '../library/menus'
+import { engineLabel } from '../library/create-models'
+import { StudioConfirm, type StudioQuote } from '../StudioConfirm'
 import { applyStudioChange, studioRequest, useStudio } from '../studio-store'
 import { EditorBar } from './EditorBar'
 import { EditorCanvas } from './EditorCanvas'
@@ -30,7 +32,12 @@ import {
   clampCrop,
   combineRecipe,
   cropRecipe,
+  DEFAULT_EDIT_ENGINE,
+  editEngines,
   editRecipe,
+  madeWith,
+  paidOp,
+  type CreateOp,
   type CropRect,
   type EditEngine,
   type Recipe,
@@ -93,7 +100,21 @@ export function StudioEditor({ assetId, onClose }: { assetId: string; onClose: (
   const [segment, setSegment] = useState<string | null>(null)
   const [crop, setCrop] = useState<CropRect | null>(null)
   const [prompt, setPrompt] = useState('')
-  const [engine, setEngine] = useState<EditEngine>('qwen')
+  /** The engine Isaac picked in this editor; null follows the model that made the version. */
+  const [pickedEngine, setPickedEngine] = useState<EditEngine | null>(null)
+  const made = useMemo(
+    () => (cur ? madeWith(cur, lib.lineage, lib.backends) : undefined),
+    [cur, lib.lineage, lib.backends],
+  )
+  const engines = useMemo(() => editEngines(made), [made])
+  const engine =
+    pickedEngine !== null && engines.some((e) => e.id === pickedEngine)
+      ? pickedEngine
+      : (made?.id ?? DEFAULT_EDIT_ENGINE)
+  /** A paid op waiting for Isaac to confirm its price. */
+  const [confirm, setConfirm] = useState<CreateOp | null>(null)
+  const [quote, setQuote] = useState<StudioQuote>({ state: 'asking' })
+  const [confirmError, setConfirmError] = useState<string | null>(null)
   const [refs, setRefs] = useState<string[]>([])
   const [picking, setPicking] = useState(false)
   const [segmentErrors, setSegmentErrors] = useState<Record<string, string>>({})
@@ -208,24 +229,54 @@ export function StudioEditor({ assetId, onClose }: { assetId: string; onClose: (
 
   if (!cur) return <div className="ed" data-testid="studio-editor" />
 
+  const queue = async (op: CreateOp): Promise<boolean> => {
+    setSending(true)
+    try {
+      const a = await createJobs(op)
+      if (!a.ok) {
+        setConfirmError(a.error ?? null)
+        return false
+      }
+      // Its progress is its own slot after the versions, shown at once; the versions stay one click away.
+      setViewing((a.jobs?.[0] ?? a.job)?.id ?? null)
+      setPrompt('')
+      setRefs([])
+      setSegment(null)
+      setPicking(false)
+      setCrop(null)
+      return true
+    } finally {
+      setSending(false)
+    }
+  }
   const run = (recipe: Recipe): void => {
     if (!recipe.ok) {
       toast(recipe.problem)
       return
     }
-    setSending(true)
-    void createJobs(recipe.op)
-      .then((a) => {
-        if (!a.ok) return
-        // Its progress is its own slot after the versions, shown at once; the versions stay one click away.
-        setViewing((a.jobs?.[0] ?? a.job)?.id ?? null)
-        setPrompt('')
-        setRefs([])
-        setSegment(null)
-        setPicking(false)
-        setCrop(null)
-      })
-      .finally(() => setSending(false))
+    if (!paidOp(recipe.op, lib.backends)) {
+      void queue(recipe.op)
+      return
+    }
+    // A paid model edits only at a price Isaac confirmed (the host refuses it otherwise).
+    const { spec } = recipe.op
+    setConfirm(recipe.op)
+    setConfirmError(null)
+    setQuote({ state: 'asking' })
+    void studioRequest({ kind: 'quote', spec }).then((a) =>
+      setQuote(
+        a.ok && a.credits !== undefined
+          ? {
+              state: 'ready',
+              credits: a.credits,
+              balance: a.balance ?? lib.backends.find((b) => b.id === spec.backend)?.balance,
+            }
+          : {
+              state: 'failed',
+              error: a.error ?? `${engineLabel(spec, lib.backends)} didn't give a price.`,
+            },
+      ),
+    )
   }
   const send = (): void =>
     run(
@@ -415,8 +466,10 @@ export function StudioEditor({ assetId, onClose }: { assetId: string; onClose: (
           input={input}
           prompt={prompt}
           onPrompt={setPrompt}
+          engines={engines}
           engine={engine}
-          onEngine={setEngine}
+          onEngine={setPickedEngine}
+          madeWith={made?.id}
           refs={refs}
           onRefs={setRefs}
           picking={picking}
@@ -460,6 +513,24 @@ export function StudioEditor({ assetId, onClose }: { assetId: string; onClose: (
           onDelete={remove}
         />
       ) : null}
+      <StudioConfirm
+        opened={confirm !== null}
+        backend={confirm ? engineLabel(confirm.spec, lib.backends) : 'Paid'}
+        unit={lib.backends.find((b) => b.id === confirm?.spec.backend)?.unit}
+        quote={quote}
+        count={1}
+        busy={sending}
+        error={confirmError}
+        onClose={() => setConfirm(null)}
+        onConfirm={(credits) => {
+          if (!confirm) return
+          void queue({ ...confirm, spec: { ...confirm.spec, confirmCredits: credits } }).then(
+            (ok) => {
+              if (ok) setConfirm(null)
+            },
+          )
+        }}
+      />
     </div>
   )
 }

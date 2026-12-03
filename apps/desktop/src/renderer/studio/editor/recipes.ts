@@ -3,6 +3,7 @@
 // the op (or why it cannot run) out.
 import {
   STUDIO_ASPECTS,
+  studioRefs,
   studioRemixSpec,
   studioResolutions,
   studioSeconds,
@@ -11,9 +12,11 @@ import {
   type StudioBackendId,
   type StudioHow,
   type StudioItem,
+  type StudioLineage,
   type StudioParent,
   type StudioSpec,
 } from '@evaos/contract'
+import { engineKey, engineLabel, modelOf } from '../library/create-models'
 
 /** One `create` as the editor sends it. */
 export interface CreateOp {
@@ -26,19 +29,99 @@ export interface CreateOp {
 /** An op to send, or one line saying why this action cannot run now. */
 export type Recipe = { ok: true; op: CreateOp } | { ok: false; problem: string }
 
-export type EditEngine = 'qwen' | 'kontext' | 'codex'
+/**
+ * Where a describe-your-edit runs: one of EDIT_ENGINES' ids, or the engine key (`backend:model`,
+ * create-models' `engineKey`) of a paid model that made the image and takes it as a reference.
+ */
+export type EditEngine = string
 
-/** The describe-your-edit engines, default first, each with where it runs. */
-export const EDIT_ENGINES: ReadonlyArray<{ id: EditEngine; label: string; where: string }> = [
-  { id: 'qwen', label: 'Qwen Image Edit', where: 'local' },
-  { id: 'kontext', label: 'FLUX Kontext', where: 'local' },
-  { id: 'codex', label: 'Codex edit', where: 'ChatGPT' },
+export interface EditEngineOption {
+  id: EditEngine
+  label: string
+  where: string
+  paid: boolean
+}
+
+/** The fixed describe-your-edit engines, today's default first, each with where it runs. */
+export const EDIT_ENGINES: readonly EditEngineOption[] = [
+  { id: 'qwen', label: 'Qwen Image Edit', where: 'local', paid: false },
+  { id: 'kontext', label: 'FLUX Kontext', where: 'local', paid: false },
+  { id: 'codex', label: 'Codex edit', where: 'ChatGPT', paid: false },
 ]
 
-const ENGINE_TARGET: Record<EditEngine, { backend: StudioBackendId; model?: string }> = {
+export const DEFAULT_EDIT_ENGINE: EditEngine = 'qwen'
+
+const ENGINE_TARGET: Record<string, { backend: StudioBackendId; model?: string }> = {
   qwen: { backend: 'comfyui', model: 'qwen-edit' },
   kontext: { backend: 'kontext' },
   codex: { backend: 'codex-edit' },
+}
+
+/** The backend and model an engine id names (a fixed engine, else `backend` or `backend:model`). */
+function engineTarget(id: EditEngine): { backend: StudioBackendId; model?: string } {
+  const fixed = ENGINE_TARGET[id]
+  if (fixed) return fixed
+  const at = id.indexOf(':')
+  // Unknown backends are refused by `build` against the host's list.
+  if (at < 0) return { backend: id as StudioBackendId }
+  return { backend: id.slice(0, at) as StudioBackendId, model: id.slice(at + 1) }
+}
+
+/** The edit engine for images a spec makes: a fixed one, or a paid model that edits one reference. */
+function engineFor(
+  spec: StudioSpec,
+  backends: readonly StudioBackend[],
+): EditEngineOption | undefined {
+  if (spec.mode !== 'image') return undefined
+  const fixed =
+    spec.backend === 'codex-image' || spec.backend === 'codex-edit'
+      ? 'codex'
+      : spec.backend === 'kontext'
+        ? 'kontext'
+        : spec.backend === 'comfyui' && spec.model === 'qwen-edit'
+          ? 'qwen'
+          : undefined
+  if (fixed !== undefined) return EDIT_ENGINES.find((e) => e.id === fixed)
+  const backend = backends.find((b) => b.id === spec.backend)
+  if (!backend?.paid) return undefined
+  const model = modelOf(backend, spec.model)
+  if (model && (model.mode !== 'image' || model.prompt === false)) return undefined
+  const refs = studioRefs(backend, spec.model)
+  if (refs.max < 1 || refs.min > 1) return undefined
+  return { id: engineKey(spec), label: engineLabel(spec, backends), where: 'paid', paid: true }
+}
+
+/**
+ * The engine that made `cur`, when it can edit it: its own model, else (a crop, upscale or another
+ * tool made it) the nearest version above it whose model can. Undefined for a model that takes no
+ * reference image (MOSS-Image, FLUX.2 klein create).
+ */
+export function madeWith(
+  cur: StudioItem,
+  lineage: StudioLineage,
+  backends: readonly StudioBackend[],
+): EditEngineOption | undefined {
+  const seen = new Set<string>()
+  for (let item: StudioItem | undefined = cur; item && !seen.has(item.asset.id);) {
+    seen.add(item.asset.id)
+    const found = engineFor(item.job.spec, backends)
+    if (found) return found
+    const parent: string | undefined = item.job.parent?.asset
+    item = parent === undefined ? undefined : lineage.byId.get(parent)
+  }
+  return undefined
+}
+
+/** The edit picker's entries: the engine that made the image first, then the fixed ones. */
+export function editEngines(made: EditEngineOption | undefined): EditEngineOption[] {
+  return made && !EDIT_ENGINES.some((e) => e.id === made.id)
+    ? [made, ...EDIT_ENGINES]
+    : [...EDIT_ENGINES]
+}
+
+/** True when the engine's backend charges (the edit needs a confirmed price). */
+export function paidOp(op: CreateOp, backends: readonly StudioBackend[]): boolean {
+  return backends.find((b) => b.id === op.spec.backend)?.paid === true
 }
 
 /** Relight's light directions, the 3x3 picker read row by row. */
@@ -171,7 +254,10 @@ function withLineage(cur: StudioItem, spec: StudioSpec, how: StudioHow): CreateO
 const typed = (prompt: string | undefined, fallback: string): string =>
   prompt?.trim() ? prompt.trim() : fallback
 
-/** Describe your edit: the engine edits the current version, inside the segment `mask` when one is picked. */
+/**
+ * Describe your edit: the engine (a fixed one, or the paid model that made the image) edits the
+ * current version, inside the segment `mask` when one is picked.
+ */
 export function editRecipe(
   cur: StudioItem,
   backends: readonly StudioBackend[],
@@ -179,7 +265,7 @@ export function editRecipe(
 ): Recipe {
   if (!input.prompt.trim()) return { ok: false, problem: 'Describe the edit' }
   return build(cur, backends, {
-    ...ENGINE_TARGET[input.engine],
+    ...engineTarget(input.engine),
     prompt: input.prompt,
     refs: [cur.asset.id],
     how: 'edit',
