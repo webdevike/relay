@@ -347,11 +347,21 @@ test.describe('in a chat', () => {
     // Select the paragraph (rendered), then the button by the selection, a note, Enter.
     // A triple click selects the whole line, as wrapped prose has no visual line end to stop at.
     // (The first click brings the Files pane forward.)
+    // Monaco's caret layer sits over the line, so click by position. The live preview redraws the
+    // caret line a frame after a click and Monaco swaps that line's node, so a forced locator click
+    // can hold a detached node ("not visible"). The mouse clicks the line wherever its node is now.
     const paragraph = editor.locator('.view-line', { hasText: 'Files opens Markdown' })
-    // Monaco's caret layer sits over the line; force the positioned click through it.
-    const start = { position: { x: 12, y: 8 }, force: true }
-    await paragraph.click(start)
-    await paragraph.click({ ...start, clickCount: 3 })
+    const lineStart = async (): Promise<{ x: number; y: number }> => {
+      let box = null as { x: number; y: number } | null
+      await expect
+        .poll(async () => (box = await paragraph.boundingBox().catch(() => null)) !== null)
+        .toBe(true)
+      return { x: box!.x + 12, y: box!.y + 8 }
+    }
+    const first = await lineStart()
+    await shell.mouse.click(first.x, first.y)
+    const start = await lineStart()
+    await shell.mouse.click(start.x, start.y, { clickCount: 3 })
     const button = shell.locator(sel('files-comment-button'))
     await expect(button).toBeVisible()
     await button.click()
