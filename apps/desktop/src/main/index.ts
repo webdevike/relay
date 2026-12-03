@@ -307,8 +307,18 @@ function bootstrap(): void {
       const notes = registerAgentNotes(ctx, chat)
       registerBrowserAnnotate(ctx, browser, notes.send)
       registerDesignMode(ctx, browser, notes)
+      // fn-key dictation (dictation/index.ts). The helper ships in the packaged macOS app only;
+      // RELAY_DICTATION_HELPER points a dev run at a local build (apps/dictation/build.sh).
+      const dictation = registerDictation(
+        ctx,
+        process.platform !== 'darwin'
+          ? null
+          : (process.env.RELAY_DICTATION_HELPER ??
+              (app.isPackaged ? dictationExecutable(process.resourcesPath) : null)),
+      )
       const update = registerUpdate(ctx, {
-        chatWorking: () => chat.anyWorking(),
+        // Hands-free dictation is minutes with no key pressed: the idle restart must not end it.
+        chatWorking: () => chat.anyWorking() || dictation.busy(),
         restart: restartForUpdate,
         checkNow: async () => (await packagedUpdater?.checkNow()) ?? 'unavailable',
         changelog: async () => (await packagedUpdater?.changelog()) ?? [],
@@ -316,15 +326,6 @@ function bootstrap(): void {
       })
       registerTestHook('update', update)
       registerAboutIpc(ctx, chat.hostInfo)
-      // fn-key dictation (dictation/index.ts). The helper ships in the packaged macOS app only;
-      // RELAY_DICTATION_HELPER points a dev run at a local build (apps/dictation/build.sh).
-      registerDictation(
-        ctx,
-        process.platform !== 'darwin'
-          ? null
-          : (process.env.RELAY_DICTATION_HELPER ??
-              (app.isPackaged ? dictationExecutable(process.resourcesPath) : null)),
-      )
       // The packaged app is a signed macOS bundle: its self-updater swaps the .app, and Relay
       // Assist and Relay Meetings are macOS helper apps. A Linux install (Nix) updates with its
       // package manager and has none of the helpers.

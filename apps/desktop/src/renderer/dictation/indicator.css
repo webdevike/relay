@@ -12,26 +12,69 @@ body {
   height: 100vh;
 }
 
+/* A glass pill; the palette is the mobile ListeningOrb's (orange, pink, violet, blue). */
 .relay-dictation {
+  --dictation-pill: rgba(24, 25, 30, 0.86);
+  --dictation-text: #f2f3f6;
+  --dictation-border: rgba(255, 255, 255, 0.08);
+  --dictation-error: #ff5a5f;
   display: flex;
   align-items: center;
-  height: 32px;
-  max-width: calc(100vw - var(--eva-space-md));
-  padding: 0 var(--mantine-spacing-md) 0 var(--mantine-spacing-sm);
+  gap: 8px;
+  height: 36px;
+  max-width: calc(100vw - 16px);
+  padding: 0 14px 0 6px;
+  border-radius: 18px;
+  border: 1px solid var(--dictation-border);
+  background: var(--dictation-pill);
+  backdrop-filter: blur(16px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+  color: var(--dictation-text);
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
 }
 
-.relay-dictation-bars {
-  display: inline-flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 18px;
-  height: 14px;
+.relay-dictation[data-scheme='light'] {
+  --dictation-pill: rgba(255, 255, 255, 0.9);
+  --dictation-text: #15171c;
+  --dictation-border: rgba(0, 0, 0, 0.08);
 }
 
-.relay-dictation-bars > span {
-  width: 2px;
-  min-height: 2px;
-  border-radius: 1px;
-  background: var(--mantine-primary-color-filled);
-  transition: height 80ms linear;
+.relay-dictation-waves {
+  flex: none;
+  width: 86px;
+  height: 26px;
+}
+
+.relay-dictation-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+}
+
+.relay-dictation-shimmer {
+  background: linear-gradient(90deg, #ff8f38, #ff4d94, #a85cff, #4d9eff, #ff8f38);
+  background-size: 200% 100%;
+  background-clip: text;
+  color: transparent;
+  animation: relay-dictation-shimmer 2.4s linear infinite;
+}
+
+@keyframes relay-dictation-shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+
+.relay-dictation-hint {
+  font-size: 11px;
+  font-weight: 400;
+  opacity: 0.55;
+}
+
+.relay-dictation-error {
+  color: var(--dictation-error);
 }

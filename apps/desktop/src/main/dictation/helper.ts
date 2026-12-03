@@ -41,6 +41,8 @@ export const HelperEvent = z.discriminatedUnion('event', [
   z.object({
     event: z.literal('model'),
     state: z.enum(['downloading', 'ready', 'failed']),
+    /** 0..1 while downloading. */
+    fraction: z.number().optional(),
   }),
 ])
 export type HelperEvent = z.infer<typeof HelperEvent>
