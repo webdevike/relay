@@ -9,19 +9,33 @@ import {
   type RefObject,
 } from 'react'
 import { ActionIcon, Group, Title, Tooltip } from '@mantine/core'
-import { IconArrowsMaximize, IconCheck, IconChevronRight, IconLoader2 } from '@tabler/icons-react'
-import { makeMessage, type ChatMessage } from '@evaos/chat-core/message'
+import {
+  IconArrowsMaximize,
+  IconChevronRight,
+  IconEyeOff,
+  IconFiles,
+  IconFold,
+  IconPlus,
+  IconRefresh,
+  IconSearch,
+  IconTextScan2,
+  IconX,
+} from '@tabler/icons-react'
 import { GAP } from '@evaos/shell-core'
 import { EvaModal } from '../overlay'
 import { AgentNotch } from '../assistants/AgentNotch'
+import { AgentPortrait } from '../assistants/AgentPortrait'
 import { useAssistants } from '../assistants/assistants-store'
 import { logItems } from '../chat/ChatLog'
 import { Composer } from '../chat/Composer'
 import { ActivityRunRow, MessageRow, ToolRunRow } from '../chat/MessageRow'
+import { CardStack } from '../chat/stack/CardStack'
+import { WorkerChips } from '../chat/strips/WorkerChips'
+import { HistoryButtons } from '../navigation/HistoryButtons'
 import { MainNav } from '../sidebar/MainNav'
 import { FileIcon } from '../files/FileIcon'
 import { PinsRail, railFits } from '../pins/PinsRail'
-import type { PinsScopeValue } from '../pins/pins-scope'
+import { ASK_CARD, PREVIEW_PINS, SAMPLE, WORKERS, waitingOn } from './window-preview-scene'
 import { useLayout } from '../shell/layout-store'
 import { useSettings } from './settings-store'
 import { clearedLookVars, lookAttributes, lookStyle } from '../theme/look'
@@ -37,71 +51,10 @@ import { DraftThemeScope, useLook } from '../theme/theme-config'
  * input (inert) and its test ids are dropped, so the live window's stay unique.
  */
 
-/** Rows stamped an hour ago: history, so nothing enters with the motion level on every edit. */
-const AT = Date.now() - 3_600_000
+const noop = (): void => {}
 
-const tool = (
-  id: string,
-  name: string,
-  input: string,
-  status: 'running' | 'done' = 'done',
-): ChatMessage =>
-  makeMessage(id, 'tool', name, {
-    at: AT,
-    tool: { call: id, input, result: status === 'done' ? 'ok' : null, isError: false, status },
-  })
-
-const SAMPLE: ChatMessage[] = [
-  makeMessage(
-    'preview-1',
-    'user',
-    'Can you get the new pricing tiers into Stripe and wire checkout? Keep the free plan.',
-    { at: AT },
-  ),
-  makeMessage('preview-2', 'thinking', 'Plans live in src/billing/plans.ts; check them first.', {
-    at: AT,
-  }),
-  tool('preview-3', 'read', 'src/billing/plans.ts'),
-  tool('preview-4', 'bash', 'pnpm stripe products list'),
-  tool('preview-5', 'edit', 'src/billing/plans.ts'),
-  makeMessage(
-    'preview-6',
-    'assistant',
-    'Prices are drafted as `Starter $12`, `Team $29` and `Scale $79` per seat, and the free plan stays at $0 with the same limits.\n\nShould annual billing get a discount?',
-    { at: AT },
-  ),
-  makeMessage('preview-7', 'user', 'Yes, two months free. Then run the checks.', { at: AT }),
-  makeMessage('preview-8', 'thinking', 'Annual price is ten times the monthly one.', { at: AT }),
-  tool('preview-9', 'bash', 'pnpm typecheck', 'running'),
-]
-
-/** Two pins, as the chat's right gutter shows them when there is room. */
-const PREVIEW_PINS: PinsScopeValue = {
-  thread: null,
-  up: false,
-  pins: [
-    {
-      id: 'preview-pin-1',
-      kind: 'code',
-      label: 'Checks',
-      value: 'pnpm typecheck',
-      pinnedBy: 'isaac',
-      at: AT,
-    },
-    {
-      id: 'preview-pin-2',
-      kind: 'link',
-      label: 'Stripe dashboard',
-      value: 'https://dashboard.stripe.com/products',
-      pinnedBy: 'isaac',
-      at: AT,
-    },
-  ],
-  file: '',
-  pin: () => {},
-  unpin: () => {},
-  reveal: () => {},
-}
+/** The cards on the composer: the one open ask, folded to its tab. */
+const ASK_CARDS = [ASK_CARD]
 
 /** A Files pane's top level, as the window's own tool pane lists it. */
 const PREVIEW_FILES: [string, 'dir' | 'file'][] = [
@@ -113,11 +66,12 @@ const PREVIEW_FILES: [string, 'dir' | 'file'][] = [
 ]
 
 /** The chat as ChatLog lays it out (thinking and tool settings, the look's activity style), unvirtualized. */
-function PreviewLog() {
+function PreviewLog({ agent, height }: { agent: string | undefined; height: number }) {
   const showThinking = useSettings((s) => s.show_thinking)
   const showTools = useSettings((s) => s.show_tools)
   const { look } = useLook()
   const tree = look.activity.style === 'tree'
+  const log = useRef<HTMLDivElement>(null)
   const items = useMemo(
     () =>
       logItems(
@@ -128,9 +82,14 @@ function PreviewLog() {
     [showThinking, showTools, tree],
   )
   const last = items.at(-1)
+  // A log taller than its room shows its newest rows, as a scrolled-down chat does.
+  useLayoutEffect(() => {
+    const el = log.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [items, height])
   return (
     // A changed activity option remounts the rows: a tree reads "start folded" when it mounts.
-    <div className="relay-mini-log" key={JSON.stringify(look.activity)}>
+    <div className="relay-mini-log" key={JSON.stringify(look.activity)} ref={log}>
       {items.map((item) =>
         item.kind === 'tools' ? (
           <ToolRunRow key={`${item.tools[0]!.id}-tools`} tools={item.tools} />
@@ -141,7 +100,7 @@ function PreviewLog() {
             live={item === last}
           />
         ) : item.kind === 'message' ? (
-          <MessageRow key={item.m.id} m={item.m} />
+          <MessageRow key={item.m.id} m={item.m} waiting={waitingOn(item.m.id)} agent={agent} />
         ) : null,
       )}
     </div>
@@ -168,6 +127,61 @@ function useRailFitsUnzoomed(ref: RefObject<HTMLDivElement | null>): boolean {
     return () => ro.disconnect()
   }, [ref])
   return ok
+}
+
+/**
+ * The Files tool at its narrow width, in the panel's own structure (files/FilesPanel: rail, then
+ * the body with the floating sidebar over an empty editor) so the look's Files rules apply as in
+ * the window. Its head and rail buttons are FilesPanel's private parts, so they are drawn here from
+ * the same classes.
+ */
+function PreviewFiles() {
+  return (
+    <div className="eva-files">
+      <nav className="eva-files-rail" aria-label="Files views">
+        <ActionIcon variant="subtle" color="gray" className="eva-files-rail-btn" data-active>
+          <IconFiles size={18} stroke={1.5} />
+        </ActionIcon>
+        <ActionIcon variant="subtle" color="gray" className="eva-files-rail-btn">
+          <IconSearch size={18} stroke={1.5} />
+        </ActionIcon>
+        <ActionIcon variant="subtle" color="gray" className="eva-files-rail-btn">
+          <IconTextScan2 size={18} stroke={1.5} />
+        </ActionIcon>
+      </nav>
+      <div className="eva-files-body" data-narrow>
+        <aside className="eva-files-side" style={{ width: 240 }}>
+          <div className="eva-files-side-head">
+            <span className="eva-files-root">
+              <FileIcon name="eva-root" kind="dir" expanded />
+              <span className="eva-files-name">eva-root</span>
+            </span>
+            <ActionIcon variant="subtle" color="gray" size="sm">
+              <IconEyeOff size={14} stroke={1.5} />
+            </ActionIcon>
+            <ActionIcon variant="subtle" color="gray" size="sm">
+              <IconRefresh size={14} stroke={1.5} />
+            </ActionIcon>
+            <ActionIcon variant="subtle" color="gray" size="sm">
+              <IconFold size={14} stroke={1.5} />
+            </ActionIcon>
+          </div>
+          <div className="eva-files-tree">
+            {PREVIEW_FILES.map(([name, kind]) => (
+              <div className="eva-files-row" key={name}>
+                <span className="eva-files-twist">
+                  {kind === 'dir' ? <IconChevronRight size={14} stroke={1.75} /> : null}
+                </span>
+                <FileIcon name={name} kind={kind} expanded={false} />
+                <span className="eva-files-name">{name}</span>
+              </div>
+            ))}
+          </div>
+        </aside>
+        <main className="eva-files-main" />
+      </div>
+    </div>
+  )
 }
 
 function MiniWindow({ zoom, width, height }: { zoom: number; width: number; height: number }) {
@@ -229,9 +243,35 @@ function MiniWindow({ zoom, width, height }: { zoom: number; width: number; heig
         <div className="eva-tiling dockview-theme-relay relay-mini-panes">
           <div className="dv-groupview relay-mini-main" data-pane-kind="app">
             <div className="dv-tabs-and-actions-container relay-mini-tabs">
-              <span className="eva-tab" data-active="true">
-                <span className="eva-label eva-tab-title">{agent?.title ?? 'Nova'}</span>
-              </span>
+              <div className="eva-dock-prefix">
+                <HistoryButtons />
+              </div>
+              <div className="dv-scrollable">
+                <div className="dv-tabs-container">
+                  <div className="dv-tab dv-active-tab">
+                    <div className="eva-tab" data-active="true">
+                      <AgentPortrait id={agent?.id ?? 'nova'} className="eva-tab-portrait" />
+                      <span className="eva-label eva-tab-title">{agent?.title ?? 'Nova'}</span>
+                      <button
+                        type="button"
+                        className="eva-tab-close"
+                        tabIndex={-1}
+                        aria-label="Close tab"
+                      >
+                        <IconX size={14} stroke={1.5} />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <ActionIcon
+                variant="subtle"
+                size={28}
+                className="eva-tabbar-btn"
+                aria-label="New tab"
+              >
+                <IconPlus size={16} stroke={1.5} />
+              </ActionIcon>
             </div>
             <div className="dv-content-container">
               <div className="eva-app-panel" data-app-kind="chat">
@@ -241,22 +281,20 @@ function MiniWindow({ zoom, width, height }: { zoom: number; width: number; heig
                     {agent ? <AgentNotch id={agent.id} /> : null}
                   </div>
                   {agent ? <div className="eva-chat-notch-room" aria-hidden /> : null}
-                  <div className="eva-chips">
-                    <span className="eva-chip">
-                      <IconLoader2 size={12} stroke={2} />
-                      Astra · building products
-                    </span>
-                    <span className="eva-chip" data-state="done">
-                      <IconCheck size={12} stroke={2} />
-                      Scout · mapped billing
-                    </span>
-                  </div>
+                  <WorkerChips workers={WORKERS} onOpen={noop} />
                   <div className="eva-chat-body" ref={body}>
                     <div className="eva-log">
-                      <PreviewLog />
+                      <PreviewLog agent={agent?.id} height={height} />
                     </div>
                     {rail ? <PinsRail scope={PREVIEW_PINS} /> : null}
                   </div>
+                  <CardStack
+                    paneId="theme-window-preview"
+                    cards={ASK_CARDS}
+                    onAnswerAsk={noop}
+                    onDismissAsk={noop}
+                    onOpenRun={noop}
+                  />
                   <Composer paneId="theme-window-preview" disabled={false} />
                 </section>
               </div>
@@ -270,19 +308,7 @@ function MiniWindow({ zoom, width, height }: { zoom: number; width: number; heig
                 </span>
               </div>
               <div className="dv-content-container">
-                <div className="eva-files">
-                  <div className="eva-files-tree relay-mini-files">
-                    {PREVIEW_FILES.map(([name, kind]) => (
-                      <div className="eva-files-row" key={name}>
-                        <span className="eva-files-twist">
-                          {kind === 'dir' ? <IconChevronRight size={14} stroke={1.75} /> : null}
-                        </span>
-                        <FileIcon name={name} kind={kind} expanded={false} />
-                        <span className="eva-files-name">{name}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
+                <PreviewFiles />
               </div>
             </div>
           </div>

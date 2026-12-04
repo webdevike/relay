@@ -16,6 +16,7 @@ import { reactionKeyOf } from '@evaos/chat-core/reactions'
 import { registerReveal } from '../pins/pins-scope'
 import { useRailFits } from '../pins/PinsRail'
 import { ActivityRunRow, MessageRow, ToolRunRow } from './MessageRow'
+import { ActivityLive } from './ActivityTree'
 import { ReactionScope, useReactions } from './reactions/reactions-store'
 import { TurnMinimap, turnRailFits } from './minimap/TurnMinimap'
 import { buildTurns, type Turn } from '@evaos/chat-core/turns'
@@ -51,6 +52,8 @@ export type LogItem =
   | { kind: 'tools'; tools: ChatMessage[] }
   | { kind: 'activity'; steps: ChatMessage[] }
   | { kind: 'typing'; who: string }
+  /** Under tree activity, the reply works before its first step: the tree's live row alone. */
+  | { kind: 'working' }
 
 /**
  * Rows for the log: each message; with `fold` each run of tool calls as one group; with `tree`
@@ -113,9 +116,10 @@ export function ChatLog({
   scrollFile?: string
   /** The pane is on screen (it stays mounted, hidden, while another page shows). */
   shown?: boolean
-  /** An assistant thread's agent while it works: its three dots end the log until text streams. */
+  /** An assistant thread's agent while it works: its three dots (under tree activity, the live
+   *  "Thinking…" row) end the log until text streams. */
   typing?: string | null
-  /** The chat is in a turn: no tap-to-answer replies show. */
+  /** The chat is in a turn: no tap-to-answer replies show; under tree activity, the live row. */
   busy?: boolean
 }) {
   const showThinking = useSettings((s) => s.show_thinking)
@@ -128,21 +132,24 @@ export function ChatLog({
   // Show tool details off folds each run of tool calls into one line (the Rust tool group).
   // Background turns answered "(nothing to report)" never show. Each piece of work another
   // assistant took on is one card (its latest state, where it started); a guest that joined and
-  // has not spoken yet shows typing.
-  const items = useMemo(() => {
+  // has not spoken yet shows typing. Under tree activity a reply that works and has no text yet
+  // ends the log with the tree's live row instead of the dots: on its last activity run, or alone.
+  const { items, liveRun } = useMemo(() => {
     const kept = dropQuietTurns(foldGuestWork(all))
     const base = showThinking ? kept : kept.filter((m) => m.role !== 'thinking')
     const out = logItems(base, !showTools, tree)
     const last = kept.at(-1)
     const streaming = last?.role === 'assistant' && last.streaming === true && last.text !== ''
     const who = guestTyping(kept)?.title ?? typing
-    if (who !== null && !streaming) out.push({ kind: 'typing', who })
-    return out
-  }, [all, showThinking, showTools, tree, typing])
+    const tail = out.at(-1)
+    let run: string | null = null
+    if (tree && (busy || who !== null) && !streaming) {
+      if (tail?.kind === 'activity') run = tail.steps[0]!.id
+      else out.push({ kind: 'working' })
+    } else if (who !== null && !streaming) out.push({ kind: 'typing', who })
+    return { items: out, liveRun: run }
+  }, [all, showThinking, showTools, tree, typing, busy])
   const liveId = liveRowId(items, busy)
-  // The activity run the turn is still in: the log's last row (before typing dots) while busy.
-  const tail = items.findLast((i) => i.kind !== 'typing')
-  const liveRun = busy && tail?.kind === 'activity' ? tail.steps[0]!.id : null
   const ref = useRef<VListHandle>(null)
   const logRef = useRef<HTMLDivElement>(null)
   const railFits = useRailFits(logRef, turnRailFits)
@@ -318,6 +325,14 @@ export function ChatLog({
               <div key="typing" className="eva-row" data-testid="chat-typing">
                 <div className="eva-row-inner">
                   <TypingDots label={`${item.who} is typing`} />
+                </div>
+              </div>
+            ) : item.kind === 'working' ? (
+              <div key="working" className="eva-row" data-testid="chat-working">
+                <div className="eva-row-inner">
+                  <div className="relay-activity">
+                    <ActivityLive />
+                  </div>
                 </div>
               </div>
             ) : (

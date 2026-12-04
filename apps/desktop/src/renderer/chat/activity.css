@@ -168,10 +168,23 @@
   }
 }
 
-/* Entrances under a motion level: a step joining a live run, and a fresh row in the chat. */
-[data-look-motion] .relay-activity-step[data-fresh],
-[data-look-motion] .eva-row[data-fresh] > .eva-row-inner {
-  animation: relay-enter var(--relay-motion-base) var(--relay-motion-ease) both;
+/* The look's motion level, scoped like look.css: a preview window drawn with another look (its
+   own [data-look-scope]) moves by its own level, not the window's. */
+@scope ([data-look-scope]) to (:scope [data-look-scope]) {
+  /* Entrances under a motion level: a step joining a live run, and a fresh row in the chat. */
+  :scope[data-look-motion] .relay-activity-step[data-fresh],
+  :scope[data-look-motion] .eva-row[data-fresh] > .eva-row-inner {
+    animation: relay-enter var(--relay-motion-base) var(--relay-motion-ease) both;
+  }
+  /* Streaming: the header's live dot breathes. */
+  :scope[data-look-motion]:not([data-look-motion='off']) .eva-streaming-dot {
+    animation: relay-breathe calc(var(--relay-motion-base) * 8) ease-in-out infinite;
+  }
+  /* Motion off (the look's level) stills everything here, and Relay's typing dots with it. */
+  :scope[data-look-motion='off']
+    :is(.relay-dots > span, .relay-activity-step, .eva-row-inner, .eva-typing > span) {
+    animation: none;
+  }
 }
 @keyframes relay-enter {
   from {
@@ -183,19 +196,10 @@
     transform: none;
   }
 }
-/* Streaming: the header's live dot breathes. */
-[data-look-motion]:not([data-look-motion='off']) .eva-streaming-dot {
-  animation: relay-breathe calc(var(--relay-motion-base) * 8) ease-in-out infinite;
-}
 @keyframes relay-breathe {
   50% {
     opacity: 0.35;
   }
-}
-
-/* Motion off (the look's level, or the Mac's reduced motion) stills everything here. */
-[data-look-motion='off'] :is(.relay-dots > span, .relay-activity-step, .eva-row-inner) {
-  animation: none;
 }
 html[data-eva-motion='off'] [data-look-motion] {
   --relay-motion-fast: 0s !important;

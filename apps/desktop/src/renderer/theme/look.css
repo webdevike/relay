@@ -19,10 +19,16 @@
 .relay-backdrop[data-fixed] {
   position: fixed;
 }
+/* Hidden until its wash is known (LookBackdrop data-ready), then faded in: never shown unwashed. */
 .relay-backdrop-art {
   display: block;
   width: 100%;
   height: 100%;
+  opacity: 0;
+  transition: opacity var(--relay-motion-base, 240ms) ease-out;
+}
+.relay-backdrop[data-ready] > .relay-backdrop-art {
+  opacity: 1;
 }
 .relay-backdrop-dim {
   position: absolute;
@@ -70,15 +76,12 @@
     background: transparent;
     box-shadow: none;
   }
-  /* A narrow Files pane lays its explorer over the editor: a glass layer of its own, no shadow. */
-  :scope[data-look-surface='glass'] .eva-files-body[data-narrow] .eva-files-side {
-    background: var(--relay-panel);
-    backdrop-filter: var(--relay-filter);
-  }
-  /* Its welcome copy (centered on the whole editor) would show cut in half through that layer. */
+  /* A narrow Files pane lays its explorer over the editor. Under glass the explorer is clear and
+     the editor hides while it is open, so the pane stays one glass surface (no second layer, no
+     strip of editor beside it, no welcome copy cut in half). */
   :scope[data-look-surface='glass']
     .eva-files-body[data-narrow]:has(> .eva-files-side)
-    .eva-files-welcome {
+    > .eva-files-main {
     visibility: hidden;
   }
   :scope[data-look-surface='glass'] .relay-segmented {
@@ -96,24 +99,45 @@
   /*
    * The chat on a glass card: the header keeps one line, the notch's outline continuing it. The
    * notch is clear glass, so the header's line runs only beside it (two segments ending where the
-   * notch's fillets start) instead of across its opening.
+   * notch's fillets start) instead of across its opening. Both draw in --relay-notch-line, opaque:
+   * where a fillet runs into the notch's side the two strokes overlap, and a translucent line
+   * would darken there. Clear glass also shows the top of each side beside its fillet (an opaque
+   * fill hides it in Relay's own notch), so the clip cuts that strip, short of where they meet.
    */
   :scope[data-look-surface='glass']:not([data-look-chat='text'])
     .eva-app-panel[data-app-kind='chat']
     .eva-chat-header:has(> .eva-as-notch) {
-    --relay-notch-gap: calc(min(var(--eva-control-xs) * 4, 25%) + var(--mantine-spacing-xs));
+    /* Half the notch plus its fillet, less the fillet ring's first pixel (it starts 1px in). */
+    --relay-notch-gap: calc(
+      min(var(--eva-control-xs) * 4, 25%) + var(--mantine-spacing-xs) - 1px
+    );
     border-bottom-color: transparent;
     background:
-      linear-gradient(var(--relay-panel-border), var(--relay-panel-border)) left bottom /
+      linear-gradient(var(--relay-notch-line), var(--relay-notch-line)) left bottom /
         calc(50% - var(--relay-notch-gap)) 1px no-repeat,
-      linear-gradient(var(--relay-panel-border), var(--relay-panel-border)) right bottom /
+      linear-gradient(var(--relay-notch-line), var(--relay-notch-line)) right bottom /
         calc(50% - var(--relay-notch-gap)) 1px no-repeat;
     background-origin: border-box;
   }
   :scope[data-look-surface='glass']:not([data-look-chat='text'])
     .eva-app-panel[data-app-kind='chat']
     .eva-as-notch {
-    --eva-c-border: var(--relay-panel-border);
+    --eva-c-border: var(--relay-notch-line);
+    --relay-notch-cut: calc(var(--eva-notch-flare) - 4px);
+    clip-path: polygon(
+      calc(var(--eva-notch-flare) * -1) -2px,
+      0 -2px,
+      0 var(--relay-notch-cut),
+      1px var(--relay-notch-cut),
+      1px -2px,
+      calc(100% - 1px) -2px,
+      calc(100% - 1px) var(--relay-notch-cut),
+      100% var(--relay-notch-cut),
+      100% -2px,
+      calc(100% + var(--eva-notch-flare)) -2px,
+      calc(100% + var(--eva-notch-flare)) calc(100% + 2px),
+      calc(var(--eva-notch-flare) * -1) calc(100% + 2px)
+    );
   }
 
   /* The chat as text: its pane is clear and unlined; the header sits on the window with the words. */
@@ -124,9 +148,10 @@
     > .dv-content-container {
     border-color: transparent;
   }
+  /* The composer's wrapper too (it spans the chat's width): only the composer's frame shows. */
   :scope[data-look-chat='text']
     .eva-app-panel[data-app-kind='chat']
-    :is(.eva-chat, .eva-chat-header) {
+    :is(.eva-chat, .eva-chat-header, .eva-composer) {
     background: transparent;
     border-bottom-color: transparent;
   }
@@ -199,9 +224,16 @@
     border: 0;
     border-radius: 0;
   }
-  :scope[data-look-panels='docked']:not([data-look-chat='text']) .eva-tiling,
+  /* The sheet is the glass at the look's own opacity, so the art shows; what the words still need
+     comes from the chat's column (below), the tool panes' own tint and the footer's scrim. */
+  :scope[data-look-panels='docked']:not([data-look-chat='text']) .eva-tiling {
+    background: var(--relay-pane-plain, var(--relay-pane, var(--eva-c-background)));
+    backdrop-filter: var(--relay-filter, none);
+  }
   :scope[data-look-panels='docked']:not([data-look-chat='text']) > .eva-footer {
-    background: var(--relay-pane, var(--eva-c-background));
+    background:
+      linear-gradient(to top, var(--relay-footer, transparent) 55%, transparent),
+      var(--relay-pane-plain, var(--relay-pane, var(--eva-c-background)));
     backdrop-filter: var(--relay-filter, none);
   }
   :scope[data-look-panels='docked'] .eva-tiling {
@@ -221,6 +253,20 @@
     background: transparent;
     backdrop-filter: none;
   }
+  :scope[data-look-panels='docked']:not([data-look-chat='text'])
+    .dockview-theme-relay
+    .dv-groupview[data-pane-kind='tool']
+    > :is(.dv-content-container, .dv-tabs-and-actions-container) {
+    background: var(--relay-card-column, transparent);
+  }
+  /* The chat pane and a tool pane beside it would each draw their own edge a gap apart (two
+     parallel lines on the one sheet): the tool pane's edge is the divider. */
+  :scope[data-look-panels='docked'][data-look-panels]
+    .dockview-theme-relay
+    .dv-groupview[data-pane-kind='app']
+    > .dv-content-container {
+    border-right-color: transparent;
+  }
 
   /* Tool calls get a row of their own (--relay-tool-row) under a look; it needs room inside. */
   :scope:is([data-look-backdrop], [data-look-surface]) :is(.eva-tool, .eva-tool-group) {
@@ -229,41 +275,69 @@
 
   /*
    * Text backdrop: a feathered blur column behind the chat's messages and composer, so the words
-   * never sit straight on busy art. A soft edge (mask), never a hard panel.
+   * never sit straight on busy art. A soft edge (mask), never a hard panel. On a glass chat card
+   * (any layout but Text) the same column, unblurred, carries what the card's own tint leaves of
+   * the art's need (--relay-card-column), so the card stays clear glass around the words.
    */
-  :scope[data-look-chat-backdrop] .eva-chat {
+  :scope[data-look-surface='glass'][data-look-backdrop]:not([data-look-chat='text'])
+    .eva-app-panel[data-app-kind='chat']
+    .eva-chat {
+    --relay-chat-tint: var(--relay-card-column);
+    --relay-chat-blur: none;
+  }
+  :scope[data-look-chat-backdrop] .eva-chat,
+  :scope[data-look-surface='glass'][data-look-backdrop]:not([data-look-chat='text'])
+    .eva-app-panel[data-app-kind='chat']
+    .eva-chat {
     position: relative;
     isolation: isolate;
   }
-  :scope[data-look-chat-backdrop] .eva-chat::before {
+  :scope[data-look-chat-backdrop] .eva-chat::before,
+  :scope[data-look-surface='glass'][data-look-backdrop]:not([data-look-chat='text'])
+    .eva-app-panel[data-app-kind='chat']
+    .eva-chat::before {
     content: '';
     position: absolute;
     z-index: -1;
     top: 0;
     bottom: 0;
     left: 50%;
-    width: min(100%, calc(var(--eva-chat-column-w) + 320px));
+    width: min(100%, calc(var(--eva-chat-column-w) + 480px));
     transform: translateX(-50%);
     background: var(--relay-chat-tint);
     backdrop-filter: var(--relay-chat-blur);
-    /* The feather stays beside the words: the room beside the column, at least a soft 48px edge.
-       Eased stops, so the ramp has no visible start or end line (a straight ramp shows both). */
-    --relay-feather: clamp(48px, calc((100% - var(--eva-chat-column-w)) / 2), 160px);
+    /* The feather fills the room beside the column (up to 240px a side, at least 64px), so the
+       full tint starts only at the words and the edge never reads as a panel. Eased stops (a
+       smoothstep), so the ramp has no visible start or end line. */
+    --relay-feather: clamp(64px, calc((100% - var(--eva-chat-column-w)) / 2), 240px);
     mask-image:
       linear-gradient(
         to right,
         transparent,
-        rgb(0 0 0 / 0.1) calc(var(--relay-feather) * 0.25),
-        rgb(0 0 0 / 0.4) calc(var(--relay-feather) * 0.5),
-        rgb(0 0 0 / 0.8) calc(var(--relay-feather) * 0.75),
+        rgb(0 0 0 / 0.03) calc(var(--relay-feather) * 0.125),
+        rgb(0 0 0 / 0.16) calc(var(--relay-feather) * 0.25),
+        rgb(0 0 0 / 0.5) calc(var(--relay-feather) * 0.5),
+        rgb(0 0 0 / 0.84) calc(var(--relay-feather) * 0.75),
+        rgb(0 0 0 / 0.97) calc(var(--relay-feather) * 0.875),
         #000 var(--relay-feather),
         #000 calc(100% - var(--relay-feather)),
-        rgb(0 0 0 / 0.8) calc(100% - var(--relay-feather) * 0.75),
-        rgb(0 0 0 / 0.4) calc(100% - var(--relay-feather) * 0.5),
-        rgb(0 0 0 / 0.1) calc(100% - var(--relay-feather) * 0.25),
+        rgb(0 0 0 / 0.97) calc(100% - var(--relay-feather) * 0.875),
+        rgb(0 0 0 / 0.84) calc(100% - var(--relay-feather) * 0.75),
+        rgb(0 0 0 / 0.5) calc(100% - var(--relay-feather) * 0.5),
+        rgb(0 0 0 / 0.16) calc(100% - var(--relay-feather) * 0.25),
+        rgb(0 0 0 / 0.03) calc(100% - var(--relay-feather) * 0.125),
         transparent
       ),
-      linear-gradient(to bottom, transparent, #000 48px, #000 calc(100% - 24px), transparent);
+      linear-gradient(
+        to bottom,
+        transparent,
+        rgb(0 0 0 / 0.16) 16px,
+        rgb(0 0 0 / 0.5) 32px,
+        rgb(0 0 0 / 0.84) 48px,
+        #000 64px,
+        #000 calc(100% - 24px),
+        transparent
+      );
     mask-composite: intersect;
     pointer-events: none;
   }

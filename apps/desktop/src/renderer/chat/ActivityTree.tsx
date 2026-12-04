@@ -138,17 +138,31 @@ const elapsed = (seconds: number): string =>
     ? `${seconds.toFixed(1)}s`
     : `${Math.floor(seconds / 60)}m ${String(Math.floor(seconds % 60)).padStart(2, '0')}s`
 
-/** Seconds since the run's current step began, ticking while the run is live. */
-function useStepSeconds(stepId: string, live: boolean): number {
+/** Seconds since the run's current step began, ticking while the live row shows. */
+function useStepSeconds(stepId: string): number {
   const started = useRef({ id: stepId, at: Date.now() })
   if (started.current.id !== stepId) started.current = { id: stepId, at: Date.now() }
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
-    if (!live) return
     const timer = window.setInterval(() => setNow(Date.now()), 100)
     return () => window.clearInterval(timer)
-  }, [live])
+  }, [])
   return Math.max(0, now - started.current.at) / 1000
+}
+
+/**
+ * The live "Thinking… 4.3s" row with the look's spinner: the end of a run the reply is still in,
+ * or on its own (in a `.relay-activity`) while the reply works before its first step.
+ */
+export function ActivityLive({ last }: { last?: ChatMessage }) {
+  const seconds = useStepSeconds(last?.id ?? '')
+  return (
+    <div className="relay-activity-live" data-testid="activity-live">
+      <Spinner label="Working" />
+      <span className="relay-activity-verb">{liveLabel(last, seconds)}</span>
+      <span className="relay-activity-seconds">{elapsed(seconds)}</span>
+    </div>
+  )
 }
 
 export function ActivityTree({
@@ -167,7 +181,6 @@ export function ActivityTree({
   const working =
     live ||
     steps.some((m) => (m.role === 'thinking' && m.streaming) || m.tool?.status === 'running')
-  const seconds = useStepSeconds(last?.id ?? '', working)
   // Steps that arrive after the tree mounted enter with the motion level; the first ones don't.
   const seen = useRef<Set<string> | null>(null)
   seen.current ??= new Set(steps.map((m) => m.id))
@@ -220,13 +233,7 @@ export function ActivityTree({
           })}
         </ol>
       </div>
-      {working ? (
-        <div className="relay-activity-live" data-testid="activity-live">
-          <Spinner label="Working" />
-          <span className="relay-activity-verb">{liveLabel(last, seconds)}</span>
-          <span className="relay-activity-seconds">{elapsed(seconds)}</span>
-        </div>
-      ) : null}
+      {working ? <ActivityLive last={last} /> : null}
       {/* Images the tools read (screenshots) show even while the run is folded. */}
       {images
         ? steps.map((m) => (m.images.length > 0 ? <div key={m.id}>{images(m)}</div> : null))

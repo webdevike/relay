@@ -62,13 +62,62 @@ export function readableWash(
   return Math.round(hi * 100) / 100
 }
 
-/** The art on `source`, shrunk to a coarse sample (a few thousand pixels) for readableWash. */
-export function sampleArt(source: CanvasImageSource): Uint8ClampedArray | null {
-  const c = document.createElement('canvas')
-  c.width = 64
-  c.height = 40
-  const g = c.getContext('2d', { willReadFrequently: true })
-  if (!g) return null
+/** WCAG contrast of two #rrggbb colors; null when either is not one. */
+function contrast(a: string, b: string): number | null {
+  const x = hexRgb(a)
+  const y = hexRgb(b)
+  if (!x || !y) return null
+  const lx = luminance(x[0], x[1], x[2])
+  const ly = luminance(y[0], y[1], y[2])
+  return (Math.max(lx, ly) + 0.05) / (Math.min(lx, ly) + 0.05)
+}
+
+/** `share` of `a` mixed with `b` per sRGB channel (as CSS color-mix in srgb), #rrggbb. */
+export function mixHex(a: string, b: string, share: number): string | null {
+  const x = hexRgb(a)
+  const y = hexRgb(b)
+  if (!x || !y) return null
+  const c = x.map((v, i) => Math.round(v * share + y[i]! * (1 - share)))
+  return `#${c.map((v) => v.toString(16).padStart(2, '0')).join('')}`
+}
+
+/**
+ * `color` pulled toward `toward` (the scheme's text) just far enough to read at `ratio` on every
+ * backing: `share` of `color` at most, less in 5% steps. Null when a color is not #rrggbb.
+ */
+export function readableToward(
+  color: string,
+  toward: string,
+  backs: string[],
+  ratio: number,
+  share = 0.55,
+): string | null {
+  for (let s = share; s > 0; s -= 0.05) {
+    const c = mixHex(color, toward, s)
+    if (c === null) return null
+    if (backs.every((b) => (contrast(c, b) ?? 0) >= ratio)) return c
+  }
+  return toward
+}
+
+/** The art as two coarse samples for readableWash: `sharp` as the eye meets it bare (small bright
+ * or dark details count), `soft` averaged over ~30px cells, as it shows through a blur (glass,
+ * the text backdrop). */
+export interface ArtSample {
+  sharp: Uint8ClampedArray
+  soft: Uint8ClampedArray
+}
+
+/**
+ * The art on `source`, shrunk to the two samples (a few thousand pixels each). The shrink runs in
+ * createImageBitmap, off the main thread (both snapshots taken now, in the task that drew the
+ * art); only the small samples are read back.
+ */
+export async function sampleArt(source: ImageBitmapSource): Promise<ArtSample | null> {
+  const w = 64
+  const h = 40
+  const shrink = (resizeQuality: ResizeQuality) =>
+    createImageBitmap(source, { resizeWidth: w, resizeHeight: h, resizeQuality })
   try {
     g.drawImage(source, 0, 0, c.width, c.height)
     return g.getImageData(0, 0, c.width, c.height).data

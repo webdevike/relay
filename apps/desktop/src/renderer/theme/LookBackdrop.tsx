@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { SemanticColors } from '@relay/widget-runtime/theme'
 import { EffectRenderer } from './effects'
 import { imageUrl, type ShellLook } from './look'
@@ -10,9 +10,10 @@ import { readableWash, sampleArt } from './readable'
  * blurred and dimmed, optionally through the WebGL effect. Behind the whole window (`fixed`) or
  * filling the theme editor's preview window. Cheap by construction: a picture draws once; a scene
  * or animated glyphs redraw on a throttled clock (30 fps, 20 with an effect) and stop while the
- * window is hidden or motion is off. The dim is at least the wash the scheme's text needs to read
- * on this art (theme/readable.ts): dark art under a light scheme, or light art under a dark one,
- * is washed toward the scheme's body color on its own.
+ * window is hidden or motion is off. The scheme's text must read on this art (theme/readable.ts):
+ * dark art under a light scheme, or light art under a dark one, is washed toward the body color,
+ * up to ART_WASH on the art itself; the glass, text backdrop and scrims over it take the rest
+ * (`--relay-need`), so the picture still shows around the words.
  */
 
 type Source = HTMLCanvasElement | HTMLImageElement
@@ -22,6 +23,30 @@ const STILL_H = 1500
 const stills = new Map<string, HTMLCanvasElement>()
 const images = new Map<string, Promise<HTMLImageElement | null>>()
 const renderers = new WeakMap<HTMLCanvasElement, EffectRenderer>()
+/** The most the art's own dim washes it toward the body color: past it the picture is gone. */
+const ART_WASH = 0.55
+/** The wash the scheme's dimmed text needs on the art (readable.ts): bare, and seen through a blur. */
+type Wash = { sharp: number; soft: number }
+/** Before an art's first measure: as much as readableWash ever asks. */
+const WORST: Wash = { sharp: 0.9, soft: 0.9 }
+/** Measured washes by art, scheme colors and size, kept across launches (the newest 64). */
+const WASHES_KEY = 'relay.look-washes'
+const washes = new Map<string, Wash>(
+  (() => {
+    try {
+      const raw: unknown = JSON.parse(localStorage.getItem(WASHES_KEY) ?? '[]')
+      return Array.isArray(raw) ? (raw as [string, Wash][]) : []
+    } catch {
+      return []
+    }
+  })(),
+)
+function rememberWash(key: string, wash: Wash): void {
+  washes.delete(key)
+  washes.set(key, wash)
+  for (const old of [...washes.keys()].slice(0, Math.max(0, washes.size - 64))) washes.delete(old)
+  localStorage.setItem(WASHES_KEY, JSON.stringify([...washes]))
+}
 
 function loadImage(url: string): Promise<HTMLImageElement | null> {
   let p = images.get(url)
@@ -134,7 +159,6 @@ export function LookBackdrop({
   const host = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const size = useSettledSize(host)
-  const [wash, setWash] = useState(0)
   const picture = usePicture(look)
   const withEffect = look.effect.kind !== 'none'
   const bg = look.background
@@ -200,11 +224,22 @@ export function LookBackdrop({
         renderer?.render(compose, look, fxColors, t)
       }
       frame()
-      // Sampled from what shows (after the effect), in the same task as the draw.
-      const art = sampleArt(el)
-      // Measured against the quietest text (dimmed: labels, status, placeholders); the body text,
-      // stronger, then reads with room to spare.
-      setWash(art ? readableWash(art, colors.body, colors.dimmed) : 0)
+      setDrawn(true)
+      // Sampled from what shows (after the effect), unless this art's wash is known already.
+      if (!washes.has(washKey)) {
+        void sampleArt(el).then((art) => {
+          // Measured against the quietest text (dimmed: labels, status, placeholders); the body
+          // text, stronger, then reads with room to spare.
+          const w: Wash = art
+            ? {
+                sharp: readableWash(art.sharp, colors.body, colors.dimmed),
+                soft: readableWash(art.soft, colors.body, colors.dimmed),
+              }
+            : { sharp: 0, soft: 0 }
+          rememberWash(washKey, w)
+          if (!cancelled) setMeasured({ key: washKey, art: artKey, wash: w })
+        })
+      }
       const animated =
         // Settings > Theme > Respect reduced motion and the system setting (theme/motion.ts), and
         // the look's own Motion off.
@@ -242,22 +277,25 @@ export function LookBackdrop({
       }
     }
     let stop: (() => void) | undefined
+    let cancelled = false
     const idle = window.requestIdleCallback(() => (stop = begin()), { timeout: 150 })
     return () => {
+      cancelled = true
       window.cancelIdleCallback(idle)
       stop?.()
     }
     // lookKey stands for the look's drawing values.
-  }, [size, picture, withEffect, lookKey, accent, colors.body, colors.text, colors.dimmed])
+  }, [size, picture, withEffect, lookKey, accent, colors.body, colors.text, colors.dimmed, washKey])
 
   // A scene's blur is CSS (a picture's is baked in when drawn); the slight scale hides the soft edge.
   const cssBlur = bg.kind === 'scene' && bg.blur > 0
-  const dim = Math.max(bg.dim, wash)
   return (
     <div
       ref={host}
       className="relay-backdrop"
       data-fixed={fixed || undefined}
+      // The art fades in with its first frame (it shows washed for the worst case until measured).
+      data-ready={drawn || undefined}
       data-testid="look-backdrop"
       style={{ background: colors.body }}
       aria-hidden
@@ -271,7 +309,7 @@ export function LookBackdrop({
       {dim > 0 ? (
         <div
           className="relay-backdrop-dim"
-          data-wash={wash}
+          data-wash={`${wash.sharp} ${wash.soft}`}
           style={{ background: colors.body, opacity: dim }}
         />
       ) : null}

@@ -9,10 +9,12 @@ import './look.css'
  * background behind the whole window. The default look writes nothing and draws nothing.
  */
 export function ShellLookLayer({ target }: { target: RefObject<HTMLElement | null> }) {
-  const { look, scheme, colors, accent } = useAppliedLook()
+  // A theme switch changes the palette and the look at once: the look (attributes, tokens, art)
+  // lands a render later, so the two restyles of the whole window take a frame each.
+  const { look, scheme, colors, accent } = useDeferredValue(useAppliedLook())
   useLayoutEffect(() => {
-    if (target.current) applyLook(target.current, look, scheme, colors)
-  }, [target, look, scheme, colors])
+    if (target.current) applyLook(target.current, look, scheme, colors, accent)
+  }, [target, look, scheme, colors, accent])
   if (look.background.kind === 'none') return null
   return <LookBackdrop look={look} colors={colors} accent={accent} fixed />
 }

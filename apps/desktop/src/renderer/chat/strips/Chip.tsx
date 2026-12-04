@@ -9,6 +9,8 @@ import {
   IconSubtask,
 } from '@tabler/icons-react'
 import type { WorkerState } from '@evaos/chat-core/activity'
+import { useLookPart } from '../../theme/theme-config'
+import { Spinner } from '../Spinner'
 
 /*
  * Run chips, presentational only (strips.css styles them). Worker sessions show as `WorkerChip`s in
@@ -19,9 +21,11 @@ import type { WorkerState } from '@evaos/chat-core/activity'
 
 export type SubagentState = 'running' | 'done' | 'failed'
 
-/** Spinner while running, a check when done, an alert when failed. */
+/** Spinner while running (Relay's ring, or the look's dot grid); a check when done, alert if failed. */
 export function SubagentStateIcon({ state }: { state: SubagentState }) {
-  if (state === 'running') return <span className="eva-spinner" aria-hidden="true" />
+  const dots = useLookPart((l) => l.motion.spinner === 'dots')
+  if (state === 'running')
+    return dots ? <Spinner label="Running" /> : <span className="eva-spinner" aria-hidden="true" />
   if (state === 'failed') return <IconAlertCircle size={12} aria-hidden="true" />
   return <IconCheck size={12} aria-hidden="true" />
 }

@@ -11,6 +11,7 @@ import {
   THEME_SURFACES as SURFACE_STYLES,
 } from '@evaos/contract'
 import type { ColorScheme, SemanticColors } from '@relay/widget-runtime/theme'
+import { mixHex, readableToward } from './readable'
 
 /**
  * The shell look: what sits behind the window (background art and its effect), how the shell's
@@ -295,6 +296,14 @@ const mix = (color: string, amount: number): string =>
   amount >= 1 ? color : `color-mix(in srgb, ${color} ${Math.round(amount * 100)}%, transparent)`
 
 /**
+ * A surface over the art: `color` at `amount`, or at `--relay-need` when that is more. The art's
+ * own dim stops short of washing the picture out (LookBackdrop); the surfaces words sit on make up
+ * the rest of what the scheme's text needs, so they read and the art still shows around them.
+ */
+const over = (color: string, amount: number): string =>
+  `color-mix(in srgb, ${color} calc(max(${amount}, var(--relay-need, 0)) * 100%), transparent)`
+
+/**
  * The look's tokens for one scope (the window's shell, or the editor's preview window). Empty for
  * the default look, so the shell keeps every value it had. The shell's CSS reads:
  * - `--relay-sidebar` (+ `-filter`): the sidebar's own panel over a background.
@@ -306,6 +315,9 @@ const mix = (color: string, amount: number): string =>
  * - `--relay-filter`: backdrop filter for every glass surface.
  * - `--relay-chat-tint`, `--relay-chat-blur`: the chat's text backdrop.
  * - `--relay-footer`: the scrim under the footer's words over a background.
+ * - `--relay-accent-text`: accent words (links, waiting tags, the open nav row), contrast-checked.
+ * - `--relay-need` (set by LookBackdrop, not here): the wash the art still owes the text, which
+ *   the surfaces over it (`over` above) take up.
  * - `--relay-hazard`: the hazard stripe pattern.
  * - `--relay-motion-*` (MOTION above): durations, easing, rise and spinner turn for the motion
  *   level; read with today's values as fallback.
@@ -316,6 +328,7 @@ export function lookStyle(
   look: ShellLook,
   scheme: ColorScheme,
   colors: SemanticColors,
+  accent: string,
 ): Record<string, string> {
   const vars: Record<string, string> = {}
   if (look.decorations.hazardStripes) {
@@ -329,15 +342,26 @@ export function lookStyle(
   if (glass) {
     const tint = look.surface.tint[scheme]
     const opacity = look.surface.opacity
-    const panel = mix(tint, opacity)
+    const panel = over(tint, opacity)
     const dark = scheme === 'dark'
     // Inside a glass panel nothing stacks another fill: inner surfaces are a faint wash of the
     // text color, and inner hairlines go (one hairline per surface, on the panel itself).
     const wash = `color-mix(in srgb, ${colors.text} ${dark ? 7 : 5}%, transparent)`
     Object.assign(vars, {
       '--relay-pane': panel,
-      '--relay-panel': mix(tint, Math.min(1, opacity + 0.15)),
+      // The chat's card at the look's own opacity, so the art shows through it; the words get
+      // what the art still needs from a feathered column behind them (look.css), only as much
+      // more as the card's own tint leaves: 1 - (1 - need) / (1 - opacity).
+      '--relay-pane-plain': mix(tint, opacity),
+      '--relay-card-column':
+        opacity >= 0.99
+          ? 'transparent'
+          : `color-mix(in srgb, ${tint} calc(max(0, 1 - (1 - var(--relay-need, 0)) / ${(1 - opacity).toFixed(3)}) * 100%), transparent)`,
+      '--relay-panel': over(tint, Math.min(1, opacity + 0.15)),
       '--relay-panel-border': `color-mix(in srgb, ${colors.text} ${dark ? 14 : 12}%, transparent)`,
+      // The chat header's line and its notch's outline (look.css): the hairline over the tint,
+      // opaque, so strokes that meet never darken where they overlap.
+      '--relay-notch-line': `color-mix(in srgb, ${colors.text} ${dark ? 14 : 12}%, ${tint})`,
       // Rows (bubbles, tool rows, chips): a darker translucent pill in dark, a wash in light.
       '--relay-row': dark
         ? mix(`color-mix(in srgb, #000 35%, ${tint})`, Math.min(1, opacity + 0.1))
@@ -374,7 +398,7 @@ export function lookStyle(
     Object.assign(vars, {
       '--eva-chrome': 'transparent',
       // The footer's scrim (look.css): its words stay readable over the art.
-      '--relay-footer': mix(colors.body, 0.6),
+      '--relay-footer': over(colors.body, 0.6),
     })
     if (!glass) {
       // Solid panels over the art: the surface colors as they are, opaque.
@@ -383,7 +407,9 @@ export function lookStyle(
       vars['--relay-panel-border'] = colors.border
     }
     if (text && look.chatBackdrop.enabled) {
-      vars['--relay-chat-tint'] = mix(colors.body, look.chatBackdrop.opacity)
+      // Tinted like the glass (a light look's rose or mint, not plain white) when there is glass.
+      const tint = glass ? look.surface.tint[scheme] : colors.body
+      vars['--relay-chat-tint'] = over(tint, look.chatBackdrop.opacity)
       vars['--relay-chat-blur'] = `blur(${look.chatBackdrop.blur}px)`
     }
   }
@@ -395,15 +421,20 @@ export function lookStyle(
       '--relay-page-filter': 'var(--relay-filter, none)',
     })
   } else if (glass) {
-    vars['--relay-pane-app'] = 'var(--relay-pane)'
+    vars['--relay-pane-app'] = 'var(--relay-pane-plain)'
     vars['--relay-pane-app-filter'] = 'var(--relay-filter)'
   } else if (backdrop) {
     vars['--relay-pane-app'] = colors.body
   }
   if (glass || backdrop) {
     // Accent words (links, "Waiting on you", the open nav row) over art or glass: the accent pulled
-    // toward the text color, so it reads on any backing; placeholders as dimmed as other quiet text.
-    const accentText = `color-mix(in srgb, var(--mantine-primary-color-filled) 55%, ${colors.text})`
+    // toward the text color just enough to read on the panel and on the open nav row's accent
+    // wash, with room for the art under the glass; placeholders as dimmed as other quiet text.
+    const base = glass ? look.surface.tint[scheme] : colors.body
+    const backs = [colors.body, base, mixHex(accent, base, 0.24) ?? base]
+    const accentText =
+      readableToward(accent, colors.text, backs, 5) ??
+      `color-mix(in srgb, var(--mantine-primary-color-filled) 55%, ${colors.text})`
     vars['--relay-accent-text'] = accentText
     vars['--mantine-color-anchor'] = accentText
     vars['--mantine-color-placeholder'] = colors.dimmed
@@ -428,12 +459,24 @@ export function clearedLookVars(
     decorations: { hazardStripes: true, cornerBrackets: true },
     motion: { level: 'full', spinner: 'dots' },
   }
+  // Any accent: only the names matter here.
   const names = new Set([
+    '--relay-need',
     ...Object.keys(
-      lookStyle({ ...all, layout: { panels: 'floating', chat: 'text' } }, scheme, colors),
+      lookStyle(
+        { ...all, layout: { panels: 'floating', chat: 'text' } },
+        scheme,
+        colors,
+        '#888888',
+      ),
     ),
     ...Object.keys(
-      lookStyle({ ...all, layout: { panels: 'floating', chat: 'card' } }, scheme, colors),
+      lookStyle(
+        { ...all, layout: { panels: 'floating', chat: 'card' } },
+        scheme,
+        colors,
+        '#888888',
+      ),
     ),
   ])
   return Object.fromEntries(
@@ -471,8 +514,9 @@ export function applyLook(
   look: ShellLook,
   scheme: ColorScheme,
   colors: SemanticColors,
+  accent: string,
 ): void {
-  const vars = lookStyle(look, scheme, colors)
+  const vars = lookStyle(look, scheme, colors, accent)
   for (const name of applied.get(el) ?? []) {
     if (!(name in vars)) el.style.removeProperty(name)
   }

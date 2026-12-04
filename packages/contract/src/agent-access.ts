@@ -266,7 +266,30 @@ export const THEME_PRIMARY_COLORS = [
 
 /** Settings > Theme > Look: the shell's background, its effect, surfaces and label style. */
 export const THEME_BACKGROUND_KINDS = ['none', 'image', 'scene'] as const
-export const THEME_SCENES = ['forest', 'mecha', 'koi', 'dusk'] as const
+/** The painted scenes (Canvas 2D) and the animated shader scenes (WebGL, theme/anim). */
+export const THEME_PAINTED_SCENES = ['forest', 'mecha', 'koi', 'dusk'] as const
+export const THEME_ANIM_SCENES = [
+  'aurora',
+  'creek',
+  'glyph-rain',
+  'koi-pond',
+  'glyph-meadow',
+  'ripples',
+  'night-sea',
+  'topo',
+] as const
+export const THEME_SCENES = [...THEME_PAINTED_SCENES, ...THEME_ANIM_SCENES] as const
+/** An animated scene's colors: the theme's own ramp, its accent ramp, or a named colourway. */
+export const THEME_ANIM_PALETTES = [
+  'theme',
+  'accent',
+  'mono',
+  'golden',
+  'aegean',
+  'terracotta',
+  'laurel',
+] as const
+export const THEME_ANIM_DITHERS = ['bayer', 'blue', 'ign'] as const
 export const THEME_EFFECTS = ['none', 'dither', 'ascii', 'pixelate', 'crt'] as const
 export const THEME_SURFACES = ['solid', 'glass'] as const
 export const THEME_LABEL_STYLES = ['normal', 'mono'] as const
@@ -350,9 +373,55 @@ const FIXED_SETTINGS = {
   'theme.backgroundScene': {
     title: 'Background scene',
     description:
-      'The animated scene a scene background shows: forest (Forest Glass), mecha (Mecha Hangar), koi (Koi Pond) or dusk (Dusk Observatory).',
+      'The animated scene a scene background shows. Painted: forest (Forest Glass), mecha (Mecha Hangar), koi (Koi Pond) or dusk (Dusk Observatory). Shader art in the theme colors: aurora, creek, glyph-rain, koi-pond (glyph koi), glyph-meadow, ripples (follow the cursor), night-sea or topo (halftone contours). Picking a shader scene resets theme.backgroundAnim.* to that scene\'s defaults, keeping the palette.',
     section: 'Theme',
     value: z.enum(THEME_SCENES),
+  },
+  'theme.backgroundAnim.speed': {
+    title: 'Scene speed',
+    description: 'Shader scenes: how fast the scene moves, 0 (still) to 3 (1 is normal).',
+    section: 'Theme',
+    value: z.number().min(0).max(3),
+  },
+  'theme.backgroundAnim.density': {
+    title: 'Scene density',
+    description: 'Shader scenes: how much is going on (stars, glyphs, fish, ripples), 0 to 1.',
+    section: 'Theme',
+    value: z.number().min(0).max(1),
+  },
+  'theme.backgroundAnim.size': {
+    title: 'Scene pixel size',
+    description:
+      "Shader scenes: the art's pixel, glyph cell or dot size in px, 2 to 28, kept within the scene's own range.",
+    section: 'Theme',
+    value: z.number().int().min(2).max(28),
+  },
+  'theme.backgroundAnim.levels': {
+    title: 'Scene colors',
+    description: 'Shader scenes: how many colors of the palette the art uses, 2 to 8.',
+    section: 'Theme',
+    value: z.number().int().min(2).max(8),
+  },
+  'theme.backgroundAnim.palette': {
+    title: 'Scene palette',
+    description:
+      "Shader scenes: theme (the theme's page, accent and text colors), accent (dark to light through the accent), or a colourway: mono, golden, aegean, terracotta, laurel.",
+    section: 'Theme',
+    value: z.enum(THEME_ANIM_PALETTES),
+  },
+  'theme.backgroundAnim.dither': {
+    title: 'Scene dither pattern',
+    description:
+      'Shader scenes with dithering (aurora, creek, night-sea): bayer (ordered), blue (blue noise) or ign (interleaved gradient noise).',
+    section: 'Theme',
+    value: z.enum(THEME_ANIM_DITHERS),
+  },
+  'theme.backgroundAnim.calm': {
+    title: 'Scene calm column',
+    description:
+      'Shader scenes: how much the motion quiets behind the chat column, 0 (not at all) to 1.',
+    section: 'Theme',
+    value: z.number().min(0).max(1),
   },
   'theme.backgroundDim': {
     title: 'Background dim',
