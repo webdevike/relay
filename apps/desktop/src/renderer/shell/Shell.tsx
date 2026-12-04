@@ -1,5 +1,5 @@
 import './shell.css'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 import { GAP } from '@evaos/shell-core'
 import { TestOverlay, useTestOverlayOpener } from '../overlay/TestOverlay'
 import { ShellLookLayer } from '../theme/ShellLookLayer'
@@ -13,7 +13,9 @@ export function Shell() {
   const state = useLayout((s) => s.state)
   const [overlayOpen, setOverlayOpen] = useState(false)
   useTestOverlayOpener(() => setOverlayOpen(true))
-  const shellRef = useRef<HTMLDivElement>(null)
+  // The look writes onto the shell root from a child's layout effect, which runs before this
+  // element's ref attaches: held in state, so the mount commit re-renders with it (before paint).
+  const [shellEl, setShellEl] = useState<HTMLDivElement | null>(null)
 
   // Widths go to CSS variables imperatively, never through React state per frame (Pitfall 8).
   useLayoutEffect(() => {
@@ -57,8 +59,8 @@ export function Shell() {
   }, [])
 
   return (
-    <div className="eva-shell" data-testid="shell" data-sidebar-state={state} ref={shellRef}>
-      <ShellLookLayer target={shellRef} />
+    <div className="eva-shell" data-testid="shell" data-sidebar-state={state} ref={setShellEl}>
+      <ShellLookLayer target={shellEl} />
       <div className="eva-shell-body">
         <SidebarColumn />
         {state === 'open' ? <Grip /> : null}
