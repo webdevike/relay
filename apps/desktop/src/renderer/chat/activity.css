@@ -180,9 +180,17 @@
   :scope[data-look-motion]:not([data-look-motion='off']) .eva-streaming-dot {
     animation: relay-breathe calc(var(--relay-motion-base) * 8) ease-in-out infinite;
   }
-  /* Motion off (the look's level) stills everything here, and Relay's typing dots with it. */
+  /* Motion off (the look's level) stills everything here: Relay's typing dots and spinners too. */
   :scope[data-look-motion='off']
-    :is(.relay-dots > span, .relay-activity-step, .eva-row-inner, .eva-typing > span) {
+    :is(
+      .relay-dots > span,
+      .relay-activity-step,
+      .eva-row-inner,
+      .eva-typing > span,
+      .eva-spinner,
+      .eva-cl-spinner
+    ),
+  :scope[data-look-motion='off'] .relay-ring::after {
     animation: none;
   }
 }
@@ -208,7 +216,8 @@ html[data-eva-motion='off'] [data-look-motion] {
   --eva-dur-fast: 0s !important;
   --eva-dur-slide: 0s !important;
 }
-html[data-eva-motion='off'] .relay-dots > span {
+html[data-eva-motion='off'] :is(.relay-dots > span, .eva-spinner, .eva-typing > span),
+html[data-eva-motion='off'] .relay-ring::after {
   animation: none;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -220,6 +229,7 @@ html[data-eva-motion='off'] .relay-dots > span {
     --eva-dur-slide: 0s !important;
   }
   .relay-dots > span,
+  .relay-ring::after,
   [data-look-motion] .eva-streaming-dot {
     animation: none;
   }

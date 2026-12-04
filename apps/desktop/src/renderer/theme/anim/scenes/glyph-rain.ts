@@ -29,7 +29,8 @@ void main() {
     inten = max(inten, on * tr);
   }
   float gi = 1.0 + floor(hash(cell + floor(u_time * 0.7 + hash(cell) * 9.0)) * (u_glyphs - 1.0));
-  float a = inten > 0.02 ? glyph(gi, local) : 0.0;
+  // Clear of the window's top band (tab strip and chat header), fading in below it.
+  float a = inten > 0.02 ? glyph(gi, local) * smoothstep(72.0 * u_dpr, 120.0 * u_dpr, f.y) : 0.0;
   gl_FragColor = vec4(mix(u_pal[0], ramp(0.2 + 0.8 * inten * mix(0.6, 1.0, calm)), a), 1.0);
 }`,
 }

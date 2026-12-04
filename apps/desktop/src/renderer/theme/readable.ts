@@ -82,20 +82,42 @@ export function mixHex(a: string, b: string, share: number): string | null {
 }
 
 /**
- * `color` pulled toward `toward` (the scheme's text) just far enough to read at `ratio` on every
- * backing: `share` of `color` at most, less in 5% steps. Null when a color is not #rrggbb.
+ * The worst backing text may sit on over washed art: the body color pulled toward the text color
+ * as far as `dimmed` still reads at `ratio` on it (the art is washed until the scheme's dimmed text
+ * reads at 4.5:1, so any part of it can be that close to the text). Null when a color is not
+ * #rrggbb.
+ */
+export function worstBacking(
+  body: string,
+  text: string,
+  dimmed: string,
+  ratio = 4.5,
+): string | null {
+  let worst = body
+  for (let s = 0.02; s < 1; s += 0.02) {
+    const b = mixHex(text, body, s)
+    if (b === null) return null
+    if ((contrast(dimmed, b) ?? 0) < ratio) break
+    worst = b
+  }
+  return worst
+}
+
+/**
+ * `color` pulled toward `toward` (the scheme's text) just far enough to read on every backing at
+ * that backing's ratio: `share` of `color` at most, less in 5% steps. Null when a color is not
+ * #rrggbb.
  */
 export function readableToward(
   color: string,
   toward: string,
-  backs: string[],
-  ratio: number,
+  backs: ReadonlyArray<readonly [back: string, ratio: number]>,
   share = 0.55,
 ): string | null {
   for (let s = share; s > 0; s -= 0.05) {
     const c = mixHex(color, toward, s)
     if (c === null) return null
-    if (backs.every((b) => (contrast(c, b) ?? 0) >= ratio)) return c
+    if (backs.every(([b, ratio]) => (contrast(c, b) ?? 0) >= ratio)) return c
   }
   return toward
 }
@@ -119,8 +141,19 @@ export async function sampleArt(source: ImageBitmapSource): Promise<ArtSample | 
   const shrink = (resizeQuality: ResizeQuality) =>
     createImageBitmap(source, { resizeWidth: w, resizeHeight: h, resizeQuality })
   try {
-    g.drawImage(source, 0, 0, c.width, c.height)
-    return g.getImageData(0, 0, c.width, c.height).data
+    const bitmaps = await Promise.all([shrink('low'), shrink('high')])
+    // Read back once the art is out and the switch's first frames are drawn: earlier, the read
+    // waits on the GPU for them (tens of ms on the main thread).
+    await new Promise<void>((resolve) =>
+      setTimeout(() => requestIdleCallback(() => resolve()), 300),
+    )
+    const [sharp, soft] = bitmaps.map((bitmap) => {
+      const g = new OffscreenCanvas(w, h).getContext('2d', { willReadFrequently: true })
+      g?.drawImage(bitmap, 0, 0)
+      bitmap.close()
+      return g ? g.getImageData(0, 0, w, h).data : null
+    })
+    return sharp && soft ? { sharp, soft } : null
   } catch {
     // A picture without CORS taints the canvas: no sample, no automatic wash.
     return null

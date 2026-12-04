@@ -19,13 +19,14 @@
 .relay-backdrop[data-fixed] {
   position: fixed;
 }
-/* Hidden until its wash is known (LookBackdrop data-ready), then faded in: never shown unwashed. */
+/* Shown once its first frame is drawn (LookBackdrop data-ready), washed at the worst guess until
+   measured; the dim eases to the measured wash. Both fade fast, and not at all without motion. */
 .relay-backdrop-art {
   display: block;
   width: 100%;
   height: 100%;
   opacity: 0;
-  transition: opacity var(--relay-motion-base, 240ms) ease-out;
+  transition: opacity var(--relay-motion-fast, 120ms) ease-out;
 }
 .relay-backdrop[data-ready] > .relay-backdrop-art {
   opacity: 1;
@@ -33,6 +34,15 @@
 .relay-backdrop-dim {
   position: absolute;
   inset: 0;
+  transition: opacity var(--relay-motion-base, 240ms) ease-out;
+}
+html[data-eva-motion='off'] :is(.relay-backdrop-art, .relay-backdrop-dim) {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.relay-backdrop-art, .relay-backdrop-dim) {
+    transition: none;
+  }
 }
 
 @scope ([data-look-scope]) to (:scope [data-look-scope]) {
@@ -91,6 +101,37 @@
     background: var(--relay-row);
     box-shadow: none;
   }
+  /* A tool pane is one glass surface: its header and body clear, one fill and blur behind both
+     (two blurred layers meeting draw a seam). Docked with the chat on its card the sheet is the
+     glass, so the pane only adds the column's tint (--relay-tool-fill below). */
+  :scope[data-look-surface='glass'] .dockview-theme-relay .dv-groupview[data-pane-kind='tool'] {
+    position: relative;
+    isolation: isolate;
+  }
+  :scope[data-look-surface='glass'][data-look-surface]
+    .dockview-theme-relay
+    .dv-groupview[data-pane-kind='tool']
+    > :is(.dv-content-container, .dv-tabs-and-actions-container) {
+    background: transparent;
+    backdrop-filter: none;
+  }
+  :scope[data-look-surface='glass']
+    .dockview-theme-relay
+    .dv-groupview[data-pane-kind='tool']::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: var(--relay-tool-fill, var(--relay-pane));
+    backdrop-filter: var(--relay-tool-filter, var(--relay-filter));
+    border-radius: var(--relay-tool-pane-radius, var(--eva-card-radius));
+    pointer-events: none;
+  }
+  :scope[data-look-surface='glass']
+    .dockview-theme-relay
+    .dv-groupview[data-pane-kind='tool'][data-top]::before {
+    top: var(--eva-tab-strip-h);
+  }
   /* The ask card's bottom hangs 18px behind the composer (chat/stack/stack.css); a glass composer
      would show it through, so it stops at the composer's edge. */
   :scope[data-look-surface='glass'] .eva-stack-card {
@@ -108,9 +149,7 @@
     .eva-app-panel[data-app-kind='chat']
     .eva-chat-header:has(> .eva-as-notch) {
     /* Half the notch plus its fillet, less the fillet ring's first pixel (it starts 1px in). */
-    --relay-notch-gap: calc(
-      min(var(--eva-control-xs) * 4, 25%) + var(--mantine-spacing-xs) - 1px
-    );
+    --relay-notch-gap: calc(min(var(--eva-control-xs) * 4, 25%) + var(--mantine-spacing-xs) - 1px);
     border-bottom-color: transparent;
     background:
       linear-gradient(var(--relay-notch-line), var(--relay-notch-line)) left bottom /
@@ -197,6 +236,9 @@
   :scope[data-look-panels='floating'][data-sidebar-state='open'] .eva-tiling {
     margin-left: var(--eva-gap);
   }
+  :scope[data-look-panels='floating'] .eva-tiling {
+    margin-bottom: var(--eva-gap);
+  }
   :scope[data-look-panels='floating'] .eva-grip-sidebar {
     left: var(--eva-sidebar-w);
   }
@@ -208,6 +250,21 @@
     background: var(--relay-pane, var(--eva-c-background));
     backdrop-filter: var(--relay-filter, none);
     border: 1px solid var(--relay-panel-border, var(--eva-c-border));
+    border-radius: var(--eva-card-radius);
+  }
+  /* Without floating cards the rail sits beside the column, past its full tint (the text backdrop,
+     or the glass card's column): it gets that tint and blur itself, a soft unlined block. */
+  :scope[data-look-chat-backdrop]:not([data-look-panels='floating']) .eva-pins-rail,
+  :scope[data-look-surface='glass'][data-look-backdrop]:not([data-look-chat='text']):not(
+      [data-look-panels='floating']
+    )
+    .eva-pins-rail {
+    bottom: auto;
+    max-height: calc(100% - var(--eva-space-md) * 2);
+    padding: var(--mantine-spacing-sm);
+    box-sizing: border-box;
+    background: var(--relay-chat-tint);
+    backdrop-filter: var(--relay-chat-blur);
     border-radius: var(--eva-card-radius);
   }
 
@@ -224,21 +281,22 @@
     border: 0;
     border-radius: 0;
   }
-  /* The sheet is the glass at the look's own opacity, so the art shows; what the words still need
-     comes from the chat's column (below), the tool panes' own tint and the footer's scrim. */
+  /* The sheet is a clear tint, unblurred, so the art shows sharp; what the words still need comes
+     from the chat's blurred column (below), the tool panes' own glass and the footer's scrim. */
   :scope[data-look-panels='docked']:not([data-look-chat='text']) .eva-tiling {
     background: var(--relay-pane-plain, var(--relay-pane, var(--eva-c-background)));
-    backdrop-filter: var(--relay-filter, none);
   }
   :scope[data-look-panels='docked']:not([data-look-chat='text']) > .eva-footer {
     background:
       linear-gradient(to top, var(--relay-footer, transparent) 55%, transparent),
       var(--relay-pane-plain, var(--relay-pane, var(--eva-c-background)));
-    backdrop-filter: var(--relay-filter, none);
   }
   :scope[data-look-panels='docked'] .eva-tiling {
     margin-right: 0;
     margin-left: 0;
+  }
+  :scope[data-look-panels='docked'] .dockview-theme-relay .dv-groupview {
+    --relay-tool-pane-radius: 0;
   }
   :scope[data-look-panels='docked'][data-look-panels]
     .dockview-theme-relay
@@ -255,9 +313,8 @@
   }
   :scope[data-look-panels='docked']:not([data-look-chat='text'])
     .dockview-theme-relay
-    .dv-groupview[data-pane-kind='tool']
-    > :is(.dv-content-container, .dv-tabs-and-actions-container) {
-    background: var(--relay-card-column, transparent);
+    .dv-groupview[data-pane-kind='tool'] {
+    --relay-tool-fill: var(--relay-card-column, transparent);
   }
   /* The chat pane and a tool pane beside it would each draw their own edge a gap apart (two
      parallel lines on the one sheet): the tool pane's edge is the divider. */
@@ -276,14 +333,16 @@
   /*
    * Text backdrop: a feathered blur column behind the chat's messages and composer, so the words
    * never sit straight on busy art. A soft edge (mask), never a hard panel. On a glass chat card
-   * (any layout but Text) the same column, unblurred, carries what the card's own tint leaves of
-   * the art's need (--relay-card-column), so the card stays clear glass around the words.
+   * (any layout but Text) the same column, 480px wider than the words and blurred like the glass,
+   * carries what the card's clear tint leaves of the art's need (--relay-card-column), so the card
+   * stays clear around the words.
    */
   :scope[data-look-surface='glass'][data-look-backdrop]:not([data-look-chat='text'])
     .eva-app-panel[data-app-kind='chat']
     .eva-chat {
     --relay-chat-tint: var(--relay-card-column);
-    --relay-chat-blur: none;
+    --relay-chat-blur: var(--relay-filter);
+    --relay-column-span: min(100%, calc(var(--eva-chat-column-w) + 480px));
   }
   :scope[data-look-chat-backdrop] .eva-chat,
   :scope[data-look-surface='glass'][data-look-backdrop]:not([data-look-chat='text'])
@@ -302,14 +361,15 @@
     top: 0;
     bottom: 0;
     left: 50%;
-    width: min(100%, calc(var(--eva-chat-column-w) + 480px));
+    width: var(--relay-column-span, 100%);
     transform: translateX(-50%);
     background: var(--relay-chat-tint);
     backdrop-filter: var(--relay-chat-blur);
-    /* The feather fills the room beside the column (up to 240px a side, at least 64px), so the
-       full tint starts only at the words and the edge never reads as a panel. Eased stops (a
-       smoothstep), so the ramp has no visible start or end line. */
-    --relay-feather: clamp(64px, calc((100% - var(--eva-chat-column-w)) / 2), 240px);
+    /* The feather fills all the room beside the column (at least 64px; on a glass card the column
+       spans 480px more than the words), so the full tint starts only at the words and the edge
+       never reads as a panel. Eased stops (a smoothstep), so the ramp has no visible start or end
+       line; top and bottom ease the same way. */
+    --relay-feather: max(64px, calc((100% - var(--eva-chat-column-w)) / 2));
     mask-image:
       linear-gradient(
         to right,
@@ -335,7 +395,10 @@
         rgb(0 0 0 / 0.5) 32px,
         rgb(0 0 0 / 0.84) 48px,
         #000 64px,
-        #000 calc(100% - 24px),
+        #000 calc(100% - 64px),
+        rgb(0 0 0 / 0.84) calc(100% - 48px),
+        rgb(0 0 0 / 0.5) calc(100% - 32px),
+        rgb(0 0 0 / 0.16) calc(100% - 16px),
         transparent
       );
     mask-composite: intersect;

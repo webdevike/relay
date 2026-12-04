@@ -7,7 +7,10 @@ import { useLookPart } from '../theme/theme-config'
  */
 export function Spinner({ label }: { label: string }) {
   const style = useLookPart((l) => l.motion.spinner)
-  if (style === 'relay') return <Loader size={10} color="var(--eva-text-dim)" aria-label={label} />
+  if (style === 'relay')
+    return (
+      <Loader className="relay-ring" size={10} color="var(--eva-text-dim)" aria-label={label} />
+    )
   return (
     <span className="relay-dots" role="img" aria-label={label}>
       {Array.from({ length: 9 }, (_, i) => (

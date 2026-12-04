@@ -373,7 +373,7 @@ const FIXED_SETTINGS = {
   'theme.backgroundScene': {
     title: 'Background scene',
     description:
-      'The animated scene a scene background shows. Painted: forest (Forest Glass), mecha (Mecha Hangar), koi (Koi Pond) or dusk (Dusk Observatory). Shader art in the theme colors: aurora, creek, glyph-rain, koi-pond (glyph koi), glyph-meadow, ripples (follow the cursor), night-sea or topo (halftone contours). Picking a shader scene resets theme.backgroundAnim.* to that scene\'s defaults, keeping the palette.',
+      "The animated scene a scene background shows. Painted: forest (Forest Glass), mecha (Mecha Hangar), koi (Koi Pond) or dusk (Dusk Observatory). Shader art in the theme colors: aurora, creek, glyph-rain, koi-pond (glyph koi), glyph-meadow, ripples (follow the cursor), night-sea or topo (halftone contours). Picking a shader scene resets theme.backgroundAnim.* to that scene's defaults, keeping the palette.",
     section: 'Theme',
     value: z.enum(THEME_SCENES),
   },

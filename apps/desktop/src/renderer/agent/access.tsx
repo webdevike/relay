@@ -5,6 +5,8 @@ import { notifications } from '@mantine/notifications'
 import {
   AGENT_SETTING_KEYS,
   THEME_ACTIVITY_STYLES,
+  THEME_ANIM_DITHERS,
+  THEME_ANIM_PALETTES,
   THEME_BACKGROUND_KINDS,
   THEME_CHAT_LAYOUTS,
   THEME_COLOR_SCHEMES,
@@ -44,7 +46,8 @@ import {
   updateConfig,
   updateLook,
 } from '../theme/theme-config'
-import { STILLS, type ShellLook } from '../theme/look'
+import { STILLS, type AnimSettings, type ShellLook } from '../theme/look'
+import { ANIM_SCENES, isAnimScene, withScene } from '../theme/anim'
 import { invoke } from '../ipc'
 import {
   setHarness,
@@ -117,6 +120,7 @@ type LookKey = Extract<
   | 'theme.background'
   | 'theme.backgroundImage'
   | 'theme.backgroundScene'
+  | `theme.backgroundAnim.${keyof AnimSettings}`
   | 'theme.backgroundDim'
   | 'theme.backgroundBlur'
   | 'theme.backgroundEffect'
@@ -138,12 +142,21 @@ type LookKey = Extract<
 >
 
 type Look = ShellLook
+type LookSetting = { get: (l: Look) => unknown; set: (l: Look, v: never) => Look }
+
+/** One of a shader scene's settings (theme/anim), read and written as is. */
+function animSetting<K extends keyof AnimSettings>(key: K): LookSetting {
+  return {
+    get: (l) => l.background.anim[key],
+    set: (l, value: AnimSettings[K]) => ({
+      ...l,
+      background: { ...l.background, anim: { ...l.background.anim, [key]: value } },
+    }),
+  }
+}
 
 /** Each look setting as a read and a write of the theme's look (values already parsed). */
-const LOOK_SETTINGS: Record<
-  LookKey,
-  { get: (l: Look) => unknown; set: (l: Look, v: never) => Look }
-> = {
+const LOOK_SETTINGS: Record<LookKey, LookSetting> = {
   'theme.background': {
     get: (l) => l.background.kind,
     set: (l, kind: Look['background']['kind']) => ({ ...l, background: { ...l.background, kind } }),
@@ -154,11 +167,24 @@ const LOOK_SETTINGS: Record<
   },
   'theme.backgroundScene': {
     get: (l) => l.background.scene,
-    set: (l, scene: Look['background']['scene']) => ({
-      ...l,
-      background: { ...l.background, scene },
-    }),
+    set: (l, scene: Look['background']['scene']) => withScene(l, scene),
   },
+  'theme.backgroundAnim.speed': animSetting('speed'),
+  'theme.backgroundAnim.density': animSetting('density'),
+  'theme.backgroundAnim.size': {
+    get: (l) => l.background.anim.size,
+    // Kept within the current shader scene's own range.
+    set: (l, value: number) => {
+      const id = l.background.scene
+      const [min, max] = isAnimScene(id) ? ANIM_SCENES[id].sizeRange : [2, 28]
+      const size = Math.min(max, Math.max(min, value))
+      return { ...l, background: { ...l.background, anim: { ...l.background.anim, size } } }
+    },
+  },
+  'theme.backgroundAnim.levels': animSetting('levels'),
+  'theme.backgroundAnim.palette': animSetting('palette'),
+  'theme.backgroundAnim.dither': animSetting('dither'),
+  'theme.backgroundAnim.calm': animSetting('calm'),
   'theme.backgroundDim': {
     get: (l) => l.background.dim,
     set: (l, dim: number) => ({ ...l, background: { ...l.background, dim } }),
@@ -407,6 +433,8 @@ function optionsOf(key: AgentSettingKey): readonly string[] | undefined {
   if (key === 'theme.background') return THEME_BACKGROUND_KINDS
   if (key === 'theme.backgroundImage') return STILLS.map((s) => s.value)
   if (key === 'theme.backgroundScene') return THEME_SCENES
+  if (key === 'theme.backgroundAnim.palette') return THEME_ANIM_PALETTES
+  if (key === 'theme.backgroundAnim.dither') return THEME_ANIM_DITHERS
   if (key === 'theme.backgroundEffect') return THEME_EFFECTS
   if (key === 'theme.surface') return THEME_SURFACES
   if (key === 'theme.labels') return THEME_LABEL_STYLES

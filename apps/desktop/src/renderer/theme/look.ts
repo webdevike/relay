@@ -1,5 +1,7 @@
 import {
   THEME_ACTIVITY_STYLES as ACTIVITY_STYLES,
+  THEME_ANIM_DITHERS as ANIM_DITHERS,
+  THEME_ANIM_PALETTES as ANIM_PALETTES,
   THEME_BACKGROUND_KINDS as BACKGROUND_KINDS,
   THEME_CHAT_LAYOUTS as CHAT_LAYOUTS,
   THEME_EFFECTS as EFFECTS,
@@ -11,7 +13,8 @@ import {
   THEME_SURFACES as SURFACE_STYLES,
 } from '@evaos/contract'
 import type { ColorScheme, SemanticColors } from '@relay/widget-runtime/theme'
-import { mixHex, readableToward } from './readable'
+import { ANIM_SCENES, isAnimScene } from './anim'
+import { mixHex, readableToward, worstBacking } from './readable'
 
 /**
  * The shell look: what sits behind the window (background art and its effect), how the shell's
@@ -30,6 +33,14 @@ export const SCENE_LABELS: Record<SceneId, string> = {
   mecha: 'Mecha Hangar',
   koi: 'Koi Pond',
   dusk: 'Dusk Observatory',
+  aurora: 'Aurora',
+  creek: 'Creek',
+  'glyph-rain': 'Glyph rain',
+  'koi-pond': 'Koi pond (glyphs)',
+  'glyph-meadow': 'Glyph meadow',
+  ripples: 'Cursor ripples',
+  'night-sea': 'Night sea',
+  topo: 'Topo halftone',
 }
 
 /** Pictures that ship in the app: each scene's painted still (no motion), fitted like a photo. */
@@ -58,6 +69,24 @@ export const DITHER_MODES = ['bayer', 'diffuse'] as const
 export type DitherMode = (typeof DITHER_MODES)[number]
 export const DITHER_PALETTES = ['accent', 'mono', 'custom'] as const
 export type DitherPalette = (typeof DITHER_PALETTES)[number]
+export type AnimPalette = (typeof ANIM_PALETTES)[number]
+export type AnimDither = (typeof ANIM_DITHERS)[number]
+/** A shader scene's settings (theme/anim): picking a scene resets all but the palette. */
+export type AnimSettings = {
+  /** Scene time per second, 0 (still) to 3. */
+  speed: number
+  /** How much goes on, 0 to 1. */
+  density: number
+  /** Pixel, glyph cell or dot size, px, within the scene's own range (2 to 28 overall). */
+  size: number
+  /** Palette colors used, 2 to 8. */
+  levels: number
+  palette: AnimPalette
+  /** Dither threshold pattern, for the scenes that dither. */
+  dither: AnimDither
+  /** How much the motion quiets behind the chat column, 0 to 1. */
+  calm: number
+}
 
 export type SurfaceStyle = (typeof SURFACE_STYLES)[number]
 export type LabelStyle = (typeof LABEL_STYLES)[number]
@@ -82,6 +111,8 @@ export type ShellLook = {
     dim: number
     /** Blur on the picture itself, px. */
     blur: number
+    /** A shader scene's settings. */
+    anim: AnimSettings
   }
   effect: {
     kind: EffectKind
@@ -128,6 +159,10 @@ export const defaultLook: ShellLook = {
     position: 'center',
     dim: 0.15,
     blur: 0,
+    anim: {
+      ...ANIM_SCENES.aurora.defaults,
+      palette: 'theme',
+    },
   },
   effect: {
     kind: 'none',
@@ -173,6 +208,7 @@ export function parseLook(value: unknown): ShellLook {
   const d = defaultLook
   const v = obj(value)
   const bg = obj(v['background'])
+  const anim = obj(bg['anim'])
   const fx = obj(v['effect'])
   const dither = obj(fx['dither'])
   const ascii = obj(fx['ascii'])
@@ -193,16 +229,31 @@ export function parseLook(value: unknown): ShellLook {
     typeof ascii['charset'] === 'string' && ascii['charset'].length >= 2
       ? [...ascii['charset']].slice(0, 32).join('')
       : d.effect.ascii.charset
+  const scene = pick(SCENES, bg['scene'], d.background.scene)
+  // A shader scene saved without its settings starts from its own defaults.
+  const animBase = isAnimScene(scene)
+    ? { ...ANIM_SCENES[scene].defaults, palette: d.background.anim.palette }
+    : d.background.anim
+  const [sizeMin, sizeMax] = isAnimScene(scene) ? ANIM_SCENES[scene].sizeRange : [2, 28]
   return {
     background: {
       kind: pick(BACKGROUND_KINDS, bg['kind'], d.background.kind),
       image,
-      scene: pick(SCENES, bg['scene'], d.background.scene),
+      scene,
       motion: bool(bg['motion'], d.background.motion),
       fit: pick(BACKGROUND_FITS, bg['fit'], d.background.fit),
       position: pick(BACKGROUND_POSITIONS, bg['position'], d.background.position),
       dim: num(bg['dim'], 0, 0.9, d.background.dim),
       blur: num(bg['blur'], 0, 40, d.background.blur),
+      anim: {
+        speed: num(anim['speed'], 0, 3, animBase.speed),
+        density: num(anim['density'], 0, 1, animBase.density),
+        size: Math.round(num(anim['size'], sizeMin, sizeMax, animBase.size)),
+        levels: Math.round(num(anim['levels'], 2, 8, animBase.levels)),
+        palette: pick(ANIM_PALETTES, anim['palette'], animBase.palette),
+        dither: pick(ANIM_DITHERS, anim['dither'], animBase.dither),
+        calm: num(anim['calm'], 0, 1, animBase.calm),
+      },
     },
     effect: {
       kind: pick(EFFECTS, fx['kind'], d.effect.kind),
@@ -307,8 +358,8 @@ const over = (color: string, amount: number): string =>
  * The look's tokens for one scope (the window's shell, or the editor's preview window). Empty for
  * the default look, so the shell keeps every value it had. The shell's CSS reads:
  * - `--relay-sidebar` (+ `-filter`): the sidebar's own panel over a background.
- * - `--relay-pane`: tool panes; `--relay-pane-app` (+ `-filter`) the pane holding the chat;
- *   `--relay-page` (+ `-filter`) a page in that pane when the pane itself is clear.
+ * - `--relay-pane`: tool panes; `--relay-pane-app` the pane holding the chat (a clear tint on a
+ *   glass card); `--relay-page` (+ `-filter`) a page in that pane when the pane itself is clear.
  * - `--relay-panel` / `--relay-panel-border`: floating panels (composer, cards over the composer).
  * - `--relay-row`: rows in the chat (user bubbles, worker chips); `--relay-tool-row` and
  *   `-radius` give tool calls a row of their own (its padding is in look.css).
@@ -329,6 +380,8 @@ export function lookStyle(
   scheme: ColorScheme,
   colors: SemanticColors,
   accent: string,
+  /** The theme's primary color name: Mantine's unfilled controls read `--mantine-color-<name>-*`. */
+  primary: string,
 ): Record<string, string> {
   const vars: Record<string, string> = {}
   if (look.decorations.hazardStripes) {
@@ -349,14 +402,12 @@ export function lookStyle(
     const wash = `color-mix(in srgb, ${colors.text} ${dark ? 7 : 5}%, transparent)`
     Object.assign(vars, {
       '--relay-pane': panel,
-      // The chat's card at the look's own opacity, so the art shows through it; the words get
-      // what the art still needs from a feathered column behind them (look.css), only as much
-      // more as the card's own tint leaves: 1 - (1 - need) / (1 - opacity).
-      '--relay-pane-plain': mix(tint, opacity),
-      '--relay-card-column':
-        opacity >= 0.99
-          ? 'transparent'
-          : `color-mix(in srgb, ${tint} calc(max(0, 1 - (1 - var(--relay-need, 0)) / ${(1 - opacity).toFixed(3)}) * 100%), transparent)`,
+      // The chat's card (and the docked sheet): a clear sheet of the tint at half the look's
+      // opacity, unblurred, so the art shows sharp through it; the words get what the art still
+      // needs from a feathered, blurred column behind them (look.css), only as much more as the
+      // sheet's own tint leaves: 1 - (1 - need) / (1 - sheet).
+      '--relay-pane-plain': mix(tint, opacity / 2),
+      '--relay-card-column': `color-mix(in srgb, ${tint} calc(max(0, 1 - (1 - var(--relay-need, 0)) / ${(1 - opacity / 2).toFixed(3)}) * 100%), transparent)`,
       '--relay-panel': over(tint, Math.min(1, opacity + 0.15)),
       '--relay-panel-border': `color-mix(in srgb, ${colors.text} ${dark ? 14 : 12}%, transparent)`,
       // The chat header's line and its notch's outline (look.css): the hairline over the tint,
@@ -421,26 +472,72 @@ export function lookStyle(
       '--relay-page-filter': 'var(--relay-filter, none)',
     })
   } else if (glass) {
+    // The card is a clear tint (the words' column carries the rest); a page shown there brings
+    // the glass panel, as on the clear Text pane.
     vars['--relay-pane-app'] = 'var(--relay-pane-plain)'
-    vars['--relay-pane-app-filter'] = 'var(--relay-filter)'
+    vars['--relay-page'] = 'var(--relay-pane)'
+    vars['--relay-page-filter'] = 'var(--relay-filter)'
   } else if (backdrop) {
     vars['--relay-pane-app'] = colors.body
   }
   if (glass || backdrop) {
     // Accent words (links, "Waiting on you", the open nav row) over art or glass: the accent pulled
-    // toward the text color just enough to read on the panel and on the open nav row's accent
-    // wash, with room for the art under the glass; placeholders as dimmed as other quiet text.
+    // toward the text color just enough to read on the panel, on the worst the washed art may show
+    // through it (as close to the text as dimmed text allows), and on the open nav row's accent
+    // wash over either; placeholders as dimmed as other quiet text.
     const base = glass ? look.surface.tint[scheme] : colors.body
-    const backs = [colors.body, base, mixHex(accent, base, 0.24) ?? base]
+    const worst = worstBacking(colors.body, colors.text, colors.dimmed) ?? base
     const accentText =
-      readableToward(accent, colors.text, backs, 5) ??
-      `color-mix(in srgb, var(--mantine-primary-color-filled) 55%, ${colors.text})`
+      readableToward(accent, colors.text, [
+        [colors.body, 5],
+        [base, 5],
+        [worst, 5],
+        [mixHex(accent, base, 0.24) ?? base, 5],
+        [mixHex(accent, worst, 0.24) ?? worst, 4.6],
+      ]) ?? `color-mix(in srgb, var(--mantine-primary-color-filled) 55%, ${colors.text})`
     vars['--relay-accent-text'] = accentText
     vars['--mantine-color-anchor'] = accentText
     vars['--mantine-color-placeholder'] = colors.dimmed
     if (glass) vars['--eva-nav-active-fg'] = accentText
+    Object.assign(vars, accentMarks(look, scheme, colors, accent, primary))
   }
   return vars
+}
+
+/**
+ * A look over art or glass in a light scheme: Mantine's unfilled accent controls (outline, light,
+ * subtle, transparent: the scheme toggle, Undo, sample buttons) draw in
+ * --mantine-color-<primary>-outline / -light-color, the filled shade itself. Those two become the
+ * accent where it reads on the body, the panel and the worst washed art (4.5:1, as words), else
+ * the accent pulled toward the text just enough. Empty otherwise. The theme editor's draft scope
+ * sets them over its own Mantine variables too.
+ */
+export function accentMarks(
+  look: ShellLook,
+  scheme: ColorScheme,
+  colors: SemanticColors,
+  accent: string,
+  primary: string,
+): Record<string, string> {
+  const glass = look.surface.style === 'glass'
+  if (scheme !== 'light' || (!glass && look.background.kind === 'none')) return {}
+  const base = glass ? look.surface.tint[scheme] : colors.body
+  const worst = worstBacking(colors.body, colors.text, colors.dimmed) ?? base
+  const mark = readableToward(
+    accent,
+    colors.text,
+    [
+      [colors.body, 4.5],
+      [base, 4.5],
+      [worst, 4.5],
+    ],
+    1,
+  )
+  if (mark === null) return {}
+  return {
+    [`--mantine-color-${primary}-outline`]: mark,
+    [`--mantine-color-${primary}-light-color`]: mark,
+  }
 }
 
 /**
@@ -468,6 +565,7 @@ export function clearedLookVars(
         scheme,
         colors,
         '#888888',
+        'gray',
       ),
     ),
     ...Object.keys(
@@ -476,6 +574,7 @@ export function clearedLookVars(
         scheme,
         colors,
         '#888888',
+        'gray',
       ),
     ),
   ])
@@ -515,8 +614,9 @@ export function applyLook(
   scheme: ColorScheme,
   colors: SemanticColors,
   accent: string,
+  primary: string,
 ): void {
-  const vars = lookStyle(look, scheme, colors, accent)
+  const vars = lookStyle(look, scheme, colors, accent, primary)
   for (const name of applied.get(el) ?? []) {
     if (!(name in vars)) el.style.removeProperty(name)
   }

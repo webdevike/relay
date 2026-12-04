@@ -93,6 +93,9 @@ export const LOOK_PRESETS: LookPreset[] = [
     {
       primaryColor: 'green',
       primaryPalette: green,
+      // Shade 6 in both schemes with dark marks on fills: white on these greens is under 4.5:1.
+      primaryShade: { light: 6, dark: 6 },
+      autoContrast: true,
       defaultRadius: 'lg',
       semantic: {
         light: {
@@ -126,8 +129,8 @@ export const LOOK_PRESETS: LookPreset[] = [
       surface: {
         style: 'glass',
         tint: { light: '#f2f8f1', dark: '#10261a' },
-        opacity: 0.55,
-        blur: 18,
+        opacity: 0.45,
+        blur: 10,
       },
     },
   ),
@@ -174,8 +177,8 @@ export const LOOK_PRESETS: LookPreset[] = [
       surface: {
         style: 'glass',
         tint: { light: '#eef2fb', dark: '#0a1228' },
-        opacity: 0.55,
-        blur: 12,
+        opacity: 0.45,
+        blur: 10,
       },
       labels: 'mono',
       decorations: { hazardStripes: true, cornerBrackets: true },
@@ -187,6 +190,9 @@ export const LOOK_PRESETS: LookPreset[] = [
     {
       primaryColor: 'orange',
       primaryPalette: orange,
+      // Shade 6 in both schemes with dark marks on fills: white on these oranges is under 4.5:1.
+      primaryShade: { light: 6, dark: 6 },
+      autoContrast: true,
       defaultRadius: 'xl',
       semantic: {
         light: {
@@ -220,7 +226,7 @@ export const LOOK_PRESETS: LookPreset[] = [
       surface: {
         style: 'glass',
         tint: { light: '#ffffff', dark: '#12302a' },
-        opacity: 0.62,
+        opacity: 0.5,
         blur: 6,
       },
     },
@@ -231,6 +237,8 @@ export const LOOK_PRESETS: LookPreset[] = [
     {
       primaryColor: 'orange',
       primaryPalette: orange,
+      primaryShade: { light: 6, dark: 6 },
+      autoContrast: true,
       defaultRadius: 'xl',
       fontFamilyHeadings: '"New York", "Iowan Old Style", Georgia, serif',
       semantic: {
@@ -265,8 +273,8 @@ export const LOOK_PRESETS: LookPreset[] = [
       surface: {
         style: 'glass',
         tint: { light: '#fff6f0', dark: '#2a1430' },
-        opacity: 0.45,
-        blur: 22,
+        opacity: 0.4,
+        blur: 12,
       },
     },
   ),

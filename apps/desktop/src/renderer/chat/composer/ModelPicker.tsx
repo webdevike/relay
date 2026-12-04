@@ -156,6 +156,7 @@ export function ModelPicker({
       <EvaPopover.Target>
         <Button
           ref={anchor}
+          className="eva-model-trigger"
           variant="subtle"
           color="gray"
           size="compact-sm"

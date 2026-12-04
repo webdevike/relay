@@ -11,13 +11,17 @@ import {
 import { ActionIcon, Group, Title, Tooltip } from '@mantine/core'
 import {
   IconArrowsMaximize,
+  IconChevronLeft,
   IconChevronRight,
   IconEyeOff,
   IconFiles,
   IconFold,
+  IconLayoutSidebar,
+  IconLayoutSidebarRight,
   IconPlus,
   IconRefresh,
   IconSearch,
+  IconStack2,
   IconTextScan2,
   IconX,
 } from '@tabler/icons-react'
@@ -185,7 +189,7 @@ function PreviewFiles() {
 }
 
 function MiniWindow({ zoom, width, height }: { zoom: number; width: number; height: number }) {
-  const { look, scheme, colors, accent } = useLook()
+  const { look, scheme, colors, accent, primary } = useLook()
   const agent = useAssistants((s) => s.data?.agents[0] ?? null)
   const root = useRef<HTMLDivElement>(null)
   const body = useRef<HTMLDivElement>(null)
@@ -206,7 +210,7 @@ function MiniWindow({ zoom, width, height }: { zoom: number; width: number; heig
   const sidebar = useLayout((s) => s.sidebarWidth)
   const style = {
     ...clearedLookVars(scheme, colors),
-    ...lookStyle(look, scheme, colors),
+    ...lookStyle(look, scheme, colors, accent, primary),
     zoom,
     width,
     height,
@@ -226,7 +230,7 @@ function MiniWindow({ zoom, width, height }: { zoom: number; width: number; heig
       aria-hidden
     >
       {look.background.kind === 'none' ? null : (
-        <LookBackdrop look={look} colors={colors} accent={accent} />
+        <LookBackdrop look={look} scheme={scheme} colors={colors} accent={accent} />
       )}
       <div className="eva-shell-body">
         <aside className="eva-sidebar" data-sidebar-level="root">
@@ -276,9 +280,33 @@ function MiniWindow({ zoom, width, height }: { zoom: number; width: number; heig
             <div className="dv-content-container">
               <div className="eva-app-panel" data-app-kind="chat">
                 <section className="eva-chat">
+                  {/* The live header's parts (chat/ChatPane.tsx), drawn without its handlers and
+                      test ids: sidebar toggle, back crumb, the notch, Artifacts, tool panes. */}
                   <div className="eva-chat-header">
-                    <h2 className="eva-heading eva-chat-title">{agent?.title ?? 'Nova'}</h2>
+                    <ActionIcon variant="subtle" size="var(--eva-kit-control-sm)" tabIndex={-1}>
+                      <IconLayoutSidebar size="calc(var(--eva-font-size) * .875)" stroke={1.5} />
+                    </ActionIcon>
+                    <h2 className="eva-heading eva-chat-title">
+                      <span className="eva-as-crumb">
+                        <button type="button" className="eva-as-crumb-back" tabIndex={-1}>
+                          <IconChevronLeft stroke={2} aria-hidden />
+                        </button>
+                        <span className="eva-as-crumb-here eva-as-crumb-link">
+                          {agent?.title ?? 'Nova'}
+                        </span>
+                      </span>
+                    </h2>
                     {agent ? <AgentNotch id={agent.id} /> : null}
+                    <span className="eva-header-btn eva-ctx-btn">
+                      <IconStack2 size={15} stroke={1.5} aria-hidden />
+                    </span>
+                    <ActionIcon
+                      variant="subtle"
+                      className="eva-header-btn eva-chat-panel-toggle"
+                      tabIndex={-1}
+                    >
+                      <IconLayoutSidebarRight size={16} stroke={1.5} />
+                    </ActionIcon>
                   </div>
                   {agent ? <div className="eva-chat-notch-room" aria-hidden /> : null}
                   <WorkerChips workers={WORKERS} onOpen={noop} />
@@ -303,9 +331,24 @@ function MiniWindow({ zoom, width, height }: { zoom: number; width: number; heig
           <div className="relay-mini-side">
             <div className="dv-groupview" data-pane-kind="tool">
               <div className="dv-tabs-and-actions-container relay-mini-pane-head">
-                <span className="eva-tab" data-active="true">
-                  <span className="eva-label eva-tab-title">Files</span>
-                </span>
+                <div className="dv-scrollable">
+                  <div className="dv-tabs-container">
+                    <div className="dv-tab dv-active-tab">
+                      <div className="eva-pane-tab" data-active data-pane-tab>
+                        <IconFiles size={14} stroke={1.5} />
+                        <span className="eva-pane-tab-title">Files</span>
+                        <button
+                          type="button"
+                          className="eva-pane-tab-close"
+                          tabIndex={-1}
+                          aria-label="Close Files"
+                        >
+                          <IconX size={12} stroke={1.5} />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </div>
               <div className="dv-content-container">
                 <PreviewFiles />

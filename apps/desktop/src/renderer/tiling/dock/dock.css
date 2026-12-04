@@ -137,7 +137,6 @@
 .dockview-theme-relay .dv-groupview[data-pane-kind='app'] > .dv-content-container {
   box-sizing: border-box;
   background: var(--relay-pane-app, var(--eva-c-background));
-  backdrop-filter: var(--relay-pane-app-filter, none);
   border: 1px solid var(--eva-c-border);
   border-radius: var(--eva-card-radius);
   overflow: hidden;

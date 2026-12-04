@@ -1,5 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { SemanticColors } from '@relay/widget-runtime/theme'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { motionOff, onMotionGate, pageHidden } from '../assistants/motion-gate'
+import type { ColorScheme, SemanticColors } from '@relay/widget-runtime/theme'
+import { ANIM_SCENES, animSettings, isAnimScene } from './anim'
+import { playAnim } from './anim/player'
 import { EffectRenderer } from './effects'
 import { imageUrl, type ShellLook } from './look'
 import { createScene, paintStill } from './scenes'
@@ -23,8 +26,22 @@ const STILL_H = 1500
 const stills = new Map<string, HTMLCanvasElement>()
 const images = new Map<string, Promise<HTMLImageElement | null>>()
 const renderers = new WeakMap<HTMLCanvasElement, EffectRenderer>()
+/** A shader scene's own WebGL canvas under an effect, one per effect canvas (as its renderer). */
+const animSources = new WeakMap<HTMLCanvasElement, HTMLCanvasElement>()
+function animSource(el: HTMLCanvasElement): HTMLCanvasElement {
+  let source = animSources.get(el)
+  if (!source) {
+    source = document.createElement('canvas')
+    animSources.set(el, source)
+  }
+  return source
+}
 /** The most the art's own dim washes it toward the body color: past it the picture is gone. */
 const ART_WASH = 0.55
+/** The most the surfaces over the art (glass, text backdrop) add to its wash, per scheme: a dark
+ * plate over light art reads as a slab sooner than a light column over dark art (0.6 still left a
+ * dark plate on Koi Pond dark), while lower in light washes dark art (Mecha Hangar) to fog. */
+const NEED_MAX: Record<ColorScheme, number> = { light: 0.6, dark: 0.45 }
 /** The wash the scheme's dimmed text needs on the art (readable.ts): bare, and seen through a blur. */
 type Wash = { sharp: number; soft: number }
 /** Before an art's first measure: as much as readableWash ever asks. */
@@ -147,11 +164,13 @@ function drawFitted(
 
 export function LookBackdrop({
   look,
+  scheme,
   colors,
   accent,
   fixed = false,
 }: {
   look: ShellLook
+  scheme: ColorScheme
   colors: SemanticColors
   accent: string
   fixed?: boolean
@@ -161,7 +180,10 @@ export function LookBackdrop({
   const size = useSettledSize(host)
   const picture = usePicture(look)
   const withEffect = look.effect.kind !== 'none'
+  // The app's motion setting and the system's reduced motion (assistants/motion-gate).
+  const motionAllowed = useSyncExternalStore(onMotionGate, () => !motionOff())
   const bg = look.background
+  const animScene = bg.kind === 'scene' && isAnimScene(bg.scene) ? ANIM_SCENES[bg.scene] : null
   // Plain values for the drawing effect's dependencies: a look edit makes new objects every time.
   const lookKey = JSON.stringify([
     bg.kind,
@@ -170,27 +192,77 @@ export function LookBackdrop({
     bg.fit,
     bg.position,
     bg.blur,
+    bg.anim,
     look.effect,
     look.motion.level === 'off',
   ])
+  // The wash this art needs for this scheme's text, at about this size: measured once (kept across
+  // launches), then known at once when the look comes back. Until an art's first measure lands
+  // (a few hundred ms) the art shows washed for the worst case, then eases to its own.
+  // The surfaces over the art (glass, the text backdrop) are tinted with the glass tint: the soft
+  // wash is measured toward it as well as toward the body (whichever needs more).
+  const surface = look.surface.style === 'glass' ? look.surface.tint[scheme] : colors.body
+  const artKey = [lookKey, bg.image, colors.body, colors.dimmed, surface].join('|')
+  const washKey = `${artKey}|${size ? `${Math.round(size.w / 200)}x${Math.round(size.h / 200)}` : ''}`
+  const [measured, setMeasured] = useState<{ key: string; art: string; wash: Wash } | null>(null)
+  const [drawn, setDrawn] = useState(false)
+  const wash =
+    washes.get(washKey) ??
+    (measured !== null && (measured.key === washKey || measured.art === artKey)
+      ? measured.wash
+      : WORST)
+  // Words straight on the art (text layout, no text backdrop) take the whole wash from the art;
+  // otherwise the art stops at ART_WASH and the blurred surfaces over it (glass, the text
+  // backdrop) make up the rest of what the art needs seen through a blur (--relay-need), up to
+  // NEED_MAX: past it a surface reads as a lit (or dark) slab on the art, so very dark art under
+  // a light scheme (or light under dark) washes further itself.
+  const bare = look.layout.chat === 'text' && !look.chatBackdrop.enabled
+  const dim = Math.max(
+    bg.dim,
+    bare ? wash.sharp : Math.min(wash.sharp, ART_WASH),
+    1 - (1 - wash.soft) / (1 - NEED_MAX[scheme]),
+  )
+  const need = wash.soft > dim ? 1 - (1 - wash.soft) / (1 - dim) : 0
+  // On the scope this backdrop draws behind (its parent: the shell root, or the preview window,
+  // which must not take the window's). Zero, not removed, when it goes.
+  useLayoutEffect(() => {
+    const scope = host.current?.parentElement
+    if (!scope) return
+    scope.style.setProperty('--relay-need', need.toFixed(2))
+    return () => scope.style.setProperty('--relay-need', '0')
+  }, [need])
 
   useEffect(() => {
     const el = canvas.current
-    if (!el || !size || (bg.kind === 'image' && !picture)) return
+    const hostEl = host.current
+    if (!el || !hostEl || !size || (bg.kind === 'image' && !picture)) return
     // The art builds after the frame that applies the look (a cold scene paints its static layer
     // and first frame, which would otherwise land in the same frame as the theme switch).
     const begin = (): (() => void) | undefined => {
-      // Effects work at CSS-pixel resolution (they are pixel art anyway); plain art at up to 2x.
-      const dpr = withEffect ? 1 : Math.min(window.devicePixelRatio || 1, 2)
-      const W = Math.round(size.w * dpr)
-      const H = Math.round(size.h * dpr)
+      // Effects work at CSS-pixel resolution (they are pixel art anyway); plain art at up to 2x; a
+      // low-res shader scene at one buffer pixel per art pixel, upscaled pixelated by the browser.
+      const anim = animScene ? animSettings(animScene, bg.anim) : null
+      const lowres = !withEffect && anim !== null && animScene?.lowres === true
+      const dpr = withEffect
+        ? 1
+        : lowres
+          ? 1 / anim.size
+          : Math.min(window.devicePixelRatio || 1, 2)
+      const W = lowres ? Math.ceil(size.w * dpr) : Math.round(size.w * dpr)
+      const H = lowres ? Math.ceil(size.h * dpr) : Math.round(size.h * dpr)
       el.width = W
       el.height = H
-      const compose = withEffect ? document.createElement('canvas') : el
+      el.style.imageRendering = lowres ? 'pixelated' : ''
+      // What the effect reads: a 2D compose canvas, or a shader scene's own WebGL canvas.
+      const compose = !withEffect
+        ? el
+        : animScene
+          ? animSource(el)
+          : document.createElement('canvas')
       compose.width = W
       compose.height = H
-      const cg = compose.getContext('2d')
-      if (!cg) return
+      const cg = animScene ? null : compose.getContext('2d')
+      if (!animScene && !cg) return
       let renderer: EffectRenderer | null = null
       if (withEffect) {
         // One renderer per canvas for its life: a canvas keeps the WebGL context it first made.
@@ -205,8 +277,28 @@ export function LookBackdrop({
         }
       }
       const fxColors = { accent, text: colors.text, body: colors.body }
-      const scene = bg.kind === 'scene' ? createScene(bg.scene, size.w, size.h, dpr) : null
-      if (picture) {
+      // Settings > Theme > Respect reduced motion, the system setting and the look's own Motion off.
+      const motion = motionAllowed && look.motion.level !== 'off'
+      const painted = bg.kind === 'scene' && !isAnimScene(bg.scene) ? bg.scene : null
+      const scene = painted && cg ? createScene(painted, size.w, size.h, dpr) : null
+      const animLive = anim !== null && motion && bg.motion && anim.speed > 0
+      const player =
+        animScene && anim
+          ? playAnim({
+              canvas: compose,
+              host: hostEl,
+              scene: animScene,
+              settings: anim,
+              colors: fxColors,
+              w: size.w,
+              h: size.h,
+              k: dpr,
+              live: animLive,
+            })
+          : null
+      // No WebGL for the shader scene: the backdrop's plain body color stays.
+      if (animScene && !player) return
+      if (picture && cg) {
         cg.fillStyle = colors.body
         cg.fillRect(0, 0, W, H)
         if (bg.blur > 0) cg.filter = `blur(${bg.blur * dpr}px)`
@@ -220,7 +312,8 @@ export function LookBackdrop({
         const t = (now - t0) / 1000
         const dt = Math.min(0.05, (now - last) / 1000)
         last = now
-        scene?.draw(cg, t, dt)
+        if (player) player.frame(dt)
+        else if (scene && cg) scene.draw(cg, t, dt)
         renderer?.render(compose, look, fxColors, t)
       }
       frame()
@@ -232,8 +325,14 @@ export function LookBackdrop({
           // text, stronger, then reads with room to spare.
           const w: Wash = art
             ? {
-                sharp: readableWash(art.sharp, colors.body, colors.dimmed),
-                soft: readableWash(art.soft, colors.body, colors.dimmed),
+                // Bare words (Text, no backdrop) may sit on any small detail: 95% of the art.
+                sharp: readableWash(art.sharp, colors.body, colors.dimmed, 4.8, 0.95),
+                // Surfaces blur the art, so nearly all of it (98%) must read: the words can sit
+                // anywhere on them. 4.8:1 leaves room for what the coarse sample smooths over.
+                soft: Math.max(
+                  readableWash(art.soft, colors.body, colors.dimmed, 4.8, 0.98),
+                  readableWash(art.soft, surface, colors.dimmed, 4.8, 0.98),
+                ),
               }
             : { sharp: 0, soft: 0 }
           rememberWash(washKey, w)
@@ -241,39 +340,38 @@ export function LookBackdrop({
         })
       }
       const animated =
-        // Settings > Theme > Respect reduced motion and the system setting (theme/motion.ts), and
-        // the look's own Motion off.
-        document.documentElement.dataset['evaMotion'] !== 'off' &&
-        look.motion.level !== 'off' &&
+        motion &&
         ((scene !== null && bg.motion) ||
+          (player !== null && animLive) ||
           (renderer !== null && look.effect.kind === 'ascii' && look.effect.ascii.animate))
-      if (!animated) return
-      const interval = 1000 / (renderer ? 20 : 30)
-      let timer = 0
+      if (!animated) return () => player?.dispose()
+      // Paced on rAF: a frame lands on a vsync, so it draws once at least the interval (less a few
+      // ms of vsync jitter) has passed, at 30 fps (20 with an effect) on any refresh rate. Paused
+      // while the page cannot be seen (hidden or minimized window).
+      const interval = 1000 / (renderer ? 20 : 30) - 4
       let raf = 0
-      const schedule = (): void => {
-        if (timer || raf || document.hidden) return
-        timer = window.setTimeout(() => {
-          timer = 0
-          raf = requestAnimationFrame(() => {
-            raf = 0
-            if (document.hidden) return
-            frame()
-            schedule()
-          })
-        }, interval)
+      let drewAt = performance.now()
+      const tick = (now: number): void => {
+        raf = 0
+        if (pageHidden()) return
+        if (now - drewAt >= interval) {
+          drewAt = now
+          frame()
+        }
+        raf = requestAnimationFrame(tick)
       }
-      const onVisible = (): void => {
+      const resume = (): void => {
+        if (raf || pageHidden()) return
         // Back from hidden: no catch-up jump in the animation.
         last = performance.now()
-        schedule()
+        raf = requestAnimationFrame(tick)
       }
-      document.addEventListener('visibilitychange', onVisible)
-      schedule()
+      const offGate = onMotionGate(resume)
+      resume()
       return () => {
-        document.removeEventListener('visibilitychange', onVisible)
-        window.clearTimeout(timer)
+        offGate()
         cancelAnimationFrame(raf)
+        player?.dispose()
       }
     }
     let stop: (() => void) | undefined
@@ -285,7 +383,19 @@ export function LookBackdrop({
       stop?.()
     }
     // lookKey stands for the look's drawing values.
-  }, [size, picture, withEffect, lookKey, accent, colors.body, colors.text, colors.dimmed, washKey])
+  }, [
+    size,
+    picture,
+    withEffect,
+    lookKey,
+    accent,
+    colors.body,
+    colors.text,
+    colors.dimmed,
+    surface,
+    washKey,
+    motionAllowed,
+  ])
 
   // A scene's blur is CSS (a picture's is baked in when drawn); the slight scale hides the soft edge.
   const cssBlur = bg.kind === 'scene' && bg.blur > 0
@@ -301,7 +411,7 @@ export function LookBackdrop({
       aria-hidden
     >
       <canvas
-        key={withEffect ? 'effect' : 'plain'}
+        key={withEffect ? 'effect' : animScene ? 'anim' : 'plain'}
         ref={canvas}
         className="relay-backdrop-art"
         style={cssBlur ? { filter: `blur(${bg.blur}px)`, transform: 'scale(1.04)' } : undefined}

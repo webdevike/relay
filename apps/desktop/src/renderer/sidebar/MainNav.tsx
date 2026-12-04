@@ -57,10 +57,14 @@ type Entry =
 
 const entryKey = (e: Entry): string => (e.kind === 'fav' ? e.fav.node.id : `${e.kind}:${e.item.id}`)
 
+const PREVIEW_PLACE = placeOf('assistants')
+
 /** `preview`: a picture of the nav (Settings > Theme's window preview), without its menu and Customize modal. */
 export function MainNav({ preview = false }: { preview?: boolean } = {}) {
   const about = useAbout()
-  const here = useTabs(activePlace)
+  const live = useTabs(activePlace)
+  // The preview pictures the window on an assistant's thread (its sample chat), not Settings.
+  const here = preview ? PREVIEW_PLACE : live
   const jobs = useSidebarData((s) => s.scheduledJobs)
   const skillCount = useSkillCount()
   const error = useSidebarData((s) => s.error)

@@ -1,4 +1,4 @@
-import { useLayoutEffect, type RefObject } from 'react'
+import { useDeferredValue, useLayoutEffect, type RefObject } from 'react'
 import { applyLook } from './look'
 import { LookBackdrop } from './LookBackdrop'
 import { useAppliedLook } from './theme-config'
@@ -11,10 +11,10 @@ import './look.css'
 export function ShellLookLayer({ target }: { target: RefObject<HTMLElement | null> }) {
   // A theme switch changes the palette and the look at once: the look (attributes, tokens, art)
   // lands a render later, so the two restyles of the whole window take a frame each.
-  const { look, scheme, colors, accent } = useDeferredValue(useAppliedLook())
+  const { look, scheme, colors, accent, primary } = useDeferredValue(useAppliedLook())
   useLayoutEffect(() => {
-    if (target.current) applyLook(target.current, look, scheme, colors, accent)
-  }, [target, look, scheme, colors, accent])
+    if (target.current) applyLook(target.current, look, scheme, colors, accent, primary)
+  }, [target, look, scheme, colors, accent, primary])
   if (look.background.kind === 'none') return null
-  return <LookBackdrop look={look} colors={colors} accent={accent} fixed />
+  return <LookBackdrop look={look} scheme={scheme} colors={colors} accent={accent} fixed />
 }

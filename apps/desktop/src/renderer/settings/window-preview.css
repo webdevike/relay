@@ -60,13 +60,12 @@
   align-items: center;
   gap: var(--mantine-spacing-xs);
 }
-/* The chat rows without the virtual list: the newest at the bottom, as a pinned log shows them. */
+/* The chat rows without the virtual list: from the top, as a short chat reads. */
 .relay-mini-log {
   height: 100%;
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
 }
 .relay-mini-side {
   width: 380px;
@@ -95,6 +94,8 @@
   display: flex;
   align-items: center;
 }
-.relay-mini-files {
-  padding-top: var(--mantine-spacing-xs);
+/* The sample is an assistant's thread, whose composer has no model picker (its model lives in the
+   avatar menu); the preview's composer is not bound to the assistant, so it hides it here. */
+[data-preview='theme-window'] .eva-model-trigger {
+  display: none;
 }

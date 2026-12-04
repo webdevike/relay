@@ -1,10 +1,13 @@
-import type { SceneId } from './look'
+import type { THEME_PAINTED_SCENES } from '@evaos/contract'
 
 /**
  * The four painted backgrounds from the theme prototypes (work/relay-themes-proto/app.js): each
  * paints a static layer once per size, cached offscreen, and animates a light overlay on top.
  * Pure Canvas 2D; the backdrop decides when to draw (throttled, paused while hidden).
  */
+
+/** The painted scenes; the shader scenes live in theme/anim. */
+export type PaintedSceneId = (typeof THEME_PAINTED_SCENES)[number]
 
 type G = CanvasRenderingContext2D
 
@@ -342,7 +345,7 @@ function paintDusk(g: G, W: number, H: number): void {
   vignette(g, W, H, 0.4)
 }
 
-const PAINT: Record<SceneId, (g: G, w: number, h: number) => void> = {
+const PAINT: Record<PaintedSceneId, (g: G, w: number, h: number) => void> = {
   forest: paintForest,
   mecha: paintMecha,
   koi: paintKoi,
@@ -350,7 +353,12 @@ const PAINT: Record<SceneId, (g: G, w: number, h: number) => void> = {
 }
 
 /** A scene's still (its static layer) at `w` x `h` CSS px, `dpr` device px each. */
-export function paintStill(id: SceneId, w: number, h: number, dpr: number): HTMLCanvasElement {
+export function paintStill(
+  id: PaintedSceneId,
+  w: number,
+  h: number,
+  dpr: number,
+): HTMLCanvasElement {
   const c = document.createElement('canvas')
   c.width = Math.max(1, Math.round(w * dpr))
   c.height = Math.max(1, Math.round(h * dpr))
@@ -365,7 +373,7 @@ type Animator = (g: G, t: number, dt: number) => void
 
 const GLYPHS = 't S % ; : * + # @ ~ = s o'.split(' ')
 
-function animator(id: SceneId, W: number, H: number): Animator {
+function animator(id: PaintedSceneId, W: number, H: number): Animator {
   switch (id) {
     case 'forest': {
       const r = rng(3)
@@ -509,7 +517,7 @@ export interface LiveScene {
   draw(target: G, t: number, dt: number): void
 }
 
-export function createScene(id: SceneId, w: number, h: number, dpr: number): LiveScene {
+export function createScene(id: PaintedSceneId, w: number, h: number, dpr: number): LiveScene {
   const still = paintStill(id, w, h, dpr)
   const animate = animator(id, w, h)
   return {

@@ -14,14 +14,25 @@ import {
 } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
 import { IconPhoto, IconPlus, IconX } from '@tabler/icons-react'
-import { THEME_EFFECTS, THEME_SCENES } from '@evaos/contract'
+import {
+  THEME_ANIM_DITHERS,
+  THEME_ANIM_PALETTES,
+  THEME_ANIM_SCENES,
+  THEME_EFFECTS,
+  THEME_PAINTED_SCENES,
+} from '@evaos/contract'
 import { invoke } from '../ipc'
+import { ANIM_SCENES, isAnimScene, withScene } from '../theme/anim'
+import { ANIM_PALETTE_LABELS } from '../theme/anim/palette'
 import {
   BACKGROUND_FITS,
   BACKGROUND_POSITIONS,
   EFFECT_LABELS,
   SCENE_LABELS,
   STILLS,
+  type AnimDither,
+  type AnimPalette,
+  type AnimSettings,
   type ShellLook,
 } from '../theme/look'
 import {
@@ -131,6 +142,123 @@ function LookSlider({
   )
 }
 
+/** A choice on the same row grid as the sliders: dimmed label, then the select across the rest. */
+function LookSelect<T extends string>({
+  label,
+  value,
+  data,
+  onChange,
+}: {
+  label: string
+  value: T
+  data: { value: T; label: string }[]
+  onChange: (value: T) => void
+}) {
+  return (
+    <div className="eva-theme-row" data-kind="select">
+      <Text size="sm" c="dimmed" fw={500} className="eva-theme-row-label">
+        {label}
+      </Text>
+      <Select
+        aria-label={label}
+        size="xs"
+        style={{ gridColumn: '2 / -1' }}
+        data={data}
+        value={value}
+        allowDeselect={false}
+        onChange={(v) => v && onChange(v as T)}
+      />
+    </div>
+  )
+}
+
+const DITHER_LABELS: Record<AnimDither, string> = {
+  bayer: 'Bayer',
+  blue: 'Blue noise',
+  ign: 'IGN',
+}
+
+/** A shader scene's own settings (theme/anim), under its pick in the Scene select. */
+function AnimSceneControls({ look }: { look: Look }) {
+  const id = look.background.scene
+  if (!isAnimScene(id)) return null
+  const scene = ANIM_SCENES[id]
+  const anim = look.background.anim
+  const edit =
+    (key: keyof AnimSettings): Edit<number> =>
+    (l, v) => ({ ...l, background: { ...l.background, anim: { ...l.background.anim, [key]: v } } })
+  const set = (patch: Partial<AnimSettings>): void =>
+    updateLook((l) => ({
+      ...l,
+      background: { ...l.background, anim: { ...l.background.anim, ...patch } },
+    }))
+  const [sizeMin, sizeMax] = scene.sizeRange
+  return (
+    <>
+      <LookSlider
+        label="Speed"
+        value={anim.speed}
+        min={0}
+        max={3}
+        step={0.05}
+        format={(v) => `${v.toFixed(2)}×`}
+        edit={edit('speed')}
+        testid="theme-look-anim-speed"
+      />
+      <LookSlider
+        label="Density"
+        value={anim.density}
+        min={0}
+        max={1}
+        step={0.01}
+        format={percent}
+        edit={edit('density')}
+      />
+      <LookSlider
+        label={scene.sizeLabel}
+        value={Math.min(sizeMax, Math.max(sizeMin, anim.size))}
+        min={sizeMin}
+        max={sizeMax}
+        step={1}
+        format={pixels}
+        edit={edit('size')}
+      />
+      <LookSlider
+        label="Colors"
+        value={anim.levels}
+        min={2}
+        max={8}
+        step={1}
+        format={String}
+        edit={edit('levels')}
+      />
+      <LookSlider
+        label="Calm column"
+        value={anim.calm}
+        min={0}
+        max={1}
+        step={0.01}
+        format={percent}
+        edit={edit('calm')}
+      />
+      <LookSelect<AnimPalette>
+        label="Palette"
+        value={anim.palette}
+        data={THEME_ANIM_PALETTES.map((p) => ({ value: p, label: ANIM_PALETTE_LABELS[p] }))}
+        onChange={(palette) => set({ palette })}
+      />
+      {scene.dither ? (
+        <LookSelect<AnimDither>
+          label="Dither pattern"
+          value={anim.dither}
+          data={THEME_ANIM_DITHERS.map((d) => ({ value: d, label: DITHER_LABELS[d] }))}
+          onChange={(dither) => set({ dither })}
+        />
+      ) : null}
+    </>
+  )
+}
+
 function BackgroundControls({ look }: { look: Look }) {
   const bg = look.background
   const set = (patch: Partial<Look['background']>): void =>
@@ -210,11 +338,24 @@ function BackgroundControls({ look }: { look: Look }) {
         <>
           <Select
             label="Scene"
-            data={THEME_SCENES.map((s) => ({ value: s, label: SCENE_LABELS[s] }))}
+            data-testid="theme-look-scene"
+            data={[
+              {
+                group: 'Painted',
+                items: THEME_PAINTED_SCENES.map((s) => ({ value: s, label: SCENE_LABELS[s] })),
+              },
+              {
+                group: 'Generative',
+                items: THEME_ANIM_SCENES.map((s) => ({ value: s, label: SCENE_LABELS[s] })),
+              },
+            ]}
             value={bg.scene}
             allowDeselect={false}
-            onChange={(scene) => scene && set({ scene: scene as Look['background']['scene'] })}
+            onChange={(scene) =>
+              scene && updateLook((l) => withScene(l, scene as Look['background']['scene']))
+            }
           />
+          <AnimSceneControls look={look} />
           <LookSwitch
             label="Motion"
             checked={bg.motion}

@@ -14,7 +14,7 @@ import {
 } from '@relay/widget-runtime/theme'
 import '@relay/widget-runtime/theme-components.css'
 import { invoke } from '../ipc'
-import { defaultLook, parseLook, type ShellLook } from './look'
+import { accentMarks, defaultLook, parseLook, type ShellLook } from './look'
 import { LOOK_PRESETS } from './look-presets'
 
 // The theme model, presets and their Mantine override live in @relay/widget-runtime/theme, shared
@@ -414,6 +414,7 @@ function lookOf(config: RelayThemeConfig, scheme: ColorScheme) {
     scheme,
     colors: config.semantic[scheme],
     accent: config.primaryPalette[config.primaryShade[scheme]],
+    primary: config.primaryColor,
   }
 }
 
@@ -526,7 +527,20 @@ export function DraftThemeScope({ children }: { children: ReactNode }) {
       getRootElement={() => root.current ?? undefined}
     >
       <DraftLookContext.Provider value={config.look}>
-        <div ref={root} className="relay-draft-scope" data-mantine-color-scheme={scheme}>
+        <div
+          ref={root}
+          className="relay-draft-scope"
+          data-mantine-color-scheme={scheme}
+          // Over the scope's own Mantine variables (its stylesheet rule): the look's readable
+          // unfilled accent controls, as the window has them.
+          style={accentMarks(
+            config.look,
+            scheme,
+            config.semantic[scheme],
+            config.primaryPalette[config.primaryShade[scheme]],
+            config.primaryColor,
+          )}
+        >
           {children}
         </div>
       </DraftLookContext.Provider>
