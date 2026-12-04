@@ -430,7 +430,8 @@ const FIXED_SETTINGS = {
   },
   'theme.activityDetail': {
     title: 'Activity detail line',
-    description: 'Tree activity: whether each step shows its one-line detail (command, file, intent).',
+    description:
+      'Tree activity: whether each step shows its one-line detail (command, file, intent).',
     section: 'Theme',
     value: z.boolean(),
   },
@@ -449,7 +450,8 @@ const FIXED_SETTINGS = {
   },
   'theme.spinner': {
     title: 'Spinner',
-    description: 'The working spinner on tool calls and activity: relay (the ring) or dots (a dot grid).',
+    description:
+      'The working spinner on tool calls and activity: relay (the ring) or dots (a dot grid).',
     section: 'Theme',
     value: z.enum(THEME_SPINNERS),
   },

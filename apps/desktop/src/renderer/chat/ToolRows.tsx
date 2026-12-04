@@ -58,9 +58,7 @@ export function ToolBlock({ m, images }: { m: ChatMessage; images: React.ReactNo
         <ToolIcon name={m.text} />
         <span className="eva-tool-name">{m.text}</span>
         {m.detail ? <span className="eva-tool-detail">{m.detail}</span> : null}
-        {io?.status === 'running' ? (
-          <Spinner label="Running" />
-        ) : null}
+        {io?.status === 'running' ? <Spinner label="Running" /> : null}
         {failed ? <span className="eva-tool-failed">failed</span> : null}
       </div>
       {input.trim() !== '' ? (
