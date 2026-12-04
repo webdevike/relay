@@ -1,4 +1,4 @@
-import { Tooltip } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { councilApprox, councilMoney } from '@relay/protocol'
 import type { RoomCouncil } from '@evaos/contract'
 import { spendMeter } from './council-view'

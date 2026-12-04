@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
-import { ActionIcon, Button, TextInput, Tooltip } from '@mantine/core'
+import { ActionIcon, Button, TextInput } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { useEditorState, type ChainedCommands, type Editor } from '@tiptap/react'
 import {
   IconBold,

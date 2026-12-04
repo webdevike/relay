@@ -1,5 +1,6 @@
 import { useState, type RefObject } from 'react'
-import { ActionIcon, Tooltip } from '@mantine/core'
+import { ActionIcon } from '@mantine/core'
+import { Tooltip } from '../../ui/Tooltip'
 import { IconArrowUp, IconCheck, IconChevronDown } from '@tabler/icons-react'
 import type { StudioReference, StudioSegment } from '@evaos/contract'
 import { EvaMenu } from '../../overlay'

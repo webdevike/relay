@@ -1,4 +1,5 @@
-import { ActionIcon, Kbd, Tooltip } from '@mantine/core'
+import { ActionIcon, Kbd } from '@mantine/core'
+import { Tooltip } from '../../ui/Tooltip'
 import { IconArrowsMinimize, IconChevronDown, IconPlus, IconX } from '@tabler/icons-react'
 import type { IDockviewHeaderActionsProps } from 'dockview-react'
 import { appTabOf } from '@evaos/shell-core'

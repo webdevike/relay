@@ -44,11 +44,29 @@ export function startWorkspaceOwners(): () => void {
   const resolve = (file: string): string | null =>
     ownerChain(file, listStore.getState().list?.rows ?? [], activityStore.getState().items)
   setOwnerResolver(resolve)
+  // Only an owner link the chain reads can move a tab to another workspace: list pushes and the
+  // activity feed (pushed many times a minute) refresh the workspaces when those links change.
+  const rowLinks = (rows: readonly ChatRow[]): string =>
+    rows.map((r) => (r.owner ? `${r.id}\t${r.file}\t${r.owner.agent}` : '')).join('\n')
+  const itemLinks = (items: readonly ActivityItem[]): string =>
+    items
+      .map((x) => (x.open.to === 'chat' ? `${x.open.session}\t${x.open.thread}\t${x.owner}` : ''))
+      .join('\n')
+  let rowsSeen = rowLinks(listStore.getState().list?.rows ?? [])
+  let itemsSeen = itemLinks(activityStore.getState().items)
   const offList = listStore.subscribe((s, prev) => {
-    if (s.list !== prev.list) refreshWorkspaces()
+    if (s.list?.rows === prev.list?.rows) return
+    const next = rowLinks(s.list?.rows ?? [])
+    if (next === rowsSeen) return
+    rowsSeen = next
+    refreshWorkspaces()
   })
   const offActivity = activityStore.subscribe((s, prev) => {
-    if (s.items !== prev.items) refreshWorkspaces()
+    if (s.items === prev.items) return
+    const next = itemLinks(s.items)
+    if (next === itemsSeen) return
+    itemsSeen = next
+    refreshWorkspaces()
   })
   return () => {
     offList()

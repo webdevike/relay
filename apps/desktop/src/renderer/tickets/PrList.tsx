@@ -1,7 +1,8 @@
 // The ticket's pull requests as one card under the summary, after the board prototype: each row is
 // the PR's glyph, #number, title, its state pill, a dot for its checks (and one for conflicts) and
 // a chevron; a row opens the PR's page. Facts come from the host's PR facts, else the card's.
-import { Tooltip, UnstyledButton } from '@mantine/core'
+import { UnstyledButton } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { IconChevronRight } from '@tabler/icons-react'
 import type { AgentCard } from '@evaos/contract'
 import type { Place } from '@evaos/shell-core'

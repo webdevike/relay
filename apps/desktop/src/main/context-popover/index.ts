@@ -1,6 +1,6 @@
 import * as os from 'node:os'
-import type { Assistant, ExperimentRow } from '@evaos/contract'
-import { listJobs } from '@evaos/eva-core/model/jobs-read'
+import type { Assistant, ContextQuery, ContextSnapshot, ExperimentRow } from '@evaos/contract'
+import { listJobs, type JobSummary } from '@evaos/eva-core/model/jobs-read'
 import type { ChatHandles } from '../chat'
 import type { MainContext } from '../context'
 import type { PrSource, ToolRun } from './pr-source'
@@ -18,12 +18,25 @@ import { buildSnapshot } from './snapshot'
 
 /** Test Bench folders are listed at most this often. */
 const EXPERIMENTS_TTL_MS = 5_000
-/** File-change bursts become one `context.changed`. */
-const CHANGED_DEBOUNCE_MS = 400
+/** Jobs and their latest runs are read (async) at most this often. */
+const JOBS_TTL_MS = 5_000
+/** Work item ledgers are listed at most this often. */
+const ITEMS_TTL_MS = 5_000
+/**
+ * File-change bursts become one `context.changed`: soon while the popover is open, rarely while
+ * it is closed (then only the header button shows the snapshot, and any session file write in
+ * any store is a change).
+ */
+const CHANGED_OPEN_MS = 400
+const CHANGED_CLOSED_MS = 5_000
+/** A snapshot answers asks for the same place this long while nothing it reads changed. */
+const MEMO_OPEN_MS = 1_000
+const MEMO_CLOSED_MS = 5_000
 
 /**
  * `context.get` (the popover's snapshot), `context.pin` / `context.unpin`, and `context.changed`
  * whenever a background gh or git read, a pin, or a session file changes what it would show.
+ * Snapshots are built only when asked, and an ask that nothing changed since answers the last one.
  */
 export function registerContext(
   ctx: MainContext,
@@ -39,12 +52,20 @@ export function registerContext(
   const home = os.homedir()
   const clock = clockFor(ctx)
   let timer: NodeJS.Timeout | undefined
+  /** Whether the popover was open at the last ask. */
+  let open = false
+  /** Bumped by every change a snapshot could show. */
+  let epoch = 0
   const changed = (): void => {
+    epoch++
     if (timer) return
-    timer = setTimeout(() => {
-      timer = undefined
-      emit(ctx, 'context.changed', {})
-    }, CHANGED_DEBOUNCE_MS)
+    timer = setTimeout(
+      () => {
+        timer = undefined
+        emit(ctx, 'context.changed', {})
+      },
+      open ? CHANGED_OPEN_MS : CHANGED_CLOSED_MS,
+    )
   }
 
   const offPrs = prs.onChange(changed)
@@ -57,12 +78,27 @@ export function registerContext(
     coldMs: 60_000,
     backoffMs: 60_000,
   })
-  const items = new ItemReader(ctx.env.evaRoot)
+  const items = new ItemReader(ctx.env.evaRoot, ITEMS_TTL_MS)
   const pins = new PinStore(ctx.config, queue)
   const lines = new LineCache()
   let benchRows: { at: number; rows: Promise<ExperimentRow[]> } | null = null
+  let jobRows: { at: number; rows: Promise<JobSummary[]> } | null = null
+  let memo: { key: string; epoch: number; at: number; snap: Promise<ContextSnapshot> } | null = null
 
-  handle(ctx, 'context.get', (q) =>
+  handle(ctx, 'context.get', (q) => {
+    open = q.open
+    const key = JSON.stringify(q)
+    const now = Date.now()
+    const maxAge = q.open ? MEMO_OPEN_MS : MEMO_CLOSED_MS
+    if (memo && memo.key === key && memo.epoch === epoch && now - memo.at < maxAge) return memo.snap
+    const snap = build(q)
+    memo = { key, epoch, at: now, snap }
+    snap.catch(() => {
+      if (memo?.snap === snap) memo = null
+    })
+    return snap
+  })
+  const build = (q: ContextQuery): Promise<ContextSnapshot> =>
     buildSnapshot(
       {
         evaRoot: ctx.env.evaRoot,
@@ -93,7 +129,13 @@ export function registerContext(
           gits.get(`${dir}\n${base ?? ''}`, hot, () =>
             readGit((args, cwd) => run('git', args, cwd), dir, base),
           ),
-        jobs: () => listJobs(ctx.env.evaRoot, clock.now().getTime()),
+        jobs: () => {
+          const now = Date.now()
+          if (jobRows === null || now - jobRows.at > JOBS_TTL_MS) {
+            jobRows = { at: now, rows: listJobs(ctx.env.evaRoot).catch(() => []) }
+          }
+          return jobRows.rows
+        },
         experiments: () => {
           const now = Date.now()
           if (benchRows === null || now - benchRows.at > EXPERIMENTS_TTL_MS) {
@@ -103,8 +145,7 @@ export function registerContext(
         },
       },
       q,
-    ),
-  )
+    )
   handle(ctx, 'context.pin', async ({ ref }) => {
     const out = await pins.pin(ref)
     changed()

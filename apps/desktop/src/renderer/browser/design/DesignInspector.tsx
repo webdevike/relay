@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { ActionIcon, Button, Loader, Textarea, Tooltip, UnstyledButton } from '@mantine/core'
+import { ActionIcon, Button, Loader, Textarea, UnstyledButton } from '@mantine/core'
+import { Tooltip } from '../../ui/Tooltip'
 import { IconArrowBackUp, IconBrush, IconSend, IconX } from '@tabler/icons-react'
 import { useSelector } from '@xstate/react'
 import {

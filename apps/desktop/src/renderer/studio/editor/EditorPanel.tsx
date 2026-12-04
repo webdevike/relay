@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { ActionIcon, Button, SegmentedControl, Skeleton, Tooltip } from '@mantine/core'
+import { ActionIcon, Button, SegmentedControl, Skeleton } from '@mantine/core'
+import { Tooltip } from '../../ui/Tooltip'
 import {
   IconChevronDown,
   IconCopy,

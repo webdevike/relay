@@ -5,34 +5,46 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const invoke = vi.fn()
 vi.mock('../../ipc', () => ({ invoke: (...a: unknown[]) => invoke(...a), on: () => () => {} }))
 
-import type { ChatList as ChatListValue } from '@evaos/contract'
+import type { ChatListView } from '@evaos/contract'
 import { ChatList } from './ChatList'
 import { listStore, resetListForTests } from './list-store'
-import { chatRow, listPrefs } from './test-rows'
+import { chatRow, listView } from './test-rows'
 
 const now = Date.now()
-const value: ChatListValue = {
-  rows: [
-    chatRow('a', 'Grocery list', { returnedMs: now - 60_000 }),
-    chatRow('b', 'Grocery old', { archived: true, returnedMs: now - 120_000 }),
-    chatRow('c', 'Taxes', { returnedMs: now - 30_000 }),
-    chatRow('r', 'Relay fix', {
-      returnedMs: now - 10_000,
-      running: true,
-      status: 'working',
-      startedMs: now - 5000,
-    }),
-    chatRow('p', 'Pinned plan', { pinned: true, returnedMs: now - 1000 }),
-    chatRow('s', 'Snoozed thing', { snoozedUntilMs: now + 3_600_000 }),
-    chatRow('e', 'Eren chat', { agent: 'Eren', returnedMs: now }),
-    chatRow('w', 'ENG-1 auto-work', {
-      returnedMs: now - 500,
-      owner: { agent: 'astra', closed: false },
-    }),
-  ],
-  prefs: listPrefs(),
-  error: null,
-}
+const value: ChatListView = listView([
+  chatRow('a', 'Grocery list', { returnedMs: now - 60_000 }),
+  chatRow('b', 'Grocery old', { archived: true, returnedMs: now - 120_000 }),
+  chatRow('c', 'Taxes', { returnedMs: now - 30_000 }),
+  chatRow('r', 'Relay fix', {
+    returnedMs: now - 10_000,
+    running: true,
+    status: 'working',
+    startedMs: now - 5000,
+  }),
+  chatRow('p', 'Pinned plan', { pinned: true, returnedMs: now - 1000 }),
+  chatRow('s', 'Snoozed thing', { snoozedUntilMs: now + 3_600_000 }),
+  chatRow('e', 'Eren chat', { agent: 'Eren', returnedMs: now }),
+  chatRow('w', 'ENG-1 auto-work', {
+    returnedMs: now - 500,
+    owner: { agent: 'astra', closed: false },
+  }),
+])
+
+/** Main's answers: the view, a title search over its rows, a save for the rest. */
+const answer = (view: ChatListView) => async (ch: string, input?: { query?: string }) =>
+  ch === 'chat.list'
+    ? { ok: true, value: view }
+    : ch === 'chat.search'
+      ? {
+          ok: true,
+          value: {
+            rows: view.rows.filter((r) =>
+              r.title.toLowerCase().includes((input?.query ?? '').toLowerCase()),
+            ),
+            more: false,
+          },
+        }
+      : { ok: true, value: { saved: true } }
 
 const mount = (query: string) =>
   render(
@@ -43,9 +55,7 @@ const mount = (query: string) =>
 
 beforeEach(() => {
   invoke.mockReset()
-  invoke.mockImplementation(async (ch: string) =>
-    ch === 'chat.list' ? { ok: true, value } : { ok: true, value: { saved: true } },
-  )
+  invoke.mockImplementation(answer(value))
   resetListForTests()
 })
 
@@ -146,11 +156,7 @@ describe('ChatList layout', () => {
     const many = Array.from({ length: 13 }, (_, i) =>
       chatRow(`m${i}`, `Misc ${i}`, { returnedMs: now - i * 1000 }),
     )
-    invoke.mockImplementation(async (ch: string) =>
-      ch === 'chat.list'
-        ? { ok: true, value: { ...value, rows: many } }
-        : { ok: true, value: { saved: true } },
-    )
+    invoke.mockImplementation(answer(listView(many)))
     mount('')
     const more = await screen.findByTestId('chat-show-more-Other')
     expect(more).toHaveTextContent('Show 3 more')

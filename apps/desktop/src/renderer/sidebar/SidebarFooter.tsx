@@ -1,4 +1,5 @@
-import { ActionIcon, Tooltip } from '@mantine/core'
+import { ActionIcon } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { IconChartBar, IconSettings } from '@tabler/icons-react'
 import { parseAppLink } from '@evaos/chat-core/widget'
 import { placeOf, type Place } from '@evaos/shell-core'

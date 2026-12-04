@@ -8,7 +8,8 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react'
-import { Button, Loader, SegmentedControl, Textarea, Tooltip } from '@mantine/core'
+import { Button, Loader, SegmentedControl, Textarea } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { notifications } from '@mantine/notifications'
 import {
   IconArrowRight,

@@ -1,7 +1,8 @@
 // One Linear comment: author, age, the body as Markdown (images at their `w=` width, mentions as
 // pills, `:shortcodes:` as emoji), quote/reply on hover, the "..." menu, reactions, inline edit.
 import { useRef, useState } from 'react'
-import { ActionIcon, Button, Textarea, Tooltip } from '@mantine/core'
+import { ActionIcon, Button, Textarea } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { IconArrowBackUp, IconQuote } from '@tabler/icons-react'
 import type { TicketComment } from '@relay/protocol'
 import { emojify } from '@relay/slack-emoji'

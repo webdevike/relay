@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Button, Progress, RingProgress, Table, Text, Tooltip, UnstyledButton } from '@mantine/core'
+import { Button, Progress, RingProgress, Table, Text, UnstyledButton } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { IconMinus, IconRefresh } from '@tabler/icons-react'
 import { USAGE_PROVIDERS, type UsageAccount } from '@evaos/contract'
 import { EvaPopover } from '../overlay'

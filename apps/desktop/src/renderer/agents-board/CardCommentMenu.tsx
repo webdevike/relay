@@ -8,7 +8,8 @@ import {
   type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { ActionIcon, Button, Text, Textarea, Tooltip } from '@mantine/core'
+import { ActionIcon, Button, Text, Textarea } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { notifications } from '@mantine/notifications'
 import { IconMessageForward, IconTimeline } from '@tabler/icons-react'
 import type { AgentCard } from '@evaos/contract'

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { ActionIcon, Loader, Progress, TextInput, Tooltip } from '@mantine/core'
+import { ActionIcon, Loader, Progress, TextInput } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { notifications } from '@mantine/notifications'
 import {
   IconArrowLeft,

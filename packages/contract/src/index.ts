@@ -65,6 +65,7 @@ export * from './asks'
 export * from './signin'
 export * from './artifacts'
 export * from './activity'
+export * from './keyed'
 export * from './studio'
 export * from './drafts'
 export * from './linear'
@@ -223,6 +224,9 @@ export {
   type Batch,
   type Op,
   type ChatList,
+  type ChatListView,
+  type ChatListPatch,
+  type ChatCounts,
   type ChatRow,
   type ChatOwner,
   type ChatAgent,

@@ -1,4 +1,5 @@
-import { ActionIcon, HoverCard, Loader, Stack, Text, Tooltip } from '@mantine/core'
+import { ActionIcon, HoverCard, Loader, Stack, Text } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { IconDownload, IconRefresh } from '@tabler/icons-react'
 import { useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'

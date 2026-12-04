@@ -1,5 +1,6 @@
 import { lazy, Suspense, useState } from 'react'
-import { Tooltip, UnstyledButton } from '@mantine/core'
+import { UnstyledButton } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { IconStack2 } from '@tabler/icons-react'
 import { useContextStore } from '../context/context-store'
 import { EvaPopover } from '../overlay'

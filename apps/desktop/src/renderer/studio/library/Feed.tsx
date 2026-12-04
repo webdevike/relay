@@ -6,7 +6,7 @@ import {
   type MouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react'
-import { Tooltip } from '@mantine/core'
+import { Tooltip } from '../../ui/Tooltip'
 import {
   IconArrowsShuffle,
   IconCheck,

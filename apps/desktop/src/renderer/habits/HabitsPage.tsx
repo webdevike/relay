@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { ActionIcon, Button, Tooltip } from '@mantine/core'
+import { ActionIcon, Button } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { IconAlertTriangle, IconPlus, IconRefresh } from '@tabler/icons-react'
 import type { Place } from '@evaos/shell-core'
 import type { GateHistory } from '@evaos/eva-core/model/gate'

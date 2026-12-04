@@ -1,4 +1,4 @@
-import { Tooltip } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { IconAlertTriangle } from '@tabler/icons-react'
 import type { Trouble } from './agent-signin'
 

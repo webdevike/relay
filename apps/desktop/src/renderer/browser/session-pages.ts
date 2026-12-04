@@ -36,24 +36,32 @@ export function endedSessions(
   items: readonly ActivityItem[],
 ): EndedSession[] {
   const out = new Map<string, EndedSession>()
-  for (const row of rows) {
-    const prev = prevRows.find((r) => r.id === row.id)
-    if (!prev) continue
-    const stopped =
-      prev.status === 'working' && row.status !== 'working' && !WAITING.has(row.status)
-    const closed = prev.owner?.closed === false && row.owner?.closed === true
-    if (!stopped && !closed) continue
-    const ws = assistantWs(workspaceOfPlace(placeOf('chat', { chat: row.file })))
-    if (ws) out.set(row.id, { session: row.id, title: row.title, ws })
+  // The same rows (an activity push alone) cannot have ended anything.
+  if (prevRows !== rows) {
+    const before = new Map(prevRows.map((r) => [r.id, r]))
+    for (const row of rows) {
+      const prev = before.get(row.id)
+      if (!prev) continue
+      const stopped =
+        prev.status === 'working' && row.status !== 'working' && !WAITING.has(row.status)
+      const closed = prev.owner?.closed === false && row.owner?.closed === true
+      if (!stopped && !closed) continue
+      const ws = assistantWs(workspaceOfPlace(placeOf('chat', { chat: row.file })))
+      if (ws) out.set(row.id, { session: row.id, title: row.title, ws })
+    }
   }
+  if (prevItems === items) return [...out.values()]
+  const itemsBefore = new Map(prevItems.map((i) => [i.id, i]))
+  let byId: Map<string, ChatRow> | null = null
   for (const item of items) {
     if (item.open.to !== 'chat' || !item.open.session) continue
     if (item.status !== 'done' && item.status !== 'failed') continue
-    const prev = prevItems.find((i) => i.id === item.id)
+    const prev = itemsBefore.get(item.id)
     if (!prev || (prev.status !== 'working' && prev.status !== 'waiting')) continue
     const session = item.open.session
     if (out.has(session)) continue
-    const row = rows.find((r) => r.id === session)
+    byId ??= new Map(rows.map((r) => [r.id, r]))
+    const row = byId.get(session)
     const ws = row
       ? assistantWs(workspaceOfPlace(placeOf('chat', { chat: row.file })))
       : item.owner.startsWith('assistant:')
@@ -129,7 +137,7 @@ export function startSessionPages(): () => void {
     }
   }
   const offList = listStore.subscribe((s, prev) => {
-    if (s.list !== prev.list) check()
+    if (s.list?.rows !== prev.list?.rows) check()
   })
   const offActivity = activityStore.subscribe((s, prev) => {
     if (s.items !== prev.items) check()

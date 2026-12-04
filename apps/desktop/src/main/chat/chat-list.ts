@@ -6,7 +6,7 @@ import { isRecentlyActive } from '@evaos/chat-core/chat-groups'
 import { sessionId } from '@evaos/chat-core/session-id'
 import { sessionsDirs } from '@evaos/chat-core/sessions-dir'
 import { rowStatus } from '@evaos/chat-core/status'
-import { resolveWorkLine, type Place, type WorkLink } from '@evaos/chat-core/work'
+import { resolveWorkLine, type Place, type WorkLine, type WorkLink } from '@evaos/chat-core/work'
 import type { ConfigStore } from '../config-store'
 import type { Env } from '../env'
 import { awayOf } from '../relay/away'
@@ -15,12 +15,15 @@ import { ChatOrder, DAY_MS, type Look, type Phase } from './chat-order'
 import { SessionOwners } from './owners'
 import { SessionScanner, type ReadFrom, type SessionFacts } from './session-scan'
 import { remoteSessionsDir } from './remote-sessions'
+import type { Stamp } from './chat-watch'
 import { WorkLedgers, gitBranch, keepsWorktree } from './work-line'
 
 export const LIST_ERROR =
   'Could not read your chats. Check that the sessions folder exists, then reload.'
 
 const CHAT_FILE = 'chat.json'
+/** How long a list reuses branch and worktree reads. */
+const PLACE_TTL_MS = 10_000
 
 /**
  * The sessions dirs the chat list spans. With a remote Relay Host: the mirror of the host's
@@ -53,6 +56,8 @@ export function chatSessionsDirs(
 export interface ChatListDeps {
   /** Every sessions dir the list spans (`chatSessionsDirs`). */
   sessionsDirs: readonly string[]
+  /** The session files in those dirs (the app's ChatWatch); default: the dirs read on every list. */
+  index?: SessionIndex
   /** omp's agent dir: `session-pins.json`. */
   agentDir: string
   /** The Eva checkout: `work/items` ledgers for the work line. */
@@ -92,7 +97,46 @@ function settle(config: ConfigStore, ids: readonly string[]): void {
 
 interface Found {
   file: string
-  st: fs.Stats
+  st: Stamp
+}
+
+/** Every session file across the sessions dirs with its stamp (ChatWatch keeps one in memory). */
+export interface SessionIndex {
+  files(): ReadonlyMap<string, Stamp>
+  /** Whether any sessions dir could be read. */
+  readable(): boolean
+}
+
+/** Reads the dirs on every call: for tests and one-off tools; the app passes its ChatWatch. */
+export function diskIndex(dirs: readonly string[]): SessionIndex {
+  let readable = false
+  return {
+    files() {
+      const out = new Map<string, Stamp>()
+      readable = false
+      for (const dir of dirs) {
+        let names: string[]
+        try {
+          names = fs.readdirSync(dir)
+        } catch {
+          continue
+        }
+        readable = true
+        for (const name of names) {
+          if (!name.endsWith('.jsonl')) continue
+          const file = path.join(dir, name)
+          try {
+            const st = fs.statSync(file)
+            if (st.isFile()) out.set(file, { mtimeMs: st.mtimeMs, size: st.size })
+          } catch {
+            // gone since the listing
+          }
+        }
+      }
+      return out
+    },
+    readable: () => readable,
+  }
 }
 
 /**
@@ -116,6 +160,13 @@ export class ChatListService {
   private readonly ledgers: WorkLedgers
   private readonly order: ChatOrder
   private readonly owners: SessionOwners
+  private readonly index: SessionIndex
+  private places: { at: number; reader: PlaceReader } | null = null
+  /**
+   * Work lines by place and title for one ledger set: a list runs on every session file change
+   * and resolving each of thousands of rows against every ledger is main-thread CPU.
+   */
+  private lines: { work: readonly WorkLink[]; byKey: Map<string, WorkLine | null> } | null = null
 
   constructor(private readonly deps: ChatListDeps) {
     this.now = deps.now ?? Date.now
@@ -124,6 +175,7 @@ export class ChatListService {
     this.ledgers = new WorkLedgers(deps.evaRoot)
     this.order = new ChatOrder(deps.config)
     this.owners = new SessionOwners(deps.evaRoot)
+    this.index = deps.index ?? diskIndex(deps.sessionsDirs)
   }
 
   /** Reads `file` again on the next list (its header at least), or every file. */
@@ -217,31 +269,14 @@ export class ChatListService {
   /** Every session file across the dirs, one per session id (the newest when a copy exists). */
   private files(): Map<string, Found> | null {
     const byId = new Map<string, Found>()
-    let readable = false
-    for (const dir of this.deps.sessionsDirs) {
-      let names: string[]
-      try {
-        names = fs.readdirSync(dir)
-      } catch {
-        continue
-      }
-      readable = true
-      for (const name of names) {
-        if (!name.endsWith('.jsonl')) continue
-        const file = path.join(dir, name)
-        let st: fs.Stats
-        try {
-          st = fs.statSync(file)
-        } catch {
-          continue
-        }
-        if (!st.isFile()) continue
-        const id = sessionId(file)
-        const prev = byId.get(id)
-        if (!prev || st.mtimeMs > prev.st.mtimeMs) byId.set(id, { file, st })
-      }
+    const all = this.index.files()
+    if (!this.index.readable()) return null
+    for (const [file, st] of all) {
+      const id = sessionId(file)
+      const prev = byId.get(id)
+      if (!prev || st.mtimeMs > prev.st.mtimeMs) byId.set(id, { file, st })
     }
-    return readable ? byId : null
+    return byId
   }
 
   list(): ChatList {
@@ -260,7 +295,24 @@ export class ChatListService {
     const now = this.now()
     const work = this.ledgers.current()
     const owners = this.owners.current()
-    const place = new PlaceReader(work)
+    // Branch and worktree reads are shared across lists for a few seconds: a list runs on every
+    // file change, and those reads are sync disk work on the main thread.
+    if (this.places === null || now - this.places.at > PLACE_TTL_MS) {
+      this.places = { at: now, reader: new PlaceReader(work) }
+    }
+    const place = this.places.reader
+    if (this.lines === null || this.lines.work !== work) this.lines = { work, byKey: new Map() }
+    const lines = this.lines.byKey
+    const workLine = (p: Place, title: string): WorkLine | null => {
+      const key = `${p.cwd}\0${p.active}\0${p.activeBranch}\0${p.cwdBranch}\0${p.eva}\0${title}`
+      let line = lines.get(key)
+      if (line === undefined) {
+        if (lines.size >= 20_000) lines.clear()
+        line = resolveWorkLine(p, title, work)
+        lines.set(key, line)
+      }
+      return line
+    }
     const seen = new Set<string>()
     const rows: ChatRow[] = []
     const looks: Look[] = []
@@ -331,7 +383,7 @@ export class ChatListService {
         status,
         agent: f.agent,
         workedIn: f.workedIn,
-        work: resolveWorkLine(place.of(f), shown, work),
+        work: workLine(place.of(f), shown),
         model: f.model,
         jobs: f.jobs.length,
         failed: f.failed,
@@ -372,6 +424,7 @@ class PlaceReader {
   private readonly branches = new Map<string, string | null>()
   private readonly kept = new Map<string, boolean>()
   private readonly evaDirs = new Map<string, boolean>()
+  private readonly gits = new Map<string, boolean>()
 
   constructor(private readonly work: readonly WorkLink[]) {}
 
@@ -382,6 +435,15 @@ class PlaceReader {
       this.branches.set(dir, b)
     }
     return b
+  }
+
+  private isGit(dir: string): boolean {
+    let g = this.gits.get(dir)
+    if (g === undefined) {
+      g = fs.existsSync(path.join(dir, '.git'))
+      this.gits.set(dir, g)
+    }
+    return g
   }
 
   of(f: SessionFacts): Place {
@@ -396,8 +458,7 @@ class PlaceReader {
       if (keep) active = dir
     }
     // A cleaned-up worktree has no branch (not the Eva checkout's around where it was).
-    const activeBranch =
-      active !== null && fs.existsSync(path.join(active, '.git')) ? this.branch(active) : null
+    const activeBranch = active !== null && this.isGit(active) ? this.branch(active) : null
     let eva = false
     if (f.cwd !== null) {
       const cached = this.evaDirs.get(f.cwd)

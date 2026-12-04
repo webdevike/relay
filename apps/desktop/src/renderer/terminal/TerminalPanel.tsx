@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ActionIcon, Button, Tooltip } from '@mantine/core'
+import { ActionIcon, Button } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { IconPlugConnected, IconPlus, IconTerminal2, IconX } from '@tabler/icons-react'
 import type { TerminalMode } from '@evaos/contract'
 import { useChatStore } from '../chat/chat-store'

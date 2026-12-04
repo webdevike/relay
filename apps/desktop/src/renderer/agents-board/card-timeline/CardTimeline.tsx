@@ -13,9 +13,9 @@ import {
   Text,
   ThemeIcon,
   Timeline,
-  Tooltip,
   UnstyledButton,
 } from '@mantine/core'
+import { Tooltip } from '../../ui/Tooltip'
 import {
   IconAlertTriangle,
   IconBrandGithub,

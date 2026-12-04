@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { ActionIcon, Button, Kbd, Tooltip, useComputedColorScheme } from '@mantine/core'
+import { ActionIcon, Button, Kbd, useComputedColorScheme } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { IconFolder, IconPlus, IconRefresh } from '@tabler/icons-react'
 import { BANNERS, BANNER_ROTATE_MS } from './banners'
 import { keyLabel } from '@evaos/shell-core'

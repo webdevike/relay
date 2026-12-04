@@ -3,8 +3,9 @@ import { useStore } from 'zustand'
 import { createStore } from 'zustand/vanilla'
 import { notifications } from '@mantine/notifications'
 import type { ArtifactAction, ArtifactTab } from '@evaos/chat-core/artifacts'
-import type { ArtifactsActed, ArtifactsView } from '@evaos/contract'
+import type { ArtifactsActed, ArtifactsPatch, ArtifactsView } from '@evaos/contract'
 import { invoke, on } from '../ipc'
+import { applyKeyed } from '../keyed-patch'
 
 export interface ThreadView {
   loaded: boolean
@@ -83,22 +84,54 @@ export function newNotices(
     .map((t) => ({ thread, tab: t.id, by: t.createdBy, title: t.title }))
 }
 
-export function applyView(v: ArtifactsView): void {
+/** Per thread, the version main's next patch builds on (set by every full view). */
+const versions = new Map<string, number>()
+/** Threads whose full view is on its way (patches meanwhile wait for it). */
+const resyncing = new Set<string>()
+
+/** Shows a thread in full (a watch answer, or a resync after a missed patch). */
+export function applyView(v: ArtifactsView & { version?: number }): void {
   const thread = v.thread
   if (thread === null) {
     artifactsStore.setState({ up: v.up })
     return
   }
-  const fresh = v.loaded ? newNotices(thread, v.tabs, noticed()) : []
+  if (v.version !== undefined) versions.set(thread, v.version)
+  setThread(thread, v.up, { loaded: v.loaded, items: v.items, tabs: v.tabs })
+}
+
+function setThread(thread: string, up: boolean, view: ThreadView): void {
+  const fresh = view.loaded ? newNotices(thread, view.tabs, noticed()) : []
   for (const n of fresh) markNoticed(`${n.thread}\n${n.tab}`)
   artifactsStore.setState((s) => ({
-    up: v.up,
-    threads: { ...s.threads, [thread]: { loaded: v.loaded, items: v.items, tabs: v.tabs } },
+    up,
+    threads: { ...s.threads, [thread]: view },
     notices: [
       ...s.notices.filter((n) => !fresh.some((f) => f.thread === n.thread && f.tab === n.tab)),
       ...fresh,
     ],
   }))
+}
+
+/** Main's change to a watched thread; one on another base means one went missing: ask in full. */
+function applyPatch(p: ArtifactsPatch): void {
+  const prev = artifactsStore.getState().threads[p.thread]
+  if (resyncing.has(p.thread)) return
+  if (!prev || versions.get(p.thread) !== p.base) {
+    resyncing.add(p.thread)
+    void invoke('artifacts.get', { thread: p.thread })
+      .then((r) => {
+        if (r.ok) applyView(r.value)
+      })
+      .finally(() => resyncing.delete(p.thread))
+    return
+  }
+  versions.set(p.thread, p.version)
+  setThread(p.thread, p.up, {
+    loaded: p.loaded,
+    items: applyKeyed(prev.items, p),
+    tabs: p.tabs ?? prev.tabs,
+  })
 }
 
 let listeners = 0
@@ -107,7 +140,7 @@ let stop: (() => void) | null = null
 /** Follows main's pushes while any panel is mounted: watched threads' snapshots and Relay's state. */
 export function startArtifacts(): () => void {
   if (listeners++ === 0) {
-    const offChanged = on('artifacts.changed', applyView)
+    const offChanged = on('artifacts.changed', applyPatch)
     const offStatus = on('artifacts.status', ({ up }) => artifactsStore.setState({ up }))
     stop = () => {
       offChanged()

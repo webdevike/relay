@@ -8,7 +8,8 @@ import {
   type CSSProperties,
   type RefObject,
 } from 'react'
-import { ActionIcon, Group, Title, Tooltip } from '@mantine/core'
+import { ActionIcon, Group, Title } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import {
   IconArrowsMaximize,
   IconChevronLeft,

@@ -1,5 +1,6 @@
 import type { KeyboardEvent, MouseEvent, ReactNode } from 'react'
-import { Tooltip, UnstyledButton } from '@mantine/core'
+import { UnstyledButton } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import {
   IconAlertSquareFilled,
   IconChevronRight,

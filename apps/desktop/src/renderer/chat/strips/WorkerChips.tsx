@@ -1,5 +1,5 @@
 import './strips.css'
-import { Tooltip } from '@mantine/core'
+import { Tooltip } from '../../ui/Tooltip'
 import { isActive, workerState, type ActivityItem } from '@evaos/chat-core/activity'
 import { runClock } from '@evaos/chat-core/card-stack'
 import { useSecond } from '../WorkCard'

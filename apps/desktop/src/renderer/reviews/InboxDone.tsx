@@ -1,4 +1,5 @@
-import { Button, Tooltip } from '@mantine/core'
+import { Button } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { notifications } from '@mantine/notifications'
 import { IconCheck } from '@tabler/icons-react'
 import { placeOf } from '@evaos/shell-core'

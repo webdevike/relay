@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
-import { ActionIcon, Button, Tooltip } from '@mantine/core'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ActionIcon, Button } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import {
   IconBookmark,
   IconBookmarkFilled,
@@ -108,6 +109,24 @@ function FeedCard({ item }: { item: FeedItemDto }) {
   )
 }
 
+/** Cards mounted per step: a few screens. Every card mounted at once (600+) froze the page ~250 ms. */
+const PAGE = 30
+
+/** Calls `onReach` as the reader scrolls near the end of what is shown. */
+function MoreSentinel({ onReach }: { onReach: () => void }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const io = new IntersectionObserver((e) => e.some((x) => x.isIntersecting) && onReach(), {
+      rootMargin: '600px 0px',
+    })
+    io.observe(el)
+    return () => io.disconnect()
+  }, [onReach])
+  return <div ref={ref} aria-hidden />
+}
+
 export function FeedPage(_props: { place: Place }) {
   const items = useFeed((s) => s.items)
   const acted = useFeed((s) => s.acted)
@@ -122,6 +141,8 @@ export function FeedPage(_props: { place: Place }) {
 
   const [tag, setTag] = useState<string | null>(null)
   const [source, setSource] = useState<string | null>(null)
+  const [shown, setShown] = useState(PAGE)
+  const showMore = useCallback(() => setShown((n) => n + PAGE), [])
   const live = (items ?? []).filter((i) => acted[i.id] !== 'skip')
   const tags = [...new Set(live.flatMap((i) => (i.tag ? [i.tag] : [])))].sort()
   const platforms = [...new Set(live.map((i) => i.source))].sort()
@@ -153,7 +174,10 @@ export function FeedPage(_props: { place: Place }) {
               size="compact-xs"
               radius="xl"
               variant={source === p ? 'filled' : 'default'}
-              onClick={() => setSource(p)}
+              onClick={() => {
+                setSource(p)
+                setShown(PAGE)
+              }}
             >
               {p ?? 'all platforms'}
             </Button>
@@ -168,7 +192,10 @@ export function FeedPage(_props: { place: Place }) {
               size="compact-xs"
               radius="xl"
               variant={tag === t ? 'filled' : 'default'}
-              onClick={() => setTag(t)}
+              onClick={() => {
+                setTag(t)
+                setShown(PAGE)
+              }}
             >
               {t ?? 'all'}
             </Button>
@@ -181,9 +208,11 @@ export function FeedPage(_props: { place: Place }) {
           Nothing here yet. Press Refresh, or run bun work/discovery-feed/fetch.ts.
         </p>
       )}
-      {visible.map((item) => (
+      {visible.slice(0, shown).map((item) => (
         <FeedCard key={item.id} item={item} />
       ))}
+      {/* Keyed by the count: a fresh observer reports at once when the end is still in reach. */}
+      {visible.length > shown && <MoreSentinel key={shown} onReach={showMore} />}
       {names.length > 0 && (
         <details className="eva-feed-sources">
           <summary>Sources</summary>

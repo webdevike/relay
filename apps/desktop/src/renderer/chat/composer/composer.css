@@ -23,6 +23,18 @@
   font-family: var(--eva-font-ui);
   font-size: var(--eva-fz-body);
   line-height: var(--eva-lh-body);
+  /*
+   * Grows with its text from the look's rows up to eight lines, then scrolls: CSS sizing, no
+   * measuring pass per keystroke. Content-box, so each look's own padding adds to the lines.
+   */
+  field-sizing: content;
+  box-sizing: content-box;
+  inline-size: stretch;
+  block-size: auto;
+  min-block-size: calc(var(--eva-composer-rows, 1) * 1lh);
+  max-block-size: 8lh;
+  overflow-y: auto;
+  resize: none;
 }
 .eva-composer-input:focus-visible {
   outline: 2px solid var(--eva-c-ring);

@@ -217,19 +217,32 @@ export function sessionTitle(file: string): string | null {
   return null
 }
 
+const NOTE_FILES = ['thread.md', 'followups.json', 'sessions.json', 'auto-work.json']
+/** Notes by assistant dir, read again only when one of its files changed (the same string then). */
+const notesSeen = new Map<string, { stamp: string; notes: string }>()
+
 /**
  * Text an assistant keeps about its work (thread memory, follow-ups, session titles): the work
- * items it names are its own.
+ * items it names are its own. Unchanged files answer the string read before, so callers can memo
+ * on it.
  */
 export function assistantNotes(evaRoot: string, agent: string): string {
   const dir = path.join(evaRoot, 'work/eva/agents', agent)
+  const stamp = NOTE_FILES.map((name) => {
+    const st = stat(path.join(dir, name))
+    return st ? `${st.mtimeMs}:${st.size}` : '-'
+  }).join(',')
+  const hit = notesSeen.get(dir)
+  if (hit && hit.stamp === stamp) return hit.notes
   const parts: string[] = []
-  for (const name of ['thread.md', 'followups.json', 'sessions.json', 'auto-work.json']) {
+  for (const name of NOTE_FILES) {
     try {
       parts.push(fs.readFileSync(path.join(dir, name), 'utf8'))
     } catch {
       // Not every assistant keeps every file.
     }
   }
-  return parts.join('\n')
+  const notes = parts.join('\n')
+  notesSeen.set(dir, { stamp, notes })
+  return notes
 }

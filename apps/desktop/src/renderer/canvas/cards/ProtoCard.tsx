@@ -11,7 +11,7 @@
  * added or changed (widget-runtime stream.ts, motion on) and the frame glows only while that
  * runs; its page's answers tell that machine when content drew and streams.
  */
-import { Tooltip } from '@mantine/core'
+import { Tooltip } from '../../ui/Tooltip'
 import { IconAlertTriangle, IconHandFinger, IconTemplate } from '@tabler/icons-react'
 import { useActorRef, useSelector } from '@xstate/react'
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'

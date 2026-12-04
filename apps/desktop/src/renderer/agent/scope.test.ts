@@ -64,6 +64,7 @@ beforeEach(() => {
     }
     if (channel === 'files.root') return { ok: true, value: { root: '/eva', name: 'Eva' } }
     if (channel === 'files.list') return { ok: true, value: { entries: [] } }
+    if (channel === 'chat.search') return { ok: true, value: { rows: [], more: false } }
     return { ok: true, value: {} }
   })
   show.mockReset()

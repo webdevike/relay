@@ -1,4 +1,4 @@
-import { Tooltip } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { IconChevronLeft } from '@tabler/icons-react'
 import type { MouseEvent } from 'react'
 import { placeOf, type Place } from '@evaos/shell-core'

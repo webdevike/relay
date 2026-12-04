@@ -240,11 +240,20 @@ export class SessionManager {
   constructor(private deps: SessionManagerDeps) {
     this.setIv = deps.setInterval ?? ((fn, ms) => setInterval(fn, ms))
     this.clearIv = deps.clearInterval ?? ((h) => clearInterval(h as NodeJS.Timeout))
+    // The chat list asks about every session file on each rebuild (`liveStatus`): a resolved path
+    // is remembered so that costs a Map lookup, not an lstat per path component on the main thread.
+    // Only hits are kept: a file omp has not created yet resolves again once it exists.
+    const resolved = new Map<string, string>()
     this.real =
       deps.realpath ??
       ((f) => {
+        const hit = resolved.get(f)
+        if (hit !== undefined) return hit
         try {
-          return fs.realpathSync(f)
+          const r = fs.realpathSync(f)
+          if (resolved.size >= 50_000) resolved.clear()
+          resolved.set(f, r)
+          return r
         } catch {
           return f
         }
@@ -349,6 +358,7 @@ export class SessionManager {
   }
 
   liveStatus(file: string): LiveStatus | null {
+    if (this.owners.size === 0) return null
     const owner = this.owners.get(this.real(file))
     if (!owner) return null
     const d = owner.pane.reducer.dialog

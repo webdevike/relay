@@ -7,7 +7,8 @@
  * answers in the thread and may suggest a change, typed live at its caret.
  */
 import { useEffect, useMemo, useReducer, useRef, type ReactNode } from 'react'
-import { ActionIcon, Button, Tooltip } from '@mantine/core'
+import { ActionIcon, Button } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { IconCheck, IconArrowBackUp } from '@tabler/icons-react'
 import type { Editor } from '@tiptap/react'
 import type * as Y from 'yjs'

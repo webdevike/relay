@@ -3,7 +3,8 @@
 // the accent tint ("For you", "Your call") on what waits on him. The cards draw from props and
 // report Isaac's actions through callbacks, so a 1:1 chat can show a DecisionRecord too.
 import { useState, type ReactNode } from 'react'
-import { Tooltip, UnstyledButton } from '@mantine/core'
+import { UnstyledButton } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import {
   IconArrowsDiff,
   IconCheck,

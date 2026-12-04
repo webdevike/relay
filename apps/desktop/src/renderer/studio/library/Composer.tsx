@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { NumberInput, SegmentedControl, Tooltip } from '@mantine/core'
+import { NumberInput, SegmentedControl } from '@mantine/core'
+import { Tooltip } from '../../ui/Tooltip'
 import {
   IconAdjustmentsHorizontal,
   IconCheck,

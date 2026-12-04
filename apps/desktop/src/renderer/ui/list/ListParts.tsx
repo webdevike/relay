@@ -1,4 +1,5 @@
-import { Tooltip, VisuallyHidden, Badge } from '@mantine/core'
+import { VisuallyHidden, Badge } from '@mantine/core'
+import { Tooltip } from '../Tooltip'
 import {
   IconAlertCircle,
   IconCircle,

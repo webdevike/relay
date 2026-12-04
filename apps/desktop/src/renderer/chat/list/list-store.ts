@@ -1,17 +1,32 @@
 import { useStore } from 'zustand'
 import { createStore } from 'zustand/vanilla'
 import { Categories } from '@evaos/chat-core/categories'
-import type { ChatAgent, ChatList, ChatRow } from '@evaos/contract'
+import type { ChatAgent, ChatListPatch, ChatListView, ChatRow } from '@evaos/contract'
 import { notifications } from '@mantine/notifications'
 import { invoke, on } from '../../ipc'
+import { tabsStore } from '../../tabs/tabs-store'
 import { bindPref, parseBool, stringSet } from '../../ui-prefs'
 import { showSettledToast } from './settle-toast'
 
 export const LIST_LOAD_ERROR =
   'Could not read your chats. Check that the sessions folder exists, then reload.'
 
+/** What the renderer holds of the chat list (main's ChatListView without its version). */
+export type ListView = Omit<ChatListView, 'version'>
+
+/** Main's title search across every chat, for the query typed. */
+export interface Found {
+  query: string
+  rows: ChatRow[]
+  /** More chats matched than came back. */
+  more: boolean
+}
+
 export interface ListState {
-  list: ChatList | null
+  list: ListView | null
+  /** The view version main's next patch applies to. */
+  version: number
+  found: Found | null
   /** Row ids whose title, status or mtime just changed; cleared after HIGHLIGHT_MS. */
   changed: Set<string>
   error: string | null
@@ -20,7 +35,13 @@ export interface ListState {
   /** Collapsed groups; seeded from chat.json on the first list, toggled locally after. */
   collapsed: Set<string>
   load(): Promise<void>
-  setList(l: ChatList): void
+  setList(v: ChatListView): void
+  /** Applies main's patch; a gap (a patch on another base) loads the view again. */
+  applyPatch(p: ChatListPatch): void
+  /** The Settled fold reached its end: the next page of settled chats. */
+  loadMoreSettled(): Promise<void>
+  /** Title search across every chat, loaded or not (main's); '' clears it. */
+  search(query: string): Promise<void>
   toggleExpanded(group: string): void
   /** The `Snoozed (n)` and `Settled (n)` folds at the bottom; closed by default. */
   showSnoozed: boolean
@@ -93,6 +114,28 @@ const failed = (message: string): void => {
 
 let highlightTimer: ReturnType<typeof setTimeout> | null = null
 
+/** Settled chats one scroll to the end of the fold loads. */
+export const SETTLED_PAGE = 40
+/** Chat files in the app tabs: main keeps them in the view whatever their state. */
+let keep: string[] = []
+let loading: Promise<void> | null = null
+let reloadAfter = false
+let searchSeq = 0
+
+/** Rows marked changed flash for HIGHLIGHT_MS. */
+function highlight(set: (partial: Partial<ListState>) => void, changed: Set<string>): void {
+  if (highlightTimer) clearTimeout(highlightTimer)
+  highlightTimer = null
+  if (changed.size === 0) return
+  highlightTimer = setTimeout(() => {
+    highlightTimer = null
+    set({ changed: new Set() })
+  }, HIGHLIGHT_MS)
+}
+
+const newestFirst = (a: ChatRow, b: ChatRow): number =>
+  b.mtimeMs - a.mtimeMs || a.file.localeCompare(b.file)
+
 const flip = (set: Set<string>, name: string): Set<string> => {
   const next = new Set(set)
   if (!next.delete(name)) next.add(name)
@@ -101,6 +144,8 @@ const flip = (set: Set<string>, name: string): Set<string> => {
 
 export const listStore = createStore<ListState>((set, get) => ({
   list: null,
+  version: 0,
+  found: null,
   changed: new Set(),
   error: null,
   expanded: new Set(),
@@ -114,40 +159,96 @@ export const listStore = createStore<ListState>((set, get) => ({
   deleting: null,
   deletingCategory: null,
   renamingCategory: null,
-  async load() {
-    const r = await invoke('chat.list', {})
-    // The contract already validated the value in main; this guards a failed invoke only.
-    if (!r.ok || !Array.isArray(r.value.rows)) {
-      set({ error: LIST_LOAD_ERROR })
-      return
+  load() {
+    // One load at a time; a load asked meanwhile runs once more after it, with the newest window.
+    if (loading) {
+      reloadAfter = true
+      return loading
     }
-    get().setList(r.value)
+    loading = (async () => {
+      do {
+        reloadAfter = false
+        const r = await invoke('chat.list', { keep })
+        // The contract already validated the value in main; this guards a failed invoke only.
+        if (!r.ok || !Array.isArray(r.value.rows)) {
+          set({ error: LIST_LOAD_ERROR })
+          return
+        }
+        get().setList(r.value)
+      } while (reloadAfter)
+    })().finally(() => {
+      loading = null
+    })
+    return loading
   },
-  setList(l) {
+  setList(v) {
     const prev = get().list
     const before = new Map(prev?.rows.map((r) => [r.id, r]))
     const changed = new Set<string>()
     // Unchanged rows keep their object identity so memoised rows do not re-render.
-    const rows = l.rows.map((r) => {
+    const rows = v.rows.map((r) => {
       const old = before.get(r.id)
       if (old && sameRow(old, r)) return old
       if (prev !== null && (!old || flashes(old, r))) changed.add(r.id)
       return r
     })
+    const { version, ...view } = v
     set((s) => ({
-      list: { ...l, rows },
+      list: { ...view, rows },
+      version,
       changed,
-      error: l.error,
-      collapsed: s.list === null ? new Set(l.prefs.collapsed_groups) : s.collapsed,
+      error: v.error,
+      collapsed: s.list === null ? new Set(v.prefs.collapsed_groups) : s.collapsed,
     }))
-    if (highlightTimer) clearTimeout(highlightTimer)
-    highlightTimer = null
-    if (changed.size > 0) {
-      highlightTimer = setTimeout(() => {
-        highlightTimer = null
-        set({ changed: new Set() })
-      }, HIGHLIGHT_MS)
+    highlight(set, changed)
+  },
+  applyPatch(p) {
+    const { list, version } = get()
+    if (list === null || p.base !== version) {
+      void get().load()
+      return
     }
+    const byId = new Map(list.rows.map((r) => [r.id, r]))
+    const changed = new Set<string>()
+    for (const r of p.upserts) {
+      const old = byId.get(r.id)
+      if (old && sameRow(old, r)) continue
+      if (!old || flashes(old, r)) changed.add(r.id)
+      byId.set(r.id, r)
+    }
+    for (const id of p.removed) byId.delete(id)
+    set({
+      list: {
+        ...list,
+        rows: [...byId.values()].sort(newestFirst),
+        prefs: p.prefs ?? list.prefs,
+        counts: p.counts ?? list.counts,
+        error: p.error,
+      },
+      version: p.version,
+      changed,
+      error: p.error,
+    })
+    highlight(set, changed)
+  },
+  async loadMoreSettled() {
+    const list = get().list
+    if (!list) return
+    const r = await invoke('chat.list', { keep, archived: list.archivedLimit + SETTLED_PAGE })
+    if (r.ok) get().setList(r.value)
+  },
+  async search(query) {
+    const q = query.trim()
+    const mine = ++searchSeq
+    if (q === '') {
+      set({ found: null })
+      return
+    }
+    // The list's agent: Isaac's own chats of it, as the list shows them, so the limit spends on those.
+    const agent = get().list?.prefs.chat_agent
+    const r = await invoke('chat.search', { query: q, ...(agent ? { agent } : {}) })
+    if (!r.ok || mine !== searchSeq) return
+    set({ found: { query: q.toLowerCase(), rows: r.value.rows, more: r.value.more } })
   },
   toggleExpanded: (group) => set((s) => ({ expanded: flip(s.expanded, group) })),
   async toggleCollapsed(group) {
@@ -280,9 +381,64 @@ function patchRow(
   set({ list: { ...list, rows: list.rows.map((r) => (r.id === id ? { ...r, ...patch } : r)) } })
 }
 
-/** One subscription to main's list pushes; returns the unsubscribe. */
+/** The chat files open in app tabs, sorted: main keeps those chats in the view. */
+function tabChats(): string[] {
+  const files = new Set<string>()
+  for (const t of tabsStore.getState().tabs.list) {
+    const chat = t.here.page === 'chat' ? t.here.chat : null
+    if (chat !== null && chat.endsWith('.jsonl')) files.add(chat)
+  }
+  return [...files].sort()
+}
+
+let subscribers = 0
+let unsubscribe: (() => void) | null = null
+
+/**
+ * Main's list patches and the tabs' chats, shared by every subscriber (one patch applies once);
+ * returns the unsubscribe.
+ */
 export function subscribeListChanges(): () => void {
-  return on('chat.listChanged', (l) => listStore.getState().setList(l))
+  if (subscribers++ === 0) {
+    keep = tabChats()
+    const offPatch = on('chat.listChanged', (p) => listStore.getState().applyPatch(p))
+    // A chat opened in a tab joins the view (a settled one too), so its row stays current.
+    const offTabs = tabsStore.subscribe(() => {
+      const next = tabChats()
+      if (next.join('\n') === keep.join('\n')) return
+      keep = next
+      const shown = new Set(listStore.getState().list?.rows.map((r) => r.file))
+      if (next.some((f) => !shown.has(f))) void listStore.getState().load()
+    })
+    unsubscribe = () => {
+      offPatch()
+      offTabs()
+    }
+  }
+  let done = false
+  return () => {
+    if (done) return
+    done = true
+    if (--subscribers === 0) {
+      unsubscribe?.()
+      unsubscribe = null
+    }
+  }
+}
+
+/**
+ * The loaded rows plus every chat main finds for `query` (title text, session id or file): agent
+ * actions name chats the renderer may not hold (settled ones beyond the loaded page).
+ */
+export async function rowsMatching(query: string): Promise<ChatRow[]> {
+  if (!listStore.getState().list) await listStore.getState().load()
+  const rows = listStore.getState().list?.rows ?? []
+  const q = query.trim()
+  if (q === '') return rows
+  const r = await invoke('chat.search', { query: q, limit: 1000 })
+  if (!r.ok) return rows
+  const have = new Set(rows.map((x) => x.id))
+  return [...rows, ...r.value.rows.filter((x) => !have.has(x.id))]
 }
 
 export function useListStore<T>(selector: (s: ListState) => T): T {
@@ -294,6 +450,8 @@ export function resetListForTests(): void {
   highlightTimer = null
   listStore.setState({
     list: null,
+    version: 0,
+    found: null,
     changed: new Set(),
     error: null,
     expanded: new Set(),

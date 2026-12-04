@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { ActionIcon, Tooltip } from '@mantine/core'
+import { ActionIcon } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import {
   IconChevronLeft,
   IconChevronRight,

@@ -10,13 +10,15 @@ const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && 
 
 /**
  * Every ledger under `root/work/items` (companions like `ENG-1.pr.md` are not ledgers), by key.
- * Each file is parsed again only when its mtime or size changes.
+ * Each file is parsed again only when its mtime or size changes; with nothing changed the same
+ * array comes back, so callers can key memos on its identity.
  */
 export class WorkLedgers {
   private readonly seen = new Map<
     string,
     { mtimeMs: number; size: number; link: WorkLink | null }
   >()
+  private last: WorkLink[] = []
 
   constructor(private readonly root: string) {}
 
@@ -27,10 +29,11 @@ export class WorkLedgers {
       names = fs.readdirSync(dir)
     } catch {
       this.seen.clear()
-      return []
+      this.last = []
+      return this.last
     }
     const present = new Set<string>()
-    const links: WorkLink[] = []
+    let changed = false
     for (const name of names) {
       if (!name.endsWith('.md')) continue
       const stem = name.slice(0, -'.md'.length)
@@ -44,7 +47,7 @@ export class WorkLedgers {
       }
       if (!st.isFile()) continue
       present.add(file)
-      let hit = this.seen.get(file)
+      const hit = this.seen.get(file)
       if (!hit || hit.mtimeMs !== st.mtimeMs || hit.size !== st.size) {
         let link: WorkLink | null = null
         try {
@@ -52,13 +55,20 @@ export class WorkLedgers {
         } catch {
           // unreadable ledger: skipped
         }
-        hit = { mtimeMs: st.mtimeMs, size: st.size, link }
-        this.seen.set(file, hit)
+        this.seen.set(file, { mtimeMs: st.mtimeMs, size: st.size, link })
+        changed = true
       }
-      if (hit.link) links.push(hit.link)
     }
-    for (const file of [...this.seen.keys()]) if (!present.has(file)) this.seen.delete(file)
-    return links.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+    for (const file of [...this.seen.keys()])
+      if (!present.has(file)) {
+        this.seen.delete(file)
+        changed = true
+      }
+    if (!changed) return this.last
+    const links: WorkLink[] = []
+    for (const hit of this.seen.values()) if (hit.link) links.push(hit.link)
+    this.last = links.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+    return this.last
   }
 }
 

@@ -1,5 +1,6 @@
 import { useState, type ReactNode, type RefObject } from 'react'
-import { ActionIcon, Tooltip } from '@mantine/core'
+import { ActionIcon } from '@mantine/core'
+import { Tooltip } from '../../ui/Tooltip'
 import { IconMaximize } from '@tabler/icons-react'
 import { EvaModal } from '../../overlay'
 import { mediaTarget } from './media-actions'

@@ -3,7 +3,8 @@
 // posted. Mentions of people become profile links (`linearBody`), the only mention Linear
 // understands; bodies show them as `@Name` pills (`linearDisplay`). Cmd+Enter sends.
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { ActionIcon, Badge, Button, Textarea, Tooltip } from '@mantine/core'
+import { ActionIcon, Badge, Button, Textarea } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { IconArrowUp, IconLock } from '@tabler/icons-react'
 import { EvaModal } from '../overlay'
 import { PersonAvatar } from '../agents-board/CardChips'

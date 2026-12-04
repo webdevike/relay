@@ -18,11 +18,12 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type KeyboardEvent,
   type MouseEvent,
 } from 'react'
-import { ChatAgentSchema, type ChatAgent, type ChatRow as Row } from '@evaos/contract'
+import { ChatAgentSchema, type ChatRow as Row } from '@evaos/contract'
 import { Categories } from '@evaos/chat-core/categories'
 import { placeOf } from '@evaos/shell-core'
 import { openFromNav } from '../../navigation/open-in-app'
@@ -65,6 +66,12 @@ const {
 const onMenu = (r: Row, x: number, y: number): void => openMenu(r.id, x, y)
 const onSnooze = (r: Row, untilMs: number | null): void => void snooze(r.id, untilMs)
 const onSettle = (r: Row, settled: boolean): void => void settle(r.id, settled)
+// Module-level like the handlers above: a new function per list render re-rendered every memoized
+// row (each with its menu and popovers) on every chat switch.
+const open = (row: Row, e: MouseEvent | KeyboardEvent): void => {
+  void markRead(row.id)
+  openFromNav(placeOf('chat', { chat: row.file }), e)
+}
 
 // A pointer drops on the folder under it; the keyboard sensor has no pointer, so it takes the
 // nearest folder header.
@@ -99,6 +106,43 @@ function useDebounced(value: string): string {
     return () => clearTimeout(t)
   }, [value])
   return v
+}
+
+/**
+ * The end of the loaded settled chats: loads the next page when it scrolls into view (or on a
+ * click), so the fold never holds thousands of rows it does not show.
+ */
+function SettledMore({ hidden }: { hidden: number }) {
+  const ref = useRef<HTMLButtonElement | null>(null)
+  const [busy, setBusy] = useState(false)
+  const more = useCallback(() => {
+    if (busy) return
+    setBusy(true)
+    void listStore
+      .getState()
+      .loadMoreSettled()
+      .finally(() => setBusy(false))
+  }, [busy])
+  useEffect(() => {
+    const el = ref.current
+    if (!el || busy) return
+    const io = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) more()
+    })
+    io.observe(el)
+    return () => io.disconnect()
+  }, [more, busy])
+  return (
+    <UnstyledButton
+      ref={ref}
+      className="eva-cl-more"
+      data-testid="chat-settled-more"
+      disabled={busy}
+      onClick={more}
+    >
+      {busy ? 'Loading more' : `Show ${hidden} more`}
+    </UnstyledButton>
+  )
 }
 
 /** The list's clock: re-renders every second while any chat works, else every minute. */
@@ -151,6 +195,7 @@ export function ChatList({
   const deleting = useListStore((s) => s.deleting)
   const deletingCategory = useListStore((s) => s.deletingCategory)
   const renamingCategory = useListStore((s) => s.renamingCategory)
+  const found = useListStore((s) => s.found)
   // The inline `New category` input; `moveId` moves that chat into the category once created.
   const [creating, setCreating] = useState<{ moveId: string | null } | null>(null)
   const [groupMenu, setGroupMenu] = useState<{ name: string; x: number; y: number } | null>(null)
@@ -165,6 +210,10 @@ export function ChatList({
   )
 
   const agent = list?.prefs.chat_agent ?? 'Eva'
+  // Settled chats beyond the loaded page live only in main: a search asks it for every match.
+  useEffect(() => {
+    void listStore.getState().search(query)
+  }, [query, agent])
   const starter = useProfile() === 'starter'
   const cats = useMemo(() => (list ? Categories.fromPrefs(list.prefs) : null), [list])
   const categoryOf = useCallback(
@@ -172,18 +221,24 @@ export function ChatList({
     [cats],
   )
   // A chat an assistant started (auto-work) lives under that assistant's thread, not here.
-  const rows = useMemo(
-    () =>
-      list
-        ? list.rows.filter(
-            (r) =>
-              r.owner === null &&
-              r.agent === agent &&
-              (!searching || r.title.toLowerCase().includes(query)),
-          )
-        : [],
-    [list, agent, searching, query],
-  )
+  const rows = useMemo(() => {
+    if (!list) return []
+    const mine = (r: Row): boolean =>
+      r.owner === null && r.agent === agent && (!searching || r.title.toLowerCase().includes(query))
+    const out = list.rows.filter(mine)
+    if (searching && found !== null && found.query === query) {
+      const have = new Set(out.map((r) => r.id))
+      for (const r of found.rows) if (!have.has(r.id) && mine(r)) out.push(r)
+    }
+    return out
+  }, [list, agent, searching, query, found])
+  // Archived chats of this agent main holds back (they load as the Settled fold scrolls).
+  const settledHidden = useMemo(() => {
+    if (!list || searching) return 0
+    let loaded = 0
+    for (const r of list.rows) if (r.owner === null && r.agent === agent && r.archived) loaded++
+    return Math.max(0, (list.counts.archived[agent] ?? 0) - loaded)
+  }, [list, agent, searching])
   const now = useNow(rows.some(isWorking))
   const lists = useMemo(() => split(rows, now), [rows, now])
   const shownFolders = useMemo((): Folder[] => {
@@ -225,11 +280,6 @@ export function ChatList({
       setCreating(null)
     }
     return err
-  }
-
-  const open = (row: Row, e: MouseEvent | KeyboardEvent): void => {
-    void markRead(row.id)
-    openFromNav(placeOf('chat', { chat: row.file }), e)
   }
 
   const rowEl = (row: Row, opts: { nested: boolean; settled?: boolean; group?: string }) => (
@@ -328,13 +378,11 @@ export function ChatList({
     )
   }
 
-  // Native agent_switcher: every agent's chats counted, settled too; empty tabs hidden except
-  // Eva and the selected one.
-  const counts = new Map<ChatAgent, number>()
-  for (const r of list.rows)
-    if (r.owner === null) counts.set(r.agent, (counts.get(r.agent) ?? 0) + 1)
+  // Native agent_switcher: every agent's chats counted, settled too (main counts the ones not
+  // loaded); empty tabs hidden except Eva and the selected one.
+  const counts = list.counts.agents
   const tabs = ChatAgentSchema.options.filter(
-    (a) => (counts.get(a) ?? 0) > 0 || a === 'Eva' || a === agent,
+    (a) => (counts[a] ?? 0) > 0 || a === 'Eva' || a === agent,
   )
   const switcher = (
     <div className="eva-cl-agent-wrap">
@@ -352,7 +400,7 @@ export function ChatList({
             label: (
               <span className="eva-cl-agent" data-testid={`chat-agent-${a.toLowerCase()}`}>
                 {a}
-                <span className="eva-cl-count">{counts.get(a) ?? 0}</span>
+                <span className="eva-cl-count">{counts[a] ?? 0}</span>
               </span>
             ),
           }))}
@@ -414,13 +462,22 @@ export function ChatList({
     }
   }
 
-  const fold = (id: 'snoozed' | 'settled', label: string, rowsIn: Row[], settled: boolean) => (
+  const fold = (
+    id: 'snoozed' | 'settled',
+    label: string,
+    rowsIn: Row[],
+    settled: boolean,
+    hidden = 0,
+  ) => (
     <Accordion.Item value={`${FOLD}${id}`} className="eva-cl-section">
       <Accordion.Control className="eva-cl-fold" data-testid={`chat-${id}-toggle`}>
-        <span>{`${label} (${rowsIn.length})`}</span>
+        <span>{`${label} (${rowsIn.length + hidden})`}</span>
         <span className="eva-cl-fold-line" aria-hidden />
       </Accordion.Control>
-      <Accordion.Panel>{rowsIn.map((r) => rowEl(r, { nested: false, settled }))}</Accordion.Panel>
+      <Accordion.Panel>
+        {rowsIn.map((r) => rowEl(r, { nested: false, settled }))}
+        {hidden > 0 ? <SettledMore hidden={hidden} /> : null}
+      </Accordion.Panel>
     </Accordion.Item>
   )
 
@@ -504,10 +561,10 @@ export function ChatList({
             </div>
           ) : null}
           {lists.snoozed.length > 0 ? fold('snoozed', 'Snoozed', lists.snoozed, false) : null}
-          {lists.settled.length > 0
+          {lists.settled.length + settledHidden > 0
             ? footer
-              ? createPortal(fold('settled', 'Settled', lists.settled, true), footer)
-              : fold('settled', 'Settled', lists.settled, true)
+              ? createPortal(fold('settled', 'Settled', lists.settled, true, settledHidden), footer)
+              : fold('settled', 'Settled', lists.settled, true, settledHidden)
             : null}
         </Accordion>
         {overlays}

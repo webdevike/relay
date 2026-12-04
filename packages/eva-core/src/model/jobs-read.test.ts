@@ -20,55 +20,54 @@ function run(name: string, id: string, status: object): void {
   mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, 'status.json'), JSON.stringify(status))
 }
-const NOW = 1_760_000_000_000
 const dead = { pidAlive: () => false }
 
 describe('listJobs', () => {
-  it('sorts by name and skips dot, invalid and job.md-less folders', () => {
+  it('sorts by name and skips dot, invalid and job.md-less folders', async () => {
     job('zeta', 'z\n')
     job('alpha', 'a\n')
     job('.hidden', 'x\n')
     job('Bad_Name', 'x\n')
     job('no-file', null)
-    expect(listJobs(root, NOW, dead).map((j) => j.name)).toEqual(['alpha', 'zeta'])
+    expect((await listJobs(root, dead)).map((j) => j.name)).toEqual(['alpha', 'zeta'])
   })
-  it('clamps long descriptions and notes, floors fractional last-run, skips long names', () => {
+  it('clamps long descriptions and notes, floors fractional last-run, skips long names', async () => {
     job('long', `${'x'.repeat(900)}\n`)
     job('a'.repeat(65), 'x\n')
     mkdirSync(join(root, 'jobs/.runs/long'), { recursive: true })
     writeFileSync(join(root, 'jobs/.runs/long/last-run'), '1760000000000.7')
     run('long', '2026-10-01T010101', { state: 'done', note: 'n'.repeat(900) })
-    const list = listJobs(root, NOW, dead)
+    const list = await listJobs(root, dead)
     expect(list.map((j) => j.name)).toEqual(['long'])
     expect(list[0]!.description).toHaveLength(500)
     expect(list[0]!.runNote).toHaveLength(500)
     expect(list[0]!.lastRunAt).toBe(1_760_000_000_000)
   })
-  it('returns an empty list without a jobs folder', () => {
+  it('returns an empty list without a jobs folder', async () => {
     rmSync(join(root, 'jobs'), { recursive: true })
-    expect(listJobs(root, NOW)).toEqual([])
+    expect(await listJobs(root)).toEqual([])
   })
 
-  it('reads last-run and maps the latest status', () => {
+  it('reads last-run and maps the latest status', async () => {
     job('a', 'x\n')
     mkdirSync(join(root, 'jobs/.runs/a'), { recursive: true })
     writeFileSync(join(root, 'jobs/.runs/a/last-run'), '1759741200000\n')
     run('a', '2026-10-05T090000', { state: 'failed' })
     run('a', '2026-10-06T090000', { state: 'done', note: 'omp exit 0' })
     mkdirSync(join(root, 'jobs/.runs/a/not-a-run-id'))
-    const [a] = listJobs(root, NOW, dead)
+    const [a] = await listJobs(root, dead)
     expect(a!.lastRunAt).toBe(1_759_741_200_000)
     expect(a!.runState).toBe('ok')
     expect(a!.runNote).toBe('omp exit 0')
   })
-  it('ignores last-run values at or below zero', () => {
+  it('ignores last-run values at or below zero', async () => {
     job('a', 'x\n')
     mkdirSync(join(root, 'jobs/.runs/a'), { recursive: true })
     writeFileSync(join(root, 'jobs/.runs/a/last-run'), '0\n')
-    expect(listJobs(root, NOW, dead)[0]!.lastRunAt).toBeNull()
-    expect(listJobs(root, NOW, dead)[0]!.runState).toBe('never')
+    expect((await listJobs(root, dead))[0]!.lastRunAt).toBeNull()
+    expect((await listJobs(root, dead))[0]!.runState).toBe('never')
   })
-  it('maps timeout and killed to failed and unknown states to other', () => {
+  it('maps timeout and killed to failed and unknown states to other', async () => {
     for (const [name, state] of [
       ['t', 'timeout'],
       ['k', 'killed'],
@@ -78,37 +77,37 @@ describe('listJobs', () => {
       job(name, 'x\n')
       run(name, '2026-10-06T090000', { state })
     }
-    const by = Object.fromEntries(listJobs(root, NOW, dead).map((j) => [j.name, j]))
+    const by = Object.fromEntries((await listJobs(root, dead)).map((j) => [j.name, j]))
     expect(by.t!.runState).toBe('failed')
     expect(by.k!.runState).toBe('failed')
     expect(by.r).toMatchObject({ runState: 'other', runStateRaw: 'running' })
     expect(by.w).toMatchObject({ runState: 'other', runStateRaw: 'weird' })
   })
 
-  it('treats a live lock as running and ignores a dead one', () => {
+  it('treats a live lock as running and ignores a dead one', async () => {
     job('a', 'x\n')
     run('a', '2026-10-06T090000', { state: 'done' })
     writeFileSync(join(root, 'jobs/.runs/a.lock'), '4242 2026-10-06T09:00:00Z\n')
-    expect(listJobs(root, NOW, { pidAlive: (p) => p === 4242 })[0]!.runState).toBe('running')
-    expect(listJobs(root, NOW, dead)[0]!.runState).toBe('ok')
+    expect((await listJobs(root, { pidAlive: (p) => p === 4242 }))[0]!.runState).toBe('running')
+    expect((await listJobs(root, dead))[0]!.runState).toBe('ok')
   })
-  it('treats an unreadable lock as live', () => {
+  it('treats an unreadable lock as live', async () => {
     job('a', 'x\n')
     mkdirSync(join(root, 'jobs/.runs/a.lock'))
-    expect(listJobs(root, NOW, dead)[0]!.runState).toBe('running')
+    expect((await listJobs(root, dead))[0]!.runState).toBe('running')
   })
 
-  it('offers sessionFile only when it exists', () => {
+  it('offers sessionFile only when it exists', async () => {
     job('a', 'x\n')
     const file = join(root, 's.jsonl')
     run('a', '2026-10-06T090000', { state: 'done', sessionFile: file })
-    expect(listJobs(root, NOW, { ...dead, fileExists: () => false })[0]!.sessionFile).toBeNull()
-    expect(listJobs(root, NOW, { ...dead, fileExists: (p) => p === file })[0]!.sessionFile).toBe(
+    expect((await listJobs(root, { ...dead, fileExists: () => false }))[0]!.sessionFile).toBeNull()
+    expect((await listJobs(root, { ...dead, fileExists: (p) => p === file }))[0]!.sessionFile).toBe(
       file,
     )
   })
 
-  it('derives description, schedule, next due and script', () => {
+  it('derives description, schedule, next due and script', async () => {
     job(
       'a',
       '---\nevery: 10m\nmax_run: 5m\nkeep: 0\nscript: ./go.sh\n---\n\n  First line  \n2. next\n',
@@ -117,7 +116,7 @@ describe('listJobs', () => {
     job('c', '---\nevery: 0m\n---\n')
     mkdirSync(join(root, 'jobs/.runs/a'), { recursive: true })
     writeFileSync(join(root, 'jobs/.runs/a/last-run'), '1000\n')
-    const by = Object.fromEntries(listJobs(root, NOW, dead).map((j) => [j.name, j]))
+    const by = Object.fromEntries((await listJobs(root, dead)).map((j) => [j.name, j]))
     expect(by.a).toMatchObject({
       description: 'First line',
       every: '10m',

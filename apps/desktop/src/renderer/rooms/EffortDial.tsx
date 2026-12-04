@@ -1,4 +1,5 @@
-import { ActionIcon, Button, SegmentedControl, Slider, Tooltip } from '@mantine/core'
+import { ActionIcon, Button, SegmentedControl, Slider } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { IconChevronDown, IconRotate } from '@tabler/icons-react'
 import { useEffect, useState } from 'react'
 import {

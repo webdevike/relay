@@ -1,5 +1,5 @@
 import type { Ref } from 'react'
-import { Tooltip } from '@mantine/core'
+import { Tooltip } from '../../ui/Tooltip'
 import { AgentPortrait } from '../../assistants/AgentPortrait'
 import { agentOf, useAssistants } from '../../assistants/assistants-store'
 

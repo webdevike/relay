@@ -1,5 +1,6 @@
 import { useEffect, useState, type RefObject } from 'react'
-import { Tooltip, UnstyledButton } from '@mantine/core'
+import { UnstyledButton } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { IconPin } from '@tabler/icons-react'
 import { EvaPopover } from '../overlay'
 import { PinsList } from './PinsList'

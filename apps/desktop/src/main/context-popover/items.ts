@@ -72,16 +72,25 @@ export function parseItem(stem: string, text: string, root: string, mtimeMs: num
  */
 export class ItemReader {
   private readonly seen = new Map<string, { mtimeMs: number; size: number; item: Item }>()
+  /** The last answer: answered again (same array) when nothing changed or within `ttlMs`. */
+  private last: { at: number; items: Item[] } | null = null
 
-  constructor(private readonly root: string) {}
+  /** `ttlMs`: how long an answer stands without looking at the folder again (0: always look). */
+  constructor(
+    private readonly root: string,
+    private readonly ttlMs = 0,
+  ) {}
 
   all(): Item[] {
+    const now = Date.now()
+    if (this.last !== null && now - this.last.at < this.ttlMs) return this.last.items
     const dir = path.join(this.root, 'work/items')
     let names: string[]
     try {
       names = fs.readdirSync(dir)
     } catch {
       this.seen.clear()
+      this.last = null
       return []
     }
     const out: Item[] = []
@@ -117,7 +126,11 @@ export class ItemReader {
       out.push(hit.item)
     }
     for (const f of [...this.seen.keys()]) if (!present.has(f)) this.seen.delete(f)
-    return out
+    const prev = this.last?.items
+    const same =
+      prev !== undefined && prev.length === out.length && prev.every((x, i) => x === out[i])
+    this.last = { at: now, items: same ? prev : out }
+    return this.last.items
   }
 
   byKey(key: string): Item | null {

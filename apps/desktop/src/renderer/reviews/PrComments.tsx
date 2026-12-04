@@ -6,7 +6,8 @@
 // `reviews.comment` only without a capable host (`prWritePath`). A message to any configured
 // assistant goes to her own private session on the PR (the ticket page's routing), never to GitHub.
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { ActionIcon, Badge, Tooltip, UnstyledButton } from '@mantine/core'
+import { ActionIcon, Badge, UnstyledButton } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { notifications } from '@mantine/notifications'
 import { IconGitCommit, IconMoodPlus, IconQuote } from '@tabler/icons-react'
 import type { ReviewComment, ReviewPr } from '@evaos/contract'

@@ -7,8 +7,8 @@ import {
   SegmentedControl,
   Stack,
   Text,
-  Tooltip,
 } from '@mantine/core'
+import { Tooltip } from '../../../ui/Tooltip'
 import { IconCheck, IconDice5 } from '@tabler/icons-react'
 import {
   ACCENT_SWATCHES,

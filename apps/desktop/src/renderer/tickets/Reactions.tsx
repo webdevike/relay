@@ -1,7 +1,8 @@
 // A comment's reactions: emoji and count, who on hover, a click sets Isaac's own (desired state on
 // the wire, so a repeat is a no-op). Linear names emoji (`+1`, `tada`); they show via slack-emoji.
 import { useState } from 'react'
-import { ActionIcon, Tooltip, UnstyledButton } from '@mantine/core'
+import { ActionIcon, UnstyledButton } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { IconMoodPlus } from '@tabler/icons-react'
 import type { TicketComment } from '@relay/protocol'
 import { reactionEmoji } from '@relay/slack-emoji'

@@ -1,4 +1,5 @@
-import { ActionIcon, Tooltip } from '@mantine/core'
+import { ActionIcon } from '@mantine/core'
+import { Tooltip } from '../../ui/Tooltip'
 import { IconPointer } from '@tabler/icons-react'
 import { useSelector } from '@xstate/react'
 import type { TabState } from '@evaos/contract'

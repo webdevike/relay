@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ActionIcon, Button, Scroller, TextInput, Tooltip } from '@mantine/core'
+import { ActionIcon, Button, Scroller, TextInput } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { notifications } from '@mantine/notifications'
 import {
   IconAlertCircle,

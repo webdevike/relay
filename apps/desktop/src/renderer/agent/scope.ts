@@ -3,7 +3,7 @@ import { createStore } from 'zustand/vanilla'
 import type { ChatRow } from '@evaos/contract'
 import { pageFromKey, placeOf, type Place } from '@evaos/shell-core'
 import { agentTitle } from '../eva/names-store'
-import { listStore } from '../chat/list/list-store'
+import { listStore, rowsMatching } from '../chat/list/list-store'
 import { tilingStore } from '../tiling/tiling-store'
 import { tabTitle } from '../tabs/tab-meta'
 import { workspaceOfPlace } from '../tabs/workspace-of'
@@ -88,10 +88,17 @@ export function inFront(t: ScopeTarget): boolean {
   return t.scope === tilingStore.getState().scope
 }
 
-/** Resolves a scope against the chat list (loaded on first use). */
+/**
+ * Resolves a scope against the chat list (loaded on first use); a chat the renderer does not hold
+ * (a settled one beyond the loaded page) is looked up in main, which knows every chat.
+ */
 export async function targetOf(scope: string): Promise<ScopeTarget> {
   if (!listStore.getState().list) await listStore.getState().load()
-  return resolveScope(scope, listStore.getState().list?.rows ?? [])
+  try {
+    return resolveScope(scope, listStore.getState().list?.rows ?? [])
+  } catch {
+    return resolveScope(scope, await rowsMatching(scope.trim()))
+  }
 }
 
 /** A panel action names a valid scope that is not in front: nothing on screen changes. */

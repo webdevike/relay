@@ -1,4 +1,5 @@
-import { ActionIcon, Alert, Badge, Button, Group, Text, Tooltip } from '@mantine/core'
+import { ActionIcon, Alert, Badge, Button, Group, Text } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { IconDeviceFloppy } from '@tabler/icons-react'
 import type * as Y from 'yjs'
 import { useYMap } from './use-ymap'
