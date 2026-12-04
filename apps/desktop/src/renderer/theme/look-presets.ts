@@ -76,6 +76,11 @@ function lookPreset(
         chatBackdrop: { ...defaultLook.chatBackdrop, ...look.chatBackdrop },
         labels: look.labels ?? defaultLook.labels,
         decorations: { ...defaultLook.decorations, ...look.decorations },
+        // A look preset sets everything together: floating panels with the chat as text on the
+        // art, activity as a tree, subtle motion with the dot-grid spinner (each can be changed).
+        activity: { ...defaultLook.activity, style: 'tree' },
+        motion: { level: 'subtle', spinner: 'dots' },
+        layout: { panels: 'floating', chat: 'text' },
       },
     },
   }

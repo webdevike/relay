@@ -54,7 +54,7 @@ function overflowNote(content: { w: number; h: number } | null, w: number, h: nu
 
 export function ProtoCard({ id, spec }: { id: string; spec: CanvasNode }) {
   const scheme = useColorScheme()
-  const config = useStore(themeStore, (s) => s.present)
+  const config = useStore(themeStore, (s) => s.applied)
   const { slug, pickVariant, setFrame } = useBoardActions()
   const d = spec.data ?? {}
   const system = d.system ?? 'mantine'

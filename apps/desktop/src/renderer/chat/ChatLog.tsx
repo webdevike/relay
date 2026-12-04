@@ -15,7 +15,7 @@ import { foldGuestWork, guestTyping } from '@evaos/chat-core/guest-entry'
 import { reactionKeyOf } from '@evaos/chat-core/reactions'
 import { registerReveal } from '../pins/pins-scope'
 import { useRailFits } from '../pins/PinsRail'
-import { MessageRow, ToolRunRow } from './MessageRow'
+import { ActivityRunRow, MessageRow, ToolRunRow } from './MessageRow'
 import { ReactionScope, useReactions } from './reactions/reactions-store'
 import { TurnMinimap, turnRailFits } from './minimap/TurnMinimap'
 import { buildTurns, type Turn } from '@evaos/chat-core/turns'
@@ -33,6 +33,7 @@ import {
   type ChatScroll,
 } from './chat-scroll'
 import { startSettings, useSettings } from '../settings/settings-store'
+import { useLookPart } from '../theme/theme-config'
 import { TypingDots } from '../ui/TypingDots'
 
 declare global {
@@ -48,18 +49,22 @@ const onRender: ProfilerOnRenderCallback = (_id, _phase, actualDuration) => {
 export type LogItem =
   | { kind: 'message'; m: ChatMessage }
   | { kind: 'tools'; tools: ChatMessage[] }
+  | { kind: 'activity'; steps: ChatMessage[] }
   | { kind: 'typing'; who: string }
 
-/** Rows for the log: each message, or with `fold` each run of tool calls as one group. */
-function logItems(list: ChatMessage[], fold: boolean): LogItem[] {
+/**
+ * Rows for the log: each message; with `fold` each run of tool calls as one group; with `tree`
+ * (the look's tree activity) each run of thinking and tool calls as one activity tree.
+ */
+function logItems(list: ChatMessage[], fold: boolean, tree: boolean): LogItem[] {
   const out: LogItem[] = []
   let run: ChatMessage[] = []
   const flush = (): void => {
-    if (run.length > 0) out.push({ kind: 'tools', tools: run })
+    if (run.length > 0) out.push(tree ? { kind: 'activity', steps: run } : { kind: 'tools', tools: run })
     run = []
   }
   for (const m of list) {
-    if (fold && m.role === 'tool') run.push(m)
+    if (tree ? m.role === 'tool' || m.role === 'thinking' : fold && m.role === 'tool') run.push(m)
     else {
       flush()
       out.push({ kind: 'message', m })
@@ -114,6 +119,7 @@ export function ChatLog({
 }) {
   const showThinking = useSettings((s) => s.show_thinking)
   const showTools = useSettings((s) => s.show_tools)
+  const tree = useLookPart((l) => l.activity.style === 'tree')
   useEffect(() => {
     void startSettings()
   }, [])
@@ -125,14 +131,17 @@ export function ChatLog({
   const items = useMemo(() => {
     const kept = dropQuietTurns(foldGuestWork(all))
     const base = showThinking ? kept : kept.filter((m) => m.role !== 'thinking')
-    const out = logItems(base, !showTools)
+    const out = logItems(base, !showTools, tree)
     const last = kept.at(-1)
     const streaming = last?.role === 'assistant' && last.streaming === true && last.text !== ''
     const who = guestTyping(kept)?.title ?? typing
     if (who !== null && !streaming) out.push({ kind: 'typing', who })
     return out
-  }, [all, showThinking, showTools, typing])
+  }, [all, showThinking, showTools, tree, typing])
   const liveId = liveRowId(items, busy)
+  // The activity run the turn is still in: the log's last row (before typing dots) while busy.
+  const tail = items.findLast((i) => i.kind !== 'typing')
+  const liveRun = busy && tail?.kind === 'activity' ? tail.steps[0]!.id : null
   const ref = useRef<VListHandle>(null)
   const logRef = useRef<HTMLDivElement>(null)
   const railFits = useRailFits(logRef, turnRailFits)
@@ -298,6 +307,12 @@ export function ChatLog({
           {(item) =>
             item.kind === 'tools' ? (
               <ToolRunRow key={`${item.tools[0]!.id}-tools`} tools={item.tools} />
+            ) : item.kind === 'activity' ? (
+              <ActivityRunRow
+                key={`${item.steps[0]!.id}-activity`}
+                steps={item.steps}
+                live={item.steps[0]!.id === liveRun}
+              />
             ) : item.kind === 'typing' ? (
               <div key="typing" className="eva-row" data-testid="chat-typing">
                 <div className="eva-row-inner">

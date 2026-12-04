@@ -33,6 +33,7 @@ import {
 import { ScrollArea } from '../ui/ScrollArea'
 import { EvaMenu, EvaModal } from '../overlay'
 import {
+  DraftThemeScope,
   deleteTheme,
   isBuiltIn,
   resetTheme,
@@ -86,6 +87,7 @@ export function ThemeSection() {
             <IconArrowForwardUp size={16} />
           </ActionIcon>
         </Group>
+        <ThemeApplyBar />
         <ThemeSaveBar />
         <Tabs
           value={tab}
@@ -110,9 +112,44 @@ export function ThemeSection() {
         scrollKey="theme-preview"
         data-testid="theme-preview"
       >
-        <ThemePreview />
+        <DraftThemeScope>
+          <ThemePreview />
+        </DraftThemeScope>
       </ScrollArea>
     </div>
+  )
+}
+
+/**
+ * Edits and theme picks change only the preview (the draft) until Apply shows them in the
+ * window; Revert puts the draft back to what the window shows.
+ */
+function ThemeApplyBar() {
+  const { applyTheme, pending, revertTheme } = useThemeConfig()
+  return (
+    <Group className="eva-theme-save-row" gap="xs" wrap="nowrap" data-testid="theme-apply-bar">
+      <Text size="xs" c="dimmed" className="eva-theme-save-state" data-testid="theme-apply-state">
+        {pending ? 'Previewing, not applied' : 'Shown in the window'}
+      </Text>
+      <Button
+        size="xs"
+        variant="default"
+        disabled={!pending}
+        data-testid="theme-revert"
+        onClick={revertTheme}
+      >
+        Revert
+      </Button>
+      <Button
+        size="xs"
+        variant="filled"
+        disabled={!pending}
+        data-testid="theme-apply"
+        onClick={applyTheme}
+      >
+        Apply
+      </Button>
+    </Group>
   )
 }
 

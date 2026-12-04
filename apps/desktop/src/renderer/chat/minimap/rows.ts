@@ -9,7 +9,14 @@ import type { LogItem } from '../ChatLog'
 export function* turnRows(items: readonly LogItem[]): Generator<TurnRow> {
   for (let index = 0; index < items.length; index++) {
     const it = items[index]!
-    const rows = it.kind === 'message' ? [it.m] : it.kind === 'tools' ? it.tools : []
+    const rows =
+      it.kind === 'message'
+        ? [it.m]
+        : it.kind === 'tools'
+          ? it.tools
+          : it.kind === 'activity'
+            ? it.steps
+            : []
     for (const m of rows) {
       if (m.role === 'user' || m.role === 'assistant') {
         yield {

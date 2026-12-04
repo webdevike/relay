@@ -6,7 +6,7 @@ import { useInToolPane } from '../../pages/place-host'
 import { AgentAvatar } from './AgentAvatar'
 import { originPlace, useLiveRooms } from './live-store'
 import { canvasThemeMessage } from './theme-message'
-import { useThemeConfig } from '../../theme/theme-config'
+import { useAppliedConfig } from '../../theme/theme-config'
 import { backToChat, returnPointOf } from './return-point'
 import { isCommentKey } from './slash'
 import { POSITION_TIMEOUT_MS, readBoardCarry } from './handoff'
@@ -88,7 +88,7 @@ export function LiveCanvasView({
   }, [onPositioned])
 
   // The page follows the app's appearance and theme preset live, not only as it was when opened.
-  const { config } = useThemeConfig()
+  const config = useAppliedConfig()
   const postTheme = useCallback((): void => {
     frame.current?.contentWindow?.postMessage(canvasThemeMessage(config, scheme), '*')
   }, [config, scheme])

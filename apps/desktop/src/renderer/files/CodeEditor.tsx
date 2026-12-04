@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { changedRanges } from '@relay/protocol/text-diff'
-import { useColorScheme, useThemeConfig } from '../theme/theme-config'
+import { useAppliedConfig, useColorScheme } from '../theme/theme-config'
 import { registerPageChord } from '../hotkeys/router'
 import { openLink } from '../navigation/open-link'
 import {
@@ -191,7 +191,7 @@ export function CodeEditor({ root, tab, rendered }: CodeEditorProps) {
   const preview = useRef<LivePreview | null>(null)
   const markdownKey = useRef<monaco.editor.IContextKey<boolean> | null>(null)
   const scheme = useColorScheme()
-  const config = useThemeConfig()
+  const config = useAppliedConfig()
   const reveal = useSpace(root, (w) => w.reveal, null)
   const openPaths = useSpace(root, (w) => w.tabs.map((t) => t.path).join('\0'), '')
   const quickOpen = useFiles((s) => s.quickOpen)

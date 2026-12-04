@@ -9,7 +9,10 @@
   src: url('../assets/fonts/IBMPlexMono-SemiBold.ttf') format('truetype');
 }
 
-:root {
+/* Every block below also declares on .relay-draft-scope (the theme editor's preview), so tokens
+   built from --mantine-* re-resolve there against the draft theme's variables. */
+:root,
+.relay-draft-scope {
   --eva-space-xs: 4px;
   --eva-space-sm: 8px;
   --eva-space-md: 16px;
@@ -71,7 +74,8 @@
  * --mantine-* and --eva-color-* through cssVariablesResolver in theme/theme-config.tsx.
  * --eva-c-* keep the shell's existing names and only point at those variables.
  */
-:root {
+:root,
+.relay-draft-scope {
   --eva-font-ui: var(--mantine-font-family);
   --eva-font-code: var(--mantine-font-family-monospace);
   --eva-font-size: var(--mantine-font-size-sm);
@@ -117,7 +121,8 @@
 }
 
 /* Older shell names for the same variables. */
-:root {
+:root,
+.relay-draft-scope {
   --eva-bg: var(--eva-c-background);
   --eva-surface: var(--eva-c-secondary-background);
   --eva-surface-2: var(--eva-c-accent-background);

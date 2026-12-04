@@ -522,6 +522,114 @@ function LabelControls({ look }: { look: Look }) {
   )
 }
 
+function LayoutControls({ look }: { look: Look }) {
+  const set = (patch: Partial<Look['layout']>): void =>
+    updateLook((l) => ({ ...l, layout: { ...l.layout, ...patch } }))
+  return (
+    <Section title="Layout">
+      <SegmentedControl
+        fullWidth
+        size="xs"
+        value={look.layout.panels}
+        onChange={(panels) => set({ panels: panels as Look['layout']['panels'] })}
+        data={[
+          { value: 'relay', label: 'Relay' },
+          { value: 'floating', label: 'Floating' },
+          { value: 'docked', label: 'Docked' },
+        ]}
+      />
+      <SegmentedControl
+        fullWidth
+        size="xs"
+        value={look.layout.chat}
+        onChange={(chat) => set({ chat: chat as Look['layout']['chat'] })}
+        data={[
+          { value: 'card', label: 'Chat on a card' },
+          { value: 'text', label: 'Chat as text' },
+        ]}
+      />
+    </Section>
+  )
+}
+
+function ActivityControls({ look }: { look: Look }) {
+  const a = look.activity
+  const set = (patch: Partial<Look['activity']>): void =>
+    updateLook((l) => ({ ...l, activity: { ...l.activity, ...patch } }))
+  return (
+    <Section title="Activity">
+      <SegmentedControl
+        fullWidth
+        size="xs"
+        value={a.style}
+        onChange={(style) => set({ style: style as Look['activity']['style'] })}
+        data={[
+          { value: 'relay', label: 'Relay' },
+          { value: 'tree', label: 'Tree' },
+        ]}
+      />
+      {a.style === 'tree' ? (
+        <>
+          <Switch
+            label="Start collapsed"
+            checked={a.collapsed}
+            onChange={(e) => set({ collapsed: e.currentTarget.checked })}
+          />
+          <Switch
+            label="Detail line"
+            checked={a.detail}
+            onChange={(e) => set({ detail: e.currentTarget.checked })}
+          />
+          <Switch
+            label="Connector lines"
+            checked={a.connectors}
+            onChange={(e) => set({ connectors: e.currentTarget.checked })}
+          />
+        </>
+      ) : (
+        <Text size="xs" c="dimmed">
+          Thinking and tool calls show as they always have.
+        </Text>
+      )}
+    </Section>
+  )
+}
+
+function MotionControls({ look }: { look: Look }) {
+  const m = look.motion
+  const set = (patch: Partial<Look['motion']>): void =>
+    updateLook((l) => ({ ...l, motion: { ...l.motion, ...patch } }))
+  return (
+    <Section title="Motion">
+      <SegmentedControl
+        fullWidth
+        size="xs"
+        value={m.level}
+        onChange={(level) => set({ level: level as Look['motion']['level'] })}
+        data={[
+          { value: 'relay', label: 'Relay' },
+          { value: 'off', label: 'Off' },
+          { value: 'subtle', label: 'Subtle' },
+          { value: 'full', label: 'Full' },
+        ]}
+      />
+      <SegmentedControl
+        fullWidth
+        size="xs"
+        value={m.spinner}
+        onChange={(spinner) => set({ spinner: spinner as Look['motion']['spinner'] })}
+        data={[
+          { value: 'relay', label: 'Ring spinner' },
+          { value: 'dots', label: 'Dot grid' },
+        ]}
+      />
+      <Text size="xs" c="dimmed">
+        Reduced motion on this Mac always turns animation off.
+      </Text>
+    </Section>
+  )
+}
+
 export function ThemeLookControls() {
   const { config } = useThemeConfig()
   const look = config.look
@@ -530,8 +638,13 @@ export function ThemeLookControls() {
       <BackgroundControls look={look} />
       {look.background.kind === 'none' ? null : <EffectControls look={look} />}
       <SurfaceControls look={look} />
-      {look.background.kind === 'none' ? null : <TextBackdropControls look={look} />}
+      <LayoutControls look={look} />
+      {look.background.kind !== 'none' && look.layout.chat === 'text' ? (
+        <TextBackdropControls look={look} />
+      ) : null}
       <LabelControls look={look} />
+      <ActivityControls look={look} />
+      <MotionControls look={look} />
     </Stack>
   )
 }

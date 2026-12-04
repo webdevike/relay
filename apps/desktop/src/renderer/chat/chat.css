@@ -216,7 +216,7 @@
 }
 .eva-chevron {
   flex: none;
-  transition: transform 150ms;
+  transition: transform var(--relay-motion-fast, 150ms) var(--relay-motion-ease, ease);
 }
 .eva-chevron[data-open='true'] {
   transform: rotate(90deg);

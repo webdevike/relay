@@ -270,6 +270,13 @@ export const THEME_SCENES = ['forest', 'mecha', 'koi', 'dusk'] as const
 export const THEME_EFFECTS = ['none', 'dither', 'ascii', 'pixelate', 'crt'] as const
 export const THEME_SURFACES = ['solid', 'glass'] as const
 export const THEME_LABEL_STYLES = ['normal', 'mono'] as const
+/** Settings > Theme > Look: how tool calls and thinking show, and how much the shell moves. */
+export const THEME_ACTIVITY_STYLES = ['relay', 'tree'] as const
+export const THEME_MOTION_LEVELS = ['relay', 'off', 'subtle', 'full'] as const
+export const THEME_SPINNERS = ['relay', 'dots'] as const
+/** Settings > Theme > Look > Layout: how panels sit in the window and how the chat sits in its pane. */
+export const THEME_PANEL_LAYOUTS = ['relay', 'floating', 'docked'] as const
+export const THEME_CHAT_LAYOUTS = ['card', 'text'] as const
 
 const Hex = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'a #rrggbb color')
 
@@ -407,6 +414,58 @@ const FIXED_SETTINGS = {
     description: 'Accent corner brackets around the composer.',
     section: 'Theme',
     value: z.boolean(),
+  },
+  'theme.activityStyle': {
+    title: 'Activity style',
+    description:
+      "How a reply's thinking and tool calls show: relay (as always) or tree (one collapsible summary, 'Thought process · ran 3 commands', over a tree of steps).",
+    section: 'Theme',
+    value: z.enum(THEME_ACTIVITY_STYLES),
+  },
+  'theme.activityCollapsed': {
+    title: 'Activity starts collapsed',
+    description: 'Tree activity: whether each summary starts folded to its one line.',
+    section: 'Theme',
+    value: z.boolean(),
+  },
+  'theme.activityDetail': {
+    title: 'Activity detail line',
+    description: 'Tree activity: whether each step shows its one-line detail (command, file, intent).',
+    section: 'Theme',
+    value: z.boolean(),
+  },
+  'theme.activityConnectors': {
+    title: 'Activity connector lines',
+    description: 'Tree activity: whether thin tree lines join the steps.',
+    section: 'Theme',
+    value: z.boolean(),
+  },
+  'theme.motion': {
+    title: 'Motion',
+    description:
+      'How much the shell animates (rows entering, expand and collapse, streaming, spinners): relay (as always), off, subtle or full. Reduced motion on the Mac always wins.',
+    section: 'Theme',
+    value: z.enum(THEME_MOTION_LEVELS),
+  },
+  'theme.spinner': {
+    title: 'Spinner',
+    description: 'The working spinner on tool calls and activity: relay (the ring) or dots (a dot grid).',
+    section: 'Theme',
+    value: z.enum(THEME_SPINNERS),
+  },
+  'theme.panels': {
+    title: 'Panel layout',
+    description:
+      'How panels sit in the window: relay (as always), floating (inset rounded cards with the background around them) or docked (edge to edge).',
+    section: 'Theme',
+    value: z.enum(THEME_PANEL_LAYOUTS),
+  },
+  'theme.chatLayout': {
+    title: 'Chat layout',
+    description:
+      "How the chat sits in its pane: card (on the pane's own panel, as always) or text (straight on the background, a soft backdrop behind the words).",
+    section: 'Theme',
+    value: z.enum(THEME_CHAT_LAYOUTS),
   },
   'chat.showThinking': {
     title: 'Show thinking',

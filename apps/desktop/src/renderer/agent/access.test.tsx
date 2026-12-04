@@ -40,6 +40,8 @@ beforeEach(() => {
   themeStore.setState({
     present: THEME_PRESETS[0]!.config,
     preset: THEME_PRESETS[0]!.value,
+    applied: THEME_PRESETS[0]!.config,
+    appliedPreset: THEME_PRESETS[0]!.value,
     past: [],
     future: [],
     themes: [],

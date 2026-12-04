@@ -8,7 +8,7 @@ import { AssistantSend, WidgetActions } from './actions'
 import { frameThemeFor, frameUrl } from './frame-theme'
 import { MAX_FRAME_HEIGHT, WidgetFrame } from './WidgetFrame'
 import { openLink } from '../../navigation/open-link'
-import { THEME_PRESETS, seedTheme, setColorScheme } from '../../theme/theme-config'
+import { THEME_PRESETS, seedTheme, setColorScheme, widgetConfig } from '../../theme/theme-config'
 import { defaultLook } from '../../theme/look'
 
 vi.mock('../../navigation/open-link', () => ({ openLink: vi.fn() }))
@@ -113,7 +113,8 @@ describe('Markdown widget fences', () => {
     const url = new URL(frame.getAttribute('src')!)
     expect(url.pathname).toBe('/mantine')
     expect(url.searchParams.get('source')).toBe('<Button>Go</Button>')
-    expect(JSON.parse(url.searchParams.get('config')!)).toEqual(defaults)
+    // Sandboxed widgets get the shared theme only, never the window's shell look.
+    expect(JSON.parse(url.searchParams.get('config')!)).toEqual(widgetConfig(defaults))
     expect(screen.queryByTestId('code-block')).toBeNull()
   })
 

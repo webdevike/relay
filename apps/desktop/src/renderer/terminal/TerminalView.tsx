@@ -8,7 +8,7 @@ import type { TerminalMode } from '@evaos/contract'
 import { registerTerminalScope } from '../hotkeys/router'
 import { invoke } from '../ipc'
 import { openLink } from '../navigation/open-link'
-import { useColorScheme, useThemeConfig } from '../theme/theme-config'
+import { useAppliedConfig, useColorScheme } from '../theme/theme-config'
 import { killPty, subscribe } from './terminal-bus'
 import { xtermTheme } from './xterm-theme'
 
@@ -36,7 +36,7 @@ const FONT_SIZE = 12
 export function TerminalView({ file, mode, watch, active, onSpawn, onExit }: TerminalViewProps) {
   const host = useRef<HTMLDivElement>(null)
   const scheme = useColorScheme()
-  const config = useThemeConfig()
+  const config = useAppliedConfig()
   const activeRef = useRef(active)
   const onExitRef = useRef(onExit)
   const onSpawnRef = useRef(onSpawn)

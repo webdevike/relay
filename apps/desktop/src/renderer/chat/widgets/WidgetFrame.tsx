@@ -52,7 +52,7 @@ export function WidgetFrame({
   code: string
   height?: number | undefined
 }) {
-  const config = useStore(themeStore, (s) => s.present)
+  const config = useStore(themeStore, (s) => s.applied)
   const scheme = useColorScheme()
   const fill = runtime === 'mantine' && box !== undefined
   const url = useMemo(() => {

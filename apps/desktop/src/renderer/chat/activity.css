@@ -1,0 +1,211 @@
+/* Activity as a tree (ActivityTree.tsx) and the dot-grid spinner (Spinner.tsx). Motion reads the
+   look's --relay-motion-* tokens (theme/look.ts); without a motion level they fall back to today's
+   chevron timing and no entrance. */
+
+.relay-activity {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  color: var(--eva-text-dim);
+  font-size: var(--eva-fz-label);
+  line-height: var(--eva-lh-label);
+}
+.relay-activity-head {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--mantine-spacing-xs) / 2);
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: color var(--relay-motion-fast, 120ms);
+}
+.relay-activity-head:hover {
+  color: var(--eva-text);
+}
+.relay-activity-head:focus-visible {
+  outline: 2px solid var(--eva-c-ring);
+  outline-offset: 2px;
+  border-radius: var(--eva-radius-sm);
+}
+.relay-activity-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Expand and collapse: the steps' height animates through a grid row (0fr to 1fr). */
+.relay-activity-body {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--relay-motion-base, 0s) var(--relay-motion-ease, ease);
+}
+.relay-activity-body[data-open] {
+  grid-template-rows: 1fr;
+}
+.relay-activity-steps {
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--mantine-spacing-xs) / 2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.relay-activity-body[data-open] .relay-activity-steps {
+  padding-top: calc(var(--mantine-spacing-xs) / 2);
+}
+.relay-activity-step {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--mantine-spacing-xs);
+  min-width: 0;
+  padding-left: var(--mantine-spacing-md);
+}
+.relay-activity-icon {
+  flex: none;
+  margin-top: 1px;
+  color: var(--eva-text-dim);
+}
+.relay-activity-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.relay-activity-label {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--mantine-spacing-xs) / 2);
+  color: var(--eva-text);
+}
+.relay-activity-step[data-failed] .relay-activity-label {
+  color: var(--eva-danger);
+}
+.relay-activity-detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Connector lines: a thin trunk down the left with a short branch into each step. */
+.relay-activity[data-connectors] .relay-activity-step::before,
+.relay-activity[data-connectors] .relay-activity-step::after {
+  content: '';
+  position: absolute;
+  left: 6px;
+  background: var(--eva-border);
+  pointer-events: none;
+}
+.relay-activity[data-connectors] .relay-activity-step::before {
+  top: -4px;
+  bottom: 0;
+  width: 1px;
+}
+.relay-activity[data-connectors] .relay-activity-step:last-child::before {
+  bottom: auto;
+  height: 13px;
+}
+.relay-activity[data-connectors] .relay-activity-step::after {
+  top: 9px;
+  width: 7px;
+  height: 1px;
+}
+
+.relay-activity-live {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  padding-top: calc(var(--mantine-spacing-xs) / 2);
+  color: var(--eva-text-dim);
+}
+.relay-activity-seconds {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Dot-grid spinner: nine dots brightening in a diagonal wave. */
+.relay-dots {
+  flex: none;
+  display: inline-grid;
+  grid-template-columns: repeat(3, 3px);
+  grid-auto-rows: 3px;
+  gap: 1px;
+  vertical-align: middle;
+}
+.relay-dots > span {
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.25;
+  animation: relay-dot var(--relay-motion-spin, 1s) ease-in-out infinite;
+  animation-delay: calc(var(--relay-motion-spin, 1s) * var(--d));
+}
+@keyframes relay-dot {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  40% {
+    opacity: 1;
+  }
+}
+
+/* Entrances under a motion level: a step joining a live run, and a fresh row in the chat. */
+[data-look-motion] .relay-activity-step[data-fresh],
+[data-look-motion] .eva-row[data-fresh] > .eva-row-inner {
+  animation: relay-enter var(--relay-motion-base) var(--relay-motion-ease) both;
+}
+@keyframes relay-enter {
+  from {
+    opacity: 0;
+    transform: translateY(var(--relay-motion-rise));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+/* Streaming: the header's live dot breathes. */
+[data-look-motion]:not([data-look-motion='off']) .eva-streaming-dot {
+  animation: relay-breathe calc(var(--relay-motion-base) * 8) ease-in-out infinite;
+}
+@keyframes relay-breathe {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* Motion off (the look's level, or the Mac's reduced motion) stills everything here. */
+[data-look-motion='off'] :is(.relay-dots > span, .relay-activity-step, .eva-row-inner) {
+  animation: none;
+}
+html[data-eva-motion='off'] [data-look-motion] {
+  --relay-motion-fast: 0s !important;
+  --relay-motion-base: 0s !important;
+  --relay-motion-rise: 0px !important;
+  --eva-dur-fast: 0s !important;
+  --eva-dur-slide: 0s !important;
+}
+html[data-eva-motion='off'] .relay-dots > span {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-look-motion] {
+    --relay-motion-fast: 0s !important;
+    --relay-motion-base: 0s !important;
+    --relay-motion-rise: 0px !important;
+    --eva-dur-fast: 0s !important;
+    --eva-dur-slide: 0s !important;
+  }
+  .relay-dots > span,
+  [data-look-motion] .eva-streaming-dot {
+    animation: none;
+  }
+}

@@ -17,6 +17,7 @@ import { MediaRank } from './widgets/media-slot'
 import { ReactionScope } from './reactions/reactions-store'
 import { reactionKeyOf } from '@evaos/chat-core/reactions'
 import { ToolBlock, ToolGroup } from './ToolRows'
+import { ActivityTree } from './ActivityTree'
 import { BubbleActions } from './reactions/BubbleActions'
 import { CanvasRow } from './CanvasRow'
 import { GuestRow } from './GuestRow'
@@ -68,12 +69,15 @@ function Row({
   id,
   role,
   waiting = false,
+  fresh = false,
   children,
 }: {
   id: string
   role: string
   /** The bubble carries an open ask: a thin accent edge until it is answered. */
   waiting?: boolean
+  /** New while the chat is open (not a row scrolled back into view): it enters under a motion level. */
+  fresh?: boolean
   children: React.ReactNode
 }) {
   return (
@@ -82,11 +86,15 @@ function Row({
       data-testid={`msg-${id}`}
       data-role={role}
       data-waiting={waiting || undefined}
+      data-fresh={fresh || undefined}
     >
       <div className="eva-row-inner">{children}</div>
     </div>
   )
 }
+
+/** How recent a stamped row must be, as it mounts, to count as new rather than history. */
+const FRESH_MS = 5000
 
 /**
  * A reply without its `[[replies: ...]]` line (cut while it streams in, too), so it never shows,
@@ -194,6 +202,15 @@ function MessageRowImpl({
   waiting?: OpenAsk | undefined
   agent?: string | undefined
 }) {
+  // New, not history: streaming, a running tool, a prompt omp has not echoed yet, or a row
+  // stamped in the last few seconds.
+  const [fresh] = useState(
+    () =>
+      m.streaming ||
+      m.tool?.status === 'running' ||
+      (m.role === 'user' && m.at === undefined) ||
+      (m.at !== undefined && Date.now() - m.at < FRESH_MS),
+  )
   let body
   const background = m.role === 'user' ? parseBackground(m.text) : null
   if (background) {
@@ -249,7 +266,7 @@ function MessageRowImpl({
   }
   // The row's media load newest message first; a row omp has not stamped yet is the newest.
   return (
-    <Row id={m.id} role={m.role} waiting={waiting !== undefined}>
+    <Row id={m.id} role={m.role} waiting={waiting !== undefined} fresh={fresh}>
       <MediaRank.Provider value={m.at ?? Number.MAX_SAFE_INTEGER}>{body}</MediaRank.Provider>
     </Row>
   )
@@ -270,3 +287,20 @@ const sameRun = (a: { tools: ChatMessage[] }, b: { tools: ChatMessage[] }): bool
   a.tools.length === b.tools.length && a.tools.every((t, i) => t === b.tools[i])
 
 export const ToolRunRow = memo(ToolRunRowImpl, sameRun)
+
+/** A run of thinking and tool calls as one activity tree (the look's tree activity style). */
+function ActivityRunRowImpl({ steps, live }: { steps: ChatMessage[]; live: boolean }) {
+  return (
+    <Row id={`${steps[0]!.id}-activity`} role="activity">
+      <ActivityTree steps={steps} live={live} images={imagesOf} />
+    </Row>
+  )
+}
+
+export const ActivityRunRow = memo(
+  ActivityRunRowImpl,
+  (a, b) =>
+    a.live === b.live &&
+    a.steps.length === b.steps.length &&
+    a.steps.every((t, i) => t === b.steps[i]),
+)

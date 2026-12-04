@@ -4,12 +4,17 @@ import { Button, Group, Text } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
 import {
   AGENT_SETTING_KEYS,
+  THEME_ACTIVITY_STYLES,
   THEME_BACKGROUND_KINDS,
+  THEME_CHAT_LAYOUTS,
   THEME_COLOR_SCHEMES,
   THEME_EFFECTS,
   THEME_LABEL_STYLES,
+  THEME_MOTION_LEVELS,
+  THEME_PANEL_LAYOUTS,
   THEME_PRIMARY_COLORS,
   THEME_SCENES,
+  THEME_SPINNERS,
   THEME_SURFACES,
   agentSettings,
   appLinkFor,
@@ -33,6 +38,7 @@ import { browserStore } from '../browser/browser-store'
 import {
   allThemes,
   applyPreset,
+  applyTheme,
   setColorScheme,
   themeStore,
   updateConfig,
@@ -121,6 +127,14 @@ type LookKey = Extract<
   | 'theme.labels'
   | 'theme.hazardStripes'
   | 'theme.cornerBrackets'
+  | 'theme.panels'
+  | 'theme.chatLayout'
+  | 'theme.activityStyle'
+  | 'theme.activityCollapsed'
+  | 'theme.activityDetail'
+  | 'theme.activityConnectors'
+  | 'theme.motion'
+  | 'theme.spinner'
 >
 
 type Look = ShellLook
@@ -191,6 +205,38 @@ const LOOK_SETTINGS: Record<
       decorations: { ...l.decorations, cornerBrackets },
     }),
   },
+  'theme.activityStyle': {
+    get: (l) => l.activity.style,
+    set: (l, style: Look['activity']['style']) => ({ ...l, activity: { ...l.activity, style } }),
+  },
+  'theme.activityCollapsed': {
+    get: (l) => l.activity.collapsed,
+    set: (l, collapsed: boolean) => ({ ...l, activity: { ...l.activity, collapsed } }),
+  },
+  'theme.activityDetail': {
+    get: (l) => l.activity.detail,
+    set: (l, detail: boolean) => ({ ...l, activity: { ...l.activity, detail } }),
+  },
+  'theme.activityConnectors': {
+    get: (l) => l.activity.connectors,
+    set: (l, connectors: boolean) => ({ ...l, activity: { ...l.activity, connectors } }),
+  },
+  'theme.motion': {
+    get: (l) => l.motion.level,
+    set: (l, level: Look['motion']['level']) => ({ ...l, motion: { ...l.motion, level } }),
+  },
+  'theme.spinner': {
+    get: (l) => l.motion.spinner,
+    set: (l, spinner: Look['motion']['spinner']) => ({ ...l, motion: { ...l.motion, spinner } }),
+  },
+  'theme.panels': {
+    get: (l) => l.layout.panels,
+    set: (l, panels: Look['layout']['panels']) => ({ ...l, layout: { ...l.layout, panels } }),
+  },
+  'theme.chatLayout': {
+    get: (l) => l.layout.chat,
+    set: (l, chat: Look['layout']['chat']) => ({ ...l, layout: { ...l.layout, chat } }),
+  },
 }
 
 const isLookKey = (key: AgentSettingKey): key is LookKey => Object.hasOwn(LOOK_SETTINGS, key)
@@ -209,15 +255,16 @@ async function pictureValue(value: string): Promise<string> {
 }
 
 function currentValue(key: AgentSettingKey): unknown {
+  // What the window shows: the applied theme, not a draft the editor holds.
   const t = themeStore.getState()
-  const c = t.present
+  const c = t.applied
   const s = settingsStore.getState()
   if (isLookKey(key)) return LOOK_SETTINGS[key].get(c.look)
   switch (key) {
     case 'theme.mode':
       return t.colorScheme
     case 'theme.preset':
-      return t.preset
+      return t.appliedPreset
     case 'theme.primaryColor':
       return c.primaryColor
     case 'theme.radius':
@@ -267,7 +314,13 @@ function shown(key: AgentSettingKey, value: unknown): string {
   return String(value)
 }
 
+/** An agent's theme change goes live at once; Isaac's own edits in the editor wait for Apply. */
 async function applyValue(key: AgentSettingKey, value: unknown): Promise<void> {
+  await writeValue(key, value)
+  if (key.startsWith('theme.')) applyTheme()
+}
+
+async function writeValue(key: AgentSettingKey, value: unknown): Promise<void> {
   if (isLookKey(key)) {
     const v = key === 'theme.backgroundImage' ? await pictureValue(value as string) : value
     updateLook((l) => LOOK_SETTINGS[key].set(l, v as never))
@@ -357,6 +410,11 @@ function optionsOf(key: AgentSettingKey): readonly string[] | undefined {
   if (key === 'theme.backgroundEffect') return THEME_EFFECTS
   if (key === 'theme.surface') return THEME_SURFACES
   if (key === 'theme.labels') return THEME_LABEL_STYLES
+  if (key === 'theme.panels') return THEME_PANEL_LAYOUTS
+  if (key === 'theme.chatLayout') return THEME_CHAT_LAYOUTS
+  if (key === 'theme.activityStyle') return THEME_ACTIVITY_STYLES
+  if (key === 'theme.motion') return THEME_MOTION_LEVELS
+  if (key === 'theme.spinner') return THEME_SPINNERS
   return undefined
 }
 
@@ -470,7 +528,8 @@ export function describeScreen(): Record<string, unknown> {
   const review = here.page === 'reviews' ? selectedReviewUrl() : null
   const theme = themeStore.getState()
   const themeLabel =
-    allThemes(theme.themes).find((t) => t.value === theme.preset)?.label ?? theme.preset
+    allThemes(theme.themes).find((t) => t.value === theme.appliedPreset)?.label ??
+    theme.appliedPreset
   const page = {
     key: here.page,
     title: tabTitle(here),

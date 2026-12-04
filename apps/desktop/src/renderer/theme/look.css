@@ -35,21 +35,119 @@
 [data-look-backdrop] > .eva-shell-body {
   z-index: 2;
 }
-/* The strips that sit on the art (the tab strip over the chat's pane, the footer, the chat's
-   header) frost, so their words read on any picture. */
-[data-look-backdrop] .dv-groupview[data-pane-kind='app'] > .dv-tabs-and-actions-container,
-[data-look-backdrop] > .eva-footer,
-[data-look-backdrop] .eva-app-panel[data-app-kind='chat'] .eva-chat-header {
-  background: var(--relay-strip);
-  backdrop-filter: var(--relay-strip-filter);
+
+/*
+ * Glass panels: one fill, one blur and one hairline per panel. Inside one nothing stacks another
+ * fill or line: inner surfaces take the faint --relay-wash (theme/look.ts) and inner hairlines go.
+ */
+[data-look-surface='glass'] .dv-groupview[data-pane-kind='tool'] > .dv-tabs-and-actions-container {
+  border-bottom-color: transparent;
 }
-/* Over a background the sidebar is a panel of its own, inset from the window's top and bottom. */
-[data-look-backdrop] .eva-sidebar-inner {
+[data-look-surface='glass'] :is(.dv-content-container, .eva-sidebar-inner, .eva-pins-rail) > *,
+[data-look-surface='glass'] .eva-app-panel[data-app-kind='chat'] {
+  --eva-border: transparent;
+  --eva-c-border: transparent;
+  --eva-c-input-border: var(--relay-panel-border);
+}
+[data-look-surface='glass'] .eva-files-side {
+  background: transparent;
+  box-shadow: none;
+}
+[data-look-surface='glass'] .mantine-SegmentedControl-root {
+  background: var(--relay-wash);
+}
+[data-look-surface='glass'] .mantine-SegmentedControl-indicator {
+  background: var(--relay-row);
+  box-shadow: none;
+}
+
+/* The chat as text: its pane is clear and unlined; the header sits on the window with the words. */
+/* (The doubled attribute outranks dock.css's focused-pane border.) */
+[data-look-chat='text'][data-look-chat]
+  .dockview-theme-relay
+  .dv-groupview[data-pane-kind='app']
+  > .dv-content-container {
+  border-color: transparent;
+}
+[data-look-chat='text'] .eva-app-panel[data-app-kind='chat'] .eva-chat-header {
+  background: transparent;
+  border-bottom-color: transparent;
+}
+[data-look-chat='text'] .eva-app-panel[data-app-kind='chat'] .eva-as-notch {
+  --eva-c-background: transparent;
+  --eva-c-border: transparent;
+}
+
+/* Panels as Relay has them, over a background: the sidebar a panel inset from top and bottom. */
+[data-look-backdrop]:not([data-look-panels]) .eva-sidebar-inner {
   height: calc(100% - var(--eva-gap) * 2);
   margin-top: var(--eva-gap);
   border: 1px solid var(--relay-panel-border);
   border-left: 0;
   border-radius: 0 var(--eva-card-radius) var(--eva-card-radius) 0;
+}
+
+/*
+ * Floating panels: every panel an inset rounded card with the window (and its art) around it.
+ * The sidebar moves in by a gap on every side and the panes start a gap after it.
+ */
+[data-look-panels='floating'] .eva-sidebar {
+  background: transparent;
+}
+[data-look-panels='floating'] .eva-sidebar-inner {
+  width: calc(100% - var(--eva-gap));
+  height: calc(100% - var(--eva-gap) * 2);
+  margin-top: var(--eva-gap);
+  margin-left: var(--eva-gap);
+  background: var(--relay-sidebar, var(--eva-c-background));
+  border: 1px solid var(--relay-panel-border, var(--eva-c-border));
+  border-radius: var(--eva-card-radius);
+}
+[data-look-panels='floating'][data-sidebar-state='open'] .eva-tiling {
+  margin-left: var(--eva-gap);
+}
+[data-look-panels='floating'] .eva-grip-sidebar {
+  left: var(--eva-sidebar-w);
+}
+[data-look-panels='floating'] .eva-pins-rail {
+  bottom: auto;
+  max-height: calc(100% - var(--eva-space-md) * 2);
+  padding: var(--mantine-spacing-sm);
+  box-sizing: border-box;
+  background: var(--relay-pane, var(--eva-c-background));
+  backdrop-filter: var(--relay-filter, none);
+  border: 1px solid var(--relay-panel-border, var(--eva-c-border));
+  border-radius: var(--eva-card-radius);
+}
+
+/*
+ * Docked panels: edge to edge. One sheet (the theme's panel fill, and its blur under glass) covers
+ * the panes' area and the footer, so the panes draw only their hairlines on it, square cornered;
+ * the sidebar runs the window's full height with one hairline on its inner edge.
+ */
+[data-look-panels='docked'] .eva-sidebar-inner {
+  height: 100%;
+  margin: 0;
+  border: 0;
+  border-right: 1px solid var(--relay-panel-border, var(--eva-c-border));
+  border-radius: 0;
+}
+[data-look-panels='docked'] .eva-tiling,
+[data-look-panels='docked'] > .eva-footer {
+  background: var(--relay-pane, var(--eva-c-background));
+  backdrop-filter: var(--relay-filter, none);
+}
+[data-look-panels='docked'] .eva-tiling {
+  margin-right: 0;
+  margin-left: 0;
+}
+[data-look-panels='docked'][data-look-panels]
+  .dockview-theme-relay
+  .dv-groupview
+  > :is(.dv-content-container, .dv-tabs-and-actions-container) {
+  border-radius: 0;
+  background: transparent;
+  backdrop-filter: none;
 }
 
 /* Tool calls get a row of their own (--relay-tool-row) under a look; it needs room inside. */

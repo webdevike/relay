@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { Loader } from '@mantine/core'
 import {
   IconChevronRight,
   IconFile,
@@ -9,6 +8,7 @@ import {
   IconWorld,
 } from '@tabler/icons-react'
 import type { ChatMessage } from '@evaos/chat-core/message'
+import { Spinner } from './Spinner'
 
 /** Lines of a tool's input, and of its output, shown before "… N more lines" (chat_view.rs). */
 const INPUT_LINES = 30
@@ -59,7 +59,7 @@ export function ToolBlock({ m, images }: { m: ChatMessage; images: React.ReactNo
         <span className="eva-tool-name">{m.text}</span>
         {m.detail ? <span className="eva-tool-detail">{m.detail}</span> : null}
         {io?.status === 'running' ? (
-          <Loader size={10} color="var(--eva-text-dim)" aria-label="Running" />
+          <Spinner label="Running" />
         ) : null}
         {failed ? <span className="eva-tool-failed">failed</span> : null}
       </div>
@@ -99,7 +99,7 @@ export function ToolGroup({
     <>
       <IconTool size={13} stroke={1.75} className="eva-tool-icon" aria-hidden />
       <span className="eva-tool-summary">{groupLabel(tools)}</span>
-      {running ? <Loader size={10} color="var(--eva-text-dim)" aria-label="Running" /> : null}
+      {running ? <Spinner label="Running" /> : null}
       {failed ? <span className="eva-tool-failed">failed</span> : null}
       {many ? (
         <IconChevronRight

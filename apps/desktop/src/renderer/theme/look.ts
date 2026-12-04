@@ -1,8 +1,13 @@
 import {
+  THEME_ACTIVITY_STYLES as ACTIVITY_STYLES,
   THEME_BACKGROUND_KINDS as BACKGROUND_KINDS,
+  THEME_CHAT_LAYOUTS as CHAT_LAYOUTS,
   THEME_EFFECTS as EFFECTS,
   THEME_LABEL_STYLES as LABEL_STYLES,
+  THEME_MOTION_LEVELS as MOTION_LEVELS,
   THEME_SCENES as SCENES,
+  THEME_PANEL_LAYOUTS as PANEL_LAYOUTS,
+  THEME_SPINNERS as SPINNERS,
   THEME_SURFACES as SURFACE_STYLES,
 } from '@evaos/contract'
 import type { ColorScheme, SemanticColors } from '@relay/widget-runtime/theme'
@@ -55,6 +60,11 @@ export type DitherPalette = (typeof DITHER_PALETTES)[number]
 
 export type SurfaceStyle = (typeof SURFACE_STYLES)[number]
 export type LabelStyle = (typeof LABEL_STYLES)[number]
+export type ActivityStyle = (typeof ACTIVITY_STYLES)[number]
+export type MotionLevel = (typeof MOTION_LEVELS)[number]
+export type SpinnerStyle = (typeof SPINNERS)[number]
+export type PanelLayout = (typeof PANEL_LAYOUTS)[number]
+export type ChatLayout = (typeof CHAT_LAYOUTS)[number]
 
 // A type alias, not an interface, so the config still fits the IPC contract's Record<string, unknown>.
 export type ShellLook = {
@@ -93,6 +103,18 @@ export type ShellLook = {
   chatBackdrop: { enabled: boolean; blur: number; opacity: number }
   labels: LabelStyle
   decorations: { hazardStripes: boolean; cornerBrackets: boolean }
+  /**
+   * How a reply's thinking and tool calls show: `relay` as always, or `tree` (one collapsible
+   * summary over a tree of steps, chat/ActivityTree.tsx) with its options.
+   */
+  activity: { style: ActivityStyle; collapsed: boolean; detail: boolean; connectors: boolean }
+  /** How much the shell moves (`relay` as always) and the working spinner. */
+  motion: { level: MotionLevel; spinner: SpinnerStyle }
+  /**
+   * Panels `relay` (as always), `floating` (inset rounded cards, the background around them) or
+   * `docked` (edge to edge); the chat on its pane's `card` or as `text` straight on the window.
+   */
+  layout: { panels: PanelLayout; chat: ChatLayout }
 }
 
 export const defaultLook: ShellLook = {
@@ -122,6 +144,9 @@ export const defaultLook: ShellLook = {
   chatBackdrop: { enabled: true, blur: 24, opacity: 0.55 },
   labels: 'normal',
   decorations: { hazardStripes: false, cornerBrackets: false },
+  activity: { style: 'relay', collapsed: true, detail: true, connectors: true },
+  motion: { level: 'relay', spinner: 'relay' },
+  layout: { panels: 'relay', chat: 'card' },
 }
 
 const HEX = /^#[0-9a-fA-F]{6}$/
@@ -154,6 +179,9 @@ export function parseLook(value: unknown): ShellLook {
   const tint = obj(surface['tint'])
   const chat = obj(v['chatBackdrop'])
   const deco = obj(v['decorations'])
+  const activity = obj(v['activity'])
+  const motion = obj(v['motion'])
+  const layout = obj(v['layout'])
   const colors = Array.isArray(dither['colors'])
     ? dither['colors'].filter((c): c is string => typeof c === 'string' && HEX.test(c)).slice(0, 8)
     : []
@@ -210,7 +238,56 @@ export function parseLook(value: unknown): ShellLook {
       hazardStripes: bool(deco['hazardStripes'], d.decorations.hazardStripes),
       cornerBrackets: bool(deco['cornerBrackets'], d.decorations.cornerBrackets),
     },
+    activity: {
+      style: pick(ACTIVITY_STYLES, activity['style'], d.activity.style),
+      collapsed: bool(activity['collapsed'], d.activity.collapsed),
+      detail: bool(activity['detail'], d.activity.detail),
+      connectors: bool(activity['connectors'], d.activity.connectors),
+    },
+    motion: {
+      level: pick(MOTION_LEVELS, motion['level'], d.motion.level),
+      spinner: pick(SPINNERS, motion['spinner'], d.motion.spinner),
+    },
+    layout: {
+      panels: pick(PANEL_LAYOUTS, layout['panels'], d.layout.panels),
+      chat: pick(CHAT_LAYOUTS, layout['chat'], d.layout.chat),
+    },
   }
+}
+
+/**
+ * Motion tokens per level: `fast` (hovers, chevrons), `base` (enter, expand and collapse), the
+ * easing, how far a row rises as it enters, and one turn of the spinner. They also re-point the
+ * shell's own `--eva-dur-fast` / `--eva-dur-slide`. `relay` sets none (the shell as always).
+ */
+const MOTION: Record<Exclude<MotionLevel, 'relay'>, Record<string, string>> = {
+  off: {
+    '--relay-motion-fast': '0s',
+    '--relay-motion-base': '0s',
+    '--relay-motion-ease': 'linear',
+    '--relay-motion-rise': '0px',
+    '--relay-motion-spin': '0s',
+    '--eva-dur-fast': '0s',
+    '--eva-dur-slide': '0s',
+  },
+  subtle: {
+    '--relay-motion-fast': '120ms',
+    '--relay-motion-base': '200ms',
+    '--relay-motion-ease': 'cubic-bezier(0.25, 1, 0.5, 1)',
+    '--relay-motion-rise': '4px',
+    '--relay-motion-spin': '1.2s',
+    '--eva-dur-fast': '120ms',
+    '--eva-dur-slide': '220ms',
+  },
+  full: {
+    '--relay-motion-fast': '180ms',
+    '--relay-motion-base': '340ms',
+    '--relay-motion-ease': 'cubic-bezier(0.34, 1.36, 0.64, 1)',
+    '--relay-motion-rise': '10px',
+    '--relay-motion-spin': '0.9s',
+    '--eva-dur-fast': '160ms',
+    '--eva-dur-slide': '320ms',
+  },
 }
 
 const mix = (color: string, amount: number): string =>
@@ -230,6 +307,8 @@ const mix = (color: string, amount: number): string =>
  * - `--relay-strip` (+ `-filter`): the frost on strips that sit on the art (tab strip, footer,
  *   chat header).
  * - `--relay-hazard`: the hazard stripe pattern.
+ * - `--relay-motion-*` (MOTION above): durations, easing, rise and spinner turn for the motion
+ *   level; read with today's values as fallback.
  * plus base tokens re-pointed inside the scope (`--eva-bg`, `--eva-chrome`, ...) so content that
  * painted the page color lets the art through.
  */
@@ -243,73 +322,94 @@ export function lookStyle(
     vars['--relay-hazard'] =
       `repeating-linear-gradient(-45deg, var(--mantine-primary-color-filled) 0 12px, #111 12px 24px)`
   }
+  if (look.motion.level !== 'relay') Object.assign(vars, MOTION[look.motion.level])
   const backdrop = look.background.kind !== 'none'
   const glass = look.surface.style === 'glass'
-  if (!backdrop && !glass) return vars
-  const tint = glass ? look.surface.tint[scheme] : colors.body
-  const opacity = glass ? look.surface.opacity : 1
-  const panel = mix(tint, opacity)
-  const strong = mix(tint, Math.min(1, opacity + 0.18))
-  // Rows (bubbles, tool rows, chips): in dark, a darker translucent pill of the glass tint; in
-  // light, the glass leaning toward the text color. Either way they read on their own glass.
-  const row = !glass
-    ? colors.muted
-    : scheme === 'dark'
-      ? mix(`color-mix(in srgb, #000 35%, ${tint})`, Math.min(1, opacity + 0.1))
-      : `color-mix(in srgb, ${colors.text} 8%, ${panel})`
-  const filter =
-    glass && look.surface.blur > 0 ? `blur(${look.surface.blur}px) saturate(1.3)` : 'none'
-  const border = glass
-    ? `color-mix(in srgb, ${colors.text} ${scheme === 'dark' ? 16 : 12}%, transparent)`
-    : colors.border
-  Object.assign(vars, {
-    '--relay-pane': panel,
-    '--relay-panel': strong,
-    '--relay-panel-border': border,
-    '--relay-row': row,
-    '--relay-tool-row': row,
-    '--relay-tool-radius': 'var(--eva-radius)',
-    '--relay-filter': filter,
-    '--eva-bg': 'transparent',
-    '--eva-c-background': 'transparent',
-    '--eva-surface': strong,
-    '--eva-border': border,
-    '--eva-c-border': border,
-  })
-  if (backdrop) {
-    // The art shows around the panels and straight behind the chat, under its text backdrop.
+  const text = look.layout.chat === 'text'
+  if (glass) {
+    const tint = look.surface.tint[scheme]
+    const opacity = look.surface.opacity
+    const panel = mix(tint, opacity)
+    const dark = scheme === 'dark'
+    // Inside a glass panel nothing stacks another fill: inner surfaces are a faint wash of the
+    // text color, and inner hairlines go (one hairline per surface, on the panel itself).
+    const wash = `color-mix(in srgb, ${colors.text} ${dark ? 7 : 5}%, transparent)`
     Object.assign(vars, {
-      '--eva-chrome': 'transparent',
-      '--relay-sidebar': panel,
-      '--relay-sidebar-filter': filter,
-      '--relay-pane-app': 'transparent',
-      '--relay-page': panel,
-      '--relay-page-filter': filter,
-      // The tab strip, the footer and the chat header sit straight on the art.
-      '--relay-strip': mix(colors.body, 0.55),
-      '--relay-strip-filter': 'blur(12px) saturate(1.2)',
+      '--relay-pane': panel,
+      '--relay-panel': mix(tint, Math.min(1, opacity + 0.15)),
+      '--relay-panel-border': `color-mix(in srgb, ${colors.text} ${dark ? 14 : 12}%, transparent)`,
+      // Rows (bubbles, tool rows, chips): a darker translucent pill in dark, a wash in light.
+      '--relay-row': dark
+        ? mix(`color-mix(in srgb, #000 35%, ${tint})`, Math.min(1, opacity + 0.1))
+        : `color-mix(in srgb, ${colors.text} 7%, ${mix(tint, opacity)})`,
+      '--relay-tool-row': wash,
+      '--relay-tool-radius': 'var(--eva-radius)',
+      '--relay-filter':
+        look.surface.blur > 0 ? `blur(${look.surface.blur}px) saturate(1.4)` : 'none',
+      '--relay-wash': wash,
+      '--relay-sidebar': 'var(--relay-pane)',
+      '--relay-sidebar-filter': 'var(--relay-filter)',
+      '--eva-bg': 'transparent',
+      '--eva-c-background': 'transparent',
+      '--eva-surface': wash,
+      '--eva-c-muted-background': wash,
+      '--eva-c-tab-active-background': wash,
+      '--eva-c-group_box-background': wash,
+      '--eva-hover': `color-mix(in srgb, ${colors.text} 10%, transparent)`,
+      '--eva-surface-2': `color-mix(in srgb, ${colors.text} 10%, transparent)`,
+      '--eva-c-accent-background': `color-mix(in srgb, ${colors.text} 10%, transparent)`,
+      '--eva-nav-active-bg': 'color-mix(in srgb, var(--mantine-primary-color-filled) 24%, transparent)',
+      '--eva-border': 'var(--relay-panel-border)',
+      '--eva-c-border': 'var(--relay-panel-border)',
+      '--mantine-color-body': 'transparent',
+      '--mantine-color-default': wash,
     })
-    if (look.chatBackdrop.enabled) {
+  }
+  if (backdrop) {
+    // The art shows behind the window: the chrome lets it through and every panel draws its own
+    // fill (glass, or the solid surface colors), so nothing hides it but the panels themselves.
+    Object.assign(vars, { '--eva-chrome': 'transparent' })
+    if (!glass) {
+      // Solid panels over the art: the surface colors as they are, opaque.
+      vars['--relay-sidebar'] = colors.surface
+      vars['--relay-pane'] = colors.body
+      vars['--relay-panel-border'] = colors.border
+    }
+    if (text && look.chatBackdrop.enabled) {
       vars['--relay-chat-tint'] = mix(colors.body, look.chatBackdrop.opacity)
       vars['--relay-chat-blur'] = `blur(${look.chatBackdrop.blur}px)`
     }
-  } else {
-    vars['--relay-pane-app'] = panel
-    vars['--relay-pane-app-filter'] = filter
+  }
+  if (text) {
+    // The chat's pane is clear (its words sit on the window); a page shown there brings a panel.
+    Object.assign(vars, {
+      '--relay-pane-app': 'transparent',
+      '--relay-page': glass || backdrop ? 'var(--relay-pane)' : colors.body,
+      '--relay-page-filter': 'var(--relay-filter, none)',
+    })
+  } else if (glass) {
+    vars['--relay-pane-app'] = 'var(--relay-pane)'
+    vars['--relay-pane-app-filter'] = 'var(--relay-filter)'
+  } else if (backdrop) {
+    vars['--relay-pane-app'] = colors.body
   }
   return vars
 }
 
-/** The look's attributes on its scope, for rules no token can express (decorations, labels). */
+/** The look's attributes on its scope, for rules no token can express (layout, decorations). */
 export function lookAttributes(look: ShellLook): Record<string, string | undefined> {
   const backdrop = look.background.kind !== 'none'
+  const text = look.layout.chat === 'text'
   return {
     'data-look-backdrop': backdrop ? look.background.kind : undefined,
     'data-look-surface': look.surface.style === 'glass' ? 'glass' : undefined,
-    'data-look-chat-backdrop': backdrop && look.chatBackdrop.enabled ? 'on' : undefined,
+    'data-look-panels': look.layout.panels === 'relay' ? undefined : look.layout.panels,
+    'data-look-chat': text ? 'text' : undefined,
+    'data-look-chat-backdrop': backdrop && text && look.chatBackdrop.enabled ? 'on' : undefined,
     'data-look-labels': look.labels === 'mono' ? 'mono' : undefined,
     'data-look-hazard': look.decorations.hazardStripes ? 'on' : undefined,
     'data-look-brackets': look.decorations.cornerBrackets ? 'on' : undefined,
+    'data-look-motion': look.motion.level === 'relay' ? undefined : look.motion.level,
   }
 }
 

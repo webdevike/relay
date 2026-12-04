@@ -98,13 +98,18 @@ describe('SettingsPage', () => {
     expect(preview.getByRole('button', { name: 'Open menu' })).toBeInTheDocument()
   })
 
-  it('applies a preset from the picker and saves it by name', async () => {
+  it('previews a preset from the picker, and Apply shows and saves it by name', async () => {
     const user = userEvent.setup()
     page('Theme')
     await user.click(screen.getByTestId('theme-preset-picker'))
     await user.click(await screen.findByRole('option', { name: 'Forest' }))
     const forest = THEME_PRESETS.find((p) => p.value === 'forest')!
     expect(themeStore.getState()).toMatchObject({ preset: 'forest', present: forest.config })
+    // Picked, not applied: the window keeps the theme it had until Apply.
+    expect(themeStore.getState().appliedPreset).toBe('default')
+    expect(screen.getByTestId('theme-apply-state')).toHaveTextContent('Previewing, not applied')
+    await user.click(screen.getByTestId('theme-apply'))
+    expect(themeStore.getState()).toMatchObject({ appliedPreset: 'forest', applied: forest.config })
     await waitFor(() =>
       expect(invoke).toHaveBeenCalledWith('theme.save', {
         config: forest.config,
@@ -132,12 +137,9 @@ describe('SettingsPage', () => {
     expect(screen.getByTestId('theme-preset-picker')).toHaveTextContent('Default')
     expect(screen.getByTestId('theme-save-state')).toHaveTextContent('Unsaved changes')
     expect(screen.getByTestId('theme-save')).toBeEnabled()
-    await waitFor(() =>
-      expect(invoke).toHaveBeenCalledWith(
-        'theme.save',
-        expect.objectContaining({ preset: 'default', themes: [] }),
-      ),
-    )
+    // An edit is a draft: nothing saves until Apply.
+    expect(screen.getByTestId('theme-apply-state')).toHaveTextContent('Previewing, not applied')
+    expect(invoke).not.toHaveBeenCalledWith('theme.save', expect.anything())
     await user.click(screen.getByRole('button', { name: 'Undo theme' }))
     expect(themeStore.getState().present.spacing.md).toBe('1rem')
     expect(screen.getByTestId('theme-save-state')).toHaveTextContent('Saved')
@@ -182,7 +184,6 @@ describe('SettingsPage', () => {
       expect(invoke).toHaveBeenCalledWith(
         'theme.save',
         expect.objectContaining({
-          preset: 'user-calm-teal',
           themes: [expect.objectContaining({ value: 'user-calm-teal', label: 'Calm teal' })],
         }),
       ),
@@ -201,6 +202,7 @@ describe('SettingsPage', () => {
     await user.click(screen.getByTestId('theme-preset-picker'))
     await user.click(await screen.findByRole('option', { name: 'Forest' }))
     expect(themeStore.getState()).toMatchObject({ colorScheme: 'dark', preset: 'forest' })
+    await user.click(screen.getByTestId('theme-apply'))
     await user.click(screen.getByTestId('theme-color-scheme'))
     expect(themeStore.getState()).toMatchObject({ colorScheme: 'light', preset: 'forest' })
     await waitFor(() =>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef, type ReactNode } from 'react'
 import { createStore, useStore } from 'zustand'
 import { MantineProvider, type CSSVariablesResolver } from '@mantine/core'
 import {
@@ -60,12 +60,20 @@ export interface UserTheme {
   value: string
 }
 
+/**
+ * The editor works on a draft (`present`, with undo history, and the `preset` it started from)
+ * that only the editor and its preview show. The window draws `applied` until Apply copies the
+ * draft over; Revert puts the draft back to it. Only the applied theme is saved to theme.json.
+ */
 interface ThemeHistory {
   future: RelayThemeConfig[]
   past: RelayThemeConfig[]
   present: RelayThemeConfig
   /** The theme the edits started from; `present` differs from its saved config while unsaved. */
   preset: string
+  /** What the window shows, and the theme it came from. */
+  applied: RelayThemeConfig
+  appliedPreset: string
   themes: UserTheme[]
   /** Light or dark: Isaac's appearance, independent of the preset (a preset never changes it). */
   colorScheme: ColorScheme
@@ -84,6 +92,8 @@ export const themeStore = createStore<ThemeHistory>(() => ({
   past: [],
   present: THEME_PRESETS[0]!.config,
   preset: THEME_PRESETS[0]!.value,
+  applied: THEME_PRESETS[0]!.config,
+  appliedPreset: THEME_PRESETS[0]!.value,
   themes: [],
   colorScheme: 'light',
 }))
@@ -145,11 +155,15 @@ export function parseSavedTheme(value: unknown): SavedTheme | undefined {
 
 /** Replaces the whole history without persisting: the seed, not an edit. */
 export function seedTheme(initial: SavedTheme | undefined): void {
+  const config = initial?.config ?? THEME_PRESETS[0]!.config
+  const preset = initial?.preset ?? THEME_PRESETS[0]!.value
   themeStore.setState({
     future: [],
     past: [],
-    present: initial?.config ?? THEME_PRESETS[0]!.config,
-    preset: initial?.preset ?? THEME_PRESETS[0]!.value,
+    present: config,
+    preset,
+    applied: config,
+    appliedPreset: preset,
     themes: initial?.themes ?? [],
     colorScheme: initial?.colorScheme ?? 'light',
   })
@@ -184,6 +198,27 @@ const sameConfig = (a: RelayThemeConfig, b: RelayThemeConfig): boolean => sameVa
 export function isDirty(state: Pick<ThemeHistory, 'present' | 'preset' | 'themes'>): boolean {
   const base = allThemes(state.themes).find((t) => t.value === state.preset)
   return !base || !sameConfig(base.config, state.present)
+}
+
+/** Whether the editor holds a draft the window does not show yet (Apply / Revert). */
+export function isPending(
+  state: Pick<ThemeHistory, 'present' | 'preset' | 'applied' | 'appliedPreset'>,
+): boolean {
+  return state.preset !== state.appliedPreset || !sameConfig(state.applied, state.present)
+}
+
+/** Shows the draft in the window and saves it. */
+export function applyTheme(): void {
+  themeStore.setState((s) => ({ applied: s.present, appliedPreset: s.preset }))
+}
+
+/** Puts the draft back to what the window shows (one undo step, so the draft can come back). */
+export function revertTheme(): void {
+  themeStore.setState((s) =>
+    isPending(s)
+      ? { past: [...s.past, s.present], future: [], present: s.applied, preset: s.appliedPreset }
+      : s,
+  )
 }
 
 export function updateConfig(update: (config: RelayThemeConfig) => RelayThemeConfig): void {
@@ -303,22 +338,20 @@ export function setColorScheme(colorScheme: ColorScheme): void {
 
 let unsubscribePersist: (() => void) | null = null
 
-/** Saves every committed change to theme.json, as Texo's onChange writes localStorage. */
+/** Saves the applied theme, his saved themes and the scheme to theme.json; a draft never saves. */
 export function persistTheme(): void {
   unsubscribePersist?.()
   unsubscribePersist = themeStore.subscribe((state, previous) => {
-    // A dragging look slider saves once, on release (commitLookPreview).
-    if (previewBase) return
     if (
-      state.present === previous.present &&
-      state.preset === previous.preset &&
+      state.applied === previous.applied &&
+      state.appliedPreset === previous.appliedPreset &&
       state.themes === previous.themes &&
       state.colorScheme === previous.colorScheme
     )
       return
     void invoke('theme.save', {
-      config: state.present,
-      preset: state.preset,
+      config: state.applied,
+      preset: state.appliedPreset,
       themes: state.themes,
       colorScheme: state.colorScheme,
       focusRingMigrated: true,
@@ -326,37 +359,44 @@ export function persistTheme(): void {
   })
 }
 
+/** The editor's draft and its actions (Settings > Theme and its preview). */
 export function useThemeConfig() {
   const config = useStore(themeStore, (s) => s.present)
   const presetName = useStore(themeStore, (s) => s.preset)
   const themes = useStore(themeStore, (s) => s.themes)
   const dirty = useStore(themeStore, isDirty)
+  const pending = useStore(themeStore, isPending)
   const canUndo = useStore(themeStore, (s) => s.past.length > 0)
   const canRedo = useStore(themeStore, (s) => s.future.length > 0)
   const options = useMemo(() => allThemes(themes), [themes])
   return {
     applyPreset,
+    applyTheme,
     canRedo,
     canUndo,
     config,
     dirty,
     options,
+    pending,
     preset: presetName,
     redo,
+    revertTheme,
     themes,
     undo,
     updateConfig,
   }
 }
 
+/** The theme the window shows (not the editor's draft): for surfaces that follow it. */
+export function useAppliedConfig(): RelayThemeConfig {
+  return useStore(themeStore, (s) => s.applied)
+}
+
 export function useColorScheme(): ColorScheme {
   return useStore(themeStore, (s) => s.colorScheme)
 }
 
-/** What the shell look draws with: the look, the scheme, its colors and the accent's hex. */
-export function useLook() {
-  const config = useStore(themeStore, (s) => s.present)
-  const scheme = useStore(themeStore, (s) => s.colorScheme)
+function lookOf(config: RelayThemeConfig, scheme: ColorScheme) {
   return {
     look: config.look,
     scheme,
@@ -365,17 +405,41 @@ export function useLook() {
   }
 }
 
+/** What the draft's shell look draws with (the editor's preview): look, scheme, colors, accent. */
+export function useLook() {
+  const config = useStore(themeStore, (s) => s.present)
+  const scheme = useStore(themeStore, (s) => s.colorScheme)
+  return lookOf(config, scheme)
+}
+
+/** What the window's shell look draws with: the applied theme's look, scheme, colors, accent. */
+export function useAppliedLook() {
+  const config = useStore(themeStore, (s) => s.applied)
+  const scheme = useStore(themeStore, (s) => s.colorScheme)
+  return lookOf(config, scheme)
+}
+
+/** Set by the editor's preview: components inside it follow the draft look, not the window's. */
+export const DraftLookContext = createContext<ShellLook | null>(null)
+
+/** One part of the look (a stable object until it is edited), for components that follow it. */
+export function useLookPart<T>(select: (look: ShellLook) => T): T {
+  const draft = useContext(DraftLookContext)
+  const applied = useStore(themeStore, (s) => select(s.applied.look))
+  return draft ? select(draft) : applied
+}
+
 /** Edits the look of the theme being edited (one undo step, unsaved until he saves). */
 export function updateLook(update: (look: ShellLook) => ShellLook): void {
   updateConfig((c) => ({ ...c, look: update(c.look) }))
 }
 
-/** The config a dragging control started from; set while a look slider drags. */
+/** The draft a dragging control started from; set while a look slider drags. */
 let previewBase: RelayThemeConfig | null = null
 
 /**
- * Shows a look while a slider drags: the window follows at once, with no undo step and no save
- * per frame. `commitLookPreview` on release makes it one undo step and saves it.
+ * Moves the draft while a slider drags with no undo step per frame; `commitLookPreview` on
+ * release makes it one undo step.
  */
 export function previewLook(update: (look: ShellLook) => ShellLook): void {
   previewBase ??= themeStore.getState().present
@@ -390,7 +454,7 @@ export function commitLookPreview(): void {
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const config = useStore(themeStore, (s) => s.present)
+  const config = useStore(themeStore, (s) => s.applied)
   const mantineTheme = useMemo(() => themeOverrideFor(config), [config])
   const resolver = useMemo<CSSVariablesResolver>(() => () => cssVariablesFor(config), [config])
   const scheme = useStore(themeStore, (s) => s.colorScheme)
@@ -406,6 +470,37 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   return (
     <MantineProvider theme={mantineTheme} cssVariablesResolver={resolver} forceColorScheme={scheme}>
       {children}
+    </MantineProvider>
+  )
+}
+
+/**
+ * The editor's preview column: everything inside draws with the draft theme, not the window's.
+ * Mantine writes the draft's variables on this element (`.relay-draft-scope`, where tokens.css
+ * re-resolves the --eva-* tokens too), Mantine components inside take the draft theme, and
+ * look-following components read the draft look (DraftLookContext).
+ */
+export function DraftThemeScope({ children }: { children: ReactNode }) {
+  const config = useStore(themeStore, (s) => s.present)
+  const scheme = useStore(themeStore, (s) => s.colorScheme)
+  const mantineTheme = useMemo(() => themeOverrideFor(config), [config])
+  const resolver = useMemo<CSSVariablesResolver>(() => () => cssVariablesFor(config), [config])
+  const root = useRef<HTMLDivElement>(null)
+  return (
+    <MantineProvider
+      theme={mantineTheme}
+      cssVariablesResolver={resolver}
+      forceColorScheme={scheme}
+      cssVariablesSelector=".relay-draft-scope"
+      deduplicateCssVariables={false}
+      withGlobalClasses={false}
+      getRootElement={() => root.current ?? undefined}
+    >
+      <DraftLookContext.Provider value={config.look}>
+        <div ref={root} className="relay-draft-scope" data-mantine-color-scheme={scheme}>
+          {children}
+        </div>
+      </DraftLookContext.Provider>
     </MantineProvider>
   )
 }
