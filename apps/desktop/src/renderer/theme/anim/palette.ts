@@ -27,7 +27,7 @@ const COLOURWAYS: Record<Exclude<AnimPalette, 'theme' | 'accent'>, string[]> = {
   mono: ['#080809', '#1a1a1c', '#606062', '#bebebf'],
   golden: ['#07080f', '#17101b', '#723771', '#a86f72', '#c9948d'],
   aegean: ['#07080f', '#0a1331', '#2a5c83', '#97bac6'],
-  terracotta: ['#0c0909', '#1d0e0c', '#813526', '#d2966f'],
+  terracotta: ['#0c0909', '#3a1a12', '#b5532e', '#e8a070'],
   laurel: ['#090908', '#0f1811', '#2d6d3d', '#adc09e'],
 }
 
