@@ -220,38 +220,47 @@ describe("ActivityService", () => {
     expect(r.sent).toHaveLength(2);
   });
 
-  it("ends a worker session failed when its agent-session run failed, timed out or was stopped, read once the record settles", async () => {
+  it("keeps an agent-session run one working item from its start through checkpoints and rotations, ending with its record", async () => {
     const dir = mkdtempSync(join(tmpdir(), "activity-runs-"));
-    const record = (id: string, sessionFile: string, state: string, note?: string): void =>
-      writeFileSync(join(dir, `${id}.json`), JSON.stringify({ id, owner: "astra", title: id, state, note, sessionFile }));
-    record("run-late", "/s/late.jsonl", "running");
-    record("run-ok", "/s/ok.jsonl", "done");
-    record("run-stopped", "/s/stopped.jsonl", "stopped", "stopped");
+    const started = NOW - 60 * 60_000;
+    const record = (id: string, sessionFile: string, state: string, note?: string): void => {
+      writeFileSync(join(dir, `${id}.json`), JSON.stringify({ id, owner: "nova", title: `Run ${id}`, state, note, sessionFile, startedAt: new Date(started).toISOString() }));
+    };
+    record("long", "/s/a.jsonl", "running");
+    record("ok", "/s/ok.jsonl", "running");
     const r = rig(dir);
-    r.sessions = [
-      session({ id: "late", status: "working", owner: "astra", sessionFile: "/s/late.jsonl" }),
-      session({ id: "ok", status: "working", owner: "astra", sessionFile: "/s/ok.jsonl" }),
-      session({ id: "stopped", status: "working", owner: "astra", sessionFile: "/s/stopped.jsonl" }),
-      session({ id: "auto", status: "working", owner: "astra", sessionFile: "/s/auto.jsonl" }),
-    ];
+    const worker = (id: string, status: AgentSession["status"], title = id): AgentSession => session({ id, status, title, owner: "nova", sessionFile: `/s/${id}.jsonl` });
+    const pass = async (sessions: AgentSession[]): Promise<void> => {
+      r.sessions = sessions;
+      r.service.poke();
+      await r.tick(ACTIVITY_SETTLE_MS);
+    };
+    const states = (): (string | number)[][] => r.service.snapshot().map((i) => [i.id, i.status, i.title, i.startedAt, i.intent]).sort();
     r.service.start();
-    await r.tick(ACTIVITY_SETTLE_MS);
-    r.sessions = [];
-    r.service.poke();
-    await r.tick(ACTIVITY_SETTLE_MS);
-    const states = (): string[][] => r.service.snapshot().map((i) => [i.id, i.status, i.intent]).sort();
-    // The supervisor writes "late"'s end just after its session left: done until then.
+    await pass([worker("a", "working"), worker("ok", "working"), worker("auto", "working")]);
+    // The checkpoint turn settles, the supervisor steers the next: the run goes on, so does its item and its clock.
+    await pass([worker("a", "idle"), worker("ok", "idle"), worker("auto", "idle")]);
     expect(states()).toEqual([
-      ["session:auto", "done", ""],
-      ["session:late", "done", ""],
-      ["session:ok", "done", ""],
-      ["session:stopped", "failed", "Was stopped"],
+      ["session:a", "working", "Run long", started, ""],
+      ["session:auto", "done", "auto", NOW - 1000, ""],
+      ["session:ok", "working", "Run ok", started, ""],
     ]);
-    record("run-late", "/s/late.jsonl", "timeout", "hit its 90m limit");
+    record("ok", "/s/ok.jsonl", "done");
+    await pass([worker("a", "working")]);
+    // A rotation's fresh session takes the run's item over; the old session's item leaves.
+    record("long", "/s/b.jsonl", "running");
+    await pass([worker("a", "idle"), worker("b", "working", "Run long (r2)")]);
+    await pass([worker("b", "idle")]);
+    expect(states()).toEqual([
+      ["session:auto", "done", "auto", NOW - 1000, ""],
+      ["session:b", "working", "Run long", started, ""],
+      ["session:ok", "done", "Run ok", started, ""],
+    ]);
+    record("long", "/s/b.jsonl", "timeout", "hit its 90m limit");
     await r.tick(ACTIVITY_POLL_MS);
     await r.tick(ACTIVITY_SETTLE_MS);
-    expect(states()).toContainEqual(["session:late", "failed", "Timed out: hit its 90m limit"]);
-    expect(r.sent.at(-1)?.items.find((i) => i.id === "session:late")?.status).toBe("failed");
+    expect(states()).toContainEqual(["session:b", "failed", "Run long", started, "Timed out: hit its 90m limit"]);
+    expect(r.sent.at(-1)?.items.find((i) => i.id === "session:b")?.status).toBe("failed");
     r.service.stop();
   });
 });
