@@ -272,21 +272,21 @@ const MOTION: Record<Exclude<MotionLevel, 'relay'>, Record<string, string>> = {
   },
   subtle: {
     '--relay-motion-fast': '120ms',
-    '--relay-motion-base': '200ms',
+    '--relay-motion-base': '180ms',
     '--relay-motion-ease': 'cubic-bezier(0.25, 1, 0.5, 1)',
     '--relay-motion-rise': '4px',
     '--relay-motion-spin': '1.2s',
     '--eva-dur-fast': '120ms',
-    '--eva-dur-slide': '220ms',
+    '--eva-dur-slide': '180ms',
   },
   full: {
     '--relay-motion-fast': '180ms',
-    '--relay-motion-base': '340ms',
+    '--relay-motion-base': '280ms',
     '--relay-motion-ease': 'cubic-bezier(0.34, 1.36, 0.64, 1)',
     '--relay-motion-rise': '10px',
     '--relay-motion-spin': '0.9s',
     '--eva-dur-fast': '160ms',
-    '--eva-dur-slide': '320ms',
+    '--eva-dur-slide': '280ms',
   },
 }
 
@@ -304,8 +304,7 @@ const mix = (color: string, amount: number): string =>
  *   `-radius` give tool calls a row of their own (its padding is in look.css).
  * - `--relay-filter`: backdrop filter for every glass surface.
  * - `--relay-chat-tint`, `--relay-chat-blur`: the chat's text backdrop.
- * - `--relay-strip` (+ `-filter`): the frost on strips that sit on the art (tab strip, footer,
- *   chat header).
+ * - `--relay-footer`: the scrim under the footer's words over a background.
  * - `--relay-hazard`: the hazard stripe pattern.
  * - `--relay-motion-*` (MOTION above): durations, easing, rise and spinner turn for the motion
  *   level; read with today's values as fallback.
@@ -358,7 +357,8 @@ export function lookStyle(
       '--eva-hover': `color-mix(in srgb, ${colors.text} 10%, transparent)`,
       '--eva-surface-2': `color-mix(in srgb, ${colors.text} 10%, transparent)`,
       '--eva-c-accent-background': `color-mix(in srgb, ${colors.text} 10%, transparent)`,
-      '--eva-nav-active-bg': 'color-mix(in srgb, var(--mantine-primary-color-filled) 24%, transparent)',
+      '--eva-nav-active-bg':
+        'color-mix(in srgb, var(--mantine-primary-color-filled) 24%, transparent)',
       '--eva-border': 'var(--relay-panel-border)',
       '--eva-c-border': 'var(--relay-panel-border)',
       '--mantine-color-body': 'transparent',
@@ -368,7 +368,11 @@ export function lookStyle(
   if (backdrop) {
     // The art shows behind the window: the chrome lets it through and every panel draws its own
     // fill (glass, or the solid surface colors), so nothing hides it but the panels themselves.
-    Object.assign(vars, { '--eva-chrome': 'transparent' })
+    Object.assign(vars, {
+      '--eva-chrome': 'transparent',
+      // The footer's scrim (look.css): its words stay readable over the art.
+      '--relay-footer': mix(colors.body, 0.6),
+    })
     if (!glass) {
       // Solid panels over the art: the surface colors as they are, opaque.
       vars['--relay-sidebar'] = colors.surface

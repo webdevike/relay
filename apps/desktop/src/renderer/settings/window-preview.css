@@ -7,7 +7,6 @@
 }
 .relay-mini-frame {
   width: 100%;
-  aspect-ratio: 16 / 10;
   overflow: hidden;
   border: 1px solid var(--mantine-color-default-border);
   border-radius: var(--eva-card-radius);
@@ -21,10 +20,9 @@
   justify-content: center;
   border: 0;
 }
+/* Width and height are the real window's (inline), zoomed to the frame. */
 .eva-shell.relay-mini {
   position: relative;
-  width: 1280px;
-  height: 800px;
   flex: none;
   overflow: hidden;
   pointer-events: none;
@@ -34,19 +32,6 @@
 .relay-mini,
 .relay-mini * {
   -webkit-app-region: no-drag !important;
-}
-.relay-mini-nav {
-  display: flex;
-  flex-direction: column;
-  gap: var(--mantine-spacing-xs);
-  padding-bottom: var(--mantine-spacing-md);
-}
-.relay-mini-nav .eva-list-glabel {
-  padding: var(--mantine-spacing-sm) var(--mantine-spacing-sm) 0;
-  color: var(--eva-text-dim);
-}
-.relay-mini-grow {
-  flex: 1;
 }
 .relay-mini-panes {
   flex: 1;
@@ -71,46 +56,13 @@
   align-items: center;
   gap: var(--mantine-spacing-xs);
 }
-/* Room for the traffic lights, as in the real tab strip. */
-.relay-mini-tabs::before {
-  content: '';
-  flex: none;
-  width: var(--eva-traffic);
-  margin-right: calc(-1 * var(--mantine-spacing-xs));
-}
-.relay-mini-tab {
-  padding: var(--mantine-spacing-xs) var(--mantine-spacing-sm);
-  border-radius: var(--eva-radius);
-  font-size: var(--eva-fz-label);
-  color: var(--eva-c-foreground);
-  background: var(--eva-c-tab-active-background);
-}
-.relay-mini-tab[data-dim] {
-  color: var(--eva-text-dim);
-  background: transparent;
-}
+/* The chat rows without the virtual list: the newest at the bottom, as a pinned log shows them. */
 .relay-mini-log {
+  height: 100%;
   overflow: hidden;
-  padding-top: var(--mantine-spacing-sm);
-}
-.relay-mini-tools {
   display: flex;
   flex-direction: column;
-  gap: var(--mantine-spacing-xs);
-}
-.relay-mini-placeholder {
-  color: var(--eva-text-dim);
-}
-.relay-mini-model {
-  font-size: var(--eva-fz-label);
-  color: var(--eva-text-dim);
-}
-.relay-mini-send {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--eva-c-primary-background);
-  color: var(--eva-c-primary-foreground);
+  justify-content: flex-end;
 }
 .relay-mini-side {
   width: 300px;

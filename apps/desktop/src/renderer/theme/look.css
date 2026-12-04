@@ -35,6 +35,11 @@
 [data-look-backdrop] > .eva-shell-body {
   z-index: 2;
 }
+/* The footer's words over the art: a soft scrim rising from the window's bottom edge (docked
+   panels lay their sheet there instead). */
+[data-look-backdrop]:not([data-look-panels='docked']) > .eva-footer {
+  background: linear-gradient(to top, var(--relay-footer) 55%, transparent);
+}
 
 /*
  * Glass panels: one fill, one blur and one hairline per panel. Inside one nothing stacks another
@@ -76,6 +81,11 @@
 [data-look-chat='text'] .eva-app-panel[data-app-kind='chat'] .eva-as-notch {
   --eva-c-background: transparent;
   --eva-c-border: transparent;
+}
+/* The chat pane's tabs sit on the art too: the open one is a pill, as the chat's rows are. */
+[data-look-chat='text'] .dv-groupview[data-pane-kind='app'] .eva-tab[data-active='true'] {
+  background: var(--relay-row, var(--relay-pane));
+  border-color: transparent;
 }
 
 /* Panels as Relay has them, over a background: the sidebar a panel inset from top and bottom. */
@@ -174,8 +184,16 @@
   transform: translateX(-50%);
   background: var(--relay-chat-tint);
   backdrop-filter: var(--relay-chat-blur);
+  /* The feather stays beside the words: the room beside the column, at least a soft 48px edge. */
+  --relay-feather: clamp(48px, calc((100% - var(--eva-chat-column-w)) / 2), 160px);
   mask-image:
-    linear-gradient(to right, transparent, #000 160px, #000 calc(100% - 160px), transparent),
+    linear-gradient(
+      to right,
+      transparent,
+      #000 var(--relay-feather),
+      #000 calc(100% - var(--relay-feather)),
+      transparent
+    ),
     linear-gradient(to bottom, transparent, #000 48px, #000 calc(100% - 24px), transparent);
   mask-composite: intersect;
   pointer-events: none;

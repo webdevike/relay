@@ -172,7 +172,7 @@ function ThemeSaveBar() {
       </Text>
       <Button
         size="xs"
-        variant="filled"
+        variant="default"
         disabled={!dirty}
         title={`Save to ${label}`}
         data-testid="theme-save"

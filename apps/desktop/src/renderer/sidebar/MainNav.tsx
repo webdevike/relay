@@ -57,7 +57,8 @@ type Entry =
 
 const entryKey = (e: Entry): string => (e.kind === 'fav' ? e.fav.node.id : `${e.kind}:${e.item.id}`)
 
-export function MainNav() {
+/** `preview`: a picture of the nav (Settings > Theme's window preview), without its menu and Customize modal. */
+export function MainNav({ preview = false }: { preview?: boolean } = {}) {
   const about = useAbout()
   const here = useTabs(activePlace)
   const jobs = useSidebarData((s) => s.scheduledJobs)
@@ -389,23 +390,27 @@ export function MainNav() {
           onSettingsMenu={(x, y) => openAt(x, y, { kind: 'fixed', place: placeOf('settings') })}
         />
       </div>
-      <SidebarMenu
-        at={menu}
-        onClose={() => setMenu(null)}
-        onRenameFolder={(id) => {
-          setMenu(null)
-          setRenaming(id)
-        }}
-        onNewFolder={() => {
-          setMenu(null)
-          newFolder()
-        }}
-      />
-      <CustomizeSidebarModal
-        sections={customize}
-        opened={customizing}
-        onClose={() => sidebarPrefsStore.getState().setCustomizing(false)}
-      />
+      {preview ? null : (
+        <>
+          <SidebarMenu
+            at={menu}
+            onClose={() => setMenu(null)}
+            onRenameFolder={(id) => {
+              setMenu(null)
+              setRenaming(id)
+            }}
+            onNewFolder={() => {
+              setMenu(null)
+              newFolder()
+            }}
+          />
+          <CustomizeSidebarModal
+            sections={customize}
+            opened={customizing}
+            onClose={() => sidebarPrefsStore.getState().setCustomizing(false)}
+          />
+        </>
+      )}
     </div>
   )
 }

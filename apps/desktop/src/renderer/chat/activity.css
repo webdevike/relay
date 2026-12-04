@@ -72,7 +72,7 @@
 }
 .relay-activity-icon {
   flex: none;
-  margin-top: 1px;
+  transform: translateY(1px);
   color: var(--eva-text-dim);
 }
 .relay-activity-text {
@@ -124,10 +124,18 @@
   display: flex;
   align-items: center;
   gap: var(--mantine-spacing-xs);
+  min-width: 0;
   padding-top: calc(var(--mantine-spacing-xs) / 2);
   color: var(--eva-text-dim);
 }
+.relay-activity-verb {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .relay-activity-seconds {
+  flex: none;
   font-variant-numeric: tabular-nums;
 }
 
@@ -135,12 +143,14 @@
 .relay-dots {
   flex: none;
   display: inline-grid;
-  grid-template-columns: repeat(3, 3px);
-  grid-auto-rows: 3px;
-  gap: 1px;
+  /* 4px cells, 3px dots: a 1px seam between them. */
+  grid-template-columns: repeat(3, 4px);
+  grid-auto-rows: 4px;
   vertical-align: middle;
 }
 .relay-dots > span {
+  width: 3px;
+  height: 3px;
   border-radius: 50%;
   background: currentColor;
   opacity: 0.25;

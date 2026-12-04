@@ -56,11 +56,12 @@ export type LogItem =
  * Rows for the log: each message; with `fold` each run of tool calls as one group; with `tree`
  * (the look's tree activity) each run of thinking and tool calls as one activity tree.
  */
-function logItems(list: ChatMessage[], fold: boolean, tree: boolean): LogItem[] {
+export function logItems(list: ChatMessage[], fold: boolean, tree: boolean): LogItem[] {
   const out: LogItem[] = []
   let run: ChatMessage[] = []
   const flush = (): void => {
-    if (run.length > 0) out.push(tree ? { kind: 'activity', steps: run } : { kind: 'tools', tools: run })
+    if (run.length > 0)
+      out.push(tree ? { kind: 'activity', steps: run } : { kind: 'tools', tools: run })
     run = []
   }
   for (const m of list) {

@@ -1,52 +1,140 @@
 import './window-preview.css'
-import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { ActionIcon, Group, Title, Tooltip } from '@mantine/core'
-import {
-  IconArrowUp,
-  IconArrowsMaximize,
-  IconBrandGithub,
-  IconCheck,
-  IconFolder,
-  IconLayoutDashboard,
-  IconLoader2,
-  IconMessageCircle,
-  IconPaperclip,
-  IconRobot,
-  IconSettings,
-  IconTool,
-} from '@tabler/icons-react'
-import relayIcon from '../assets/brand/relay-icon.png'
+import { IconArrowsMaximize, IconCheck, IconLoader2 } from '@tabler/icons-react'
+import { makeMessage, type ChatMessage } from '@evaos/chat-core/message'
+import { GAP } from '@evaos/shell-core'
 import { EvaModal } from '../overlay'
+import { AgentNotch } from '../assistants/AgentNotch'
+import { useAssistants } from '../assistants/assistants-store'
+import { logItems } from '../chat/ChatLog'
+import { Composer } from '../chat/Composer'
+import { ActivityRunRow, MessageRow, ToolRunRow } from '../chat/MessageRow'
+import { MainNav } from '../sidebar/MainNav'
+import { useLayout } from '../shell/layout-store'
+import { useSettings } from './settings-store'
 import { lookAttributes, lookStyle } from '../theme/look'
 import { LookBackdrop } from '../theme/LookBackdrop'
 import { useLook } from '../theme/theme-config'
 
 /**
- * A miniature of the whole Relay window drawn with the theme being edited: the real shell's class
- * names (sidebar, panes, chat rows, chips, composer, tool panes, footer) under the same look
- * tokens and attributes the window gets, laid out at a 1280 x 800 window and zoomed to fit. It
- * follows every control live; Expand shows it full screen.
+ * A miniature of the whole Relay window drawn with the theme being edited, out of the shell's own
+ * components: the sidebar's MainNav, a chat (header with the assistant's notch, chat rows, tool
+ * rows or the activity tree, the composer) and tool pane cards, under the same look tokens and
+ * attributes the window gets (the editor's DraftThemeScope gives them the draft). It is laid out
+ * at the real window's size and zoomed to fit; Expand shows it full screen. Nothing in it takes
+ * input (inert) and its test ids are dropped, so the live window's stay unique.
  */
 
-const WINDOW_W = 1280
-const WINDOW_H = 800
+/** Rows stamped an hour ago: history, so nothing enters with the motion level on every edit. */
+const AT = Date.now() - 3_600_000
 
-function MiniWindow({ zoom }: { zoom: number }) {
+const tool = (
+  id: string,
+  name: string,
+  input: string,
+  status: 'running' | 'done' = 'done',
+): ChatMessage =>
+  makeMessage(id, 'tool', name, {
+    at: AT,
+    tool: { call: id, input, result: status === 'done' ? 'ok' : null, isError: false, status },
+  })
+
+const SAMPLE: ChatMessage[] = [
+  makeMessage(
+    'preview-1',
+    'user',
+    'Can you get the new pricing tiers into Stripe and wire checkout? Keep the free plan.',
+    { at: AT },
+  ),
+  makeMessage('preview-2', 'thinking', 'Plans live in src/billing/plans.ts; check them first.', {
+    at: AT,
+  }),
+  tool('preview-3', 'read', 'src/billing/plans.ts'),
+  tool('preview-4', 'bash', 'pnpm stripe products list'),
+  tool('preview-5', 'edit', 'src/billing/plans.ts'),
+  makeMessage(
+    'preview-6',
+    'assistant',
+    'Prices are drafted as `Starter $12`, `Team $29` and `Scale $79` per seat, and the free plan stays at $0 with the same limits.\n\nShould annual billing get a discount?',
+    { at: AT },
+  ),
+  makeMessage('preview-7', 'user', 'Yes, two months free. Then run the checks.', { at: AT }),
+  makeMessage('preview-8', 'thinking', 'Annual price is ten times the monthly one.', { at: AT }),
+  tool('preview-9', 'bash', 'pnpm typecheck', 'running'),
+]
+
+/** The chat as ChatLog lays it out (thinking and tool settings, the look's activity style), unvirtualized. */
+function PreviewLog() {
+  const showThinking = useSettings((s) => s.show_thinking)
+  const showTools = useSettings((s) => s.show_tools)
+  const { look } = useLook()
+  const tree = look.activity.style === 'tree'
+  const items = useMemo(
+    () =>
+      logItems(
+        showThinking ? SAMPLE : SAMPLE.filter((m) => m.role !== 'thinking'),
+        !showTools,
+        tree,
+      ),
+    [showThinking, showTools, tree],
+  )
+  const last = items.at(-1)
+  return (
+    // A changed activity option remounts the rows: a tree reads "start folded" when it mounts.
+    <div className="relay-mini-log" key={JSON.stringify(look.activity)}>
+      {items.map((item) =>
+        item.kind === 'tools' ? (
+          <ToolRunRow key={`${item.tools[0]!.id}-tools`} tools={item.tools} />
+        ) : item.kind === 'activity' ? (
+          <ActivityRunRow
+            key={`${item.steps[0]!.id}-activity`}
+            steps={item.steps}
+            live={item === last}
+          />
+        ) : item.kind === 'message' ? (
+          <MessageRow key={item.m.id} m={item.m} />
+        ) : null,
+      )}
+    </div>
+  )
+}
+
+function MiniWindow({ zoom, width, height }: { zoom: number; width: number; height: number }) {
   const { look, scheme, colors, accent } = useLook()
+  const agent = useAssistants((s) => s.data?.agents[0] ?? null)
+  const root = useRef<HTMLDivElement>(null)
+  // The real components carry test ids; the live window's must stay the only ones.
+  useLayoutEffect(() => {
+    const el = root.current
+    if (!el) return
+    const strip = (): void => {
+      for (const node of el.querySelectorAll('[data-testid]')) node.removeAttribute('data-testid')
+    }
+    strip()
+    const watch = new MutationObserver(strip)
+    watch.observe(el, { subtree: true, childList: true, attributeFilter: ['data-testid'] })
+    return () => watch.disconnect()
+  }, [])
+  // The sidebar at Isaac's width, open (the window's own folds it only when space runs out).
+  const sidebar = useLayout((s) => s.sidebarWidth)
   const style = {
     ...lookStyle(look, scheme, colors),
     zoom,
-    '--eva-sidebar-w': '232px',
-    '--eva-sidebar-inner-w': '224px',
+    width,
+    height,
+    '--eva-sidebar-w': `${sidebar}px`,
+    '--eva-sidebar-inner-w': `${Math.max(sidebar - GAP, 0)}px`,
     '--eva-main-left': '0px',
   } as CSSProperties
   return (
     <div
+      ref={root}
       className="eva-shell relay-mini"
       style={style}
       {...lookAttributes(look)}
       data-sidebar-state="open"
-      data-testid="theme-window-preview"
+      data-preview="theme-window"
       inert
       aria-hidden
     >
@@ -54,141 +142,51 @@ function MiniWindow({ zoom }: { zoom: number }) {
         <LookBackdrop look={look} colors={colors} accent={accent} />
       )}
       <div className="eva-shell-body">
-        <div className="eva-sidebar">
+        <aside className="eva-sidebar" data-sidebar-level="root">
           <div className="eva-sidebar-inner">
-            <div className="eva-sb-page">
-              <div className="eva-sb-header">
-                <div className="eva-sb-brand">
-                  <img className="eva-sb-logo" src={relayIcon} alt="" draggable={false} />
-                  <span className="eva-sb-brand-name">Relay</span>
-                </div>
-              </div>
-              <div className="eva-sb-scroll relay-mini-nav">
-                <div className="eva-list-glabel">Main</div>
-                <div className="eva-sb-row" data-active="true">
-                  <IconRobot size={16} stroke={1.75} />
-                  Assistants
-                </div>
-                <div className="eva-sb-row">
-                  <IconMessageCircle size={16} stroke={1.75} />
-                  Chat
-                </div>
-                <div className="eva-sb-row">
-                  <IconBrandGithub size={16} stroke={1.75} />
-                  Reviews
-                </div>
-                <div className="eva-list-glabel">Dashboards</div>
-                <div className="eva-sb-row">
-                  <IconLayoutDashboard size={16} stroke={1.75} />
-                  Overview
-                </div>
-                <div className="eva-sb-row">
-                  <IconFolder size={16} stroke={1.75} />
-                  My eCard PRs
-                </div>
-                <div className="relay-mini-grow" />
-                <div className="eva-sb-row">
-                  <IconSettings size={16} stroke={1.75} />
-                  Settings
-                </div>
+            <div className="eva-sb-track" data-level="root">
+              <div className="eva-sb-slot">
+                <nav aria-label="Main" className="eva-sb-nav">
+                  <MainNav preview />
+                </nav>
               </div>
             </div>
           </div>
-        </div>
+        </aside>
         <div className="eva-tiling dockview-theme-relay relay-mini-panes">
           <div className="dv-groupview relay-mini-main" data-pane-kind="app">
             <div className="dv-tabs-and-actions-container relay-mini-tabs">
-              <span className="relay-mini-tab">Nova</span>
-              <span className="relay-mini-tab" data-dim>
-                Checkout pricing pass
+              <span className="eva-tab" data-active="true">
+                <span className="eva-label eva-tab-title">{agent?.title ?? 'Nova'}</span>
+              </span>
+              <span className="eva-tab">
+                <span className="eva-label eva-tab-title">Checkout pricing pass</span>
               </span>
             </div>
             <div className="dv-content-container">
               <div className="eva-app-panel" data-app-kind="chat">
                 <section className="eva-chat">
                   <div className="eva-chat-header">
-                    <h2 className="eva-chat-title">Nova</h2>
+                    <h2 className="eva-heading eva-chat-title">{agent?.title ?? 'Nova'}</h2>
+                    {agent ? <AgentNotch id={agent.id} /> : null}
                   </div>
+                  {agent ? <div className="eva-chat-notch-room" aria-hidden /> : null}
                   <div className="eva-chips">
                     <span className="eva-chip">
                       <IconLoader2 size={12} stroke={2} />
                       Astra · building products
-                    </span>
-                    <span className="eva-chip">
-                      <IconLoader2 size={12} stroke={2} />
-                      Sol · waiting on diff
                     </span>
                     <span className="eva-chip" data-state="done">
                       <IconCheck size={12} stroke={2} />
                       Scout · mapped billing
                     </span>
                   </div>
-                  <div className="eva-log relay-mini-log">
-                    <div className="eva-row">
-                      <div className="eva-row-inner eva-turn-user">
-                        <div className="eva-bubble">
-                          Can you get the new pricing tiers into Stripe and wire checkout? Keep the
-                          free plan.
-                        </div>
-                      </div>
-                    </div>
-                    <div className="eva-row">
-                      <div className="eva-row-inner eva-md">
-                        <p>
-                          On it. I split this into two slices: Astra builds the Stripe products, Sol
-                          reviews the checkout diff once it lands. The free plan stays at $0 with
-                          the same limits.
-                        </p>
-                      </div>
-                    </div>
-                    <div className="eva-row">
-                      <div className="eva-row-inner relay-mini-tools">
-                        <div className="eva-tool-group">
-                          <div className="eva-tool-head">
-                            <IconTool size={13} stroke={1.75} className="eva-tool-icon" />
-                            <span className="eva-tool-summary">
-                              Used 3 tools · read, edit, bash
-                            </span>
-                          </div>
-                        </div>
-                        <div className="eva-tool-group">
-                          <div className="eva-tool-head">
-                            <IconTool size={13} stroke={1.75} className="eva-tool-icon" />
-                            <span className="eva-tool-name">edit</span>
-                            <span className="eva-tool-detail">src/billing/plans.ts</span>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                    <div className="eva-row">
-                      <div className="eva-row-inner eva-md">
-                        <p>
-                          Prices are drafted as <code>Starter $12</code>, <code>Team $29</code> and{' '}
-                          <code>Scale $79</code> per seat. Should annual billing get a discount?
-                        </p>
-                      </div>
+                  <div className="eva-chat-body">
+                    <div className="eva-log">
+                      <PreviewLog />
                     </div>
                   </div>
-                  <div className="eva-composer">
-                    <div className="eva-composer-frame">
-                      <div className="eva-composer-field">
-                        <div className="eva-composer-input relay-mini-placeholder">
-                          Message Nova
-                        </div>
-                      </div>
-                      <div className="eva-composer-toolbar">
-                        <div className="eva-composer-tools">
-                          <IconPaperclip size={16} stroke={1.75} className="eva-composer-attach" />
-                        </div>
-                        <div className="eva-composer-actions">
-                          <span className="relay-mini-model">Opus 5.5 · high</span>
-                          <span className="eva-composer-round relay-mini-send">
-                            <IconArrowUp size={14} stroke={2} />
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
+                  <Composer paneId="theme-window-preview" disabled={false} />
                 </section>
               </div>
             </div>
@@ -231,25 +229,43 @@ function MiniWindow({ zoom }: { zoom: number }) {
   )
 }
 
+/** The window's size now (the miniature is drawn at it), following resizes. */
+function useWindowSize(): { width: number; height: number } {
+  const [size, setSize] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }))
+  useLayoutEffect(() => {
+    const onResize = (): void => setSize({ width: window.innerWidth, height: window.innerHeight })
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+  return size
+}
+
 /** The miniature at the width it has (`fill`: and the height), never above the real size. */
 function MiniFrame({ fill = false }: { fill?: boolean }) {
   const ref = useRef<HTMLDivElement>(null)
+  const { width, height } = useWindowSize()
   const [zoom, setZoom] = useState(0.5)
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
     const fit = (): void => {
-      const byWidth = el.clientWidth / WINDOW_W
-      setZoom(Math.min(1, fill ? Math.min(byWidth, el.clientHeight / WINDOW_H) : byWidth))
+      const byWidth = el.clientWidth / width
+      setZoom(Math.min(1, fill ? Math.min(byWidth, el.clientHeight / height) : byWidth))
     }
     fit()
     const ro = new ResizeObserver(fit)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [fill])
+  }, [fill, width, height])
   return (
-    <div ref={ref} className="relay-mini-frame" data-fill={fill || undefined}>
-      <MiniWindow zoom={zoom} />
+    <div
+      ref={ref}
+      className="relay-mini-frame"
+      data-fill={fill || undefined}
+      data-testid={fill ? undefined : 'theme-window-preview'}
+      style={fill ? undefined : { aspectRatio: `${width} / ${height}` }}
+    >
+      <MiniWindow zoom={zoom} width={width} height={height} />
     </div>
   )
 }

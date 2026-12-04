@@ -104,6 +104,40 @@ export function activitySummary(steps: ChatMessage[]): string {
 const failedOf = (m: ChatMessage): boolean =>
   m.tool?.status === 'failed' || m.tool?.isError === true
 
+/** What a running tool is doing, present tense, by tool name then by kind. */
+const VERB_BY_TOOL: Record<string, string> = {
+  write: 'Writing',
+  ls: 'Listing',
+  list: 'Listing',
+  ask: 'Asking',
+}
+const VERB_BY_KIND: Partial<Record<Kind, string>> = {
+  read: 'Reading',
+  edit: 'Editing',
+  search: 'Searching',
+  web: 'Searching the web',
+  task: 'Delegating',
+}
+/** Thinking takes turns between these, one every few seconds. */
+const THINKING = ['Thinking', 'Pondering', 'Brewing', 'Mulling it over', 'Working it out']
+
+/** The live row's words: the running tool ("Running pnpm build", "Reading"), else a thinking verb. */
+function liveLabel(last: ChatMessage | undefined, seconds: number): string {
+  if (last?.tool?.status === 'running') {
+    const name = last.text.toLowerCase()
+    const kind = kindOf(last)
+    if (kind === 'run') return `Running ${detailOf(last, kind) || name}`
+    return VERB_BY_TOOL[name] ?? VERB_BY_KIND[kind] ?? `Using ${last.text}`
+  }
+  return `${THINKING[Math.floor(seconds / 4) % THINKING.length]}…`
+}
+
+/** "4.3s" under a minute, then "2m 05s". */
+const elapsed = (seconds: number): string =>
+  seconds < 60
+    ? `${seconds.toFixed(1)}s`
+    : `${Math.floor(seconds / 60)}m ${String(Math.floor(seconds % 60)).padStart(2, '0')}s`
+
 /** Seconds since the run's current step began, ticking while the run is live. */
 function useStepSeconds(stepId: string, live: boolean): number {
   const started = useRef({ id: stepId, at: Date.now() })
@@ -131,7 +165,8 @@ export function ActivityTree({
   const [open, setOpen] = useState(!options.collapsed)
   const last = steps.at(-1)
   const working =
-    live || steps.some((m) => (m.role === 'thinking' && m.streaming) || m.tool?.status === 'running')
+    live ||
+    steps.some((m) => (m.role === 'thinking' && m.streaming) || m.tool?.status === 'running')
   const seconds = useStepSeconds(last?.id ?? '', working)
   // Steps that arrive after the tree mounted enter with the motion level; the first ones don't.
   const seen = useRef<Set<string> | null>(null)
@@ -188,8 +223,8 @@ export function ActivityTree({
       {working ? (
         <div className="relay-activity-live" data-testid="activity-live">
           <Spinner label="Working" />
-          <span>Thinking…</span>
-          <span className="relay-activity-seconds">{seconds.toFixed(1)}s</span>
+          <span className="relay-activity-verb">{liveLabel(last, seconds)}</span>
+          <span className="relay-activity-seconds">{elapsed(seconds)}</span>
         </div>
       ) : null}
       {/* Images the tools read (screenshots) show even while the run is folded. */}
