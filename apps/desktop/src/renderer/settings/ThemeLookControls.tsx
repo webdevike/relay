@@ -15,7 +15,12 @@ import {
 } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
 import { IconPhoto, IconPlus, IconX } from '@tabler/icons-react'
-import { THEME_ANIM_DITHERS, THEME_ANIM_PALETTES, THEME_EFFECTS, THEME_SCENES } from '@evaos/contract'
+import {
+  THEME_ANIM_DITHERS,
+  THEME_ANIM_PALETTES,
+  THEME_EFFECTS,
+  THEME_SCENES,
+} from '@evaos/contract'
 import { invoke } from '../ipc'
 import { ANIM_SCENES, withScene } from '../theme/anim'
 import { ANIM_PALETTE_LABELS } from '../theme/anim/palette'

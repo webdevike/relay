@@ -298,8 +298,8 @@ html[data-eva-motion='off'] :is(.relay-backdrop-art, .relay-backdrop-dim) {
      from the chat's blurred column (below), the tool panes' own glass and the footer's scrim. */
   :scope[data-look-panels='docked']:not([data-look-chat='text']) .eva-tiling {
     --relay-sheet: var(--relay-pane-plain, var(--relay-pane, var(--eva-c-background)));
-    background: linear-gradient(var(--relay-sheet), var(--relay-sheet)) 0
-      var(--eva-tab-strip-h) / 100% 100% no-repeat;
+    background: linear-gradient(var(--relay-sheet), var(--relay-sheet)) 0 var(--eva-tab-strip-h) /
+      100% 100% no-repeat;
   }
   :scope[data-look-panels='docked'] .eva-tiling {
     margin-right: 0;

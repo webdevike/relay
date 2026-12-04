@@ -5,8 +5,9 @@ import { parseLook } from './look'
 // Looks saved before the painted scenes were removed load with each scene's replacement.
 describe('parseLook: retired painted scenes', () => {
   it('moves a painted scene background to its bundled picture', () => {
-    const bg = parseLook({ background: { kind: 'scene', scene: 'mecha', image: 'still:mecha' } })
-      .background
+    const bg = parseLook({
+      background: { kind: 'scene', scene: 'mecha', image: 'still:mecha' },
+    }).background
     expect(bg).toMatchObject({ kind: 'image', image: 'still:mecha-hangar' })
     expect(bg.scene).toBe('aurora')
   })
@@ -22,8 +23,9 @@ describe('parseLook: retired painted scenes', () => {
   })
 
   it('repairs retired values a hidden background keeps', () => {
-    const bg = parseLook({ background: { kind: 'none', scene: 'dusk', image: 'still:forest' } })
-      .background
+    const bg = parseLook({
+      background: { kind: 'none', scene: 'dusk', image: 'still:forest' },
+    }).background
     expect(bg).toMatchObject({ kind: 'none', image: 'still:forest-glass', scene: 'aurora' })
   })
 
@@ -31,6 +33,8 @@ describe('parseLook: retired painted scenes', () => {
     expect(parseLook({ background: { kind: 'image', image: '/x/a.png' } }).background.image).toBe(
       '/x/a.png',
     )
-    expect(parseLook({ background: { kind: 'scene', scene: 'topo' } }).background.scene).toBe('topo')
+    expect(parseLook({ background: { kind: 'scene', scene: 'topo' } }).background.scene).toBe(
+      'topo',
+    )
   })
 })

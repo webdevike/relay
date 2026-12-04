@@ -45,13 +45,15 @@ export const SCENE_LABELS: Record<SceneId, string> = {
  * Looks saved before the painted scenes were removed: each old scene (or its still) and where it
  * went, the picture of the same subject or the koi pond shader scene.
  */
-const RETIRED: Record<string, { kind: 'image'; image: string } | { kind: 'scene'; scene: SceneId }> =
-  {
-    forest: { kind: 'image', image: 'still:forest-glass' },
-    mecha: { kind: 'image', image: 'still:mecha-hangar' },
-    dusk: { kind: 'image', image: 'still:dusk-observatory' },
-    koi: { kind: 'scene', scene: 'koi-pond' },
-  }
+const RETIRED: Record<
+  string,
+  { kind: 'image'; image: string } | { kind: 'scene'; scene: SceneId }
+> = {
+  forest: { kind: 'image', image: 'still:forest-glass' },
+  mecha: { kind: 'image', image: 'still:mecha-hangar' },
+  dusk: { kind: 'image', image: 'still:dusk-observatory' },
+  koi: { kind: 'scene', scene: 'koi-pond' },
+}
 
 export type BackgroundKind = (typeof BACKGROUND_KINDS)[number]
 export const BACKGROUND_FITS = ['cover', 'contain', 'center', 'tile'] as const
