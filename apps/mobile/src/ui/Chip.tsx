@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Pressable, type AccessibilityActionEvent, type AccessibilityActionInfo, type Insets, type StyleProp, type ViewStyle } from "react-native";
 import { Text } from "./Text";
-import { spacing, toneFill, useColors } from "@/theme";
+import { spacing, toneFill, useColors, withAlpha } from "@/theme";
 import { impactHaptic, tapHaptic } from "@/lib/haptics";
 
 /** The capsule's fixed height, for a row of chips that must not change height. */
@@ -35,10 +35,14 @@ export interface ChipProps {
   detail?: string | undefined;
   /** `large`: a 40pt borderless capsule with body text, for a composer's control row. */
   size?: "regular" | "large";
+  /** `muted`: a finished thing, its label quiet. `danger`: a failed thing, red label on a faint red capsule. */
+  tone?: "muted" | "danger" | undefined;
+  /** After the label, kept whole while the label ellipsizes (a run's clock). */
+  trailing?: ReactNode;
 }
 
 /** A small tappable capsule in a row of chips: optional leading glyph, one-line label. */
-export function Chip({ label, detail, leading, selected = false, onPress, onLongPress, accessibilityLabel, accessibilityHint, accessibilityActions, onAccessibilityAction, hitSlop, style, overlay = false, size = "regular" }: ChipProps) {
+export function Chip({ label, detail, leading, trailing, tone, selected = false, onPress, onLongPress, accessibilityLabel, accessibilityHint, accessibilityActions, onAccessibilityAction, hitSlop, style, overlay = false, size = "regular" }: ChipProps) {
   const large = size === "large";
   const height = large ? CHIP_HEIGHT_LARGE : CHIP_HEIGHT;
   const colors = useColors();
@@ -73,18 +77,19 @@ export function Chip({ label, detail, leading, selected = false, onPress, onLong
           paddingHorizontal: large ? spacing.lg : spacing.md,
           borderRadius: height / 2,
           borderWidth: large ? 0 : 1,
-          borderColor: selected ? colors.accent : overlay ? "#2C2E33" : colors.hairline,
-          backgroundColor: selected ? toneFill(colors, "accent", 0.12) : overlay ? "#1A1B1E" : colors.surfaceRaised,
+          borderColor: selected ? colors.accent : overlay ? "#2C2E33" : tone === "danger" ? withAlpha(colors.danger, 0.35) : colors.hairline,
+          backgroundColor: selected ? toneFill(colors, "accent", 0.12) : overlay ? "#1A1B1E" : tone === "danger" ? toneFill(colors, "danger", 0.08) : colors.surfaceRaised,
           opacity: pressed ? 0.7 : 1,
         },
         style,
       ]}
     >
       {leading}
-      <Text variant={large ? "body" : "caption"} color={selected ? "accent" : "text"} numberOfLines={1} style={[{ flexShrink: 1 }, overlay && !selected && { color: "#E9ECEF" }]}>
+      <Text variant={large ? "body" : "caption"} color={selected ? "accent" : tone === "danger" ? "danger" : tone === "muted" ? "textMuted" : "text"} numberOfLines={1} style={[{ flexShrink: 1 }, overlay && !selected && { color: "#E9ECEF" }]}>
         {label}
         {detail !== undefined && <Text variant={large ? "body" : "caption"} color="textMuted">{` ${detail}`}</Text>}
       </Text>
+      {trailing}
     </Pressable>
   );
 }

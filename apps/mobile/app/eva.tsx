@@ -16,8 +16,8 @@
  * each is answered, dismissed or opened.
  *
  * Look: one compact frosted header row (`ui/FrostedBar`: back, the agent's small animated portrait
- * with name and status, which opens a menu, then artifacts and call) that the
- * conversation scrolls under; the user's
+ * with name and status, which opens a menu, then artifacts and call; under it the thread's worker
+ * sessions as one sideways row of chips, `agents/RunningChips`) that the conversation scrolls under; the user's
  * words are blue bubbles on the right with a delivery receipt, the agent's replies are dark grey bubbles
  * on the left with three typing dots while she works before her reply text streams. The rounded composer keeps multiline text
  * above a persistent row of attachment, hold-to-talk mic and send controls. The mic is the Agent Inbox's: hold to talk, release to send.
@@ -134,7 +134,8 @@ import { CanvasEntryRow } from "@/canvas/CanvasEntryRow";
 import { draftKey, useThreadDraft } from "@/state/drafts";
 import { placeDraft, useThreadHandoff } from "@/state/threadHandoff";
 import { ArtifactsSheet } from "@/artifacts/ArtifactsSheet";
-import { CardStackBadges, CardStackCarousel, CardStackProvider, CardStackTab } from "@/agents/CardStack";
+import { CardStackCarousel, CardStackProvider, CardStackTab } from "@/agents/CardStack";
+import { RunningChips } from "@/agents/RunningChips";
 import { AskInlineCard } from "@/agents/AskInlineCard";
 import { WaitingMark } from "@/ui/WaitingMark";
 import {
@@ -1080,6 +1081,19 @@ function Thread({ agent }: { agent: string }) {
               accessibilityLabel={`Call ${title}`}
             />
           </View>
+          {/* The thread's worker sessions: one sideways row of chips under the header row (spinner and clock, then a check or red); a tap opens it. */}
+          <RunningChips
+            agent={agent}
+            thread={artifactsThread}
+            onOpenSession={(id) => {
+              router.push({ pathname: "/agents/[sessionId]", params: { sessionId: id } });
+            }}
+            onOpenWorking={() => {
+              Keyboard.dismiss();
+              setArtifactsTab("subagents");
+              setArtifactsOpen(true);
+            }}
+          />
         </FrostedBar>
         {/* No Pinned row under the header on the phone (Isaac, 2026-11-05): pins stay in the thread's Artifacts and on
             the desktop rail; `@/pins/PinnedRow` is kept for when it comes back. */}
@@ -1095,8 +1109,6 @@ function Thread({ agent }: { agent: string }) {
                 <Banner tone="danger" message={banner} />
               </View>
             )}
-            {/* The thread's worker sessions, every one at once: a badge each (spinner and clock, then a check or red), a tap opens it. */}
-            <CardStackBadges />
             {/* The card stack's tab, on the pill: what needs Isaac, then what runs. Sending a message instead of answering an ask form cancels it (the host's bridge does). */}
             <View style={styles.tabRow}>
               <CardStackTab />

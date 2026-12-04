@@ -3,15 +3,15 @@
  * (`agents/CardStack`), everything the host's activity list says this assistant has in progress
  * (sessions, helpers, harnesses, canvas rooms) plus the sessions it started for its own work while
  * they run, each once, with what a running card shows (since when, the model, the recent work); and
- * the worker badges above the composer (`agents/WorkerBadges`), which take the worker sessions out
- * of the stack. The detail lives in the Artifacts sheet's Working group (`artifacts/format.ts` `taskGroups`).
+ * the worker chips in the thread's header (`agents/RunningChips`), which take the worker sessions
+ * out of the stack. The detail lives in the Artifacts sheet's Working group (`artifacts/format.ts` `taskGroups`).
  */
 import { isActive, ownedActive, workerRuns, workerState, type ActivityItem, type WorkerState } from "@evaos/chat-core/activity";
 import { cardModel, cardVendor, recentWork, type CardVendor } from "@evaos/chat-core/card-stack";
 import type { AgentSession } from "@relay/protocol";
 
-/** A worker session (an agent-session run, auto-work) as its badge shows it. */
-export interface WorkerBadge {
+/** A worker session (an agent-session run, auto-work) as its chip shows it. */
+export interface WorkerChip {
   /** `session:<session id>`, the host's activity id for it. */
   id: string;
   title: string;
@@ -27,12 +27,12 @@ export interface WorkerBadge {
 const workerTitle = (title: string): string => title.replace(/ auto-work$/, "");
 
 /**
- * The worker badges of `thread` at `now` (Isaac, 2026-12-03: badges, not running cards): its
- * session items while they run and for a while once they ended (chat-core `workerRuns`), oldest
- * first, then the `owned` sessions working or waiting that the activity list has no item for.
+ * The worker chips of `thread` at `now` (Isaac, 2026-12-03: the header's sideways chips, not running
+ * cards): its session items while they run and for a while once they ended (chat-core `workerRuns`),
+ * oldest first, then the `owned` sessions working or waiting that the activity list has no item for.
  */
-export function workerBadges(items: readonly ActivityItem[], thread: string, owned: readonly AgentSession[], now: number): WorkerBadge[] {
-  const out: WorkerBadge[] = workerRuns(items, thread, now).map((item) => ({
+export function workerChips(items: readonly ActivityItem[], thread: string, owned: readonly AgentSession[], now: number): WorkerChip[] {
+  const out: WorkerChip[] = workerRuns(items, thread, now).map((item) => ({
     id: item.id,
     title: workerTitle(item.title),
     state: workerState(item),
@@ -43,7 +43,7 @@ export function workerBadges(items: readonly ActivityItem[], thread: string, own
   for (const session of owned) {
     if (session.status !== "working" && session.status !== "waiting" && session.status !== "needs_permission") continue;
     const id = `session:${session.id}`;
-    if (out.some((badge) => badge.id === id)) continue;
+    if (out.some((chip) => chip.id === id)) continue;
     // Listed under another owner, its item still knows when it started.
     const listed = items.find((item) => item.id === id);
     out.push({
@@ -59,7 +59,7 @@ export function workerBadges(items: readonly ActivityItem[], thread: string, own
 
 /**
  * A running card for a worker session (an owned session's `owned:<id>`, or a `session:<id>` item):
- * the stack leaves these to the worker badges.
+ * the stack leaves these to the worker chips.
  */
 export const isWorkerCard = (card: RunningCard): boolean => card.id.startsWith("session:") || card.id.startsWith("owned:");
 

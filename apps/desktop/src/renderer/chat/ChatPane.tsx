@@ -14,7 +14,7 @@ import { stackCards, type RunCard } from './stack/stack-cards'
 import { JobsStrip } from './strips/JobsStrip'
 import { StatusStrip } from './strips/StatusStrip'
 import { useMinute } from './strips/subagent-state'
-import { WorkerBadges } from './strips/WorkerBadges'
+import { WorkerChips } from './strips/WorkerChips'
 import { AgentWorkCards } from './strips/AgentWorkCards'
 import { MeetingCards } from './strips/MeetingCards'
 import { useFrontChatPane } from './front-chat'
@@ -235,8 +235,8 @@ function ChatView({
   }, [boundTo, placeChat, tab])
 
   // What else this chat's assistant has in progress, from the host's activity list: its worker
-  // sessions are badges above the composer (lingering a while once they end); harnesses and canvas
-  // agents are a running card each after the subagents'.
+  // sessions are a sideways chip row under the header (lingering a while once they end); harnesses
+  // and canvas agents are a running card each after the subagents'.
   const activityItems = useActivityItems()
   const minute = useMinute()
   const ownThread =
@@ -395,6 +395,8 @@ function ChatView({
       </div>
       {/* The notch hangs below the header: the banner, log or empty state start below it. */}
       {pane && agent !== null ? <div className="eva-chat-notch-room" aria-hidden /> : null}
+      {/* The worker sessions: one sideways row of chips under the header, as on the phone. */}
+      {current === undefined ? <WorkerChips workers={workers} onOpen={openItem} /> : null}
       {pane?.error ? (
         <div className="eva-error-banner" role="alert" data-testid="chat-error">
           {pane.error}
@@ -442,7 +444,6 @@ function ChatView({
       {inFront ? <AgentWorkCards /> : null}
       {agent !== null ? <MeetingCards agent={agent} /> : null}
       {pane ? <JobsStrip running={pane.extras.running} jobs={pane.extras.jobs} /> : null}
-      {current === undefined ? <WorkerBadges workers={workers} onOpen={openItem} /> : null}
       {current === undefined ? (
         <CardStack
           key={paneFile}

@@ -5,12 +5,12 @@
  * front card's title; tapped, the cards rise to the middle of the screen as a looping carousel
  * (`CardStackCarousel`, `ui/CardCarousel`). Cards come from the thread's data (`lib/stackCards.ts`);
  * the stack's lifecycle and front card are `cardStackMachine`, which holds ids only. The thread's
- * worker sessions are no cards: they are badges above the tab (`CardStackBadges`, `WorkerBadges`;
+ * worker sessions are no cards: they are the chip row in the thread's header (`RunningChips`;
  * Isaac, 2026-12-03).
  *
  * `CardStackProvider` reads the host's activity and sessions itself, so their frequent frames
- * redraw the stack, never the thread around it. It wraps the thread; the badges and the tab sit in
- * the composer stack and the carousel over the screen.
+ * redraw the stack, never the thread around it. It wraps the thread; the tab sits in the composer
+ * stack and the carousel over the screen.
  */
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Keyboard, StyleSheet, View } from "react-native";
@@ -33,7 +33,6 @@ import { StackTab, type StackTabAction } from "@/ui/StackTab";
 import { Text } from "@/ui/Text";
 import { TextField } from "@/ui/TextField";
 import { isWorkerCard, runningCards, type RunningCard } from "@/lib/activity";
-import { WorkerBadges } from "./WorkerBadges";
 import { stackCards, type StackCard as Card } from "@/lib/stackCards";
 import { useSecondClock } from "@/lib/useSecondClock";
 import { useApprovalDecision } from "@/inbox/useApprovalDecision";
@@ -134,12 +133,6 @@ function dismissAsk(value: StackValue, card: Extract<Card, { kind: "question" }>
   answerThen(value, card.id, () => {
     value.props.onDismiss(card.ask);
   });
-}
-
-/** The thread's worker sessions as badges, over the tab; a tap opens the session (or the Working group). */
-export function CardStackBadges() {
-  const { agent, thread, onOpenSession, onOpenWorking } = useStack().props;
-  return <WorkerBadges agent={agent} thread={thread} onOpenSession={onOpenSession} onOpenWorking={onOpenWorking} />;
 }
 
 /** The tab on the composer: the front card's title; nothing when no card needs Isaac or runs. */

@@ -11,8 +11,8 @@ import {
 import type { WorkerState } from '@evaos/chat-core/activity'
 
 /*
- * Run chips, presentational only (strips.css styles them). Worker sessions show as `WorkerChip`
- * badges above the composer (chat/strips/WorkerBadges); the rest of what runs is the card stack
+ * Run chips, presentational only (strips.css styles them). Worker sessions show as `WorkerChip`s in
+ * a sideways row under the chat header (chat/strips/WorkerChips); the rest of what runs is the card stack
  * (chat/stack). The `relay` design system's kit still draws these components, and the tool panel's
  * subagent tab uses the state icon.
  */
@@ -37,9 +37,9 @@ export interface ChipProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>,
 }
 
 /**
- * One worker session (restored from the specialist badge, 6b9fcf4e): a squared tag in the accent's
- * light tint while it runs, its clock ticking; a hand while it waits on Isaac; grey with a check
- * once done, light red when it failed.
+ * One worker session, round like the phone's header chips: a spinner and its clock ticking while it
+ * runs; a hand while it waits on Isaac; a check and how long it took once done (muted), red when it
+ * failed.
  */
 export function WorkerChip({
   label,
@@ -89,24 +89,31 @@ export function SessionChip({ label, state, className, children, ...rest }: Chip
 }
 
 /**
- * The row of chips above the composer: they scroll sideways under edge fades; `end` (Clear done)
- * stays pinned after them, never scrolled away.
+ * A row of chips (the worker chips under the chat header): they scroll sideways under edge fades;
+ * `end` (Clear done) stays pinned after them, never scrolled away.
  */
 export function ChipStrip({
   children,
   end,
+  className,
   'data-testid': testid,
   'aria-label': label,
   role,
 }: {
   children: ReactNode
   end?: ReactNode
+  className?: string | undefined
   'data-testid'?: string | undefined
   'aria-label'?: string | undefined
   role?: string | undefined
 }) {
   return (
-    <div className="eva-chips" data-testid={testid} role={role} aria-label={label}>
+    <div
+      className={className ? `eva-chips ${className}` : 'eva-chips'}
+      data-testid={testid}
+      role={role}
+      aria-label={label}
+    >
       <Scroller
         className="eva-chips-scroller"
         classNames={{ content: 'eva-chips-content' }}

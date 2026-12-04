@@ -29,7 +29,7 @@ export interface AskCard {
   ask: OpenAsk
 }
 
-/** Something in progress for the chat: a subagent, a harness or a canvas agent (worker sessions are badges, chat/strips/WorkerBadges). */
+/** Something in progress for the chat: a subagent, a harness or a canvas agent (worker sessions are the chip row under the header, chat/strips/WorkerChips). */
 export interface RunCard {
   kind: 'run'
   id: string

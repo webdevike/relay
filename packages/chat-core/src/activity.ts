@@ -154,21 +154,20 @@ export function activitySections(
   return { waiting, mine, others, earlier }
 }
 
-/** How long a worker's badge stays once its run ended: grey with a check, or light red when it failed. */
-export const WORKER_BADGE_LINGER_MS = 30 * 60_000
+/** How long a worker's chip stays once its run ended: a check, or red when it failed. */
+export const WORKER_LINGER_MS = 30 * 60_000
 
-/** A worker session's badge state: `waiting` is blocked on Isaac. */
+/** A worker session's chip state: `waiting` is blocked on Isaac; `failed` once the host reports it. */
 export type WorkerState = 'running' | 'waiting' | 'done' | 'failed'
 
 export const workerState = (item: ActivityItem): WorkerState =>
   item.status === 'working' ? 'running' : item.status
 
 /**
- * The worker sessions `thread` shows as badges above its composer (Isaac, 2026-12-03: badges, not
- * running cards): the omp sessions it started for its own work (agent-session runs, auto-work; the
- * host's `session` items it owns, never the thread's own chat) while they run, and for
- * `WORKER_BADGE_LINGER_MS` after they ended. Oldest first, so a badge keeps its place as others come
- * and go.
+ * The worker sessions `thread` shows as its sideways chip row (Isaac, 2026-12-03: not running
+ * cards): the omp sessions it started for its own work (agent-session runs, auto-work; the host's
+ * `session` items it owns, never the thread's own chat) while they run, and for `WORKER_LINGER_MS`
+ * after they ended. Oldest first, so a chip keeps its place as others come and go.
  */
 export function workerRuns(
   items: readonly ActivityItem[],
@@ -181,7 +180,7 @@ export function workerRuns(
         i.kind === 'session' &&
         sameOwner(i, thread) &&
         !isSelf(i, thread) &&
-        (isActive(i) || now - i.updatedAt < WORKER_BADGE_LINGER_MS),
+        (isActive(i) || now - i.updatedAt < WORKER_LINGER_MS),
     )
     .sort((a, b) => a.startedAt - b.startedAt)
 }
