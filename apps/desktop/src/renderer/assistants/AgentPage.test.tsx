@@ -106,7 +106,9 @@ describe('AgentPage', () => {
     const box = screen.getByTestId('composer-input')
     await waitFor(() => expect(box).toBeEnabled())
     await userEvent.type(box, 'and the vet?{Enter}')
-    await waitFor(() => expect(calls('chat.send')).toEqual([{ paneId, text: 'and the vet?' }]))
+    await waitFor(() =>
+      expect(calls('chat.send')).toEqual([{ paneId, text: 'and the vet?', modes: {} }]),
+    )
 
     unmount()
     await waitFor(() => expect(calls('chat.drop')).toEqual([{ paneId }]))

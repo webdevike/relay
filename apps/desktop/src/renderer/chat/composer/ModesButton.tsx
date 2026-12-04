@@ -1,17 +1,8 @@
 import { useState } from 'react'
-import {
-  ActionIcon,
-  Indicator,
-  Popover,
-  SegmentedControl,
-  Stack,
-  Text,
-  Tooltip,
-} from '@mantine/core'
+import { ActionIcon, Indicator, SegmentedControl, Stack, Text, Tooltip } from '@mantine/core'
 import { IconAdjustmentsHorizontal } from '@tabler/icons-react'
 import { MODES, activeModes, modeValue, withMode, type Modes } from '@evaos/chat-core/modes'
-import { useOccludeBrowser } from '../../overlay/overlay-store'
-import { DISMISS_PRIORITY, useDismissable } from '../../hotkeys/dismiss'
+import { EvaPopover } from '../../overlay'
 
 /**
  * The composer's Modes button: a popover with one row per mode (`MODES`), each a segmented
@@ -25,20 +16,10 @@ export function ModesButton({
   onChange: (modes: Modes) => void
 }) {
   const [opened, setOpened] = useState(false)
-  // The browser view is a native layer above the page; it hides while the popover is open.
-  useOccludeBrowser(opened)
-  useDismissable(DISMISS_PRIORITY.overlay, () => setOpened(false), opened)
   const active = activeModes(modes).length > 0
   return (
-    <Popover
-      opened={opened}
-      onChange={setOpened}
-      position="top-start"
-      withinPortal
-      zIndex={300}
-      shadow="md"
-    >
-      <Popover.Target>
+    <EvaPopover opened={opened} onChange={setOpened} position="top-start" shadow="md">
+      <EvaPopover.Target>
         <Tooltip label="Modes" openDelay={400} disabled={opened}>
           <Indicator size={6} offset={5} disabled={!active} withBorder={false}>
             <ActionIcon
@@ -54,8 +35,8 @@ export function ModesButton({
             </ActionIcon>
           </Indicator>
         </Tooltip>
-      </Popover.Target>
-      <Popover.Dropdown p="sm" w={240}>
+      </EvaPopover.Target>
+      <EvaPopover.Dropdown p="sm" w={240}>
         <Stack gap="sm">
           {MODES.map((mode) => (
             <Stack key={mode.id} gap={6}>
@@ -74,7 +55,7 @@ export function ModesButton({
             </Stack>
           ))}
         </Stack>
-      </Popover.Dropdown>
-    </Popover>
+      </EvaPopover.Dropdown>
+    </EvaPopover>
   )
 }

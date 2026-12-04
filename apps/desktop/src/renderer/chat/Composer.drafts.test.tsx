@@ -83,7 +83,11 @@ describe('Composer drafts', () => {
     const user = userEvent.setup()
     render(ui('/s/a.jsonl'))
     await user.type(box(), '{Enter}')
-    expect(invoke).toHaveBeenCalledWith('chat.send', { paneId: 'pane-1', text: 'ship it' })
+    expect(invoke).toHaveBeenCalledWith('chat.send', {
+      paneId: 'pane-1',
+      text: 'ship it',
+      modes: {},
+    })
     expect(box()).toHaveValue('')
     await waitFor(() => expect(mainDrafts.has('/s/a.jsonl')).toBe(false))
     expect(draftsStore.getState().texts).toEqual({})

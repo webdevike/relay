@@ -42,7 +42,11 @@ describe('Composer', () => {
     wrap()
     const box = screen.getByTestId('composer-input')
     await user.type(box, 'hi there{Enter}')
-    expect(invoke).toHaveBeenCalledWith('chat.send', { paneId: 'pane-1', text: 'hi there' })
+    expect(invoke).toHaveBeenCalledWith('chat.send', {
+      paneId: 'pane-1',
+      text: 'hi there',
+      modes: {},
+    })
     expect(box).toHaveValue('')
   })
 
@@ -63,7 +67,11 @@ describe('Composer', () => {
     wrap()
     const box = screen.getByTestId('composer-input')
     await user.type(box, 'keep me{Enter}')
-    expect(invoke).toHaveBeenCalledWith('chat.send', { paneId: 'pane-1', text: 'keep me' })
+    expect(invoke).toHaveBeenCalledWith('chat.send', {
+      paneId: 'pane-1',
+      text: 'keep me',
+      modes: {},
+    })
     expect(box).toHaveValue('keep me')
     expect(chatStore.getState().panes['pane-1']!.error).toBe('Could not start omp: ENOENT')
   })
@@ -86,7 +94,11 @@ describe('Composer', () => {
     chatStore.getState().setError('pane-1', 'Could not start omp: ENOENT')
     expect(box).toBeEnabled()
     await user.keyboard('{Enter}')
-    expect(invoke).toHaveBeenCalledWith('chat.send', { paneId: 'pane-1', text: 'second try' })
+    expect(invoke).toHaveBeenCalledWith('chat.send', {
+      paneId: 'pane-1',
+      text: 'second try',
+      modes: {},
+    })
     expect(chatStore.getState().panes['pane-1']!.error).toBeNull()
   })
 
@@ -236,7 +248,7 @@ describe('Composer', () => {
       act(() => handle.current!.sendReply('nudge Noah on ENG-6211'))
       await waitFor(() =>
         expect(sent()).toEqual([
-          ['chat.send', { paneId: 'pane-1', text: 'nudge Noah on ENG-6211' }],
+          ['chat.send', { paneId: 'pane-1', text: 'nudge Noah on ENG-6211', modes: {} }],
         ]),
       )
       expect(box).toHaveValue('my draft')
@@ -253,8 +265,8 @@ describe('Composer', () => {
       fireEvent.click(await screen.findByTestId('writer-prompt-confirm'))
       await waitFor(() =>
         expect(sent()).toEqual([
-          ['chat.send', { paneId: 'pane-1', text: 'ship it' }],
-          ['chat.send', { paneId: 'pane-1', text: 'ship it', force: true }],
+          ['chat.send', { paneId: 'pane-1', text: 'ship it', modes: {} }],
+          ['chat.send', { paneId: 'pane-1', text: 'ship it', force: true, modes: {} }],
         ]),
       )
       expect(screen.getByTestId('composer-input')).toHaveValue('')
@@ -293,6 +305,7 @@ describe('Composer', () => {
         paneId: 'pane-1',
         text: '',
         images: [{ mimeType: 'image/png', data: 'AQID' }],
+        modes: {},
       })
       await waitFor(() => expect(screen.queryByAltText('Pasted image 1')).toBeNull())
       expect(revoke).toHaveBeenCalledWith('blob:x')

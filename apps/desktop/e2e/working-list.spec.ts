@@ -187,8 +187,6 @@ test("an assistant's Working tab lists everything its agents run, and the runnin
   // The running cards and worker badges follow the same owner: this assistant's in-progress
   // sessions are badges (the one waiting on Isaac too), its canvas agents cards. Not the harness
   // nobody owns, not anything of another assistant's, not finished work.
-  const runIds = () =>
-    shell.locator(sel('card-stack-dot')).evaluateAll((els) => els.map((e) => e.dataset['cardId']))
   const badgeIds = () =>
     shell
       .locator('[data-testid^="worker-badge-session:"]')
@@ -274,6 +272,11 @@ test("an assistant's Working tab lists everything its agents run, and the runnin
   await expect
     .poll(async () => (await badgeIds()).sort())
     .toEqual(['worker-badge-session:aw1=done', 'worker-badge-session:nova-ask=waiting'])
+  // The stack keeps only the canvas agent's running card: one card, so no dots.
   await shell.locator(sel('card-stack-tab')).click()
-  await expect.poll(async () => (await runIds()).sort()).toEqual(['run:canvas:roadmap'])
+  await expect(shell.locator(sel('card-stack-card'))).toHaveAttribute(
+    'data-card-id',
+    'run:canvas:roadmap',
+  )
+  await expect(shell.locator(sel('card-stack-dot'))).toHaveCount(0)
 })

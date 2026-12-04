@@ -163,22 +163,24 @@ test('editor: versions, compare, segments, a masked edit, every tool op, back to
   await expect(editor.locator(sel('studio-ed-editing-only'))).toContainText('Editing only:')
   await shot(app, shell, 'editor-segments-selected')
 
-  // Describe an edit with Qwen (the default): the masked edit of the current version.
+  // Describe an edit: the engine defaults to the model that made this version (the child is a
+  // FLUX Kontext edit), and it makes the masked edit of the current version.
+  await expect(editor.locator(sel('studio-ed-engine'))).toContainText('FLUX Kontext')
   let n = creates().length
   await editor.locator(sel('studio-ed-prompt')).fill('Make it night')
   await editor.locator(sel('studio-ed-send')).click()
   const edit = await nextCreate(n)
   expect(edit.spec).toMatchObject({
     mode: 'image',
-    backend: 'comfyui',
-    model: 'qwen-edit',
+    backend: 'kontext',
     prompt: 'Make it night',
     // The fixture images are landscape: the aspect follows the image, not the original's spec.
     aspect: '16:9',
-    resolution: '1mp',
+    resolution: '1024x576',
     refs: [child],
     mask: segId,
   })
+  expect(edit.spec.model).toBeUndefined()
   expect(edit.parent).toEqual({ asset: child, how: 'edit' })
   expect(edit.project).toBe('proj-portraits')
   await expect(editor.locator(sel('studio-ed-overlay'))).toBeVisible()

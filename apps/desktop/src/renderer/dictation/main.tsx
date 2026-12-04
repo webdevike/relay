@@ -6,11 +6,17 @@
 import { StrictMode, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { DictationView } from '@evaos/contract'
-import '@mantine/core/styles.css'
-import '../styles/tokens.css'
-import './indicator.css'
+// The styles go in inline: a plain import would put Mantine's and the tokens' CSS in a chunk shared
+// with the main window, whose stylesheet order (and so its look) would then change.
+import mantineCss from '@mantine/core/styles.css?inline'
+import tokensCss from '../styles/tokens.css?inline'
+import indicatorCss from './indicator.css?inline'
 import { invoke, on } from '../ipc'
 import { parseSavedTheme, seedTheme, ThemeProvider, useColorScheme } from '../theme/theme-config'
+
+const style = document.createElement('style')
+style.textContent = [mantineCss, tokensCss, indicatorCss].join('\n')
+document.head.append(style)
 
 /** Canvas size in CSS pixels. */
 const WAVE_W = 86
