@@ -29,7 +29,7 @@ export interface AskCard {
   ask: OpenAsk
 }
 
-/** Something in progress for the chat: a subagent, or a session, harness or canvas agent. */
+/** Something in progress for the chat: a subagent, a harness or a canvas agent (worker sessions are badges, chat/strips/WorkerBadges). */
 export interface RunCard {
   kind: 'run'
   id: string
@@ -56,7 +56,7 @@ export interface StackSources {
   sessionFile: string
   /** The host's whole activity list: a subagent finds its helper run here. */
   activity: readonly ActivityItem[]
-  /** The assistant's other work in progress (no helpers). */
+  /** The assistant's other work in progress (no helpers, no worker sessions). */
   spunOff: readonly ActivityItem[]
   now: number
 }

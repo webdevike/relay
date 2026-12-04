@@ -1,8 +1,8 @@
 // The card stack on the composer of an assistant's thread, against the fake host: its open asks
-// (questions first, oldest in front) then the sessions it runs (a clock, the provider's logo and
-// the model, the recent work, Open session). Collapsed it is an inset tab with a sliver behind it;
-// open it grows up into the front card with dots under it. CARD_STACK_PROOF=<dir> writes light and
-// dark screenshots of each state there.
+// (questions first, oldest in front) then what else it runs (a clock, the provider's logo and the
+// model, the recent work, Open session). Collapsed it is an inset tab with a sliver behind it;
+// open it grows up into the front card with dots under it. Its worker sessions are no cards but
+// badges above the stack. CARD_STACK_PROOF=<dir> writes light and dark screenshots of each state there.
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { ElectronApplication, Page } from '@playwright/test'
@@ -60,14 +60,25 @@ const ASKS = [
   },
 ]
 const run = (id: string, over: Record<string, unknown>) => ({
-  id: `session:${id}`,
-  kind: 'session',
+  id: `harness:${id}`,
+  kind: 'harness',
   owner: `assistant:${AGENT}`,
   status: 'working',
   updatedAt: Date.now(),
-  open: { to: 'chat', thread: `session:${id}`, session: id },
+  open: { to: 'terminal', pane: id },
   ...over,
 })
+const WORKER = {
+  id: 'session:w1',
+  kind: 'session',
+  owner: `assistant:${AGENT}`,
+  status: 'working',
+  title: 'Rename foo in work/bar',
+  intent: 'Reading the call sites',
+  startedAt: Date.now() - 3 * 60_000,
+  updatedAt: Date.now(),
+  open: { to: 'chat', thread: 'session:w1', session: 'w1' },
+}
 const RUNS = [
   run('guardian', {
     title: 'Workshop look on rigged Guardian',
@@ -141,8 +152,11 @@ test('the card stack: questions then running sessions, a tab that opens into the
   await expect(shell.locator(sel('card-stack-peek'))).toBeVisible()
   await expect(stack).not.toContainText(/\d+ of \d+/)
 
-  // The running sessions join after the questions.
-  host.setActivity(RUNS)
+  // What else runs joins after the questions; the worker session is a badge, not a card.
+  host.setActivity([...RUNS, WORKER])
+  const badge = shell.locator(sel('worker-badge-session:w1'))
+  await expect(badge).toHaveAttribute('data-state', 'running')
+  await expect(badge).toContainText(/Rename foo in work\/bar\s*3m \d\ds/)
   await tab.click()
   await expect(stack).toHaveAttribute('data-state', 'expanded')
   const dots = shell.locator(sel('card-stack-dot'))
@@ -150,8 +164,8 @@ test('the card stack: questions then running sessions, a tab that opens into the
   expect(await dots.evaluateAll((els) => els.map((e) => e.dataset['cardId']))).toEqual([
     'ask:a1b2c3d4',
     'ask:e5f6a7b8',
-    'run:session:guardian',
-    'run:session:waterfall',
+    'run:harness:guardian',
+    'run:harness:waterfall',
   ])
   // Open: title and collapse only in the header; the detail, the options and a typed answer.
   const head = shell.locator('.eva-stack-head')
@@ -224,8 +238,9 @@ test('the card stack: questions then running sessions, a tab that opens into the
   await expect.poll(() => host.openAsks(AGENT).map((a) => a.id)).toEqual(['e5f6a7b8'])
   await expect(dots).toHaveCount(3)
 
-  // Nothing waiting or running: no tab at all.
+  // Nothing waiting or running: no tab at all; the ended worker stays a done badge.
   host.setAsks(AGENT, [])
-  host.setActivity([])
+  host.setActivity([{ ...WORKER, status: 'done', updatedAt: Date.now() }])
   await expect(stack).toHaveCount(0)
+  await expect(badge).toHaveAttribute('data-state', 'done')
 })

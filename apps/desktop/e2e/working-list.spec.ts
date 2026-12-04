@@ -149,7 +149,7 @@ async function scheme(shell: Page, s: 'light' | 'dark'): Promise<void> {
   await expect(shell.locator('html')).toHaveAttribute('data-resolved', s)
 }
 
-test("an assistant's Working tab lists everything its agents run, and the running cards follow", async ({
+test("an assistant's Working tab lists everything its agents run, and the running cards and worker badges follow", async ({
   shell,
 }) => {
   await shell.locator(sel('nav-assistants')).click()
@@ -184,15 +184,18 @@ test("an assistant's Working tab lists everything its agents run, and the runnin
   ])
   host.setActivity(items('working'))
 
-  // The running cards follow the same owner: this assistant's in-progress sessions (the one
-  // waiting on Isaac too) and canvas agents. Not the harness nobody owns, not anything of another
-  // assistant's, not finished work.
+  // The running cards and worker badges follow the same owner: this assistant's in-progress
+  // sessions are badges (the one waiting on Isaac too), its canvas agents cards. Not the harness
+  // nobody owns, not anything of another assistant's, not finished work.
   const runIds = () =>
     shell.locator(sel('card-stack-dot')).evaluateAll((els) => els.map((e) => e.dataset['cardId']))
-  await shell.locator(sel('card-stack-tab')).click()
+  const badgeIds = () =>
+    shell
+      .locator('[data-testid^="worker-badge-session:"]')
+      .evaluateAll((els) => els.map((e) => `${e.dataset['testid']}=${e.dataset['state']}`))
   await expect
-    .poll(async () => (await runIds()).sort())
-    .toEqual(['run:canvas:roadmap', 'run:session:aw1', 'run:session:nova-ask'])
+    .poll(async () => (await badgeIds()).sort())
+    .toEqual(['worker-badge-session:aw1=running', 'worker-badge-session:nova-ask=waiting'])
 
   // The popover: the tab is called Working, and what waits on Isaac is on top with its question.
   await shell.locator(sel('artifacts-button')).click()
@@ -264,12 +267,13 @@ test("an assistant's Working tab lists everything its agents run, and the runnin
     }
   }
 
-  // The run ends on the host: the row moves to Finished today and its card goes.
+  // The run ends on the host: the row moves to Finished today and its badge turns done.
   host.setActivity(items('done'))
   await expect(session).toHaveAttribute('data-state', 'done')
   await shell.keyboard.press('Escape')
-  await shell.locator(sel('card-stack-tab')).click()
   await expect
-    .poll(async () => (await runIds()).sort())
-    .toEqual(['run:canvas:roadmap', 'run:session:nova-ask'])
+    .poll(async () => (await badgeIds()).sort())
+    .toEqual(['worker-badge-session:aw1=done', 'worker-badge-session:nova-ask=waiting'])
+  await shell.locator(sel('card-stack-tab')).click()
+  await expect.poll(async () => (await runIds()).sort()).toEqual(['run:canvas:roadmap'])
 })

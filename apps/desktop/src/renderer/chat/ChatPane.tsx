@@ -14,13 +14,14 @@ import { stackCards, type RunCard } from './stack/stack-cards'
 import { JobsStrip } from './strips/JobsStrip'
 import { StatusStrip } from './strips/StatusStrip'
 import { useMinute } from './strips/subagent-state'
+import { WorkerBadges } from './strips/WorkerBadges'
 import { AgentWorkCards } from './strips/AgentWorkCards'
 import { MeetingCards } from './strips/MeetingCards'
 import { useFrontChatPane } from './front-chat'
 import { openActivity } from '../activity/open-activity'
 import { subagentTranscriptFile } from '../activity/eta'
 import { useActivityItems } from '../activity/activity-store'
-import { ownedActive } from '@evaos/chat-core/activity'
+import { ownedActive, workerRuns, type ActivityItem } from '@evaos/chat-core/activity'
 import { listStore, useListStore } from './list/list-store'
 import { sessionId } from '@evaos/chat-core/session-id'
 import { NO_EXTRAS, chatStore, useChatStore } from './chat-store'
@@ -233,19 +234,27 @@ function ChatView({
     replaceTabPlace(chat, tab)
   }, [boundTo, placeChat, tab])
 
-  // Everything else this chat's assistant has in progress (sessions, harnesses, canvas agents),
-  // from the host's activity list: a running card each after the subagents'.
+  // What else this chat's assistant has in progress, from the host's activity list: its worker
+  // sessions are badges above the composer (lingering a while once they end); harnesses and canvas
+  // agents are a running card each after the subagents'.
   const activityItems = useActivityItems()
+  const minute = useMinute()
   const ownThread =
     agent !== null ? `assistant:${agent}` : pane?.file ? `session:${sessionId(pane.file)}` : null
+  const workers = useMemo(
+    () => workerRuns(activityItems, ownThread, minute),
+    [activityItems, ownThread, minute],
+  )
   const spunOff = useMemo(
-    () => ownedActive(activityItems, ownThread).filter((i) => i.kind !== 'helper'),
+    () =>
+      ownedActive(activityItems, ownThread).filter(
+        (i) => i.kind !== 'helper' && i.kind !== 'session',
+      ),
     [activityItems, ownThread],
   )
 
   // The stack on the composer: the session's question, the thread's open asks, then what runs.
   const asks = useOpenAsks(askAgent)
-  const minute = useMinute()
   const dialog = pane?.dialog ?? null
   const subagents = pane?.extras.subagents ?? NO_EXTRAS.subagents
   const cards = useMemo(
@@ -266,10 +275,13 @@ function ChatView({
     void answerAsk(askAgent, ask, reply, (text) => composer.current?.sendReply(text))
   }
   // A plain click swaps this pane to the transcript; Cmd+click splits it beside the pane.
+  const openItem = (item: ActivityItem, split: boolean): void => {
+    void openActivity(item, 'here', split ? undefined : (e) => drillStore.push(paneId, e))
+  }
   const openRun = (card: RunCard, split: boolean): void => {
     const to = card.target
     if (to.to === 'activity') {
-      void openActivity(to.item, 'here', split ? undefined : (e) => drillStore.push(paneId, e))
+      openItem(to.item, split)
       return
     }
     const file = subagentTranscriptFile(paneFile, to.subagent.file)
@@ -430,6 +442,7 @@ function ChatView({
       {inFront ? <AgentWorkCards /> : null}
       {agent !== null ? <MeetingCards agent={agent} /> : null}
       {pane ? <JobsStrip running={pane.extras.running} jobs={pane.extras.jobs} /> : null}
+      {current === undefined ? <WorkerBadges workers={workers} onOpen={openItem} /> : null}
       {current === undefined ? (
         <CardStack
           key={paneFile}

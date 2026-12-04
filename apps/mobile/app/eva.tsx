@@ -134,7 +134,7 @@ import { CanvasEntryRow } from "@/canvas/CanvasEntryRow";
 import { draftKey, useThreadDraft } from "@/state/drafts";
 import { placeDraft, useThreadHandoff } from "@/state/threadHandoff";
 import { ArtifactsSheet } from "@/artifacts/ArtifactsSheet";
-import { CardStackCarousel, CardStackProvider, CardStackTab } from "@/agents/CardStack";
+import { CardStackBadges, CardStackCarousel, CardStackProvider, CardStackTab } from "@/agents/CardStack";
 import { AskInlineCard } from "@/agents/AskInlineCard";
 import { WaitingMark } from "@/ui/WaitingMark";
 import {
@@ -1095,6 +1095,8 @@ function Thread({ agent }: { agent: string }) {
                 <Banner tone="danger" message={banner} />
               </View>
             )}
+            {/* The thread's worker sessions, every one at once: a badge each (spinner and clock, then a check or red), a tap opens it. */}
+            <CardStackBadges />
             {/* The card stack's tab, on the pill: what needs Isaac, then what runs. Sending a message instead of answering an ask form cancels it (the host's bridge does). */}
             <View style={styles.tabRow}>
               <CardStackTab />

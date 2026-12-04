@@ -5,13 +5,16 @@ import {
   IconCheck,
   IconChevronLeft,
   IconChevronRight,
+  IconHandStop,
   IconSubtask,
 } from '@tabler/icons-react'
+import type { WorkerState } from '@evaos/chat-core/activity'
 
 /*
- * Run chips, presentational only (strips.css styles them). The composer shows runs as the card
- * stack now (chat/stack); the `relay` design system's kit still draws these components, and the
- * tool panel's subagent tab uses the state icon.
+ * Run chips, presentational only (strips.css styles them). Worker sessions show as `WorkerChip`
+ * badges above the composer (chat/strips/WorkerBadges); the rest of what runs is the card stack
+ * (chat/stack). The `relay` design system's kit still draws these components, and the tool panel's
+ * subagent tab uses the state icon.
  */
 
 export type SubagentState = 'running' | 'done' | 'failed'
@@ -31,6 +34,41 @@ export interface ChipProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>,
   children?: ReactNode
   ref?: Ref<HTMLButtonElement> | undefined
   'data-testid'?: string | undefined
+}
+
+/**
+ * One worker session (restored from the specialist badge, 6b9fcf4e): a squared tag in the accent's
+ * light tint while it runs, its clock ticking; a hand while it waits on Isaac; grey with a check
+ * once done, light red when it failed.
+ */
+export function WorkerChip({
+  label,
+  state,
+  clock,
+  className,
+  ...rest
+}: Omit<ChipProps, 'state' | 'children'> & {
+  state: WorkerState
+  /** Elapsed while it runs, how long it took once it ended; null when unknown. */
+  clock: string | null
+}) {
+  return (
+    <button
+      type="button"
+      {...rest}
+      className={className ? `eva-chip eva-label ${className}` : 'eva-chip eva-label'}
+      data-kind="worker"
+      data-state={state}
+    >
+      {state === 'waiting' ? (
+        <IconHandStop size={12} aria-hidden="true" />
+      ) : (
+        <SubagentStateIcon state={state} />
+      )}
+      <span className="eva-chip-name">{label}</span>
+      {clock === null ? null : <span className="eva-chip-clock">{clock}</span>}
+    </button>
+  )
 }
 
 /** One subagent session of the chat: a round chip with its state and the helper icon. */
