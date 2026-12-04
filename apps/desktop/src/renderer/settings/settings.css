@@ -98,7 +98,17 @@
 .eva-theme-tools > * {
   flex: 0 0 auto;
 }
-.eva-theme-tools > .eva-theme-controls-scroll {
+/* The tabs and the controls they switch fill the rest of the column, the controls scrolling a
+   step clear of the tabs: a slider thumb resting half under the scroll area's top edge never
+   sits against a tab. */
+.eva-theme-tools > .eva-theme-tabbed {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-lg);
+}
+.eva-theme-tabbed > .eva-theme-controls-scroll {
   flex: 1 1 auto;
   min-height: 0;
 }
@@ -140,6 +150,10 @@
 .eva-theme-save-state {
   flex: 1 0 auto;
   white-space: nowrap;
+}
+/* The apply state over any theme: quieter than text, yet 4.5:1 where plain dimmed is not. */
+.eva-theme-apply-state {
+  color: color-mix(in srgb, var(--mantine-color-dimmed) 60%, var(--mantine-color-text));
 }
 .eva-theme-save-form {
   display: flex;

@@ -7,7 +7,7 @@ export const aurora: AnimScene = {
   sizeRange: [2, 12],
   dither: true,
   lowres: true,
-  defaults: { speed: 1, density: 0.6, size: 4, levels: 5, dither: 'bayer', calm: 0.75 },
+  defaults: { speed: 1, density: 0.6, size: 4, levels: 5, dither: 'bayer', calm: 0.4 },
   frag: `
 void main() {
   vec2 f = fragPx();

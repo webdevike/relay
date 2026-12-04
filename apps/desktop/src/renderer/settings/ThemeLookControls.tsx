@@ -14,15 +14,9 @@ import {
 } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
 import { IconPhoto, IconPlus, IconX } from '@tabler/icons-react'
-import {
-  THEME_ANIM_DITHERS,
-  THEME_ANIM_PALETTES,
-  THEME_ANIM_SCENES,
-  THEME_EFFECTS,
-  THEME_PAINTED_SCENES,
-} from '@evaos/contract'
+import { THEME_ANIM_DITHERS, THEME_ANIM_PALETTES, THEME_EFFECTS, THEME_SCENES } from '@evaos/contract'
 import { invoke } from '../ipc'
-import { ANIM_SCENES, isAnimScene, withScene } from '../theme/anim'
+import { ANIM_SCENES, withScene } from '../theme/anim'
 import { ANIM_PALETTE_LABELS } from '../theme/anim/palette'
 import {
   BACKGROUND_FITS,
@@ -33,6 +27,7 @@ import {
   type AnimDither,
   type AnimPalette,
   type AnimSettings,
+  type InputStyle,
   type ShellLook,
 } from '../theme/look'
 import {
@@ -42,6 +37,7 @@ import {
   useColorScheme,
   useThemeConfig,
 } from '../theme/theme-config'
+import { LOOK_PRESETS } from '../theme/look-presets'
 
 // Settings > Theme > Look: the shell look (theme/look.ts). Background, its effect, surfaces, the
 // chat's text backdrop, labels and decorations. Everything starts off (the default look).
@@ -180,9 +176,7 @@ const DITHER_LABELS: Record<AnimDither, string> = {
 
 /** A shader scene's own settings (theme/anim), under its pick in the Scene select. */
 function AnimSceneControls({ look }: { look: Look }) {
-  const id = look.background.scene
-  if (!isAnimScene(id)) return null
-  const scene = ANIM_SCENES[id]
+  const scene = ANIM_SCENES[look.background.scene]
   const anim = look.background.anim
   const edit =
     (key: keyof AnimSettings): Edit<number> =>
@@ -259,6 +253,32 @@ function AnimSceneControls({ look }: { look: Look }) {
   )
 }
 
+/**
+ * Which packaged Looks show each bundled picture and scene ('still:forest-glass' ->
+ * ['Forest Glass']), so the pickers can say which items are the Looks' own.
+ */
+const USED_BY = new Map<string, string[]>()
+for (const preset of LOOK_PRESETS) {
+  const bg = preset.config.look.background
+  const key = bg.kind === 'image' ? bg.image : bg.kind === 'scene' ? bg.scene : null
+  if (key) USED_BY.set(key, [...(USED_BY.get(key) ?? []), preset.label])
+}
+
+/** A picker option with the packaged Looks that use it under its name. */
+function UsedByOption({ option }: { option: { value: string; label: string } }) {
+  const looks = USED_BY.get(option.value)
+  return (
+    <Stack gap={0}>
+      <Text size="sm">{option.label}</Text>
+      {looks ? (
+        <Text size="xs" c="dimmed">
+          Used by {looks.join(', ')}
+        </Text>
+      ) : null}
+    </Stack>
+  )
+}
+
 function BackgroundControls({ look }: { look: Look }) {
   const bg = look.background
   const set = (patch: Partial<Look['background']>): void =>
@@ -296,9 +316,11 @@ function BackgroundControls({ look }: { look: Look }) {
         <>
           <Select
             label="Picture"
+            data-testid="theme-look-picture"
             data={pictures}
             value={bg.image}
             allowDeselect={false}
+            renderOption={({ option }) => <UsedByOption option={option} />}
             onChange={(image) => image && set({ image })}
           />
           <Button
@@ -339,18 +361,10 @@ function BackgroundControls({ look }: { look: Look }) {
           <Select
             label="Scene"
             data-testid="theme-look-scene"
-            data={[
-              {
-                group: 'Painted',
-                items: THEME_PAINTED_SCENES.map((s) => ({ value: s, label: SCENE_LABELS[s] })),
-              },
-              {
-                group: 'Generative',
-                items: THEME_ANIM_SCENES.map((s) => ({ value: s, label: SCENE_LABELS[s] })),
-              },
-            ]}
+            data={THEME_SCENES.map((s) => ({ value: s, label: SCENE_LABELS[s] }))}
             value={bg.scene}
             allowDeselect={false}
+            renderOption={({ option }) => <UsedByOption option={option} />}
             onChange={(scene) =>
               scene && updateLook((l) => withScene(l, scene as Look['background']['scene']))
             }
@@ -668,11 +682,6 @@ function LabelControls({ look }: { look: Look }) {
         checked={d.hazardStripes}
         onChange={(e) => setDeco({ hazardStripes: e.currentTarget.checked })}
       />
-      <LookSwitch
-        label="Composer brackets"
-        checked={d.cornerBrackets}
-        onChange={(e) => setDeco({ cornerBrackets: e.currentTarget.checked })}
-      />
       <Text size="xs" c="dimmed">
         Accents use the primary color (Colors tab).
       </Text>
@@ -702,6 +711,27 @@ function LayoutControls({ look }: { look: Look }) {
         data={[
           { value: 'card', label: 'Chat on a card' },
           { value: 'text', label: 'Chat as text' },
+        ]}
+      />
+    </Section>
+  )
+}
+
+function InputControls({ look }: { look: Look }) {
+  return (
+    <Section title="Input">
+      <SegmentedControl
+        {...SEGMENTED}
+        aria-label="Input style"
+        data-testid="theme-input-style"
+        value={look.input.style}
+        onChange={(style) => updateLook((l) => ({ ...l, input: { style: style as InputStyle } }))}
+        data={[
+          { value: 'relay', label: 'Relay' },
+          { value: 'pill', label: 'Pill' },
+          { value: 'minimal', label: 'Minimal' },
+          { value: 'card', label: 'Card' },
+          { value: 'bracketed', label: 'Bracketed' },
         ]}
       />
     </Section>
@@ -792,6 +822,7 @@ export function ThemeLookControls() {
       {look.background.kind === 'none' ? null : <EffectControls look={look} />}
       <SurfaceControls look={look} />
       <LayoutControls look={look} />
+      <InputControls look={look} />
       {look.background.kind !== 'none' && look.layout.chat === 'text' ? (
         <TextBackdropControls look={look} />
       ) : null}

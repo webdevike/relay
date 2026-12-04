@@ -7,7 +7,7 @@ export const topo: AnimScene = {
   sizeRange: [4, 18],
   dither: false,
   lowres: false,
-  defaults: { speed: 1, density: 0.5, size: 7, levels: 5, dither: 'bayer', calm: 0.8 },
+  defaults: { speed: 1, density: 0.5, size: 7, levels: 5, dither: 'bayer', calm: 0.45 },
   frag: `
 void main() {
   vec2 f = fragPx();

@@ -1,5 +1,6 @@
 import type { MantineColorsTuple } from '@mantine/core'
 import { defaultConfig, type SemanticColors, type ThemeConfig } from '@relay/widget-runtime/theme'
+import { ANIM_SCENES } from './anim'
 import { defaultLook, type ShellLook } from './look'
 
 /**
@@ -61,6 +62,7 @@ function lookPreset(
     chatBackdrop?: Partial<ShellLook['chatBackdrop']>
     labels?: ShellLook['labels']
     decorations?: Partial<ShellLook['decorations']>
+    input: ShellLook['input']['style']
   },
 ): LookPreset {
   return {
@@ -81,6 +83,7 @@ function lookPreset(
         activity: { ...defaultLook.activity, style: 'tree' },
         motion: { level: 'subtle', spinner: 'dots' },
         layout: { panels: 'floating', chat: 'text' },
+        input: { style: look.input },
       },
     },
   }
@@ -125,13 +128,14 @@ export const LOOK_PRESETS: LookPreset[] = [
       },
     },
     {
-      background: { kind: 'scene', scene: 'forest', image: 'still:forest', dim: 0.1 },
+      background: { kind: 'image', image: 'still:forest-glass', dim: 0 },
       surface: {
         style: 'glass',
         tint: { light: '#f2f8f1', dark: '#10261a' },
         opacity: 0.45,
         blur: 10,
       },
+      input: 'pill',
     },
   ),
   lookPreset(
@@ -172,8 +176,8 @@ export const LOOK_PRESETS: LookPreset[] = [
       },
     },
     {
-      // The scene is dark already; the readable wash (theme/readable.ts) covers light mode.
-      background: { kind: 'scene', scene: 'mecha', image: 'still:mecha', dim: 0 },
+      // The bundled illustration of the hangar; the readable wash (readable.ts) covers light mode.
+      background: { kind: 'image', image: 'still:mecha-hangar', dim: 0 },
       surface: {
         style: 'glass',
         tint: { light: '#eef2fb', dark: '#0a1228' },
@@ -181,7 +185,8 @@ export const LOOK_PRESETS: LookPreset[] = [
         blur: 10,
       },
       labels: 'mono',
-      decorations: { hazardStripes: true, cornerBrackets: true },
+      decorations: { hazardStripes: true },
+      input: 'bracketed',
     },
   ),
   lookPreset(
@@ -222,13 +227,19 @@ export const LOOK_PRESETS: LookPreset[] = [
       },
     },
     {
-      background: { kind: 'scene', scene: 'koi', image: 'still:koi', dim: 0 },
+      background: {
+        kind: 'scene',
+        scene: 'koi-pond',
+        anim: { ...ANIM_SCENES['koi-pond'].defaults, palette: 'theme' },
+        dim: 0,
+      },
       surface: {
         style: 'glass',
         tint: { light: '#ffffff', dark: '#12302a' },
         opacity: 0.5,
         blur: 6,
       },
+      input: 'minimal',
     },
   ),
   lookPreset(
@@ -269,13 +280,14 @@ export const LOOK_PRESETS: LookPreset[] = [
       },
     },
     {
-      background: { kind: 'scene', scene: 'dusk', image: 'still:dusk', dim: 0.1 },
+      background: { kind: 'image', image: 'still:dusk-observatory', dim: 0 },
       surface: {
         style: 'glass',
         tint: { light: '#fff6f0', dark: '#2a1430' },
         opacity: 0.4,
         blur: 12,
       },
+      input: 'card',
     },
   ),
 ]

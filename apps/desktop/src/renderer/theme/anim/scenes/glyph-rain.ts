@@ -8,7 +8,7 @@ export const glyphRain: AnimScene = {
   dither: false,
   lowres: false,
   charset: ' :.=+*<>/\\|01[]{}#',
-  defaults: { speed: 1, density: 0.35, size: 14, levels: 5, dither: 'bayer', calm: 0.85 },
+  defaults: { speed: 1, density: 0.35, size: 14, levels: 5, dither: 'bayer', calm: 0.5 },
   frag: `
 void main() {
   vec2 f = fragPx();

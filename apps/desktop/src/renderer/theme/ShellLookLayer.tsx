@@ -1,4 +1,4 @@
-import { useDeferredValue, useLayoutEffect, type RefObject } from 'react'
+import { startTransition, useEffect, useLayoutEffect, useState, type RefObject } from 'react'
 import { applyLook } from './look'
 import { LookBackdrop } from './LookBackdrop'
 import { useAppliedLook } from './theme-config'
@@ -10,8 +10,16 @@ import './look.css'
  */
 export function ShellLookLayer({ target }: { target: RefObject<HTMLElement | null> }) {
   // A theme switch changes the palette and the look at once: the look (attributes, tokens, art)
-  // lands a render later, so the two restyles of the whole window take a frame each.
-  const { look, scheme, colors, accent, primary } = useDeferredValue(useAppliedLook())
+  // lands in the frame after the palette's render commits, so the two restyles of the whole
+  // window never share a frame.
+  const shown = useAppliedLook()
+  const [drawn, setDrawn] = useState(shown)
+  useEffect(() => {
+    if (drawn === shown) return
+    const frame = requestAnimationFrame(() => startTransition(() => setDrawn(shown)))
+    return () => cancelAnimationFrame(frame)
+  }, [drawn, shown])
+  const { look, scheme, colors, accent, primary } = drawn
   useLayoutEffect(() => {
     if (target.current) applyLook(target.current, look, scheme, colors, accent, primary)
   }, [target, look, scheme, colors, accent, primary])

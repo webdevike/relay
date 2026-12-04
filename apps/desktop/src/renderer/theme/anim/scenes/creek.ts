@@ -7,7 +7,7 @@ export const creek: AnimScene = {
   sizeRange: [2, 12],
   dither: true,
   lowres: true,
-  defaults: { speed: 1, density: 0.5, size: 3, levels: 4, dither: 'blue', calm: 0.75 },
+  defaults: { speed: 1, density: 0.5, size: 3, levels: 4, dither: 'blue', calm: 0.4 },
   frag: `
 void main() {
   vec2 f = fragPx();

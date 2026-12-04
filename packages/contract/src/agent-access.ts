@@ -266,9 +266,8 @@ export const THEME_PRIMARY_COLORS = [
 
 /** Settings > Theme > Look: the shell's background, its effect, surfaces and label style. */
 export const THEME_BACKGROUND_KINDS = ['none', 'image', 'scene'] as const
-/** The painted scenes (Canvas 2D) and the animated shader scenes (WebGL, theme/anim). */
-export const THEME_PAINTED_SCENES = ['forest', 'mecha', 'koi', 'dusk'] as const
-export const THEME_ANIM_SCENES = [
+/** The animated scenes (WebGL shaders, desktop theme/anim). */
+export const THEME_SCENES = [
   'aurora',
   'creek',
   'glyph-rain',
@@ -278,7 +277,6 @@ export const THEME_ANIM_SCENES = [
   'night-sea',
   'topo',
 ] as const
-export const THEME_SCENES = [...THEME_PAINTED_SCENES, ...THEME_ANIM_SCENES] as const
 /** An animated scene's colors: the theme's own ramp, its accent ramp, or a named colourway. */
 export const THEME_ANIM_PALETTES = [
   'theme',
@@ -300,6 +298,8 @@ export const THEME_SPINNERS = ['relay', 'dots'] as const
 /** Settings > Theme > Look > Layout: how panels sit in the window and how the chat sits in its pane. */
 export const THEME_PANEL_LAYOUTS = ['relay', 'floating', 'docked'] as const
 export const THEME_CHAT_LAYOUTS = ['card', 'text'] as const
+/** Settings > Theme > Look > Input: how the chat's composer draws (its contents never change). */
+export const THEME_INPUT_STYLES = ['relay', 'pill', 'minimal', 'card', 'bracketed'] as const
 
 const Hex = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'a #rrggbb color')
 
@@ -366,14 +366,14 @@ const FIXED_SETTINGS = {
   'theme.backgroundImage': {
     title: 'Background picture',
     description:
-      'The picture an image background shows: a bundled still (still:forest, still:mecha, still:koi, still:dusk) or the path of a png, jpg, webp, gif or avif on this Mac, which Relay copies into its app data.',
+      'The picture an image background shows: a bundled picture (still:forest-glass for Forest Glass, still:mecha-hangar for Mecha Hangar, still:dusk-observatory for Dusk Observatory) or the path of a png, jpg, webp, gif or avif on this Mac, which Relay copies into its app data.',
     section: 'Theme',
     value: z.string().trim().min(1).max(4096),
   },
   'theme.backgroundScene': {
     title: 'Background scene',
     description:
-      "The animated scene a scene background shows. Painted: forest (Forest Glass), mecha (Mecha Hangar), koi (Koi Pond) or dusk (Dusk Observatory). Shader art in the theme colors: aurora, creek, glyph-rain, koi-pond (glyph koi), glyph-meadow, ripples (follow the cursor), night-sea or topo (halftone contours). Picking a shader scene resets theme.backgroundAnim.* to that scene's defaults, keeping the palette.",
+      "The animated scene a scene background shows, shader art in the theme colors: aurora, creek, glyph-rain, koi-pond (glyph koi, Koi Pond's), glyph-meadow, ripples (follow the cursor), night-sea or topo (halftone contours). Picking a scene resets theme.backgroundAnim.* to that scene's defaults, keeping the palette.",
     section: 'Theme',
     value: z.enum(THEME_SCENES),
   },
@@ -478,12 +478,6 @@ const FIXED_SETTINGS = {
     section: 'Theme',
     value: z.boolean(),
   },
-  'theme.cornerBrackets': {
-    title: 'Composer brackets',
-    description: 'Accent corner brackets around the composer.',
-    section: 'Theme',
-    value: z.boolean(),
-  },
   'theme.activityStyle': {
     title: 'Activity style',
     description:
@@ -537,6 +531,13 @@ const FIXED_SETTINGS = {
       "How the chat sits in its pane: card (on the pane's own panel, as always) or text (straight on the background, a soft backdrop behind the words).",
     section: 'Theme',
     value: z.enum(THEME_CHAT_LAYOUTS),
+  },
+  'theme.inputStyle': {
+    title: 'Input style',
+    description:
+      "How the chat's message box draws (same contents in each): relay (as always), pill (one rounded floating bar, attach on the left, model and a round send button on the right), minimal (no box, a hairline underline; the controls show on hover or focus), card (a taller card with the toolbar row under the text) or bracketed (square corners in accent corner brackets).",
+    section: 'Theme',
+    value: z.enum(THEME_INPUT_STYLES),
   },
   'chat.showThinking': {
     title: 'Show thinking',

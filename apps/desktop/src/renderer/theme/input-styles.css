@@ -1,0 +1,258 @@
+/*
+ * The composer's input styles (ShellLook.input, theme/look.ts): how the chat's message box draws.
+ * Only presentation changes: every style keeps the same contents (chips, the Computer chip, the
+ * field, attach, Modes, account, context ring, model, stop and send) in the same order for the
+ * keyboard. Each rule is gated by data-look-input, which the default `relay` style never sets, and
+ * scoped like look.css so the editor's preview window draws its own style.
+ *
+ * The composer's markup (chat/Composer.tsx, chat/composer/Toolbar.tsx): .eva-composer-frame holds
+ * the chips rows, .eva-composer-line (the field) and .eva-composer-toolbar, whose two groups are
+ * .eva-composer-tools (attach, Modes, account) and .eva-composer-actions (context ring, model,
+ * stop, send). How many lines the empty field shows per style is Composer.tsx's INPUT_ROWS.
+ */
+
+@scope ([data-look-scope]) to (:scope [data-look-scope]) {
+  /* What every drawn style shares: the frame eases its focus cue. */
+  :scope[data-look-input] .eva-composer-frame {
+    transition:
+      border-color var(--relay-motion-fast, 120ms) ease-out,
+      box-shadow var(--relay-motion-fast, 120ms) ease-out;
+  }
+  /* In every drawn style the context ring's track shows, on glass too (where borders clear). */
+  :scope[data-look-input] .eva-context-ring circle:first-child {
+    stroke: var(--relay-panel-border, var(--eva-border));
+  }
+
+  /*
+   * Pill: one rounded bar floating over the chat. Attach and Modes on the left, the field in the
+   * middle, model and a round accent send on the right; the context ring sits under the bar's
+   * right end. The toolbar's groups join the frame's grid (display: contents), chips span it.
+   */
+  :scope[data-look-input='pill'] .eva-composer {
+    padding-bottom: calc(var(--mantine-spacing-xl) * 1.5);
+  }
+  :scope[data-look-input='pill'] .eva-composer-frame {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: end;
+    column-gap: calc(var(--mantine-spacing-xs) / 2);
+    padding: calc(var(--mantine-spacing-xs) / 2);
+    border-radius: calc(var(--eva-tile-md) * 0.5 + var(--eva-font-size) * 0.75);
+    box-shadow:
+      0 10px 30px -14px rgb(0 0 0 / 0.45),
+      0 1px 2px rgb(0 0 0 / 0.08);
+  }
+  :scope[data-look-input='pill'] .eva-composer-frame:focus-within {
+    border-color: color-mix(in srgb, var(--mantine-primary-color-filled) 55%, transparent);
+    box-shadow:
+      0 0 0 3px color-mix(in srgb, var(--mantine-primary-color-filled) 16%, transparent),
+      0 10px 30px -14px rgb(0 0 0 / 0.45);
+  }
+  :scope[data-look-input='pill'] .eva-composer-toolbar {
+    display: contents;
+  }
+  :scope[data-look-input='pill']
+    .eva-composer-frame
+    > :is(.eva-composer-chips, .eva-composer-notice) {
+    grid-column: 1 / -1;
+  }
+  :scope[data-look-input='pill'] .eva-composer-frame > .eva-composer-chips {
+    order: -2;
+    padding: calc(var(--mantine-spacing-xs) / 2) calc(var(--mantine-spacing-xs) / 2) 0;
+  }
+  :scope[data-look-input='pill'] .eva-composer-tools {
+    order: -1;
+    grid-column: 1;
+    flex-wrap: nowrap;
+    gap: 0;
+    padding-left: calc(var(--mantine-spacing-xs) / 4);
+  }
+  :scope[data-look-input='pill'] .eva-composer-line {
+    grid-column: 2;
+    align-self: stretch;
+    align-items: center;
+  }
+  :scope[data-look-input='pill'] .eva-composer-actions {
+    order: 1;
+    grid-column: 3;
+    flex: none;
+    flex-wrap: nowrap;
+    gap: calc(var(--mantine-spacing-xs) / 2);
+  }
+  :scope[data-look-input='pill'] .eva-composer-frame > .eva-composer-notice {
+    order: 2;
+  }
+  /* The controls stay on the last line as the field grows: centred on one line's height. */
+  :scope[data-look-input='pill'] :is(.eva-composer-tools, .eva-composer-actions) {
+    min-height: calc(var(--eva-font-size) * 2.25);
+  }
+  :scope[data-look-input='pill'] .eva-composer-line > .eva-composer-field {
+    padding: 0;
+  }
+  :scope[data-look-input='pill'] .eva-composer-input.eva-composer-input {
+    padding: calc(var(--mantine-spacing-xs) * 0.6) calc(var(--mantine-spacing-xs) / 2);
+  }
+  :scope[data-look-input='pill'] .eva-composer-computer {
+    align-self: flex-start;
+    margin: calc(var(--mantine-spacing-xs) * 0.4) 0 0;
+  }
+  :scope[data-look-input='pill'] .eva-model-trigger {
+    border-radius: var(--eva-radius-round);
+    background: var(--relay-wash, var(--eva-hover));
+  }
+  :scope[data-look-input='pill'] .eva-composer-round {
+    width: calc(var(--eva-font-size) * 2.25);
+    height: calc(var(--eva-font-size) * 2.25);
+    margin-left: 0;
+  }
+  /* The context ring under the bar's right end, below the send button. */
+  :scope[data-look-input='pill'] .eva-context-ring {
+    position: absolute;
+    top: calc(100% + var(--eva-font-size) * 0.4);
+    right: calc(var(--eva-tile-md) * 0.5);
+  }
+  /* The ask card tucks behind the bar: its sides start clear of the bar's rounder corners. */
+  :scope[data-look-input='pill'] .eva-stack {
+    width: calc(100% - var(--eva-space-native-lg) * 2 - var(--eva-tile-md) * 2.5);
+    max-width: calc(var(--eva-chat-column-w) - var(--eva-tile-md) * 2.5);
+  }
+
+  /*
+   * Minimal: no box, the field on a hairline underline that takes the accent while it is focused.
+   * The controls sit at the line's right end and show on hover, focus, while there is text, a
+   * chip, a reply running or an open menu; otherwise only the words and the line show.
+   */
+  :scope[data-look-input='minimal'] .eva-composer-frame {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    border-width: 0 0 1px;
+    border-radius: 0;
+    background: transparent;
+    backdrop-filter: none;
+  }
+  :scope[data-look-input='minimal'] .eva-composer-frame:focus-within {
+    border-bottom-color: var(--mantine-primary-color-filled);
+    box-shadow: 0 1px 0 var(--mantine-primary-color-filled);
+  }
+  :scope[data-look-input='minimal']
+    .eva-composer-frame
+    > :is(.eva-composer-chips, .eva-composer-notice) {
+    grid-column: 1 / -1;
+  }
+  :scope[data-look-input='minimal'] .eva-composer-frame > .eva-composer-chips {
+    padding: calc(var(--mantine-spacing-xs) / 2) 0 0;
+  }
+  :scope[data-look-input='minimal'] .eva-composer-line > .eva-composer-field {
+    padding: 0;
+  }
+  :scope[data-look-input='minimal'] .eva-composer-input.eva-composer-input {
+    padding: calc(var(--mantine-spacing-xs) * 0.8) calc(var(--mantine-spacing-xs) / 4);
+  }
+  :scope[data-look-input='minimal'] .eva-composer-computer {
+    margin: calc(var(--mantine-spacing-xs) * 0.6) calc(var(--mantine-spacing-xs) / 2) 0 0;
+  }
+  :scope[data-look-input='minimal'] .eva-composer-toolbar {
+    flex: none;
+    flex-wrap: nowrap;
+    padding: 0 0 calc(var(--mantine-spacing-xs) / 2);
+    opacity: 0;
+    transition: opacity var(--relay-motion-fast, 120ms) ease-out;
+  }
+  :scope[data-look-input='minimal'] .eva-composer-actions {
+    flex: none;
+    flex-wrap: nowrap;
+  }
+  :scope[data-look-input='minimal']
+    .eva-composer-frame:is(
+      :hover,
+      :focus-within,
+      :has(.eva-composer-input:not(:placeholder-shown)),
+      :has(.eva-composer-chips, .eva-composer-computer, [aria-expanded='true']),
+      :has([data-testid='composer-stop'])
+    )
+    .eva-composer-toolbar {
+    opacity: 1;
+  }
+  /* No frame for the ask card to tuck behind: it stops at the composer's top, its own card. */
+  :scope[data-look-input='minimal'] .eva-stack-card {
+    clip-path: inset(0 0 18px 0 round 0 0 var(--eva-radius-xl) var(--eva-radius-xl));
+  }
+
+  /*
+   * Card: a taller card (three lines empty) with the toolbar on a tinted row of its own under the
+   * text, a hairline between them, lifted off the chat by a soft shadow.
+   */
+  :scope[data-look-input='card'] .eva-composer-frame {
+    border-radius: var(--eva-card-radius);
+    box-shadow: 0 12px 32px -18px rgb(0 0 0 / 0.5);
+  }
+  :scope[data-look-input='card'] .eva-composer-frame:focus-within {
+    border-color: color-mix(in srgb, var(--mantine-primary-color-filled) 50%, transparent);
+  }
+  :scope[data-look-input='card'] .eva-composer-line > .eva-composer-field {
+    padding: calc(var(--mantine-spacing-xs) * 0.6) calc(var(--mantine-spacing-xs) * 0.6) 0;
+  }
+  :scope[data-look-input='card'] .eva-composer-toolbar {
+    margin-top: calc(var(--mantine-spacing-xs) * 0.6);
+    padding: calc(var(--mantine-spacing-xs) / 2) var(--mantine-spacing-xs);
+    border-top: 1px solid var(--relay-panel-border, var(--eva-border));
+    border-radius: 0 0 calc(var(--eva-card-radius) - 1px) calc(var(--eva-card-radius) - 1px);
+    background: var(--relay-wash, var(--eva-surface));
+  }
+  :scope[data-look-input='card'] .eva-stack-card {
+    border-radius: var(--eva-card-radius) var(--eva-card-radius) 0 0;
+  }
+
+  /*
+   * Bracketed: square corners in accent corner brackets, a square accent send. Focus draws the
+   * brackets' arms out. With a card on the composer the top arms stay short, beside the card
+   * instead of across it.
+   */
+  :scope[data-look-input='bracketed'] .eva-composer-frame {
+    border-radius: 2px;
+  }
+  :scope[data-look-input='bracketed'] .eva-composer-frame::after {
+    --b: var(--mantine-primary-color-filled);
+    --arm: 16px;
+    --arm-top: var(--arm);
+    content: '';
+    position: absolute;
+    inset: -7px;
+    pointer-events: none;
+    background:
+      linear-gradient(var(--b), var(--b)) top left / var(--arm-top) 2.5px,
+      linear-gradient(var(--b), var(--b)) top left / 2.5px var(--arm),
+      linear-gradient(var(--b), var(--b)) top right / var(--arm-top) 2.5px,
+      linear-gradient(var(--b), var(--b)) top right / 2.5px var(--arm),
+      linear-gradient(var(--b), var(--b)) bottom left / var(--arm) 2.5px,
+      linear-gradient(var(--b), var(--b)) bottom left / 2.5px var(--arm),
+      linear-gradient(var(--b), var(--b)) bottom right / var(--arm) 2.5px,
+      linear-gradient(var(--b), var(--b)) bottom right / 2.5px var(--arm);
+    background-repeat: no-repeat;
+  }
+  :scope[data-look-input='bracketed'] .eva-composer-frame:focus-within::after {
+    --arm: 24px;
+  }
+  :scope[data-look-input='bracketed'] .eva-stack + .eva-composer .eva-composer-frame::after {
+    --arm-top: 9px;
+  }
+  :scope[data-look-input='bracketed'] .eva-composer-frame:focus-within {
+    border-color: color-mix(in srgb, var(--mantine-primary-color-filled) 45%, transparent);
+  }
+  :scope[data-look-input='bracketed'] :is(.eva-composer-round, .eva-composer-chip) {
+    border-radius: 2px;
+  }
+  :scope[data-look-input='bracketed'] .eva-stack-card {
+    border-radius: 2px 2px 0 0;
+  }
+}
+
+html[data-eva-motion='off'] [data-look-input] :is(.eva-composer-frame, .eva-composer-toolbar) {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-look-input] :is(.eva-composer-frame, .eva-composer-toolbar) {
+    transition: none;
+  }
+}

@@ -4,8 +4,10 @@ import type { AnimScene, AnimUniforms } from './types'
 
 /**
  * One WebGL1 context per canvas, one full-screen triangle, one program per scene, compiled the
- * first time that scene draws. No texture upload per frame: each scene computes its art in the
- * fragment shader, which keeps it well under a millisecond at 1440p.
+ * first time that scene is asked for. No texture upload per frame: each scene computes its art in
+ * the fragment shader, which keeps it well under a millisecond at 1440p. A cold scene compiles in
+ * the GPU process while frames go on (KHR_parallel_shader_compile): `ready` says when it can draw,
+ * so switching to it never blocks a frame on the compile.
  */
 
 /** One row of glyph cells, white on transparent (as the effect pass's atlas). */
@@ -34,6 +36,9 @@ interface Program {
 export class AnimRenderer {
   private gl: WebGLRenderingContext
   private programs = new Map<string, Program>()
+  /** Programs compiling, by scene id. */
+  private compiling = new Map<string, WebGLProgram>()
+  private parallel: { COMPLETION_STATUS_KHR: number } | null
   private noise: WebGLTexture
   private atlas: WebGLTexture
   private atlasKey = ''
@@ -50,6 +55,9 @@ export class AnimRenderer {
     })
     if (!gl) throw new Error('WebGL is unavailable')
     this.gl = gl
+    this.parallel = gl.getExtension('KHR_parallel_shader_compile') as {
+      COMPLETION_STATUS_KHR: number
+    } | null
     const buffer = gl.createBuffer()
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW)
@@ -80,25 +88,49 @@ export class AnimRenderer {
     return t
   }
 
+  /** Starts compiling `scene`'s program (once); its status is read only when it is done. */
+  private start(scene: AnimScene): WebGLProgram {
+    const known = this.compiling.get(scene.id)
+    if (known) return known
+    const gl = this.gl
+    const prog = gl.createProgram()!
+    for (const [type, text] of [
+      [gl.VERTEX_SHADER, VERT],
+      [gl.FRAGMENT_SHADER, PRELUDE + scene.frag],
+    ] as const) {
+      const s = gl.createShader(type)!
+      gl.shaderSource(s, text)
+      gl.compileShader(s)
+      gl.attachShader(prog, s)
+    }
+    gl.linkProgram(prog)
+    this.compiling.set(scene.id, prog)
+    return prog
+  }
+
+  /**
+   * True once `scene` can draw without waiting on its compile: starts the compile the first time.
+   * Without the parallel compile extension the compile finishes here, at once.
+   */
+  ready(scene: AnimScene): boolean {
+    if (this.programs.has(scene.id)) return true
+    const prog = this.start(scene)
+    if (this.parallel && !this.gl.getProgramParameter(prog, this.parallel.COMPLETION_STATUS_KHR)) {
+      return false
+    }
+    this.program(scene)
+    return true
+  }
+
   private program(scene: AnimScene): Program {
     const known = this.programs.get(scene.id)
     if (known) return known
     const gl = this.gl
-    const compile = (type: number, text: string): WebGLShader => {
-      const s = gl.createShader(type)!
-      gl.shaderSource(s, text)
-      gl.compileShader(s)
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
-        throw new Error(`${scene.id}: ${gl.getShaderInfoLog(s) ?? ''}`)
-      }
-      return s
-    }
-    const prog = gl.createProgram()!
-    gl.attachShader(prog, compile(gl.VERTEX_SHADER, VERT))
-    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, PRELUDE + scene.frag))
-    gl.linkProgram(prog)
+    const prog = this.start(scene)
+    this.compiling.delete(scene.id)
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-      throw new Error(`${scene.id}: ${gl.getProgramInfoLog(prog) ?? ''}`)
+      const logs = gl.getAttachedShaders(prog)?.map((s) => gl.getShaderInfoLog(s) ?? '') ?? []
+      throw new Error(`${scene.id}: ${[gl.getProgramInfoLog(prog) ?? '', ...logs].join(' ')}`)
     }
     gl.useProgram(prog)
     // The samplers' units never change: noise on 0, the glyph atlas on 1.

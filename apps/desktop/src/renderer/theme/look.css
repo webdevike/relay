@@ -56,10 +56,8 @@ html[data-eva-motion='off'] :is(.relay-backdrop-art, .relay-backdrop-dim) {
   :scope[data-look-backdrop] > .eva-shell-body {
     z-index: 2;
   }
-  /* The footer's words over the art: a soft scrim rising from the window's bottom edge (docked
-     panels with the chat on its card lay their sheet there instead). */
-  :scope[data-look-backdrop]:not([data-look-panels='docked']:not([data-look-chat='text']))
-    > .eva-footer {
+  /* The footer's words over the art: a soft scrim rising from the window's bottom edge. */
+  :scope[data-look-backdrop] > .eva-footer {
     background: linear-gradient(to top, var(--relay-footer) 55%, transparent);
   }
 
@@ -219,15 +217,19 @@ html[data-eva-motion='off'] :is(.relay-backdrop-art, .relay-backdrop-dim) {
 
   /*
    * Floating panels: every panel an inset rounded card with the window (and its art) around it.
-   * The sidebar moves in by a gap on every side and the panes start a gap after it.
+   * The sidebar card lines up with the panes' cards: its top at the chat body's (under the tab
+   * strip, which sits on the art with the traffic lights) and its bottom a gap above the footer,
+   * as theirs; the panes start a gap after it.
    */
   :scope[data-look-panels='floating'] .eva-sidebar {
     background: transparent;
   }
   :scope[data-look-panels='floating'] .eva-sidebar-inner {
+    --eva-sidebar-top: var(--mantine-spacing-sm);
     width: calc(100% - var(--eva-gap));
-    height: calc(100% - var(--eva-gap) * 2);
-    margin-top: var(--eva-gap);
+    /* The sidebar column runs down over the footer strip (shell.css); the card stops above it. */
+    height: calc(100% - var(--eva-tab-strip-h) - var(--eva-footer-h) - var(--eva-gap));
+    top: var(--eva-tab-strip-h);
     margin-left: var(--eva-gap);
     background: var(--relay-sidebar, var(--eva-c-background));
     border: 1px solid var(--relay-panel-border, var(--eva-c-border));
@@ -241,6 +243,14 @@ html[data-eva-motion='off'] :is(.relay-backdrop-art, .relay-backdrop-dim) {
   }
   :scope[data-look-panels='floating'] .eva-grip-sidebar {
     left: var(--eva-sidebar-w);
+  }
+  /* A floating card holds no inner lines of its own: the Pinned rows part by their spacing, and
+     the narrow Files explorer by its shadow over the editor. */
+  :scope[data-look-panels='floating'] .eva-pins-rail .eva-pin {
+    border-top-color: transparent;
+  }
+  :scope[data-look-panels='floating'] .eva-files-body[data-narrow] .eva-files-side {
+    border-right-color: transparent;
   }
   :scope[data-look-panels='floating'] .eva-pins-rail {
     bottom: auto;
@@ -269,27 +279,27 @@ html[data-eva-motion='off'] :is(.relay-backdrop-art, .relay-backdrop-dim) {
   }
 
   /*
-   * Docked panels: edge to edge. One sheet (the theme's panel fill, and its blur under glass)
-   * covers the panes' area and the footer, so the panes draw only their hairlines on it, square
-   * cornered; the sidebar runs the window's full height, its inner edge the pane's own line. With
-   * the chat as text the sheet stays off: the words sit on the art and only the tool panes keep
-   * their own fill.
+   * Docked panels: edge to edge between the tab strip and the footer strip, which sit on the art
+   * (traffic lights, tabs, status). One sheet (the theme's panel fill) covers the panes' area
+   * under the strip, so the panes draw only their hairlines on it, square cornered; the sidebar
+   * spans the same height as the chat's body, its inner edge the pane's own line. With the chat
+   * as text the sheet stays off: the words sit on the art and only the tool panes keep their own
+   * fill.
    */
   :scope[data-look-panels='docked'] .eva-sidebar-inner {
-    height: 100%;
+    --eva-sidebar-top: var(--mantine-spacing-sm);
+    height: calc(100% - var(--eva-tab-strip-h) - var(--eva-footer-h));
     margin: 0;
+    top: var(--eva-tab-strip-h);
     border: 0;
     border-radius: 0;
   }
   /* The sheet is a clear tint, unblurred, so the art shows sharp; what the words still need comes
      from the chat's blurred column (below), the tool panes' own glass and the footer's scrim. */
   :scope[data-look-panels='docked']:not([data-look-chat='text']) .eva-tiling {
-    background: var(--relay-pane-plain, var(--relay-pane, var(--eva-c-background)));
-  }
-  :scope[data-look-panels='docked']:not([data-look-chat='text']) > .eva-footer {
-    background:
-      linear-gradient(to top, var(--relay-footer, transparent) 55%, transparent),
-      var(--relay-pane-plain, var(--relay-pane, var(--eva-c-background)));
+    --relay-sheet: var(--relay-pane-plain, var(--relay-pane, var(--eva-c-background)));
+    background: linear-gradient(var(--relay-sheet), var(--relay-sheet)) 0
+      var(--eva-tab-strip-h) / 100% 100% no-repeat;
   }
   :scope[data-look-panels='docked'] .eva-tiling {
     margin-right: 0;
@@ -440,30 +450,5 @@ html[data-eva-motion='off'] :is(.relay-backdrop-art, .relay-backdrop-dim) {
   }
   :scope[data-look-hazard]::after {
     bottom: 0;
-  }
-
-  /* Corner brackets on the composer, in the accent. With a card on the composer the top arms stay
-     short, beside the card instead of across it. */
-  :scope[data-look-brackets] .eva-composer-frame::after {
-    --b: var(--mantine-primary-color-filled);
-    --arm: 16px;
-    --arm-top: var(--arm);
-    content: '';
-    position: absolute;
-    inset: -7px;
-    pointer-events: none;
-    background:
-      linear-gradient(var(--b), var(--b)) top left / var(--arm-top) 2.5px,
-      linear-gradient(var(--b), var(--b)) top left / 2.5px var(--arm),
-      linear-gradient(var(--b), var(--b)) top right / var(--arm-top) 2.5px,
-      linear-gradient(var(--b), var(--b)) top right / 2.5px var(--arm),
-      linear-gradient(var(--b), var(--b)) bottom left / var(--arm) 2.5px,
-      linear-gradient(var(--b), var(--b)) bottom left / 2.5px var(--arm),
-      linear-gradient(var(--b), var(--b)) bottom right / var(--arm) 2.5px,
-      linear-gradient(var(--b), var(--b)) bottom right / 2.5px var(--arm);
-    background-repeat: no-repeat;
-  }
-  :scope[data-look-brackets] .eva-stack + .eva-composer .eva-composer-frame::after {
-    --arm-top: 9px;
   }
 }

@@ -1,7 +1,4 @@
-import type { THEME_ANIM_SCENES } from '@evaos/contract'
-import type { AnimSettings } from '../look'
-
-export type AnimSceneId = (typeof THEME_ANIM_SCENES)[number]
+import type { AnimSettings, SceneId } from '../look'
 
 /** A scene's own starting values, set when it is picked (the palette stays as he chose it). */
 export type AnimDefaults = Omit<AnimSettings, 'palette'>
@@ -50,7 +47,7 @@ export interface AnimLive {
 }
 
 export interface AnimScene {
-  id: AnimSceneId
+  id: SceneId
   /** The size control's label and range, px. */
   sizeLabel: string
   sizeRange: readonly [number, number]

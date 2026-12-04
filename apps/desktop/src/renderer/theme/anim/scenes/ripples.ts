@@ -11,7 +11,7 @@ export const ripples: AnimScene = {
   dither: false,
   lowres: false,
   charset: ' .:-=+*#%@',
-  defaults: { speed: 1, density: 0.5, size: 12, levels: 5, dither: 'bayer', calm: 0.85 },
+  defaults: { speed: 1, density: 0.5, size: 12, levels: 5, dither: 'bayer', calm: 0.5 },
   live(st0) {
     /** x, y (CSS px) and start time per ring, a ring buffer. */
     const rings = new Float32Array(MAX * 3)

@@ -8,7 +8,7 @@ export const glyphMeadow: AnimScene = {
   dither: false,
   lowres: false,
   charset: " .,'|/\\-*",
-  defaults: { speed: 1, density: 0.7, size: 13, levels: 5, dither: 'bayer', calm: 0.75 },
+  defaults: { speed: 1, density: 0.7, size: 13, levels: 5, dither: 'bayer', calm: 0.4 },
   frag: `
 void main() {
   vec2 f = fragPx();

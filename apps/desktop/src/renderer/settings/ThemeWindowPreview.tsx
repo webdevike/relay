@@ -291,9 +291,13 @@ function MiniWindow({ zoom, width, height }: { zoom: number; width: number; heig
                         <button type="button" className="eva-as-crumb-back" tabIndex={-1}>
                           <IconChevronLeft stroke={2} aria-hidden />
                         </button>
-                        <span className="eva-as-crumb-here eva-as-crumb-link">
+                        <button
+                          type="button"
+                          className="eva-as-crumb-here eva-as-crumb-link"
+                          tabIndex={-1}
+                        >
                           {agent?.title ?? 'Nova'}
-                        </span>
+                        </button>
                       </span>
                     </h2>
                     {agent ? <AgentNotch id={agent.id} /> : null}

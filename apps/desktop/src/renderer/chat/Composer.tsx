@@ -55,10 +55,23 @@ import {
 import './composer/composer.css'
 import { DISMISS_PRIORITY, useDismissable } from '../hotkeys/dismiss'
 import { notifications } from '@mantine/notifications'
+import type { InputStyle } from '../theme/look'
+import { useLookPart } from '../theme/theme-config'
 
 const ABORT_WINDOW_MS = 500
 const STOP_TOAST_ID = 'composer-stop-hint'
 const STOP_TOOLTIP = keyLabel('Stop (press Esc twice, or ⌘.)')
+/**
+ * The lines the empty box shows in each input style (theme/input-styles.css draws the rest): one
+ * in the pill's and the minimal style's single bar, three in the taller card.
+ */
+const INPUT_ROWS: Record<InputStyle, number> = {
+  relay: 2,
+  pill: 1,
+  minimal: 1,
+  card: 3,
+  bracketed: 2,
+}
 
 type Attached = ReadImage & { id: string }
 
@@ -159,6 +172,7 @@ export function Composer({
   const [notice, setNotice] = useState<string | null>(null)
   const [dragging, setDragging] = useState(false)
   const [focused, setFocused] = useState(false)
+  const minRows = INPUT_ROWS[useLookPart((l) => l.input.style)]
   /** Set while the shared writer prompt is open: main's message for why it asked. */
   const [writerPrompt, setWriterPrompt] = useState<string | null>(null)
   const dragDepth = useRef(0)
@@ -606,7 +620,7 @@ export function Composer({
           <Textarea
             autosize
             ref={input}
-            minRows={2}
+            minRows={minRows}
             maxRows={8}
             className="eva-composer-field"
             classNames={{ input: 'eva-composer-input' }}

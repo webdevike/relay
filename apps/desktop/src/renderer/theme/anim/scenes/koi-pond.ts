@@ -82,7 +82,7 @@ export const koiPond: AnimScene = {
   dither: false,
   lowres: false,
   charset: ' .~oO@=%',
-  defaults: { speed: 1, density: 0.6, size: 10, levels: 6, dither: 'bayer', calm: 0.8 },
+  defaults: { speed: 1, density: 0.6, size: 10, levels: 6, dither: 'bayer', calm: 0.45 },
   live(st0) {
     const W = st0.w / st0.h
     const colX = st0.colX / st0.h

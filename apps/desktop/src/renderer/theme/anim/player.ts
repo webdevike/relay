@@ -58,8 +58,11 @@ function chatColumn(
 }
 
 export interface AnimPlayer {
-  /** Steps the scene by `dt` s of wall time (0: a still) and draws it. */
-  frame(dt: number): void
+  /**
+   * Steps the scene by `dt` s of wall time (0: a still) and draws it. False (nothing drawn, the
+   * clock held) while a cold scene's shader still compiles.
+   */
+  frame(dt: number): boolean
   dispose(): void
 }
 
@@ -164,6 +167,7 @@ export function playAnim({
 
   return {
     frame(dt) {
+      if (!renderer.ready(scene)) return false
       st.dt = dt * settings.speed
       st.t += st.dt
       state.t = st.t
@@ -173,6 +177,7 @@ export function playAnim({
       const profile = window.__evaosBackdropProfile
       if (Array.isArray(profile)) profile.push(renderer.timed(scene, u))
       else renderer.draw(scene, u)
+      return true
     },
     dispose() {
       for (const c of cleanup) c()

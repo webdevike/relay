@@ -13,17 +13,19 @@ export interface ThemePickerOption {
   value: string
 }
 
-function ThemeSwatches({ config }: { config: ThemeConfig }) {
+/** The theme's colors as small swatches; `compact` (the picker's own field) shows the accent and
+ * surface only, so a long theme name still reads in full. */
+function ThemeSwatches({ config, compact = false }: { config: ThemeConfig; compact?: boolean }) {
   const scheme = useColorScheme()
   const colors = [
     config.primaryPalette[6],
     config.semantic[scheme].surface,
     config.semantic[scheme].border,
     config.semantic[scheme].text,
-  ]
+  ].slice(0, compact ? 2 : 4)
 
   return (
-    <Group gap={3} wrap="nowrap">
+    <Group gap={2} wrap="nowrap">
       {colors.map((color, index) => (
         <Box
           key={`${color}-${index}`}
@@ -120,7 +122,7 @@ export function ThemePicker({
           }}
         >
           <Group gap="xs" wrap="nowrap">
-            <ThemeSwatches config={selected.config} />
+            <ThemeSwatches config={selected.config} compact />
             <Text fw={500} size="sm" truncate>
               {selected.label}
             </Text>

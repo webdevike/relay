@@ -5,6 +5,7 @@ import {
   THEME_BACKGROUND_KINDS as BACKGROUND_KINDS,
   THEME_CHAT_LAYOUTS as CHAT_LAYOUTS,
   THEME_EFFECTS as EFFECTS,
+  THEME_INPUT_STYLES as INPUT_STYLES,
   THEME_LABEL_STYLES as LABEL_STYLES,
   THEME_MOTION_LEVELS as MOTION_LEVELS,
   THEME_SCENES as SCENES,
@@ -13,8 +14,9 @@ import {
   THEME_SURFACES as SURFACE_STYLES,
 } from '@evaos/contract'
 import type { ColorScheme, SemanticColors } from '@relay/widget-runtime/theme'
-import { ANIM_SCENES, isAnimScene } from './anim'
+import { ANIM_SCENES } from './anim'
 import { mixHex, readableToward, worstBacking } from './readable'
+import { WALLPAPERS } from './wallpapers'
 
 /**
  * The shell look: what sits behind the window (background art and its effect), how the shell's
@@ -29,10 +31,6 @@ import { mixHex, readableToward, worstBacking } from './readable'
 
 export type SceneId = (typeof SCENES)[number]
 export const SCENE_LABELS: Record<SceneId, string> = {
-  forest: 'Forest Glass',
-  mecha: 'Mecha Hangar',
-  koi: 'Koi Pond',
-  dusk: 'Dusk Observatory',
   aurora: 'Aurora',
   creek: 'Creek',
   'glyph-rain': 'Glyph rain',
@@ -43,13 +41,17 @@ export const SCENE_LABELS: Record<SceneId, string> = {
   topo: 'Topo halftone',
 }
 
-/** Pictures that ship in the app: each scene's painted still (no motion), fitted like a photo. */
-export const STILLS: { value: string; label: string; scene: SceneId }[] = [
-  { value: 'still:forest', label: 'Greenhouse', scene: 'forest' },
-  { value: 'still:mecha', label: 'Hangar', scene: 'mecha' },
-  { value: 'still:koi', label: 'Mint pond', scene: 'koi' },
-  { value: 'still:dusk', label: 'Ridge at dusk', scene: 'dusk' },
-]
+/**
+ * Looks saved before the painted scenes were removed: each old scene (or its still) and where it
+ * went, the picture of the same subject or the koi pond shader scene.
+ */
+const RETIRED: Record<string, { kind: 'image'; image: string } | { kind: 'scene'; scene: SceneId }> =
+  {
+    forest: { kind: 'image', image: 'still:forest-glass' },
+    mecha: { kind: 'image', image: 'still:mecha-hangar' },
+    dusk: { kind: 'image', image: 'still:dusk-observatory' },
+    koi: { kind: 'scene', scene: 'koi-pond' },
+  }
 
 export type BackgroundKind = (typeof BACKGROUND_KINDS)[number]
 export const BACKGROUND_FITS = ['cover', 'contain', 'center', 'tile'] as const
@@ -95,12 +97,13 @@ export type MotionLevel = (typeof MOTION_LEVELS)[number]
 export type SpinnerStyle = (typeof SPINNERS)[number]
 export type PanelLayout = (typeof PANEL_LAYOUTS)[number]
 export type ChatLayout = (typeof CHAT_LAYOUTS)[number]
+export type InputStyle = (typeof INPUT_STYLES)[number]
 
 // A type alias, not an interface, so the config still fits the IPC contract's Record<string, unknown>.
 export type ShellLook = {
   background: {
     kind: BackgroundKind
-    /** `still:<scene>` (a bundled picture) or the absolute path of a copy in Relay's app data. */
+    /** `still:<id>` (a bundled picture, theme/wallpapers.ts) or the absolute path of a copy in Relay's app data. */
     image: string
     scene: SceneId
     /** Animated scenes move; off draws one frame. */
@@ -134,7 +137,7 @@ export type ShellLook = {
   /** A feathered blur column behind the chat's messages and composer while a background shows. */
   chatBackdrop: { enabled: boolean; blur: number; opacity: number }
   labels: LabelStyle
-  decorations: { hazardStripes: boolean; cornerBrackets: boolean }
+  decorations: { hazardStripes: boolean }
   /**
    * How a reply's thinking and tool calls show: `relay` as always, or `tree` (one collapsible
    * summary over a tree of steps, chat/ActivityTree.tsx) with its options.
@@ -147,13 +150,18 @@ export type ShellLook = {
    * `docked` (edge to edge); the chat on its pane's `card` or as `text` straight on the window.
    */
   layout: { panels: PanelLayout; chat: ChatLayout }
+  /**
+   * How the chat's composer draws (theme/input-styles.css): `relay` as always, `pill`, `minimal`,
+   * `card` or `bracketed`. Only its presentation changes; its contents and behaviour never do.
+   */
+  input: { style: InputStyle }
 }
 
 export const defaultLook: ShellLook = {
   background: {
     kind: 'none',
-    image: 'still:forest',
-    scene: 'forest',
+    image: 'still:forest-glass',
+    scene: 'aurora',
     motion: true,
     fit: 'cover',
     position: 'center',
@@ -180,10 +188,11 @@ export const defaultLook: ShellLook = {
   },
   chatBackdrop: { enabled: true, blur: 24, opacity: 0.55 },
   labels: 'normal',
-  decorations: { hazardStripes: false, cornerBrackets: false },
+  decorations: { hazardStripes: false },
   activity: { style: 'relay', collapsed: true, detail: true, connectors: true },
   motion: { level: 'relay', spinner: 'relay' },
   layout: { panels: 'relay', chat: 'card' },
+  input: { style: 'relay' },
 }
 
 const HEX = /^#[0-9a-fA-F]{6}$/
@@ -208,7 +217,6 @@ export function parseLook(value: unknown): ShellLook {
   const d = defaultLook
   const v = obj(value)
   const bg = obj(v['background'])
-  const anim = obj(bg['anim'])
   const fx = obj(v['effect'])
   const dither = obj(fx['dither'])
   const ascii = obj(fx['ascii'])
@@ -220,24 +228,44 @@ export function parseLook(value: unknown): ShellLook {
   const activity = obj(v['activity'])
   const motion = obj(v['motion'])
   const layout = obj(v['layout'])
+  const input = obj(v['input'])
   const colors = Array.isArray(dither['colors'])
     ? dither['colors'].filter((c): c is string => typeof c === 'string' && HEX.test(c)).slice(0, 8)
     : []
-  const image =
+  // A look saved with a retired painted scene (or its still) takes that scene's replacement.
+  const savedImage =
     typeof bg['image'] === 'string' && bg['image'] !== '' ? bg['image'] : d.background.image
+  const fromImage = savedImage.startsWith('still:') ? RETIRED[savedImage.slice(6)] : undefined
+  const fromScene = typeof bg['scene'] === 'string' ? RETIRED[bg['scene']] : undefined
+  const savedKind = pick(BACKGROUND_KINDS, bg['kind'], d.background.kind)
+  const moved = savedKind === 'image' ? fromImage : savedKind === 'scene' ? fromScene : undefined
+  const kind = moved?.kind ?? savedKind
+  const image =
+    moved?.kind === 'image'
+      ? moved.image
+      : fromImage
+        ? fromImage.kind === 'image'
+          ? fromImage.image
+          : d.background.image
+        : savedImage
   const charset =
     typeof ascii['charset'] === 'string' && ascii['charset'].length >= 2
       ? [...ascii['charset']].slice(0, 32).join('')
       : d.effect.ascii.charset
-  const scene = pick(SCENES, bg['scene'], d.background.scene)
-  // A shader scene saved without its settings starts from its own defaults.
-  const animBase = isAnimScene(scene)
-    ? { ...ANIM_SCENES[scene].defaults, palette: d.background.anim.palette }
-    : d.background.anim
-  const [sizeMin, sizeMax] = isAnimScene(scene) ? ANIM_SCENES[scene].sizeRange : [2, 28]
+  const scene =
+    moved?.kind === 'scene'
+      ? moved.scene
+      : fromScene?.kind === 'scene'
+        ? fromScene.scene
+        : pick(SCENES, bg['scene'], d.background.scene)
+  // A shader scene saved without its settings (or moved here from a retired one) starts from its
+  // own defaults.
+  const animBase = { ...ANIM_SCENES[scene].defaults, palette: d.background.anim.palette }
+  const anim = obj(moved?.kind === 'scene' ? null : bg['anim'])
+  const [sizeMin, sizeMax] = ANIM_SCENES[scene].sizeRange
   return {
     background: {
-      kind: pick(BACKGROUND_KINDS, bg['kind'], d.background.kind),
+      kind,
       image,
       scene,
       motion: bool(bg['motion'], d.background.motion),
@@ -289,7 +317,6 @@ export function parseLook(value: unknown): ShellLook {
     labels: pick(LABEL_STYLES, v['labels'], d.labels),
     decorations: {
       hazardStripes: bool(deco['hazardStripes'], d.decorations.hazardStripes),
-      cornerBrackets: bool(deco['cornerBrackets'], d.decorations.cornerBrackets),
     },
     activity: {
       style: pick(ACTIVITY_STYLES, activity['style'], d.activity.style),
@@ -304,6 +331,15 @@ export function parseLook(value: unknown): ShellLook {
     layout: {
       panels: pick(PANEL_LAYOUTS, layout['panels'], d.layout.panels),
       chat: pick(CHAT_LAYOUTS, layout['chat'], d.layout.chat),
+    },
+    input: {
+      // The composer's corner brackets were a decoration before input styles: a look saved with
+      // them on and no input style draws them as the bracketed style.
+      style: pick(
+        INPUT_STYLES,
+        input['style'],
+        deco['cornerBrackets'] === true ? 'bracketed' : d.input.style,
+      ),
     },
   }
 }
@@ -466,11 +502,13 @@ export function lookStyle(
   }
   if (text) {
     // The chat's pane is clear (its words sit on the window); a page shown there brings a panel.
+    // With neither art nor glass the window is its chrome color, where dimmed words fall under
+    // 4.5:1: the pane keeps its own fill and loses only its frame (look.css).
     Object.assign(vars, {
-      '--relay-pane-app': 'transparent',
       '--relay-page': glass || backdrop ? 'var(--relay-pane)' : colors.body,
       '--relay-page-filter': 'var(--relay-filter, none)',
     })
+    if (glass || backdrop) vars['--relay-pane-app'] = 'transparent'
   } else if (glass) {
     // The card is a clear tint (the words' column carries the rest); a page shown there brings
     // the glass panel, as on the clear Text pane.
@@ -553,7 +591,7 @@ export function clearedLookVars(
     ...defaultLook,
     background: { ...defaultLook.background, kind: 'scene' },
     surface: { ...defaultLook.surface, style: 'glass' },
-    decorations: { hazardStripes: true, cornerBrackets: true },
+    decorations: { hazardStripes: true },
     motion: { level: 'full', spinner: 'dots' },
   }
   // Any accent: only the names matter here.
@@ -595,7 +633,7 @@ export function lookAttributes(look: ShellLook): Record<string, string | undefin
     'data-look-chat-backdrop': backdrop && text && look.chatBackdrop.enabled ? 'on' : undefined,
     'data-look-labels': look.labels === 'mono' ? 'mono' : undefined,
     'data-look-hazard': look.decorations.hazardStripes ? 'on' : undefined,
-    'data-look-brackets': look.decorations.cornerBrackets ? 'on' : undefined,
+    'data-look-input': look.input.style === 'relay' ? undefined : look.input.style,
     'data-look-motion': look.motion.level === 'relay' ? undefined : look.motion.level,
     // Marks the element a look scope (look.css): its rules stop at a nested scope (the editor's
     // preview window), so each draws only its own look.
@@ -628,8 +666,11 @@ export function applyLook(
   }
 }
 
-/** The picture the look shows, as a URL an <img> loads (local copies through relay-media). */
+/**
+ * The picture the look shows, as a URL an <img> loads: a bundled picture from the app, his own
+ * copies through relay-media. Null for a bundled id that no longer ships.
+ */
 export function imageUrl(image: string): string | null {
-  if (image.startsWith('still:')) return null
+  if (image.startsWith('still:')) return WALLPAPERS.find((s) => s.value === image)?.url ?? null
   return `relay-media://media/?src=${encodeURIComponent(image)}`
 }

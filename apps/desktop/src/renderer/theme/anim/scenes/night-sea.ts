@@ -7,7 +7,7 @@ export const nightSea: AnimScene = {
   sizeRange: [2, 10],
   dither: true,
   lowres: true,
-  defaults: { speed: 1, density: 0.5, size: 4, levels: 6, dither: 'bayer', calm: 0.8 },
+  defaults: { speed: 1, density: 0.5, size: 4, levels: 6, dither: 'bayer', calm: 0.45 },
   frag: `
 void main() {
   vec2 f = fragPx();

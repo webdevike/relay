@@ -46,8 +46,9 @@ import {
   updateConfig,
   updateLook,
 } from '../theme/theme-config'
-import { STILLS, type AnimSettings, type ShellLook } from '../theme/look'
-import { ANIM_SCENES, isAnimScene, withScene } from '../theme/anim'
+import { type AnimSettings, type ShellLook } from '../theme/look'
+import { WALLPAPERS } from '../theme/wallpapers'
+import { ANIM_SCENES, withScene } from '../theme/anim'
 import { invoke } from '../ipc'
 import {
   setHarness,
@@ -130,9 +131,9 @@ type LookKey = Extract<
   | 'theme.chatBackdrop'
   | 'theme.labels'
   | 'theme.hazardStripes'
-  | 'theme.cornerBrackets'
   | 'theme.panels'
   | 'theme.chatLayout'
+  | 'theme.inputStyle'
   | 'theme.activityStyle'
   | 'theme.activityCollapsed'
   | 'theme.activityDetail'
@@ -175,8 +176,7 @@ const LOOK_SETTINGS: Record<LookKey, LookSetting> = {
     get: (l) => l.background.anim.size,
     // Kept within the current shader scene's own range.
     set: (l, value: number) => {
-      const id = l.background.scene
-      const [min, max] = isAnimScene(id) ? ANIM_SCENES[id].sizeRange : [2, 28]
+      const [min, max] = ANIM_SCENES[l.background.scene].sizeRange
       const size = Math.min(max, Math.max(min, value))
       return { ...l, background: { ...l.background, anim: { ...l.background.anim, size } } }
     },
@@ -224,13 +224,6 @@ const LOOK_SETTINGS: Record<LookKey, LookSetting> = {
       decorations: { ...l.decorations, hazardStripes },
     }),
   },
-  'theme.cornerBrackets': {
-    get: (l) => l.decorations.cornerBrackets,
-    set: (l, cornerBrackets: boolean) => ({
-      ...l,
-      decorations: { ...l.decorations, cornerBrackets },
-    }),
-  },
   'theme.activityStyle': {
     get: (l) => l.activity.style,
     set: (l, style: Look['activity']['style']) => ({ ...l, activity: { ...l.activity, style } }),
@@ -263,15 +256,20 @@ const LOOK_SETTINGS: Record<LookKey, LookSetting> = {
     get: (l) => l.layout.chat,
     set: (l, chat: Look['layout']['chat']) => ({ ...l, layout: { ...l.layout, chat } }),
   },
+  'theme.inputStyle': {
+    get: (l) => l.input.style,
+    set: (l, style: Look['input']['style']) => ({ ...l, input: { style } }),
+  },
 }
 
 const isLookKey = (key: AgentSettingKey): key is LookKey => Object.hasOwn(LOOK_SETTINGS, key)
 
-/** A picture setting: a bundled still as is, a path copied into Relay's app data first. */
+/** A picture setting: a bundled picture as is, a path copied into Relay's app data first. */
 async function pictureValue(value: string): Promise<string> {
   if (value.startsWith('still:')) {
-    if (!STILLS.some((s) => s.value === value)) {
-      fail('invalid-params', `No still ${value}; stills: ${STILLS.map((s) => s.value).join(', ')}`)
+    if (!WALLPAPERS.some((s) => s.value === value)) {
+      const known = WALLPAPERS.map((s) => s.value).join(', ')
+      fail('invalid-params', `No bundled picture ${value}; pictures: ${known}`)
     }
     return value
   }
@@ -431,7 +429,7 @@ function optionsOf(key: AgentSettingKey): readonly string[] | undefined {
   if (key === 'theme.radius') return ['xs', 'sm', 'md', 'lg', 'xl']
   if (key === 'chat.harness') return ['omp', 'claude']
   if (key === 'theme.background') return THEME_BACKGROUND_KINDS
-  if (key === 'theme.backgroundImage') return STILLS.map((s) => s.value)
+  if (key === 'theme.backgroundImage') return WALLPAPERS.map((s) => s.value)
   if (key === 'theme.backgroundScene') return THEME_SCENES
   if (key === 'theme.backgroundAnim.palette') return THEME_ANIM_PALETTES
   if (key === 'theme.backgroundAnim.dither') return THEME_ANIM_DITHERS

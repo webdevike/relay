@@ -1,4 +1,12 @@
-import { createContext, useContext, useEffect, useMemo, useRef, type ReactNode } from 'react'
+import {
+  createContext,
+  useContext,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  type ReactNode,
+} from 'react'
 import { createStore, useStore } from 'zustand'
 import {
   MantineProvider,
@@ -425,11 +433,22 @@ export function useLook() {
   return lookOf(config, scheme)
 }
 
-/** What the window's shell look draws with: the applied theme's look, scheme, colors, accent. */
+/**
+ * The applied theme as the window shows it: ThemeProvider renders a switch as a deferred,
+ * interruptible render (React slices it across frames), so this lags the store by that render.
+ */
+const ShownThemeContext = createContext<{ config: RelayThemeConfig; scheme: ColorScheme } | null>(
+  null,
+)
+
+/** What the window's shell look draws with: the shown theme's look, scheme, colors, accent. */
 export function useAppliedLook() {
+  const shown = useContext(ShownThemeContext)
   const config = useStore(themeStore, (s) => s.applied)
   const scheme = useStore(themeStore, (s) => s.colorScheme)
-  return lookOf(config, scheme)
+  const c = shown?.config ?? config
+  const sc = shown?.scheme ?? scheme
+  return useMemo(() => lookOf(c, sc), [c, sc])
 }
 
 /** Set by the editor's preview: components inside it follow the draft look, not the window's. */
@@ -484,10 +503,13 @@ function shellTheme(config: RelayThemeConfig): MantineThemeOverride {
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const config = useStore(themeStore, (s) => s.applied)
+  // A theme switch restyles the whole window: deferred, React renders it in slices between
+  // frames instead of one long task (a store update renders synchronously otherwise).
+  const config = useDeferredValue(useStore(themeStore, (s) => s.applied))
+  const scheme = useDeferredValue(useStore(themeStore, (s) => s.colorScheme))
   const mantineTheme = useMemo(() => shellTheme(config), [config])
   const resolver = useMemo<CSSVariablesResolver>(() => () => cssVariablesFor(config), [config])
-  const scheme = useStore(themeStore, (s) => s.colorScheme)
+  const shown = useMemo(() => ({ config, scheme }), [config, scheme])
   const body = config.semantic[scheme].body
   useEffect(() => {
     // Shell CSS and e2e read the scheme here; the window behind the renderer follows the body color.
@@ -499,7 +521,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, [config.focusRing])
   return (
     <MantineProvider theme={mantineTheme} cssVariablesResolver={resolver} forceColorScheme={scheme}>
-      {children}
+      <ShownThemeContext.Provider value={shown}>{children}</ShownThemeContext.Provider>
     </MantineProvider>
   )
 }

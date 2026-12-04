@@ -96,23 +96,25 @@ export function ThemeSection() {
         </Group>
         <ThemeApplyBar />
         <ThemeSaveBar />
-        <Tabs
-          value={tab}
-          onChange={(value) => value && setTab(value as ThemeControlsTab)}
-          styles={compactPillTabs}
-          variant="pills"
-        >
-          <Tabs.List>
-            <Tabs.Tab value="look">Look</Tabs.Tab>
-            <Tabs.Tab value="colors">Colors</Tabs.Tab>
-            <Tabs.Tab value="typography">Typography</Tabs.Tab>
-            <Tabs.Tab value="other">Other</Tabs.Tab>
-            <Tabs.Tab value="generate">Generate</Tabs.Tab>
-          </Tabs.List>
-        </Tabs>
-        <ScrollArea className="eva-theme-controls-scroll" scrollKey="theme-controls">
-          <ThemeControls tab={tab} />
-        </ScrollArea>
+        <div className="eva-theme-tabbed">
+          <Tabs
+            value={tab}
+            onChange={(value) => value && setTab(value as ThemeControlsTab)}
+            styles={compactPillTabs}
+            variant="pills"
+          >
+            <Tabs.List>
+              <Tabs.Tab value="look">Look</Tabs.Tab>
+              <Tabs.Tab value="colors">Colors</Tabs.Tab>
+              <Tabs.Tab value="typography">Typography</Tabs.Tab>
+              <Tabs.Tab value="other">Other</Tabs.Tab>
+              <Tabs.Tab value="generate">Generate</Tabs.Tab>
+            </Tabs.List>
+          </Tabs>
+          <ScrollArea className="eva-theme-controls-scroll" scrollKey="theme-controls">
+            <ThemeControls tab={tab} />
+          </ScrollArea>
+        </div>
       </aside>
       <ScrollArea
         className="eva-theme-content"
@@ -135,27 +137,23 @@ function ThemeApplyBar() {
   const { applyTheme, pending, revertTheme } = useThemeConfig()
   return (
     <Group className="eva-theme-save-row" gap="xs" data-testid="theme-apply-bar">
-      <Text size="xs" c="dimmed" className="eva-theme-save-state" data-testid="theme-apply-state">
+      <Text
+        size="xs"
+        className="eva-theme-save-state eva-theme-apply-state"
+        data-testid="theme-apply-state"
+      >
         {pending ? 'Previewing, not applied' : 'Shown in the window'}
       </Text>
-      <Button
-        size="xs"
-        variant="default"
-        disabled={!pending}
-        data-testid="theme-revert"
-        onClick={revertTheme}
-      >
-        Revert
-      </Button>
-      <Button
-        size="xs"
-        variant="filled"
-        disabled={!pending}
-        data-testid="theme-apply"
-        onClick={applyTheme}
-      >
-        Apply
-      </Button>
+      {pending ? (
+        <>
+          <Button size="xs" variant="default" data-testid="theme-revert" onClick={revertTheme}>
+            Revert
+          </Button>
+          <Button size="xs" variant="filled" data-testid="theme-apply" onClick={applyTheme}>
+            Apply
+          </Button>
+        </>
+      ) : null}
     </Group>
   )
 }

@@ -1,15 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { motionOff, onMotionGate, pageHidden } from '../assistants/motion-gate'
 import type { ColorScheme, SemanticColors } from '@relay/widget-runtime/theme'
-import { ANIM_SCENES, animSettings, isAnimScene } from './anim'
+import { ANIM_SCENES, animSettings } from './anim'
 import { playAnim } from './anim/player'
 import { EffectRenderer } from './effects'
 import { imageUrl, type ShellLook } from './look'
-import { createScene, paintStill } from './scenes'
 import { readableWash, sampleArt } from './readable'
 
 /**
- * The look's background layer: a bundled still, his own picture or an animated scene, fitted,
+ * The look's background layer: a bundled picture, his own picture or an animated scene, fitted,
  * blurred and dimmed, optionally through the WebGL effect. Behind the whole window (`fixed`) or
  * filling the theme editor's preview window. Cheap by construction: a picture draws once; a scene
  * or animated glyphs redraw on a throttled clock (30 fps, 20 with an effect) and stop while the
@@ -19,11 +18,6 @@ import { readableWash, sampleArt } from './readable'
  * (`--relay-need`), so the picture still shows around the words.
  */
 
-type Source = HTMLCanvasElement | HTMLImageElement
-
-const STILL_W = 2400
-const STILL_H = 1500
-const stills = new Map<string, HTMLCanvasElement>()
 const images = new Map<string, Promise<HTMLImageElement | null>>()
 const renderers = new WeakMap<HTMLCanvasElement, EffectRenderer>()
 /** A shader scene's own WebGL canvas under an effect, one per effect canvas (as its renderer). */
@@ -36,12 +30,16 @@ function animSource(el: HTMLCanvasElement): HTMLCanvasElement {
   }
   return source
 }
-/** The most the art's own dim washes it toward the body color: past it the picture is gone. */
-const ART_WASH = 0.55
-/** The most the surfaces over the art (glass, text backdrop) add to its wash, per scheme: a dark
- * plate over light art reads as a slab sooner than a light column over dark art (0.6 still left a
- * dark plate on Koi Pond dark), while lower in light washes dark art (Mecha Hangar) to fog. */
-const NEED_MAX: Record<ColorScheme, number> = { light: 0.6, dark: 0.45 }
+/**
+ * The most the art's own dim washes it toward the body color, per scheme. Low, so the picture
+ * keeps its colour and depth (a dark painting under a light scheme stays a painting, not fog):
+ * the words get what they need from the frosted surfaces under them instead.
+ */
+const ART_WASH: Record<ColorScheme, number> = { light: 0.2, dark: 0.35 }
+/** The most the surfaces over the art (glass panels, the feathered text backdrop) add to its
+ * wash, per scheme: frosted light glass over dark art, as a light desktop over a dark wallpaper.
+ * Past it the art washes itself. */
+const NEED_MAX: Record<ColorScheme, number> = { light: 0.88, dark: 0.7 }
 /** The wash the scheme's dimmed text needs on the art (readable.ts): bare, and seen through a blur. */
 type Wash = { sharp: number; soft: number }
 /** Before an art's first measure: as much as readableWash ever asks. */
@@ -70,22 +68,27 @@ function loadImage(url: string): Promise<HTMLImageElement | null> {
   if (!p) {
     p = new Promise((resolve) => {
       const img = new Image()
-      // relay-media answers with CORS, so the effect may read the pixels.
-      img.crossOrigin = 'anonymous'
-      img.onload = () => resolve(img)
-      img.onerror = () => {
-        images.delete(url)
-        resolve(null)
-      }
+      // relay-media answers with CORS, so the effect and the wash may read the pixels; bundled
+      // pictures come from the app itself.
+      if (url.startsWith('relay-media:')) img.crossOrigin = 'anonymous'
       img.src = url
+      // Decoded off the main thread before it draws (a 2560px JPEG decoded in drawImage would take
+      // the frame the look lands in).
+      img.decode().then(
+        () => resolve(img),
+        () => {
+          images.delete(url)
+          resolve(null)
+        },
+      )
     })
     images.set(url, p)
   }
   return p
 }
 
-/** The picture for an image background: a painted still (cached) or his own file once loaded. */
-function usePicture(look: ShellLook): Source | null {
+/** The picture for an image background (bundled or his own), once loaded. */
+function usePicture(look: ShellLook): HTMLImageElement | null {
   const { kind, image } = look.background
   const [loaded, setLoaded] = useState<{ url: string; img: HTMLImageElement | null } | null>(null)
   const url = kind === 'image' ? imageUrl(image) : null
@@ -97,15 +100,7 @@ function usePicture(look: ShellLook): Source | null {
       live = false
     }
   }, [url])
-  if (kind !== 'image') return null
-  if (url) return loaded?.url === url ? loaded.img : null
-  const scene = image.slice('still:'.length)
-  let still = stills.get(scene)
-  if (!still && (scene === 'forest' || scene === 'mecha' || scene === 'koi' || scene === 'dusk')) {
-    still = paintStill(scene, STILL_W, STILL_H, 1)
-    stills.set(scene, still)
-  }
-  return still ?? null
+  return url && loaded?.url === url ? loaded.img : null
 }
 
 /** The host's size, settled: a resize redraws (and repaints a scene's static layer) once it rests. */
@@ -136,7 +131,7 @@ function useSettledSize(ref: React.RefObject<HTMLElement | null>): { w: number; 
 
 function drawFitted(
   g: CanvasRenderingContext2D,
-  img: Source,
+  img: HTMLImageElement,
   W: number,
   H: number,
   dpr: number,
@@ -183,7 +178,7 @@ export function LookBackdrop({
   // The app's motion setting and the system's reduced motion (assistants/motion-gate).
   const motionAllowed = useSyncExternalStore(onMotionGate, () => !motionOff())
   const bg = look.background
-  const animScene = bg.kind === 'scene' && isAnimScene(bg.scene) ? ANIM_SCENES[bg.scene] : null
+  const animScene = bg.kind === 'scene' ? ANIM_SCENES[bg.scene] : null
   // Plain values for the drawing effect's dependencies: a look edit makes new objects every time.
   const lookKey = JSON.stringify([
     bg.kind,
@@ -219,7 +214,7 @@ export function LookBackdrop({
   const bare = look.layout.chat === 'text' && !look.chatBackdrop.enabled
   const dim = Math.max(
     bg.dim,
-    bare ? wash.sharp : Math.min(wash.sharp, ART_WASH),
+    bare ? wash.sharp : Math.min(wash.sharp, ART_WASH[scheme]),
     1 - (1 - wash.soft) / (1 - NEED_MAX[scheme]),
   )
   const need = wash.soft > dim ? 1 - (1 - wash.soft) / (1 - dim) : 0
@@ -236,8 +231,8 @@ export function LookBackdrop({
     const el = canvas.current
     const hostEl = host.current
     if (!el || !hostEl || !size || (bg.kind === 'image' && !picture)) return
-    // The art builds after the frame that applies the look (a cold scene paints its static layer
-    // and first frame, which would otherwise land in the same frame as the theme switch).
+    // The art builds after the frame that applies the look (a cold scene compiles its shader and
+    // draws its first frame, which would otherwise land in the same frame as the theme switch).
     const begin = (): (() => void) | undefined => {
       // Effects work at CSS-pixel resolution (they are pixel art anyway); plain art at up to 2x; a
       // low-res shader scene at one buffer pixel per art pixel, upscaled pixelated by the browser.
@@ -279,8 +274,6 @@ export function LookBackdrop({
       const fxColors = { accent, text: colors.text, body: colors.body }
       // Settings > Theme > Respect reduced motion, the system setting and the look's own Motion off.
       const motion = motionAllowed && look.motion.level !== 'off'
-      const painted = bg.kind === 'scene' && !isAnimScene(bg.scene) ? bg.scene : null
-      const scene = painted && cg ? createScene(painted, size.w, size.h, dpr) : null
       const animLive = anim !== null && motion && bg.motion && anim.speed > 0
       const player =
         animScene && anim
@@ -307,19 +300,23 @@ export function LookBackdrop({
       }
       const t0 = performance.now()
       let last = t0
-      const frame = (): void => {
+      const frame = (): boolean => {
         const now = performance.now()
         const t = (now - t0) / 1000
         const dt = Math.min(0.05, (now - last) / 1000)
         last = now
-        if (player) player.frame(dt)
-        else if (scene && cg) scene.draw(cg, t, dt)
+        // A cold shader scene draws nothing until its compile is done (renderer.ts `ready`).
+        if (player && !player.frame(dt)) return false
         renderer?.render(compose, look, fxColors, t)
+        return true
       }
-      frame()
-      setDrawn(true)
-      // Sampled from what shows (after the effect), unless this art's wash is known already.
-      if (!washes.has(washKey)) {
+      let shown = false
+      // The art fades in with its first drawn frame, then is sampled from what shows (after the
+      // effect), unless this art's wash is known already.
+      const show = (): void => {
+        shown = true
+        setDrawn(true)
+        if (washes.has(washKey)) return
         void sampleArt(el).then((art) => {
           // Measured against the quietest text (dimmed: labels, status, placeholders); the body
           // text, stronger, then reads with room to spare.
@@ -339,24 +336,26 @@ export function LookBackdrop({
           if (!cancelled) setMeasured({ key: washKey, art: artKey, wash: w })
         })
       }
+      if (frame()) show()
       const animated =
         motion &&
-        ((scene !== null && bg.motion) ||
-          (player !== null && animLive) ||
+        ((player !== null && animLive) ||
           (renderer !== null && look.effect.kind === 'ascii' && look.effect.ascii.animate))
-      if (!animated) return () => player?.dispose()
+      if (!animated && shown) return () => player?.dispose()
       // Paced on rAF: a frame lands on a vsync, so it draws once at least the interval (less a few
       // ms of vsync jitter) has passed, at 30 fps (20 with an effect) on any refresh rate. Paused
-      // while the page cannot be seen (hidden or minimized window).
+      // while the page cannot be seen (hidden or minimized window). A still runs the loop only
+      // until its first frame is drawn.
       const interval = 1000 / (renderer ? 20 : 30) - 4
       let raf = 0
       let drewAt = performance.now()
       const tick = (now: number): void => {
         raf = 0
         if (pageHidden()) return
-        if (now - drewAt >= interval) {
+        if (!shown || now - drewAt >= interval) {
           drewAt = now
-          frame()
+          if (frame() && !shown) show()
+          if (shown && !animated) return
         }
         raf = requestAnimationFrame(tick)
       }
