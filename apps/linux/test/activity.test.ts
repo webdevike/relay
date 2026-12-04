@@ -1,3 +1,6 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { AgentSession, Artifact, CanvasRoomInfo, ServerMessage } from "@relay/protocol";
 import { ACTIVITY_POLL_MS, ACTIVITY_SETTLE_MS, ActivityService, type ActivityServiceDeps } from "../src/activity/service";
@@ -108,7 +111,7 @@ interface Rig {
   tick(ms: number): Promise<void>;
 }
 
-function rig(): Rig {
+function rig(runs: string | null = null): Rig {
   const timers: { at: number; fn: () => void }[] = [];
   const r: Rig = {
     sent: [],
@@ -147,6 +150,7 @@ function rig(): Rig {
       },
     },
     log: (line) => r.logs.push(line),
+    runs,
   };
   Object.assign(r, { service: new ActivityService(deps) });
   return r;
@@ -214,5 +218,40 @@ describe("ActivityService", () => {
     r.service.get();
     await r.tick(0);
     expect(r.sent).toHaveLength(2);
+  });
+
+  it("ends a worker session failed when its agent-session run failed, timed out or was stopped, read once the record settles", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "activity-runs-"));
+    const record = (id: string, sessionFile: string, state: string, note?: string): void =>
+      writeFileSync(join(dir, `${id}.json`), JSON.stringify({ id, owner: "astra", title: id, state, note, sessionFile }));
+    record("run-late", "/s/late.jsonl", "running");
+    record("run-ok", "/s/ok.jsonl", "done");
+    record("run-stopped", "/s/stopped.jsonl", "stopped", "stopped");
+    const r = rig(dir);
+    r.sessions = [
+      session({ id: "late", status: "working", owner: "astra", sessionFile: "/s/late.jsonl" }),
+      session({ id: "ok", status: "working", owner: "astra", sessionFile: "/s/ok.jsonl" }),
+      session({ id: "stopped", status: "working", owner: "astra", sessionFile: "/s/stopped.jsonl" }),
+      session({ id: "auto", status: "working", owner: "astra", sessionFile: "/s/auto.jsonl" }),
+    ];
+    r.service.start();
+    await r.tick(ACTIVITY_SETTLE_MS);
+    r.sessions = [];
+    r.service.poke();
+    await r.tick(ACTIVITY_SETTLE_MS);
+    const states = (): string[][] => r.service.snapshot().map((i) => [i.id, i.status, i.intent]).sort();
+    // The supervisor writes "late"'s end just after its session left: done until then.
+    expect(states()).toEqual([
+      ["session:auto", "done", ""],
+      ["session:late", "done", ""],
+      ["session:ok", "done", ""],
+      ["session:stopped", "failed", "Was stopped"],
+    ]);
+    record("run-late", "/s/late.jsonl", "timeout", "hit its 90m limit");
+    await r.tick(ACTIVITY_POLL_MS);
+    await r.tick(ACTIVITY_SETTLE_MS);
+    expect(states()).toContainEqual(["session:late", "failed", "Timed out: hit its 90m limit"]);
+    expect(r.sent.at(-1)?.items.find((i) => i.id === "session:late")?.status).toBe("failed");
+    r.service.stop();
   });
 });

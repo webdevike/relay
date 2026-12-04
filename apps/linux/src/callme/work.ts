@@ -67,6 +67,29 @@ export function runningRuns(dir: string, owner: string): RunRecord[] {
     });
 }
 
+/** The run whose current transcript is `file`, newest run first; null when no run has it (a worker started another way). */
+export function runOfTranscript(dir: string, file: string): RunRecord | null {
+  let names: string[];
+  try {
+    names = readdirSync(dir).filter((name) => name.endsWith(".json"));
+  } catch {
+    return null;
+  }
+  for (const name of names.sort().reverse()) {
+    const run = readRun(dir, name.slice(0, -".json".length));
+    if (run !== null && run.sessionFile === file) return run;
+  }
+  return null;
+}
+
+/** What a run that failed, timed out or was stopped says of it ("Timed out: hit its 90m limit"); null otherwise. */
+export function runFailure(run: RunRecord): string | null {
+  if (run.state !== "failed" && run.state !== "timeout" && run.state !== "stopped") return null;
+  const said = FAILED_RUN[run.state];
+  const line = said.charAt(0).toUpperCase() + said.slice(1);
+  return clip(run.note && run.note !== run.state ? `${line}: ${run.note}` : line, 400);
+}
+
 /** The last assistant reply in an omp transcript, cut to MAX_RESULT; "" when there is none. */
 export function lastReply(file: string): string {
   let fd: number;

@@ -933,6 +933,7 @@ function serve(
     },
     clock: systemClock,
     log,
+    runs: agentHome === null ? null : runsDir(agentHome),
   });
   // Jobs and state go out long after `server` below is initialised.
   // A call transcribed live holds new Studio GPU jobs until it ends; `meetings` exists by the time Studio asks.
