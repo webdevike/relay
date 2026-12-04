@@ -1,3 +1,4 @@
+import { WALLPAPERS } from '../theme/wallpapers'
 import { useState, type ChangeEvent, type ReactNode } from 'react'
 import {
   ActionIcon,
@@ -23,7 +24,6 @@ import {
   BACKGROUND_POSITIONS,
   EFFECT_LABELS,
   SCENE_LABELS,
-  STILLS,
   type AnimDither,
   type AnimPalette,
   type AnimSettings,
@@ -285,7 +285,7 @@ function BackgroundControls({ look }: { look: Look }) {
     updateLook((l) => ({ ...l, background: { ...l.background, ...patch } }))
   const own = !bg.image.startsWith('still:')
   const pictures = [
-    ...STILLS.map((s) => ({ value: s.value, label: s.label })),
+    ...WALLPAPERS.map((s) => ({ value: s.value, label: s.label })),
     ...(own ? [{ value: bg.image, label: 'Your picture' }] : []),
   ]
   const choose = async (): Promise<void> => {
