@@ -139,6 +139,19 @@ export interface RelayChoice {
   description: string | null
 }
 
+/**
+ * A row of a subscribed session's conversation as its omp's Relay bridge keeps it, in the order omp
+ * took them: a prompt or a reply. `at` is omp's timestamp of the message (the session file's too),
+ * null for a reply known only from an update.
+ */
+export interface LiveRow {
+  id: string
+  role: 'user' | 'assistant'
+  text: string
+  at: number | null
+  streaming: boolean
+}
+
 export interface RelayQuestion {
   id: string
   question: string
@@ -325,6 +338,7 @@ const MessageSchema = z.object({
   role: text,
   text,
   streaming: z.boolean().catch(false),
+  at: z.number().nullable().catch(null).default(null),
 })
 const ConversationSchema = z.object({ sessionId: text, messages: list, append: list })
 const UpdateSchema = z.object({
@@ -478,6 +492,11 @@ export type FeedEvent =
   | { kind: 'pin'; retry: boolean }
   /** A remote Relay Host paired this app: keep `secret` for every later connection. */
   | { kind: 'paired'; secret: Uint8Array }
+  /**
+   * A subscribed session's prompts and replies, the whole conversation on subscribe (`whole`) or
+   * those appended; the session file has the rest of what the bridge sends (tool rows).
+   */
+  | { kind: 'conversation'; session: string; rows: LiveRow[]; whole: boolean }
   /** The text so far of an assistant message in a subscribed session; final once `streaming` is false. */
   | { kind: 'stream'; session: string; id: string; text: string; streaming: boolean }
   /** A subscribed session is blocked on these questions. */
@@ -667,22 +686,19 @@ export class Feed {
         events.push(this.list())
         break
       }
-      // The conversation on subscribe and each append after it: only a reply still streaming is
-      // news here; the session file has the rest.
       case 'agent.conversation':
       case 'agent.messages': {
         const c = ConversationSchema.parse(f)
+        const rows: LiveRow[] = []
         for (const raw of f.t === 'agent.messages' ? c.append : c.messages) {
           const m = MessageSchema.safeParse(raw).data
-          if (m?.role !== 'assistant' || !m.streaming) continue
-          events.push({
-            kind: 'stream',
-            session: c.sessionId,
-            id: m.id,
-            text: m.text,
-            streaming: true,
-          })
+          const role = m?.role === 'user' ? 'user' : m?.role === 'assistant' ? 'assistant' : null
+          if (!m || role === null) continue
+          rows.push({ id: m.id, role, text: m.text, at: m.at, streaming: m.streaming })
         }
+        const whole = f.t === 'agent.conversation'
+        if (whole || rows.length > 0)
+          events.push({ kind: 'conversation', session: c.sessionId, rows, whole })
         break
       }
       case 'agent.message.update': {

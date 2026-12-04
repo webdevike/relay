@@ -287,7 +287,14 @@ describe('Relay feed', () => {
       at: 1,
       ...(streaming === undefined ? {} : { streaming }),
     })
-    // Settled messages and anything but the assistant are the file's business.
+    const row = (id: string, role: string, text: string, streaming = false) => ({
+      id,
+      role,
+      text,
+      at: 1,
+      streaming,
+    })
+    // Prompts and replies with omp's timestamp, in omp's order; tool rows are the file's business.
     expect(
       feed.receive({
         t: 'agent.conversation',
@@ -295,11 +302,23 @@ describe('Relay feed', () => {
         rev: 0,
         messages: [
           msg('u', 'user', 'hi'),
+          msg('t', 'tool', 'bash'),
           msg('a1', 'assistant', 'done'),
           msg('a2', 'assistant', 'Wor', true),
         ],
       }).events,
-    ).toEqual([{ kind: 'stream', session: 's', id: 'a2', text: 'Wor', streaming: true }])
+    ).toEqual([
+      {
+        kind: 'conversation',
+        session: 's',
+        whole: true,
+        rows: [
+          row('u', 'user', 'hi'),
+          row('a1', 'assistant', 'done'),
+          row('a2', 'assistant', 'Wor', true),
+        ],
+      },
+    ])
     expect(
       feed.receive({
         t: 'agent.messages',
@@ -307,7 +326,14 @@ describe('Relay feed', () => {
         rev: 1,
         append: [msg('a3', 'assistant', '', true)],
       }).events,
-    ).toEqual([{ kind: 'stream', session: 's', id: 'a3', text: '', streaming: true }])
+    ).toEqual([
+      {
+        kind: 'conversation',
+        session: 's',
+        whole: false,
+        rows: [row('a3', 'assistant', '', true)],
+      },
+    ])
     expect(
       feed.receive({
         t: 'agent.message.update',

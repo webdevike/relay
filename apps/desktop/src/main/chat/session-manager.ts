@@ -40,16 +40,18 @@ import {
   turnCommand,
   type RelayImage,
 } from '../relay/commands'
-import type { RelaySession } from '../relay/feed'
+import type { LiveRow, RelaySession } from '../relay/feed'
 import {
   answerFor,
   blockerDialog,
   dialogRowId,
   promptCount,
   remoteRows,
+  takeRows,
+  unfiled,
+  updateRow,
   type Blocker,
   type SentPrompt,
-  type Stream,
   MINI_STARTING_TEXT,
   STARTING_TEXT,
 } from './remote'
@@ -226,7 +228,8 @@ export class SessionManager {
   private remembered = new Map<string, string>()
   // Relay's side of the sessions this app reads but does not run (native RelayFeed).
   private subscribed = new Set<string>()
-  private streams = new Map<string, Stream>()
+  /** Each subscribed session's prompts and replies as its Relay bridge has them, past what its file has. */
+  private lives = new Map<string, LiveRow[]>()
   /** The question or approval each subscribed session is blocked on. */
   private blockers = new Map<string, Blocker>()
   /** Cards answered here whose answer Relay has not confirmed yet, with what their row says after. */
@@ -844,7 +847,7 @@ export class SessionManager {
         dialog,
         prompts: r.prompts,
         starting,
-        stream: live === null ? null : (this.streams.get(live) ?? null),
+        live: live === null ? [] : (this.lives.get(live) ?? []),
       }),
     )
     const running = r.away?.status === 'working'
@@ -904,7 +907,7 @@ export class SessionManager {
     for (const id of this.subscribed) {
       if (want.has(id)) continue
       relay.unsubscribe(id)
-      this.streams.delete(id)
+      this.lives.delete(id)
       this.blockers.delete(id)
     }
     for (const id of want) if (!this.subscribed.has(id)) relay.subscribe(id)
@@ -913,8 +916,8 @@ export class SessionManager {
 
   private onRelayChange(): void {
     if (!this.relayUp()) {
-      // Down: what Relay said about streams, questions and approvals no longer holds.
-      this.streams.clear()
+      // Down: what Relay said about replies, questions and approvals no longer holds.
+      this.lives.clear()
       this.blockers.clear()
     }
     for (const pane of this.panes.values()) this.syncRemote(pane)
@@ -926,7 +929,13 @@ export class SessionManager {
     if (!this.subscribed.has(e.session)) return
     switch (e.kind) {
       case 'stream':
-        this.streams.set(e.session, { id: e.id, text: e.text, streaming: e.streaming })
+        this.lives.set(
+          e.session,
+          updateRow(this.lives.get(e.session) ?? [], e.id, e.text, e.streaming),
+        )
+        break
+      case 'conversation':
+        this.lives.set(e.session, takeRows(this.lives.get(e.session) ?? [], e.rows, e.whole))
         break
       case 'ask':
         this.blockers.set(e.session, { kind: 'ask', ask: e.ask })
@@ -1023,10 +1032,9 @@ export class SessionManager {
       r.notes = []
       // A prompt sent from here shows until the file has one more of it than when it was sent.
       r.prompts = r.prompts.filter((p) => promptCount(r.history, p.row.text) <= p.baseline)
-      // The file has the streamed reply now (native drops a finished stream on reread).
-      if (r.session !== null && this.streams.get(r.session)?.streaming === false) {
-        this.streams.delete(r.session)
-      }
+      // What the file has now leaves Relay's rows (a reply shows once, as the file's row).
+      const live = r.away ? this.lives.get(r.away.id) : undefined
+      if (r.away && live) this.lives.set(r.away.id, unfiled(live, r.history))
     }
     const meta = pane.reducer.setMeta({
       model: parsed.meta.model,
