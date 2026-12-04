@@ -62,6 +62,11 @@ html[data-eva-motion='off'] :is(.relay-backdrop-art, .relay-backdrop-dim) {
   :scope[data-look-backdrop] > .eva-footer {
     background: linear-gradient(to top, var(--relay-footer) 80%, transparent);
   }
+  /* Docked panes sit flush on the footer strip: its scrim runs full height, so a pane's tint never
+     ends on a band of bare art. */
+  :scope[data-look-backdrop][data-look-panels='docked'] > .eva-footer {
+    background: var(--relay-footer);
+  }
   :scope[data-look-backdrop] .eva-usage-item[data-level='warn'] {
     color: var(--relay-warn-ink, var(--eva-c-warning));
   }
