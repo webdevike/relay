@@ -132,10 +132,12 @@
   color: var(--eva-c-muted-foreground);
 }
 
-/* A pane holding app tabs: tabs on the shell background, the content a bordered card. */
+/* A pane holding app tabs: tabs on the shell background, the content a bordered card. The shell
+   look (theme/look.ts) sets the --relay-* surface tokens; without one every value is as before. */
 .dockview-theme-relay .dv-groupview[data-pane-kind='app'] > .dv-content-container {
   box-sizing: border-box;
-  background: var(--eva-c-background);
+  background: var(--relay-pane-app, var(--eva-c-background));
+  backdrop-filter: var(--relay-pane-app-filter, none);
   border: 1px solid var(--eva-c-border);
   border-radius: var(--eva-card-radius);
   overflow: hidden;
@@ -153,7 +155,8 @@
   box-sizing: border-box;
   padding: 0 var(--eva-gap) 0 var(--mantine-spacing-sm);
   gap: var(--eva-gap);
-  background: var(--eva-c-background);
+  background: var(--relay-pane, var(--eva-c-background));
+  backdrop-filter: var(--relay-filter, none);
   border: 1px solid var(--eva-c-border);
   border-bottom-color: var(--eva-c-border);
   border-radius: var(--eva-card-radius) var(--eva-card-radius) 0 0;
@@ -167,7 +170,8 @@
 }
 .dockview-theme-relay .dv-groupview[data-pane-kind='tool'] > .dv-content-container {
   box-sizing: border-box;
-  background: var(--eva-c-background);
+  background: var(--relay-pane, var(--eva-c-background));
+  backdrop-filter: var(--relay-filter, none);
   border: 1px solid var(--eva-c-border);
   border-top: 0;
   border-radius: 0 0 var(--eva-card-radius) var(--eva-card-radius);
@@ -205,6 +209,11 @@
 .eva-app-panel > .eva-chat {
   min-width: 0;
   flex: 1;
+}
+/* A page in an app pane: over a background the chat's pane is clear, so a page brings its own. */
+.eva-app-panel[data-app-kind='page'] {
+  background: var(--relay-page, none);
+  backdrop-filter: var(--relay-page-filter, none);
 }
 .eva-tab-content {
   flex: 1;

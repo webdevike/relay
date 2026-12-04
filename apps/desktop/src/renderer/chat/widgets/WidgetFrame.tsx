@@ -1,7 +1,7 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 import { parseFrameMessage } from '@relay/widget-runtime/frame'
-import { themeStore, useColorScheme } from '../../theme/theme-config'
+import { themeStore, useColorScheme, widgetConfig } from '../../theme/theme-config'
 import { openLink } from '../../navigation/open-link'
 import { AssistantSend, useWidgetActions } from './actions'
 import { frameThemeFor, frameUrl, type FrameRuntime } from './frame-theme'
@@ -58,7 +58,7 @@ export function WidgetFrame({
   const url = useMemo(() => {
     const theme = frameThemeFor(config, scheme)
     return runtime === 'mantine'
-      ? frameUrl('mantine', code, theme, config, fill)
+      ? frameUrl('mantine', code, theme, widgetConfig(config), fill)
       : frameUrl('html', code, theme)
   }, [runtime, code, config, scheme, fill])
   const frame = useRef<HTMLIFrameElement>(null)

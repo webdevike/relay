@@ -264,6 +264,13 @@ export const THEME_PRIMARY_COLORS = [
   'orange',
 ] as const
 
+/** Settings > Theme > Look: the shell's background, its effect, surfaces and label style. */
+export const THEME_BACKGROUND_KINDS = ['none', 'image', 'scene'] as const
+export const THEME_SCENES = ['forest', 'mecha', 'koi', 'dusk'] as const
+export const THEME_EFFECTS = ['none', 'dither', 'ascii', 'pixelate', 'crt'] as const
+export const THEME_SURFACES = ['solid', 'glass'] as const
+export const THEME_LABEL_STYLES = ['normal', 'mono'] as const
+
 const Hex = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'a #rrggbb color')
 
 export interface AgentSettingSpec {
@@ -318,6 +325,88 @@ const FIXED_SETTINGS = {
       .min(1)
       .max(200)
       .regex(/^[\w\s,"'-]+$/, 'a CSS font-family list'),
+  },
+  'theme.background': {
+    title: 'Background',
+    description:
+      'What shows behind the whole window: none (the plain window), image (theme.backgroundImage) or an animated scene (theme.backgroundScene).',
+    section: 'Theme',
+    value: z.enum(THEME_BACKGROUND_KINDS),
+  },
+  'theme.backgroundImage': {
+    title: 'Background picture',
+    description:
+      'The picture an image background shows: a bundled still (still:forest, still:mecha, still:koi, still:dusk) or the path of a png, jpg, webp, gif or avif on this Mac, which Relay copies into its app data.',
+    section: 'Theme',
+    value: z.string().trim().min(1).max(4096),
+  },
+  'theme.backgroundScene': {
+    title: 'Background scene',
+    description:
+      'The animated scene a scene background shows: forest (Forest Glass), mecha (Mecha Hangar), koi (Koi Pond) or dusk (Dusk Observatory).',
+    section: 'Theme',
+    value: z.enum(THEME_SCENES),
+  },
+  'theme.backgroundDim': {
+    title: 'Background dim',
+    description: 'How much the background fades toward the page color, 0 to 0.9.',
+    section: 'Theme',
+    value: z.number().min(0).max(0.9),
+  },
+  'theme.backgroundBlur': {
+    title: 'Background blur',
+    description: 'Blur on the background itself, 0 to 40 px.',
+    section: 'Theme',
+    value: z.number().min(0).max(40),
+  },
+  'theme.backgroundEffect': {
+    title: 'Background effect',
+    description:
+      'A GPU effect on the background only: none, dither, ascii, pixelate or crt (its finer controls are in the editor).',
+    section: 'Theme',
+    value: z.enum(THEME_EFFECTS),
+  },
+  'theme.surface': {
+    title: 'Panels',
+    description: 'How panels draw: solid (as always) or glass (tinted, see-through, blurred).',
+    section: 'Theme',
+    value: z.enum(THEME_SURFACES),
+  },
+  'theme.surfaceOpacity': {
+    title: 'Glass opacity',
+    description: 'How opaque glass panels are, 0.2 to 1.',
+    section: 'Theme',
+    value: z.number().min(0.2).max(1),
+  },
+  'theme.surfaceBlur': {
+    title: 'Glass blur',
+    description: 'Blur behind glass panels, 0 to 40 px.',
+    section: 'Theme',
+    value: z.number().min(0).max(40),
+  },
+  'theme.chatBackdrop': {
+    title: 'Text backdrop',
+    description: 'A soft blurred column behind the chat text whenever a background shows.',
+    section: 'Theme',
+    value: z.boolean(),
+  },
+  'theme.labels': {
+    title: 'Section labels',
+    description: 'Section label style: normal, or mono (uppercase monospace).',
+    section: 'Theme',
+    value: z.enum(THEME_LABEL_STYLES),
+  },
+  'theme.hazardStripes': {
+    title: 'Hazard stripes',
+    description: 'Accent and black hazard stripes along the window top and bottom.',
+    section: 'Theme',
+    value: z.boolean(),
+  },
+  'theme.cornerBrackets': {
+    title: 'Composer brackets',
+    description: 'Accent corner brackets around the composer.',
+    section: 'Theme',
+    value: z.boolean(),
   },
   'chat.showThinking': {
     title: 'Show thinking',

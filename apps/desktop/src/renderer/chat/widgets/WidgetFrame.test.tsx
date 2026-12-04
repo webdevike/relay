@@ -9,6 +9,7 @@ import { frameThemeFor, frameUrl } from './frame-theme'
 import { MAX_FRAME_HEIGHT, WidgetFrame } from './WidgetFrame'
 import { openLink } from '../../navigation/open-link'
 import { THEME_PRESETS, seedTheme, setColorScheme } from '../../theme/theme-config'
+import { defaultLook } from '../../theme/look'
 
 vi.mock('../../navigation/open-link', () => ({ openLink: vi.fn() }))
 vi.mock('../../ipc', () => ({ invoke: vi.fn(() => Promise.resolve({ ok: true })), on: vi.fn() }))
@@ -207,7 +208,14 @@ describe('WidgetFrame', () => {
     expect(theme().dark).toBe(false)
     act(() => setColorScheme('dark'))
     expect(theme().dark).toBe(true)
-    act(() => seedTheme({ config: attio, preset: 'attio', themes: [], colorScheme: 'dark' }))
+    act(() =>
+      seedTheme({
+        config: { ...attio, look: defaultLook },
+        preset: 'attio',
+        themes: [],
+        colorScheme: 'dark',
+      }),
+    )
     expect(JSON.parse(new URL(iframe().src).searchParams.get('config')!)).toEqual(attio)
     expect(theme().colors.raised).toBe('#202126')
   })

@@ -1,0 +1,146 @@
+/* Settings > Theme > Window: the zoomed miniature of the shell (ThemeWindowPreview.tsx). Only its
+   frame and layout live here; every surface is drawn by the shell's own classes and look tokens. */
+.relay-mini-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-xs);
+}
+.relay-mini-frame {
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--eva-card-radius);
+  background: var(--mantine-color-body);
+}
+.relay-mini-frame[data-fill] {
+  aspect-ratio: auto;
+  height: calc(100vh - 96px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+}
+.eva-shell.relay-mini {
+  position: relative;
+  width: 1280px;
+  height: 800px;
+  flex: none;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+/* The shell's classes mark window drag regions; in a picture of the window nothing drags it. */
+.relay-mini,
+.relay-mini * {
+  -webkit-app-region: no-drag !important;
+}
+.relay-mini-nav {
+  display: flex;
+  flex-direction: column;
+  gap: var(--eva-space-xs);
+  padding-bottom: var(--eva-space-md);
+}
+.relay-mini-nav .eva-list-glabel {
+  padding: var(--eva-space-sm) var(--eva-space-native-sm) 0;
+  color: var(--eva-text-dim);
+}
+.relay-mini-grow {
+  flex: 1;
+}
+.relay-mini-panes {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: var(--eva-gap);
+}
+.relay-mini-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.relay-mini-main > .dv-content-container {
+  flex: 1;
+  min-height: 0;
+}
+.relay-mini-tabs {
+  height: var(--eva-tab-strip-h);
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--eva-space-xs);
+  padding-left: var(--eva-traffic);
+}
+.relay-mini-tab {
+  padding: var(--eva-space-xs) var(--eva-space-native-sm);
+  border-radius: var(--eva-radius);
+  font-size: var(--eva-fz-label);
+  color: var(--eva-c-foreground);
+  background: var(--eva-c-tab-active-background);
+}
+.relay-mini-tab[data-dim] {
+  color: var(--eva-text-dim);
+  background: transparent;
+}
+.relay-mini-log {
+  overflow: hidden;
+  padding-top: var(--eva-space-sm);
+}
+.relay-mini-tools {
+  display: flex;
+  flex-direction: column;
+  gap: var(--eva-space-xs);
+}
+.relay-mini-placeholder {
+  color: var(--eva-text-dim);
+}
+.relay-mini-model {
+  font-size: var(--eva-fz-label);
+  color: var(--eva-text-dim);
+}
+.relay-mini-send {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--eva-c-primary-background);
+  color: var(--eva-c-primary-foreground);
+}
+.relay-mini-side {
+  width: 300px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--eva-gap);
+  padding-top: var(--eva-tab-strip-h);
+}
+.relay-mini-side > .dv-groupview {
+  flex: none;
+  height: auto;
+}
+.relay-mini-pane-head {
+  display: flex;
+  align-items: center;
+  font-size: var(--eva-fz-body);
+  font-weight: var(--eva-fw-medium);
+}
+.relay-mini-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--eva-space-sm);
+  padding: var(--eva-space-md);
+  font-size: var(--eva-fz-body);
+}
+.relay-mini-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--eva-space-sm);
+}
+.relay-mini-pill {
+  padding: 2px var(--eva-space-sm);
+  border-radius: var(--eva-radius-round);
+  font-size: var(--eva-fz-label);
+  color: var(--mantine-color-green-text);
+  background: color-mix(in srgb, var(--mantine-color-green-filled) 16%, transparent);
+}

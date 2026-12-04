@@ -2,9 +2,10 @@
   position: relative;
   width: 100%;
   box-sizing: border-box;
-  border: 1px solid var(--eva-border);
+  border: 1px solid var(--relay-panel-border, var(--eva-border));
   border-radius: var(--eva-radius-xl);
-  background: var(--eva-surface);
+  background: var(--relay-panel, var(--eva-surface));
+  backdrop-filter: var(--relay-filter, none);
 }
 .eva-composer[data-dragging='true'] .eva-composer-frame {
   outline: 2px dashed var(--eva-c-primary-background);

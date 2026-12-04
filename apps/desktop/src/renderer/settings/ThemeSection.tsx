@@ -44,6 +44,7 @@ import {
 } from '../theme/theme-config'
 import { ThemeControls, type ThemeControlsTab } from './ThemeControls'
 import { ThemePicker } from './ThemePicker'
+import { ThemeWindowPreview } from './ThemeWindowPreview'
 
 // Texo's /theme route: a 300px tool column (preset picker, inspector tabs, controls) beside
 // a preview of real components.
@@ -58,7 +59,7 @@ const compactPillTabs = {
 }
 
 export function ThemeSection() {
-  const [tab, setTab] = useState<ThemeControlsTab>('colors')
+  const [tab, setTab] = useState<ThemeControlsTab>('look')
   const { applyPreset, canRedo, canUndo, options, preset, redo, undo } = useThemeConfig()
   const scheme = useColorScheme()
 
@@ -93,6 +94,7 @@ export function ThemeSection() {
           variant="pills"
         >
           <Tabs.List>
+            <Tabs.Tab value="look">Look</Tabs.Tab>
             <Tabs.Tab value="colors">Colors</Tabs.Tab>
             <Tabs.Tab value="typography">Typography</Tabs.Tab>
             <Tabs.Tab value="other">Other</Tabs.Tab>
@@ -249,6 +251,7 @@ function ThemePreview() {
 
   return (
     <Stack gap="xl" p="lg">
+      <ThemeWindowPreview />
       <PreviewSection title="Buttons">
         <Group gap="xs">
           <Button>Primary</Button>

@@ -1,0 +1,135 @@
+/*
+ * The shell look (theme/look.ts). Surfaces read --relay-* tokens in their own CSS with their old
+ * value as the fallback; this file holds only what a token cannot say: the background layer, the
+ * chat's text backdrop, label style and decorations. Every rule is scoped by a data-look-*
+ * attribute the default look never sets, so the default Relay window is unchanged.
+ */
+
+.relay-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.relay-backdrop[data-fixed] {
+  position: fixed;
+}
+.relay-backdrop-art {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.relay-backdrop-dim {
+  position: absolute;
+  inset: 0;
+}
+
+/* Over a background the window's content stacks above the art; the body (whose sidebar reaches
+   down over the footer strip) above the footer, as without a background. */
+[data-look-backdrop] > .eva-shell-body,
+[data-look-backdrop] > .eva-footer {
+  position: relative;
+  z-index: 1;
+}
+[data-look-backdrop] > .eva-shell-body {
+  z-index: 2;
+}
+/* The strips that sit on the art (the tab strip over the chat's pane, the footer, the chat's
+   header) frost, so their words read on any picture. */
+[data-look-backdrop] .dv-groupview[data-pane-kind='app'] > .dv-tabs-and-actions-container,
+[data-look-backdrop] > .eva-footer,
+[data-look-backdrop] .eva-app-panel[data-app-kind='chat'] .eva-chat-header {
+  background: var(--relay-strip);
+  backdrop-filter: var(--relay-strip-filter);
+}
+/* Over a background the sidebar is a panel of its own, inset from the window's top and bottom. */
+[data-look-backdrop] .eva-sidebar-inner {
+  height: calc(100% - var(--eva-gap) * 2);
+  margin-top: var(--eva-gap);
+  border: 1px solid var(--relay-panel-border);
+  border-left: 0;
+  border-radius: 0 var(--eva-card-radius) var(--eva-card-radius) 0;
+}
+
+/*
+ * Text backdrop: a feathered blur column behind the chat's messages and composer, so the words
+ * never sit straight on busy art. A soft edge (mask), never a hard panel.
+ */
+[data-look-chat-backdrop] .eva-chat {
+  position: relative;
+  isolation: isolate;
+}
+[data-look-chat-backdrop] .eva-chat::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: min(100%, calc(var(--eva-chat-column-w) + 160px));
+  transform: translateX(-50%);
+  background: var(--relay-chat-tint);
+  backdrop-filter: var(--relay-chat-blur);
+  mask-image:
+    linear-gradient(to right, transparent, #000 80px, #000 calc(100% - 80px), transparent),
+    linear-gradient(to bottom, transparent, #000 48px, #000 calc(100% - 24px), transparent);
+  mask-composite: intersect;
+  pointer-events: none;
+}
+
+/* Section labels: uppercase mono, tracked (group labels in lists and the sidebar, .eva-label). */
+[data-look-labels='mono'] :is(.eva-list-glabel, .eva-label, .eva-ctx-head) {
+  font-family: var(--eva-font-mono);
+  font-size: calc(var(--eva-fz-label) * 0.9);
+  font-weight: var(--eva-fw-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+[data-look-labels='mono'] :is(.eva-chat-title, .eva-main-header-title) {
+  font-family: var(--eva-font-mono);
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+/* Hazard stripes: a band along the window's top and bottom edges. */
+[data-look-hazard] {
+  position: relative;
+}
+[data-look-hazard]::before,
+[data-look-hazard]::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 5;
+  height: 6px;
+  background: var(--relay-hazard);
+  pointer-events: none;
+}
+[data-look-hazard]::before {
+  top: 0;
+}
+[data-look-hazard]::after {
+  bottom: 0;
+}
+
+/* Corner brackets on the composer, in the accent. */
+[data-look-brackets] .eva-composer-frame::after {
+  --b: var(--mantine-primary-color-filled);
+  content: '';
+  position: absolute;
+  inset: -7px;
+  pointer-events: none;
+  background:
+    linear-gradient(var(--b), var(--b)) top left / 16px 2.5px,
+    linear-gradient(var(--b), var(--b)) top left / 2.5px 16px,
+    linear-gradient(var(--b), var(--b)) top right / 16px 2.5px,
+    linear-gradient(var(--b), var(--b)) top right / 2.5px 16px,
+    linear-gradient(var(--b), var(--b)) bottom left / 16px 2.5px,
+    linear-gradient(var(--b), var(--b)) bottom left / 2.5px 16px,
+    linear-gradient(var(--b), var(--b)) bottom right / 16px 2.5px,
+    linear-gradient(var(--b), var(--b)) bottom right / 2.5px 16px;
+  background-repeat: no-repeat;
+}

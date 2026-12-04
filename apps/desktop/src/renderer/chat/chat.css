@@ -95,7 +95,8 @@
 }
 .eva-bubble {
   max-width: 80%;
-  background: var(--eva-c-muted-background);
+  background: var(--relay-row, var(--eva-c-muted-background));
+  backdrop-filter: var(--relay-filter, none);
   border-radius: var(--eva-radius-lg);
   padding: var(--eva-space-native-xs) var(--eva-space-md);
   line-height: 1.55;
@@ -126,6 +127,11 @@
   flex-direction: column;
   gap: var(--eva-space-xs);
   min-width: 0;
+  /* Rows of their own under a shell look (theme/look.ts); plain lines otherwise. */
+  padding: var(--relay-tool-pad, 0);
+  border-radius: var(--relay-tool-radius, 0);
+  background: var(--relay-tool-row, none);
+  backdrop-filter: var(--relay-filter, none);
 }
 .eva-tool-head {
   display: flex;

@@ -118,6 +118,19 @@ export const shellInvoke = {
     input: SavedThemeSchema.strict(),
     output: Empty,
   },
+  /**
+   * Settings > Theme > Background: a picture he picks (native dialog) or names by path is copied
+   * into Relay's app data, so moving or deleting the original leaves the theme as it is. Answers
+   * the copy's absolute path (null when he cancels the dialog).
+   */
+  'theme.pickBackground': {
+    input: z.object({}).strict(),
+    output: z.object({ path: z.string().nullable() }),
+  },
+  'theme.importBackground': {
+    input: z.object({ path: z.string().min(1).max(4096) }).strict(),
+    output: z.object({ path: z.string() }),
+  },
   'settings.load': { input: z.object({}).strict(), output: ChatSettingsSchema },
   'settings.save': { input: ChatSettingsSchema.partial().strict(), output: ChatSettingsSchema },
 } as const

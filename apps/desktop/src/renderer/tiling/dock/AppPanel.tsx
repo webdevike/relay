@@ -48,6 +48,7 @@ export function AppPanel({ api }: IDockviewPanelProps) {
       className="eva-app-panel"
       data-testid={front ? 'main-card' : `app-panel-${id}`}
       data-app-tab={id}
+      data-app-kind={isChat ? 'chat' : 'page'}
     >
       {isChat ? (
         <TabChat tab={id} place={place} lead={lead} />

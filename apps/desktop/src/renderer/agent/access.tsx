@@ -4,8 +4,13 @@ import { Button, Group, Text } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
 import {
   AGENT_SETTING_KEYS,
+  THEME_BACKGROUND_KINDS,
   THEME_COLOR_SCHEMES,
+  THEME_EFFECTS,
+  THEME_LABEL_STYLES,
   THEME_PRIMARY_COLORS,
+  THEME_SCENES,
+  THEME_SURFACES,
   agentSettings,
   appLinkFor,
   parseSettingValue,
@@ -31,7 +36,10 @@ import {
   setColorScheme,
   themeStore,
   updateConfig,
+  updateLook,
 } from '../theme/theme-config'
+import { STILLS, type ShellLook } from '../theme/look'
+import { invoke } from '../ipc'
 import {
   setHarness,
   setSetting,
@@ -98,10 +106,113 @@ const colorSlot = (key: ColorKey): [scheme: 'light' | 'dark', slot: string] => {
   return [scheme as 'light' | 'dark', slot!]
 }
 
+type LookKey = Extract<
+  AgentSettingKey,
+  | 'theme.background'
+  | 'theme.backgroundImage'
+  | 'theme.backgroundScene'
+  | 'theme.backgroundDim'
+  | 'theme.backgroundBlur'
+  | 'theme.backgroundEffect'
+  | 'theme.surface'
+  | 'theme.surfaceOpacity'
+  | 'theme.surfaceBlur'
+  | 'theme.chatBackdrop'
+  | 'theme.labels'
+  | 'theme.hazardStripes'
+  | 'theme.cornerBrackets'
+>
+
+type Look = ShellLook
+
+/** Each look setting as a read and a write of the theme's look (values already parsed). */
+const LOOK_SETTINGS: Record<
+  LookKey,
+  { get: (l: Look) => unknown; set: (l: Look, v: never) => Look }
+> = {
+  'theme.background': {
+    get: (l) => l.background.kind,
+    set: (l, kind: Look['background']['kind']) => ({ ...l, background: { ...l.background, kind } }),
+  },
+  'theme.backgroundImage': {
+    get: (l) => l.background.image,
+    set: (l, image: string) => ({ ...l, background: { ...l.background, image } }),
+  },
+  'theme.backgroundScene': {
+    get: (l) => l.background.scene,
+    set: (l, scene: Look['background']['scene']) => ({
+      ...l,
+      background: { ...l.background, scene },
+    }),
+  },
+  'theme.backgroundDim': {
+    get: (l) => l.background.dim,
+    set: (l, dim: number) => ({ ...l, background: { ...l.background, dim } }),
+  },
+  'theme.backgroundBlur': {
+    get: (l) => l.background.blur,
+    set: (l, blur: number) => ({ ...l, background: { ...l.background, blur } }),
+  },
+  'theme.backgroundEffect': {
+    get: (l) => l.effect.kind,
+    set: (l, kind: Look['effect']['kind']) => ({ ...l, effect: { ...l.effect, kind } }),
+  },
+  'theme.surface': {
+    get: (l) => l.surface.style,
+    set: (l, style: Look['surface']['style']) => ({ ...l, surface: { ...l.surface, style } }),
+  },
+  'theme.surfaceOpacity': {
+    get: (l) => l.surface.opacity,
+    set: (l, opacity: number) => ({ ...l, surface: { ...l.surface, opacity } }),
+  },
+  'theme.surfaceBlur': {
+    get: (l) => l.surface.blur,
+    set: (l, blur: number) => ({ ...l, surface: { ...l.surface, blur } }),
+  },
+  'theme.chatBackdrop': {
+    get: (l) => l.chatBackdrop.enabled,
+    set: (l, enabled: boolean) => ({ ...l, chatBackdrop: { ...l.chatBackdrop, enabled } }),
+  },
+  'theme.labels': {
+    get: (l) => l.labels,
+    set: (l, labels: Look['labels']) => ({ ...l, labels }),
+  },
+  'theme.hazardStripes': {
+    get: (l) => l.decorations.hazardStripes,
+    set: (l, hazardStripes: boolean) => ({
+      ...l,
+      decorations: { ...l.decorations, hazardStripes },
+    }),
+  },
+  'theme.cornerBrackets': {
+    get: (l) => l.decorations.cornerBrackets,
+    set: (l, cornerBrackets: boolean) => ({
+      ...l,
+      decorations: { ...l.decorations, cornerBrackets },
+    }),
+  },
+}
+
+const isLookKey = (key: AgentSettingKey): key is LookKey => Object.hasOwn(LOOK_SETTINGS, key)
+
+/** A picture setting: a bundled still as is, a path copied into Relay's app data first. */
+async function pictureValue(value: string): Promise<string> {
+  if (value.startsWith('still:')) {
+    if (!STILLS.some((s) => s.value === value)) {
+      fail('invalid-params', `No still ${value}; stills: ${STILLS.map((s) => s.value).join(', ')}`)
+    }
+    return value
+  }
+  const copied = await invoke('theme.importBackground', { path: value })
+  if (!copied.ok) fail('invalid-params', copied.error.message)
+  return copied.value.path
+}
+
 function currentValue(key: AgentSettingKey): unknown {
   const t = themeStore.getState()
   const c = t.present
   const s = settingsStore.getState()
+  if (isLookKey(key)) return LOOK_SETTINGS[key].get(c.look)
   switch (key) {
     case 'theme.mode':
       return t.colorScheme
@@ -157,6 +268,11 @@ function shown(key: AgentSettingKey, value: unknown): string {
 }
 
 async function applyValue(key: AgentSettingKey, value: unknown): Promise<void> {
+  if (isLookKey(key)) {
+    const v = key === 'theme.backgroundImage' ? await pictureValue(value as string) : value
+    updateLook((l) => LOOK_SETTINGS[key].set(l, v as never))
+    return
+  }
   switch (key) {
     case 'theme.mode':
       setColorScheme(value as 'light' | 'dark')
@@ -235,6 +351,12 @@ function optionsOf(key: AgentSettingKey): readonly string[] | undefined {
   if (key === 'theme.primaryColor') return THEME_PRIMARY_COLORS
   if (key === 'theme.radius') return ['xs', 'sm', 'md', 'lg', 'xl']
   if (key === 'chat.harness') return ['omp', 'claude']
+  if (key === 'theme.background') return THEME_BACKGROUND_KINDS
+  if (key === 'theme.backgroundImage') return STILLS.map((s) => s.value)
+  if (key === 'theme.backgroundScene') return THEME_SCENES
+  if (key === 'theme.backgroundEffect') return THEME_EFFECTS
+  if (key === 'theme.surface') return THEME_SURFACES
+  if (key === 'theme.labels') return THEME_LABEL_STYLES
   return undefined
 }
 

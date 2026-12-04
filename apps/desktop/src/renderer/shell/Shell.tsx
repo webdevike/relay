@@ -1,7 +1,8 @@
 import './shell.css'
-import { useLayoutEffect, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { GAP } from '@evaos/shell-core'
 import { TestOverlay, useTestOverlayOpener } from '../overlay/TestOverlay'
+import { ShellLookLayer } from '../theme/ShellLookLayer'
 import { SidebarColumn } from '../sidebar/SidebarColumn'
 import { DockRoot } from '../tiling/dock/DockRoot'
 import { Footer } from './Footer'
@@ -12,6 +13,7 @@ export function Shell() {
   const state = useLayout((s) => s.state)
   const [overlayOpen, setOverlayOpen] = useState(false)
   useTestOverlayOpener(() => setOverlayOpen(true))
+  const shellRef = useRef<HTMLDivElement>(null)
 
   // Widths go to CSS variables imperatively, never through React state per frame (Pitfall 8).
   useLayoutEffect(() => {
@@ -55,7 +57,8 @@ export function Shell() {
   }, [])
 
   return (
-    <div className="eva-shell" data-testid="shell" data-sidebar-state={state}>
+    <div className="eva-shell" data-testid="shell" data-sidebar-state={state} ref={shellRef}>
+      <ShellLookLayer target={shellRef} />
       <div className="eva-shell-body">
         <SidebarColumn />
         {state === 'open' ? <Grip /> : null}

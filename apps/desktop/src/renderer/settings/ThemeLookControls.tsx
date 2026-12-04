@@ -1,0 +1,537 @@
+import { useState, type ReactNode } from 'react'
+import {
+  ActionIcon,
+  Button,
+  ColorInput,
+  Group,
+  SegmentedControl,
+  Select,
+  Slider,
+  Stack,
+  Switch,
+  Text,
+  TextInput,
+} from '@mantine/core'
+import { notifications } from '@mantine/notifications'
+import { IconPhoto, IconPlus, IconX } from '@tabler/icons-react'
+import { THEME_EFFECTS, THEME_SCENES } from '@evaos/contract'
+import { invoke } from '../ipc'
+import {
+  BACKGROUND_FITS,
+  BACKGROUND_POSITIONS,
+  EFFECT_LABELS,
+  SCENE_LABELS,
+  STILLS,
+  type ShellLook,
+} from '../theme/look'
+import {
+  commitLookPreview,
+  previewLook,
+  updateLook,
+  useColorScheme,
+  useThemeConfig,
+} from '../theme/theme-config'
+
+// Settings > Theme > Look: the shell look (theme/look.ts). Background, its effect, surfaces, the
+// chat's text backdrop, labels and decorations. Everything starts off (the default look).
+
+type Look = ShellLook
+type Edit<T> = (look: Look, value: T) => Look
+
+const percent = (v: number): string => `${Math.round(v * 100)}%`
+const pixels = (v: number): string => `${Math.round(v)} px`
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <Stack gap="xs">
+      <Text fw={600} size="sm">
+        {title}
+      </Text>
+      {children}
+    </Stack>
+  )
+}
+
+/**
+ * A slider that moves the window live while it drags and lands as one undo step on release
+ * (theme-config previewLook / commitLookPreview).
+ */
+function LookSlider({
+  label,
+  value,
+  min,
+  max,
+  step,
+  format,
+  edit,
+  testid,
+}: {
+  label: string
+  value: number
+  min: number
+  max: number
+  step: number
+  format: (v: number) => string
+  edit: Edit<number>
+  testid?: string
+}) {
+  const [dragging, setDragging] = useState<number | null>(null)
+  const shown = dragging ?? value
+  return (
+    <Stack gap={2}>
+      <Group justify="space-between" gap="xs">
+        <Text size="xs">{label}</Text>
+        <Text size="xs" c="dimmed">
+          {format(shown)}
+        </Text>
+      </Group>
+      <Slider
+        aria-label={label}
+        data-testid={testid}
+        size="sm"
+        value={shown}
+        min={min}
+        max={max}
+        step={step}
+        label={null}
+        onChange={(v) => {
+          setDragging(v)
+          previewLook((l) => edit(l, v))
+        }}
+        onChangeEnd={(v) => {
+          setDragging(null)
+          previewLook((l) => edit(l, v))
+          commitLookPreview()
+        }}
+      />
+    </Stack>
+  )
+}
+
+function BackgroundControls({ look }: { look: Look }) {
+  const bg = look.background
+  const set = (patch: Partial<Look['background']>): void =>
+    updateLook((l) => ({ ...l, background: { ...l.background, ...patch } }))
+  const own = !bg.image.startsWith('still:')
+  const pictures = [
+    ...STILLS.map((s) => ({ value: s.value, label: s.label })),
+    ...(own ? [{ value: bg.image, label: 'Your picture' }] : []),
+  ]
+  const choose = async (): Promise<void> => {
+    const res = await invoke('theme.pickBackground', {})
+    if (!res.ok) {
+      notifications.show({
+        color: 'red',
+        message: `Couldn't use that picture: ${res.error.message}`,
+      })
+      return
+    }
+    if (res.value.path) set({ kind: 'image', image: res.value.path })
+  }
+  return (
+    <Section title="Background">
+      <SegmentedControl
+        fullWidth
+        size="xs"
+        data-testid="theme-look-background"
+        value={bg.kind}
+        onChange={(kind) => set({ kind: kind as Look['background']['kind'] })}
+        data={[
+          { value: 'none', label: 'None' },
+          { value: 'image', label: 'Picture' },
+          { value: 'scene', label: 'Scene' },
+        ]}
+      />
+      {bg.kind === 'image' ? (
+        <>
+          <Select
+            label="Picture"
+            data={pictures}
+            value={bg.image}
+            allowDeselect={false}
+            onChange={(image) => image && set({ image })}
+          />
+          <Button
+            size="xs"
+            variant="default"
+            leftSection={<IconPhoto size={14} />}
+            data-testid="theme-look-choose-picture"
+            onClick={() => void choose()}
+          >
+            Choose a picture
+          </Button>
+          <Group grow gap="xs">
+            <Select
+              label="Fit"
+              data={BACKGROUND_FITS.map((f) => ({
+                value: f,
+                label: f[0]!.toUpperCase() + f.slice(1),
+              }))}
+              value={bg.fit}
+              allowDeselect={false}
+              onChange={(fit) => fit && set({ fit: fit as Look['background']['fit'] })}
+            />
+            <Select
+              label="Position"
+              data={BACKGROUND_POSITIONS.map((p) => ({
+                value: p,
+                label: p[0]!.toUpperCase() + p.slice(1),
+              }))}
+              value={bg.position}
+              allowDeselect={false}
+              onChange={(position) =>
+                position && set({ position: position as Look['background']['position'] })
+              }
+            />
+          </Group>
+        </>
+      ) : null}
+      {bg.kind === 'scene' ? (
+        <>
+          <Select
+            label="Scene"
+            data={THEME_SCENES.map((s) => ({ value: s, label: SCENE_LABELS[s] }))}
+            value={bg.scene}
+            allowDeselect={false}
+            onChange={(scene) => scene && set({ scene: scene as Look['background']['scene'] })}
+          />
+          <Switch
+            label="Motion"
+            checked={bg.motion}
+            onChange={(e) => set({ motion: e.currentTarget.checked })}
+          />
+        </>
+      ) : null}
+      {bg.kind === 'none' ? null : (
+        <>
+          <LookSlider
+            label="Dim"
+            value={bg.dim}
+            min={0}
+            max={0.9}
+            step={0.05}
+            format={percent}
+            edit={(l, dim) => ({ ...l, background: { ...l.background, dim } })}
+          />
+          <LookSlider
+            label="Blur"
+            value={bg.blur}
+            min={0}
+            max={40}
+            step={1}
+            format={pixels}
+            edit={(l, blur) => ({ ...l, background: { ...l.background, blur } })}
+          />
+        </>
+      )}
+    </Section>
+  )
+}
+
+function DitherColors({ look }: { look: Look }) {
+  const colors = look.effect.dither.colors
+  const setColors = (next: string[]): void =>
+    updateLook((l) => ({
+      ...l,
+      effect: { ...l.effect, dither: { ...l.effect.dither, colors: next } },
+    }))
+  return (
+    <Stack gap={4}>
+      {colors.map((color, i) => (
+        <Group key={i} gap={4} wrap="nowrap">
+          <ColorInput
+            size="xs"
+            flex={1}
+            aria-label={`Dither color ${i + 1}`}
+            value={color}
+            onChange={(v) => /^#[0-9a-fA-F]{6}$/.test(v) && setColors(colors.with(i, v))}
+          />
+          <ActionIcon
+            variant="subtle"
+            aria-label={`Remove color ${i + 1}`}
+            disabled={colors.length <= 2}
+            onClick={() => setColors(colors.filter((_, j) => j !== i))}
+          >
+            <IconX size={14} />
+          </ActionIcon>
+        </Group>
+      ))}
+      <Button
+        size="xs"
+        variant="subtle"
+        leftSection={<IconPlus size={14} />}
+        disabled={colors.length >= 8}
+        onClick={() => setColors([...colors, '#808080'])}
+      >
+        Add color
+      </Button>
+    </Stack>
+  )
+}
+
+function EffectControls({ look }: { look: Look }) {
+  const fx = look.effect
+  const set = (patch: Partial<Look['effect']>): void =>
+    updateLook((l) => ({ ...l, effect: { ...l.effect, ...patch } }))
+  const pixel = (
+    <LookSlider
+      label="Pixel size"
+      value={fx.pixel}
+      min={1}
+      max={fx.kind === 'crt' ? 8 : 16}
+      step={1}
+      format={pixels}
+      edit={(l, p) => ({ ...l, effect: { ...l.effect, pixel: p } })}
+    />
+  )
+  return (
+    <Section title="Effect">
+      <Select
+        data-testid="theme-look-effect"
+        aria-label="Effect"
+        data={THEME_EFFECTS.map((e) => ({ value: e, label: EFFECT_LABELS[e] }))}
+        value={fx.kind}
+        allowDeselect={false}
+        onChange={(kind) => kind && set({ kind: kind as Look['effect']['kind'] })}
+      />
+      {fx.kind === 'dither' ? (
+        <>
+          <SegmentedControl
+            fullWidth
+            size="xs"
+            value={fx.dither.mode}
+            onChange={(mode) =>
+              set({ dither: { ...fx.dither, mode: mode as Look['effect']['dither']['mode'] } })
+            }
+            data={[
+              { value: 'bayer', label: 'Ordered' },
+              { value: 'diffuse', label: 'Diffused' },
+            ]}
+          />
+          <Select
+            label="Colors"
+            data={[
+              { value: 'accent', label: 'From the accent' },
+              { value: 'mono', label: 'Grey' },
+              { value: 'custom', label: 'My colors' },
+            ]}
+            value={fx.dither.palette}
+            allowDeselect={false}
+            onChange={(palette) =>
+              palette &&
+              set({
+                dither: {
+                  ...fx.dither,
+                  palette: palette as Look['effect']['dither']['palette'],
+                },
+              })
+            }
+          />
+          {fx.dither.palette === 'custom' ? (
+            <DitherColors look={look} />
+          ) : (
+            <LookSlider
+              label="Levels"
+              value={fx.dither.levels}
+              min={2}
+              max={8}
+              step={1}
+              format={String}
+              edit={(l, levels) => ({
+                ...l,
+                effect: { ...l.effect, dither: { ...l.effect.dither, levels } },
+              })}
+            />
+          )}
+          {pixel}
+        </>
+      ) : null}
+      {fx.kind === 'ascii' ? (
+        <>
+          <TextInput
+            label="Characters, light to dense"
+            value={fx.ascii.charset}
+            maxLength={32}
+            onChange={(e) => {
+              const charset = e.currentTarget.value
+              if ([...charset].length >= 2) set({ ascii: { ...fx.ascii, charset } })
+            }}
+          />
+          <LookSlider
+            label="Cell size"
+            value={fx.ascii.cell}
+            min={6}
+            max={24}
+            step={1}
+            format={pixels}
+            edit={(l, cell) => ({
+              ...l,
+              effect: { ...l.effect, ascii: { ...l.effect.ascii, cell } },
+            })}
+          />
+          <Switch
+            label="Picture colors"
+            checked={fx.ascii.color}
+            onChange={(e) => set({ ascii: { ...fx.ascii, color: e.currentTarget.checked } })}
+          />
+          <Switch
+            label="Shimmer"
+            checked={fx.ascii.animate}
+            onChange={(e) => set({ ascii: { ...fx.ascii, animate: e.currentTarget.checked } })}
+          />
+        </>
+      ) : null}
+      {fx.kind === 'pixelate' ? pixel : null}
+      {fx.kind === 'crt' ? (
+        <>
+          {pixel}
+          <LookSlider
+            label="Scanlines"
+            value={fx.crt.scanlines}
+            min={0}
+            max={1}
+            step={0.05}
+            format={percent}
+            edit={(l, scanlines) => ({ ...l, effect: { ...l.effect, crt: { scanlines } } })}
+          />
+        </>
+      ) : null}
+    </Section>
+  )
+}
+
+function SurfaceControls({ look }: { look: Look }) {
+  const scheme = useColorScheme()
+  const s = look.surface
+  const set = (patch: Partial<Look['surface']>): void =>
+    updateLook((l) => ({ ...l, surface: { ...l.surface, ...patch } }))
+  return (
+    <Section title="Panels">
+      <SegmentedControl
+        fullWidth
+        size="xs"
+        data-testid="theme-look-surface"
+        value={s.style}
+        onChange={(style) => set({ style: style as Look['surface']['style'] })}
+        data={[
+          { value: 'solid', label: 'Solid' },
+          { value: 'glass', label: 'Glass' },
+        ]}
+      />
+      {s.style === 'glass' ? (
+        <>
+          <ColorInput
+            label={`Tint (${scheme})`}
+            value={s.tint[scheme]}
+            onChange={(v) =>
+              /^#[0-9a-fA-F]{6}$/.test(v) && set({ tint: { ...s.tint, [scheme]: v } })
+            }
+          />
+          <LookSlider
+            label="Opacity"
+            value={s.opacity}
+            min={0.2}
+            max={1}
+            step={0.02}
+            format={percent}
+            edit={(l, opacity) => ({ ...l, surface: { ...l.surface, opacity } })}
+          />
+          <LookSlider
+            label="Blur"
+            value={s.blur}
+            min={0}
+            max={40}
+            step={1}
+            format={pixels}
+            edit={(l, blur) => ({ ...l, surface: { ...l.surface, blur } })}
+          />
+        </>
+      ) : null}
+    </Section>
+  )
+}
+
+function TextBackdropControls({ look }: { look: Look }) {
+  const c = look.chatBackdrop
+  return (
+    <Section title="Text backdrop">
+      <Switch
+        label="Behind chat text"
+        checked={c.enabled}
+        onChange={(e) => {
+          const enabled = e.currentTarget.checked
+          updateLook((l) => ({ ...l, chatBackdrop: { ...l.chatBackdrop, enabled } }))
+        }}
+      />
+      {c.enabled ? (
+        <>
+          <LookSlider
+            label="Blur"
+            value={c.blur}
+            min={0}
+            max={40}
+            step={1}
+            format={pixels}
+            edit={(l, blur) => ({ ...l, chatBackdrop: { ...l.chatBackdrop, blur } })}
+          />
+          <LookSlider
+            label="Tint"
+            value={c.opacity}
+            min={0}
+            max={0.9}
+            step={0.05}
+            format={percent}
+            edit={(l, opacity) => ({ ...l, chatBackdrop: { ...l.chatBackdrop, opacity } })}
+          />
+        </>
+      ) : null}
+    </Section>
+  )
+}
+
+function LabelControls({ look }: { look: Look }) {
+  const d = look.decorations
+  const setDeco = (patch: Partial<Look['decorations']>): void =>
+    updateLook((l) => ({ ...l, decorations: { ...l.decorations, ...patch } }))
+  return (
+    <Section title="Labels and accents">
+      <SegmentedControl
+        fullWidth
+        size="xs"
+        value={look.labels}
+        onChange={(labels) => updateLook((l) => ({ ...l, labels: labels as Look['labels'] }))}
+        data={[
+          { value: 'normal', label: 'Normal labels' },
+          { value: 'mono', label: 'Mono labels' },
+        ]}
+      />
+      <Switch
+        label="Hazard stripes"
+        checked={d.hazardStripes}
+        onChange={(e) => setDeco({ hazardStripes: e.currentTarget.checked })}
+      />
+      <Switch
+        label="Composer brackets"
+        checked={d.cornerBrackets}
+        onChange={(e) => setDeco({ cornerBrackets: e.currentTarget.checked })}
+      />
+      <Text size="xs" c="dimmed">
+        Accents use the primary color (Colors tab).
+      </Text>
+    </Section>
+  )
+}
+
+export function ThemeLookControls() {
+  const { config } = useThemeConfig()
+  const look = config.look
+  return (
+    <Stack gap="lg" data-testid="theme-look-controls">
+      <BackgroundControls look={look} />
+      {look.background.kind === 'none' ? null : <EffectControls look={look} />}
+      <SurfaceControls look={look} />
+      {look.background.kind === 'none' ? null : <TextBackdropControls look={look} />}
+      <LabelControls look={look} />
+    </Stack>
+  )
+}

@@ -30,7 +30,8 @@
   font-size: var(--eva-fz-label);
   line-height: var(--eva-lh-label);
   border: 1px solid var(--eva-border);
-  background: var(--eva-surface);
+  background: var(--relay-row, var(--eva-surface));
+  backdrop-filter: var(--relay-filter, none);
   color: var(--eva-text);
   cursor: pointer;
 }

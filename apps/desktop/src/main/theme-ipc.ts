@@ -1,4 +1,8 @@
-import { app } from 'electron'
+import { app, dialog } from 'electron'
+import { createHash } from 'node:crypto'
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
 import { z } from 'zod'
 import { SavedThemeSchema, type SavedTheme } from '@evaos/contract'
 import type { ConfigStore } from './config-store'
@@ -9,6 +13,33 @@ import type { WriteQueue } from './write-queue'
 // theme.json: { config, preset } from the renderer's Texo-style theme, plus app.lastBackground.
 const FILE = 'theme.json'
 export const DEFAULT_BACKGROUND = '#181817'
+/** Theme background pictures live here, copied by content hash (served by relay-media). */
+const BACKGROUNDS = 'backgrounds'
+const PICTURE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'avif']
+
+/**
+ * Copies a picture into `<configDir>/backgrounds/<sha256 prefix>.<ext>` and answers the copy's
+ * path; the same picture twice is one file. Throws for a missing file or a type Chromium can't draw.
+ */
+export function importBackground(configDir: string, source: string): string {
+  const file = source.startsWith('~/') ? path.join(os.homedir(), source.slice(2)) : source
+  const ext = path.extname(file).slice(1).toLowerCase()
+  if (!path.isAbsolute(file)) throw new Error(`Not an absolute path: ${source}`)
+  if (!PICTURE_EXTENSIONS.includes(ext)) {
+    throw new Error(`Not a picture Relay can show (${PICTURE_EXTENSIONS.join(', ')}): ${source}`)
+  }
+  const bytes = fs.readFileSync(file)
+  const dir = path.join(configDir, BACKGROUNDS)
+  const dest = path.join(
+    dir,
+    `${createHash('sha256').update(bytes).digest('hex').slice(0, 20)}.${ext}`,
+  )
+  if (!fs.existsSync(dest)) {
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(dest, bytes)
+  }
+  return dest
+}
 
 const AppStateSchema = z.object({ lastBackground: z.unknown().optional() }).passthrough()
 const ThemeFileSchema = z.object({ app: AppStateSchema.optional() }).passthrough()
@@ -50,6 +81,19 @@ export function registerThemeIpc(ctx: MainContext, queue: WriteQueue): void {
     await queue.enqueue(() => saveTheme(ctx.config, theme))
     return {}
   })
+  handle(ctx, 'theme.pickBackground', async () => {
+    const res = await dialog.showOpenDialog(ctx.win as never, {
+      title: 'Choose a background picture',
+      buttonLabel: 'Use picture',
+      properties: ['openFile'],
+      filters: [{ name: 'Pictures', extensions: PICTURE_EXTENSIONS }],
+    })
+    const file = res.canceled ? undefined : res.filePaths[0]
+    return { path: file ? importBackground(ctx.env.configDir, file) : null }
+  })
+  handle(ctx, 'theme.importBackground', ({ path: source }) => ({
+    path: importBackground(ctx.env.configDir, source),
+  }))
   handle(ctx, 'app.setBackground', async ({ color }) => {
     if (!ctx.win.isDestroyed()) ctx.win.setBackgroundColor(color)
     if (!ctx.shell.webContents.isDestroyed()) ctx.shell.setBackgroundColor(color)

@@ -24,7 +24,7 @@ import { frameOf } from '@relay/widget-runtime/systems'
 import { useAssistants } from '../../assistants/assistants-store'
 import { motionOff } from '../../assistants/motion-gate'
 import { protoFrameUrl } from '../../chat/widgets/frame-theme'
-import { themeStore, useColorScheme } from '../../theme/theme-config'
+import { themeStore, useColorScheme, widgetConfig } from '../../theme/theme-config'
 import { sendCardGen, useCardGen } from '../agent/card-gen'
 import { useBoardActions } from '../context'
 import { GenGlow, GenLabel, quietGen } from './CardGen'
@@ -61,7 +61,7 @@ export function ProtoCard({ id, spec }: { id: string; spec: CanvasNode }) {
   const source = d.body ?? ''
   const frame = frameOf(d.frame)
   // The relay system draws in the app's own Settings > Theme, with the real assistant registry.
-  const themeConfig = system === 'relay' ? config : undefined
+  const themeConfig = system === 'relay' ? widgetConfig(config) : undefined
   const agents = useAssistants((s) => s.data?.agents)
   const registry = useMemo(() => {
     if (system !== 'relay' || agents === undefined) return undefined

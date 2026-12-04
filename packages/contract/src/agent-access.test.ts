@@ -133,7 +133,7 @@ describe('settings.set validation', () => {
       expect(set.safeParse({ key, value }).success, key).toBe(true)
       expect(parseSettingValue(key, value)).toEqual({ ok: true, value })
     }
-    expect(AGENT_SETTING_KEYS).toHaveLength(10 + 20)
+    expect(AGENT_SETTING_KEYS).toHaveLength(23 + 20)
   })
 
   it('refuses unknown keys, wrong types, bad colors and extra fields, saying why', () => {

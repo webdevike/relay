@@ -20,10 +20,12 @@ import {
   type ThemeSize,
 } from '@relay/widget-runtime/theme'
 import { useThemeConfig } from '../theme/theme-config'
+import { ThemeLookControls } from './ThemeLookControls'
 
-// Texo's theme inspector (src/app/theme-controls.tsx), on plain Mantine components.
+// Texo's theme inspector (src/app/theme-controls.tsx), on plain Mantine components, plus the
+// shell look (Look tab).
 
-export type ThemeControlsTab = 'colors' | 'typography' | 'other' | 'generate'
+export type ThemeControlsTab = 'look' | 'colors' | 'typography' | 'other' | 'generate'
 
 const colorOptions = [
   'blue',
@@ -95,12 +97,12 @@ function ScaleEditor({
   )
 }
 
-function updateScale(
-  config: ThemeConfig,
+function updateScale<C extends ThemeConfig>(
+  config: C,
   key: 'fontSizes' | 'lineHeights' | 'radius' | 'shadows' | 'spacing',
   size: ThemeSize,
   value: string,
-): ThemeConfig {
+): C {
   return { ...config, [key]: { ...config[key], [size]: value } }
 }
 
@@ -482,6 +484,7 @@ export const cssVariablesResolver = () => (${JSON.stringify(cssVariablesFor(conf
 export function ThemeControls({ tab }: { tab: ThemeControlsTab }) {
   return (
     <Stack className="eva-theme-properties" data-testid="theme-properties">
+      {tab === 'look' && <ThemeLookControls />}
       {tab === 'colors' && <ColorsControls />}
       {tab === 'typography' && <TypographyControls />}
       {tab === 'other' && <OtherControls />}

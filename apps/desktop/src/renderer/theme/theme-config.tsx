@@ -7,38 +7,63 @@ import {
   themeOverrideFor,
   type ColorScheme,
   type ThemeConfig,
-  type ThemePreset,
 } from '@relay/widget-runtime/theme'
 import '@relay/widget-runtime/theme-components.css'
 import { invoke } from '../ipc'
+import { defaultLook, parseLook, type ShellLook } from './look'
+import { LOOK_PRESETS } from './look-presets'
 
 // The theme model, presets and their Mantine override live in @relay/widget-runtime/theme, shared
 // with agent-made widgets; this module is the editor's store, persistence and provider.
 
 /**
- * Relay Desktop's built-in presets: the shared ones with the focus ring off. The ring stays a
- * setting (Settings > Theme), it just starts off in every theme; the shared runtime (agent-made
- * widgets) keeps its own default.
+ * A desktop theme: the shared Mantine config plus the shell look (background, surfaces, labels,
+ * decorations; theme/look.ts), which only the desktop shell draws.
  */
-export const THEME_PRESETS: ThemePreset[] = RELAY_THEME_PRESETS.map((p) => ({
-  ...p,
-  config: { ...p.config, focusRing: 'never' },
-}))
+export type RelayThemeConfig = ThemeConfig & { look: ShellLook }
+
+export interface RelayThemePreset {
+  config: RelayThemeConfig
+  label: string
+  value: string
+}
+
+/**
+ * Relay Desktop's built-in presets: the shared ones with the focus ring off and the default look,
+ * then the looks from the theme prototypes. The ring stays a setting (Settings > Theme), it just
+ * starts off in every theme; the shared runtime (agent-made widgets) keeps its own default.
+ */
+export const THEME_PRESETS: RelayThemePreset[] = [
+  ...RELAY_THEME_PRESETS.map((p) => ({
+    ...p,
+    config: { ...p.config, look: defaultLook },
+  })),
+  ...LOOK_PRESETS,
+].map((p) => ({ ...p, config: { ...p.config, focusRing: 'never' as const } }))
+
+/**
+ * The shared config agent-made widgets and prototypes draw with: the theme without the shell
+ * look, which only the window draws (so a look edit never reloads a widget page).
+ */
+export function widgetConfig(config: RelayThemeConfig): ThemeConfig {
+  const { look: _look, ...shared } = config
+  return shared
+}
 
 /**
  * A theme Isaac saved: his own (`value` starts with `user-`) or his version of a built-in preset
  * (same `value` as the preset, replacing it until he resets it).
  */
 export interface UserTheme {
-  config: ThemeConfig
+  config: RelayThemeConfig
   label: string
   value: string
 }
 
 interface ThemeHistory {
-  future: ThemeConfig[]
-  past: ThemeConfig[]
-  present: ThemeConfig
+  future: RelayThemeConfig[]
+  past: RelayThemeConfig[]
+  present: RelayThemeConfig
   /** The theme the edits started from; `present` differs from its saved config while unsaved. */
   preset: string
   themes: UserTheme[]
@@ -47,7 +72,7 @@ interface ThemeHistory {
 }
 
 export interface SavedTheme {
-  config: ThemeConfig
+  config: RelayThemeConfig
   preset: string
   themes: UserTheme[]
   colorScheme: ColorScheme
@@ -70,13 +95,14 @@ const isScheme = (v: unknown): v is ColorScheme => v === 'light' || v === 'dark'
  * Files written before the ring defaulted to off hold 'auto' only because that was the old
  * default, so `migrate` reads it as 'never'; an explicit 'always' is kept.
  */
-function configFrom(value: unknown, migrate: boolean): ThemeConfig {
+function configFrom(value: unknown, migrate: boolean): RelayThemeConfig {
   // Older files kept the scheme inside the config; it moved out of the config.
-  const { colorScheme: _legacy, ...rest } = value as Partial<ThemeConfig> & {
+  const { colorScheme: _legacy, ...rest } = value as Partial<RelayThemeConfig> & {
     colorScheme?: unknown
   }
   if (migrate && rest.focusRing === 'auto') rest.focusRing = 'never'
-  return { ...THEME_PRESETS[0]!.config, ...rest }
+  // Files written before the look existed get the default look: the window as it always was.
+  return { ...THEME_PRESETS[0]!.config, ...rest, look: parseLook(rest.look) }
 }
 
 function themesFrom(value: unknown, migrate: boolean): UserTheme[] {
@@ -130,7 +156,7 @@ export function seedTheme(initial: SavedTheme | undefined): void {
 }
 
 /** Built-in presets (with Isaac's saved versions in their place) followed by his own themes. */
-export function allThemes(themes: UserTheme[]): ThemePreset[] {
+export function allThemes(themes: UserTheme[]): RelayThemePreset[] {
   const byValue = new Map(themes.map((t) => [t.value, t]))
   return [
     ...THEME_PRESETS.map((p) => byValue.get(p.value) ?? p),
@@ -152,7 +178,7 @@ function sameValue(a: unknown, b: unknown): boolean {
   return ka.every((k) => k in rb && sameValue((a as Record<string, unknown>)[k], rb[k]))
 }
 
-const sameConfig = (a: ThemeConfig, b: ThemeConfig): boolean => sameValue(a, b)
+const sameConfig = (a: RelayThemeConfig, b: RelayThemeConfig): boolean => sameValue(a, b)
 
 /** Whether the editor differs from the saved config of the theme it started from. */
 export function isDirty(state: Pick<ThemeHistory, 'present' | 'preset' | 'themes'>): boolean {
@@ -160,7 +186,7 @@ export function isDirty(state: Pick<ThemeHistory, 'present' | 'preset' | 'themes
   return !base || !sameConfig(base.config, state.present)
 }
 
-export function updateConfig(update: (config: ThemeConfig) => ThemeConfig): void {
+export function updateConfig(update: (config: RelayThemeConfig) => RelayThemeConfig): void {
   themeStore.setState((current) => ({
     future: [],
     past: [...current.past, current.present],
@@ -281,6 +307,8 @@ let unsubscribePersist: (() => void) | null = null
 export function persistTheme(): void {
   unsubscribePersist?.()
   unsubscribePersist = themeStore.subscribe((state, previous) => {
+    // A dragging look slider saves once, on release (commitLookPreview).
+    if (previewBase) return
     if (
       state.present === previous.present &&
       state.preset === previous.preset &&
@@ -323,6 +351,42 @@ export function useThemeConfig() {
 
 export function useColorScheme(): ColorScheme {
   return useStore(themeStore, (s) => s.colorScheme)
+}
+
+/** What the shell look draws with: the look, the scheme, its colors and the accent's hex. */
+export function useLook() {
+  const config = useStore(themeStore, (s) => s.present)
+  const scheme = useStore(themeStore, (s) => s.colorScheme)
+  return {
+    look: config.look,
+    scheme,
+    colors: config.semantic[scheme],
+    accent: config.primaryPalette[config.primaryShade[scheme]],
+  }
+}
+
+/** Edits the look of the theme being edited (one undo step, unsaved until he saves). */
+export function updateLook(update: (look: ShellLook) => ShellLook): void {
+  updateConfig((c) => ({ ...c, look: update(c.look) }))
+}
+
+/** The config a dragging control started from; set while a look slider drags. */
+let previewBase: RelayThemeConfig | null = null
+
+/**
+ * Shows a look while a slider drags: the window follows at once, with no undo step and no save
+ * per frame. `commitLookPreview` on release makes it one undo step and saves it.
+ */
+export function previewLook(update: (look: ShellLook) => ShellLook): void {
+  previewBase ??= themeStore.getState().present
+  themeStore.setState({ present: { ...previewBase, look: update(previewBase.look) } })
+}
+
+export function commitLookPreview(): void {
+  const base = previewBase
+  if (!base) return
+  previewBase = null
+  themeStore.setState((c) => ({ past: [...c.past, base], future: [], present: { ...c.present } }))
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
