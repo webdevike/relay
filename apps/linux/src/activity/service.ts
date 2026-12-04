@@ -6,6 +6,7 @@ import { mergeActivity, type ActivityItem, type ActivityKind, type AgentSession,
 import type { HerdrAgent, HerdrAgentList } from "../agents/herdr";
 import type { AgentProviderChange } from "../seams";
 import type { SessionClock } from "../session";
+import { readRun, runFailure, runOfTranscript } from "../callme/work";
 import { canvasItems, harnessItems, helperItems, sessionItems } from "./sources";
 
 /** Changes arriving together are read once. */
@@ -28,6 +29,11 @@ export interface ActivityServiceDeps {
   readonly log: (line: string) => void;
   /** Attaches how long each working session and helper has left (`EtaService.annotate`). */
   readonly eta?: (items: readonly ActivityItem[]) => Promise<ActivityItem[]>;
+  /**
+   * Eva's agent-session run records (`callme/work.ts` `runsDir`); null or absent without an agent
+   * home. A worker session whose run failed, timed out or was stopped then ends "failed", not "done".
+   */
+  readonly runs?: string | null;
 }
 
 /** What a client session and the server need of the activity list. */
@@ -52,6 +58,10 @@ export class ActivityService implements ActivityRelaying {
   private skippedPanes = new Set<string>();
   /** The last herdr failure logged; the same failure again is not logged. */
   private herdrFailure = "";
+  /** Worker sessions (`RELAY_OWNER`) seen working, by item id: the transcript their run record names. */
+  private workers = new Map<string, string>();
+  /** Ended worker items whose run record still said running, by item id: run id and transcript, read again each pass. */
+  private unsettled = new Map<string, { run: string; file: string }>();
 
   constructor(private readonly deps: ActivityServiceDeps) {}
 
@@ -124,14 +134,15 @@ export class ActivityService implements ActivityRelaying {
       }
       if (this.harnesses !== null) answered.add("harness");
       const at = this.deps.clock.now();
+      const sessions = this.deps.sessions();
       const sourced = [
         ...helperItems(this.deps.helpers(), at),
-        ...sessionItems(this.deps.sessions(), this.deps.question),
+        ...sessionItems(sessions, this.deps.question),
         ...harnessItems(this.harnesses ?? [], at),
         ...canvasItems(this.deps.rooms(), this.deps.roomCost),
       ];
       const found = this.deps.eta === undefined ? sourced : await this.deps.eta(sourced);
-      this.items = mergeActivity(this.items, found, answered, at);
+      this.items = this.runEnds(mergeActivity(this.items, found, answered, at), sessions);
       const key = JSON.stringify(this.items);
       if (force || key !== this.pushed) {
         this.pushed = key;
@@ -144,5 +155,47 @@ export class ActivityService implements ActivityRelaying {
         this.poke();
       }
     }
+  }
+
+  /**
+   * The merge ends a worker session's item "done" once the session stops working. When that session
+   * was an agent-session run's current transcript and the run failed, timed out or was stopped, the
+   * item ends "failed" with what the record says. A record still running when the session stopped
+   * (the supervisor writes it just after) is read again on later passes until it settles; a run
+   * that moved on to another transcript (a rotation) leaves the old item done.
+   */
+  private runEnds(items: ActivityItem[], sessions: readonly AgentSession[]): ActivityItem[] {
+    const dir = this.deps.runs;
+    if (dir === undefined || dir === null) return items;
+    const byId = new Map(items.map((item, index) => [item.id, index]));
+    for (const [id, file] of this.workers) {
+      const index = byId.get(id);
+      const status = index === undefined ? undefined : items[index]!.status;
+      if (status === "working" || status === "waiting") continue;
+      this.workers.delete(id);
+      const run = index === undefined ? null : runOfTranscript(dir, file);
+      if (run !== null) this.unsettled.set(id, { run: run.id, file });
+    }
+    for (const session of sessions) {
+      const id = `session:${session.id}`;
+      const index = byId.get(id);
+      const status = index === undefined ? undefined : items[index]!.status;
+      if (session.owner === undefined || session.sessionFile === undefined || (status !== "working" && status !== "waiting")) continue;
+      this.workers.set(id, session.sessionFile);
+      this.unsettled.delete(id);
+    }
+    if (this.unsettled.size === 0) return items;
+    const out = [...items];
+    for (const [id, { run: runId, file }] of this.unsettled) {
+      const index = byId.get(id);
+      const run = index === undefined || out[index]!.status !== "done" ? null : readRun(dir, runId);
+      if (run !== null && run.sessionFile === file && (run.state === "running" || run.state === "starting")) continue;
+      this.unsettled.delete(id);
+      const failure = run === null || run.sessionFile !== file ? null : runFailure(run);
+      if (failure === null) continue;
+      out[index!] = { ...out[index!]!, status: "failed", intent: failure };
+      this.deps.log(`activity: ${id} ended failed (run ${runId} ${run!.state})`);
+    }
+    return out;
   }
 }
