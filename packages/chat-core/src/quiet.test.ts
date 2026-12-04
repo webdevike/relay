@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dropQuietTurns } from './quiet'
+import { dropProbeTurns, dropQuietTurns } from './quiet'
 import { makeMessage, type ChatMessage } from './message'
 
 const ids = (list: ChatMessage[]) => dropQuietTurns(list).map((m) => m.id)
@@ -65,5 +65,34 @@ describe('dropQuietTurns', () => {
       makeMessage('a1', 'assistant', '(nothing to report)'),
     ]
     expect(ids(list)).toEqual(['u1', 'x1', 'g1', 'g2'])
+  })
+})
+
+describe('dropProbeTurns', () => {
+  const probe = "[From Nova's background jobs] [probe] install check: reply with just NOVA-1"
+
+  it('drops a probe line with thinking, tools and replies, keeping the next turn and a guest card', () => {
+    expect(
+      ids([
+        makeMessage('u1', 'user', probe),
+        makeMessage('t1', 'thinking', 'easy'),
+        makeMessage('a1', 'assistant', 'NOVA-1'),
+        makeMessage('g1', 'guest', 'Penny joined the chat'),
+        makeMessage('u2', 'user', 'hi'),
+        makeMessage('a2', 'assistant', 'Hello.'),
+      ]),
+    ).toEqual(['g1', 'u2', 'a2'])
+  })
+
+  it('ends at a host status row too (the phone), and leaves a list without probes as is', () => {
+    const rows = [
+      { role: 'status', text: probe },
+      { role: 'assistant', text: 'NOVA-1' },
+      { role: 'status', text: "[From Nova's background jobs] Heartbeat" },
+      { role: 'assistant', text: 'One new mail.' },
+    ]
+    expect(dropProbeTurns(rows).map((m) => m.text)).toEqual([rows[2]!.text, 'One new mail.'])
+    const plain = rows.slice(2)
+    expect(dropProbeTurns(plain)).toBe(plain)
   })
 })

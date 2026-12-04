@@ -13,6 +13,14 @@ export function isBackgroundLine(text: string): boolean {
   return BACKGROUND_LINE.test(text);
 }
 
+/** A job line its sender tagged `[probe] ` (install and health checks: `eva-thread.ts --agent <id> "[probe] …"`). */
+const PROBE_LINE = /^\[From [^\]\n]*'s background jobs\] \[probe\] /;
+
+/** True for a probe line: it and the agent's answer stay in the transcript for the checker; no row, push or last reply. */
+export function isProbeLine(text: string): boolean {
+  return PROBE_LINE.test(text);
+}
+
 /** Deliveries that wait for the open asks to close; released in arrival order. */
 export class AskHold {
   private held: (() => void)[] = [];
