@@ -23,9 +23,10 @@ void main() {
   vec2 w = vec2(fbm(q + vec2(-t, 0.0)), fbm(q + vec2(5.2 - t * 0.8, 1.3)));
   float n = fbm(q * 1.6 + w * 1.4 + vec2(-t * 1.6, 0.0));
   float lines = pow(1.0 - abs(sin(n * 9.0)), 6.0);
-  float water = 0.2 + 0.2 * n * mix(0.5, 1.0, calm) + lines * (0.12 + 0.4 * u_density) * calm;
+  float ink = inkK();
+  float water = 0.2 + (0.2 * n * mix(0.5, 1.0, calm) + lines * (0.12 + 0.4 * u_density) * mix(0.45, 1.0, calm)) * ink;
   float g = fbm(uv * vec2(30.0, 30.0));
-  float land = 0.05 + 0.16 * g;
+  float land = 0.05 + 0.16 * g * ink;
   float l = mix(water, land, smoothstep(0.92, 1.08, bank));
   gl_FragColor = vec4(dither(l, cell), 1.0);
 }`,

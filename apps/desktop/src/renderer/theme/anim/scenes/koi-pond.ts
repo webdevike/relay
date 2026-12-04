@@ -1,8 +1,9 @@
 import type { AnimScene, AnimState } from '../types'
 
 /**
- * Glyph koi glide between lily pads and steer around the chat column. A tiny CPU flock (2 to 8
- * fish: wander, plus wall and column avoidance) feeds each fish's head, middle and tail points
+ * Glyph koi glide between lily pads over a pond of soft deep and shallow water. A tiny CPU flock
+ * (2 to 8 fish: wander, plus wall avoidance; every other fish also shies from the chat column, the
+ * rest swim across it) feeds each fish's head, middle and tail points
  * through u_obj / u_obj2; the shader draws the bodies.
  */
 
@@ -48,7 +49,8 @@ function steer(fish: Fish[], st: AnimState, t: number, dt: number): void {
   const W = st.w / st.h
   const colX = st.colX / st.h
   const colHalf = st.colHalf / st.h
-  for (const f of fish) {
+  for (let i = 0; i < fish.length; i++) {
+    const f = fish[i]!
     let turn = (Math.sin(t * 0.3 + f.seed) * 0.6 + Math.sin(t * 0.13 + f.seed * 2.1) * 0.4) * 0.6
     let ax = 0
     let ay = 0
@@ -58,7 +60,8 @@ function steer(fish: Fish[], st: AnimState, t: number, dt: number): void {
     if (f.y < mg) ay += 1
     if (f.y > 1 - mg) ay -= 1
     const dx = f.x - colX
-    if (Math.abs(dx) < colHalf + 0.06) ax += Math.sign(dx || 1) * 1.4 * st.params.calm
+    if (i % 2 === 0 && Math.abs(dx) < colHalf + 0.06)
+      ax += Math.sign(dx || 1) * 1.4 * st.params.calm
     if (ax || ay) {
       let diff = Math.atan2(ay, ax) - f.ang
       diff = Math.atan2(Math.sin(diff), Math.cos(diff))
@@ -82,7 +85,7 @@ export const koiPond: AnimScene = {
   dither: false,
   lowres: false,
   charset: ' .~oO@=%',
-  defaults: { speed: 1, density: 0.6, size: 10, levels: 6, dither: 'bayer', calm: 0.45 },
+  defaults: { speed: 1, density: 0.85, size: 10, levels: 6, dither: 'bayer', calm: 0.45 },
   live(st0) {
     const W = st0.w / st0.h
     const colX = st0.colX / st0.h
@@ -146,8 +149,12 @@ void main() {
   float t = u_time;
   float gi = 0.0;
   float lv = 0.0;
+  float ink = inkK();
   float w = vnoise(p / (u_res.y * 0.07) + vec2(t * 0.08, -t * 0.06));
   float wave = smoothstep(0.5, 0.78, w);
+  // The pond floor: broad deep and shallow patches, and a soft shadow under each fish.
+  float deep = fbm(f / (u_res.y * 0.35) + vec2(t * 0.02, t * 0.015));
+  float shade = smoothstep(0.35, 0.75, deep) * (0.09 + 0.22 * (ink - 1.0)) * mix(0.7, 1.0, calm);
   if (hash(cell + floor(t * 0.4 + hash(cell.yx) * 5.0)) < 0.03 + wave * 0.5 * u_density * calm) {
     gi = w > 0.6 ? 2.0 : 1.0;
     lv = 0.18 + 0.2 * wave;
@@ -168,6 +175,9 @@ void main() {
     vec4 a = u_obj[i];
     vec4 b = u_obj2[i];
     if (b.z <= 0.0 || length(p - a.zw) > b.z * 4.5) continue;
+    float g1; float g2;
+    float fd = min(seg(f, a.xy, a.zw, g1), seg(f, a.zw, b.xy, g2));
+    shade = max(shade, (0.16 + 0.25 * (ink - 1.0)) * (1.0 - smoothstep(b.z * 0.6, b.z * 2.6, fd)) * mix(0.6, 1.0, calm));
     float h1; float h2;
     float d1 = seg(p, a.xy, a.zw, h1);
     float d2 = seg(p, a.zw, b.xy, h2);
@@ -187,6 +197,8 @@ void main() {
       if (al > -b.z * 0.2 && al < b.z * 1.1 && side < (al + b.z * 0.4) * 0.8) { gi = 6.0; lv = 0.7 * mix(0.55, 1.0, calm); }
     }
   }
-  gl_FragColor = vec4(mix(u_pal[0], ramp(lv), glyph(gi, local)), 1.0);
+  lv = min(1.0, lv + 0.12 * (ink - 1.0) * step(0.01, lv));
+  vec3 bg = mix(u_pal[0], u_pal[1], clamp(shade * float(u_levels - 1), 0.0, 1.0));
+  gl_FragColor = vec4(topFade(mix(bg, ramp(lv), glyph(gi, local)), f), 1.0);
 }`,
 }

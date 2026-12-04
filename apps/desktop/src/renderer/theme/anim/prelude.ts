@@ -50,13 +50,23 @@ float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00
 float blue(vec2 cell) { return texture2D(u_noise, (mod(cell, 64.0) + 0.5) / 64.0).r; }
 float threshold(vec2 cell) { return u_dmode == 0 ? bayer8(cell) : (u_dmode == 1 ? blue(cell) : ign(cell)); }
 vec3 pal(float idx) { vec3 c = u_pal[0]; for (int i = 1; i < 8; i++) { if (float(i) == idx) c = u_pal[i]; } return c; }
-// Ordered dither of a 0..1 level into the palette (the effect pass's dither math).
-vec3 dither(float l, vec2 cell) {
+// More ink in a light scheme (the quiet end is light): the same level reads fainter on a pale page.
+float inkK() { return 1.0 + 0.7 * step(0.5, dot(u_pal[0], vec3(0.299, 0.587, 0.114))); }
+// The deepest level a scheme draws: a light scheme stops at a deep green short of the near-black
+// text color, so its strongest marks read as color rather than grey smudges.
+float inkMax() { return 1.0 - 0.2 * (inkK() - 1.0) / 0.7; }
+// Ordered dither of a 0..1 level into the palette (the effect pass's dither math), its noise scaled
+// by amp; the art and its noise fade out over the top 12 px, so no strip sits above the panels.
+vec3 ditherAmp(float l, vec2 cell, float amp) {
   float n = float(u_levels);
-  float v = clamp(l + (threshold(cell) - 0.5) / (n - 1.0), 0.0, 1.0);
+  float top = smoothstep(0.0, 12.0 * u_dpr, cell.y * u_pixel);
+  float v = clamp(min(l, inkMax()) * top + amp * top * (threshold(cell) - 0.5) / (n - 1.0), 0.0, 1.0);
   return pal(floor(v * (n - 1.0) + 0.5));
 }
-vec3 ramp(float l) { float n = float(u_levels); return pal(floor(clamp(l, 0.0, 1.0) * (n - 1.0) + 0.5)); }
+vec3 dither(float l, vec2 cell) { return ditherAmp(l, cell, 1.0); }
+vec3 ramp(float l) { float n = float(u_levels); return pal(floor(clamp(l, 0.0, inkMax()) * (n - 1.0) + 0.5)); }
+// A glyph scene's color, faded to the page over the top 12 px (the strip above the panels).
+vec3 topFade(vec3 c, vec2 f) { return mix(u_pal[0], c, smoothstep(0.0, 12.0 * u_dpr, f.y)); }
 // 0 in the middle of the chat column (scaled by u_calm), 1 outside it, feathered.
 float calmAt(float x) {
   float side = smoothstep(u_col.y, u_col.y + 160.0 * u_dpr, abs(x - u_col.x));
