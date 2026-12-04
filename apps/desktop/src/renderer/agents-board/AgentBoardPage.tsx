@@ -8,9 +8,9 @@ import {
   Stack,
   Text,
   TextInput,
-  Tooltip,
   UnstyledButton,
 } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { useElementSize } from '@mantine/hooks'
 import { notifications, type NotificationData } from '@mantine/notifications'
 import {

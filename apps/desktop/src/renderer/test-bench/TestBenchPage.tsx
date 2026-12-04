@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { ActionIcon, Button, Progress, Tooltip } from '@mantine/core'
+import { ActionIcon, Button, Progress } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import {
   IconAlertTriangle,
   IconArrowLeft,

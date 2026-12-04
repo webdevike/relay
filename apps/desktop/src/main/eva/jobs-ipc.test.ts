@@ -21,8 +21,8 @@ const clock = { now: () => new Date('2026-10-15T12:00:00Z') }
 const settings = { every: '2h', enabled: true, maxRun: '20m', keep: '30m' }
 
 describe('jobs handlers', () => {
-  it('lists the fixture jobs', () => {
-    const { jobs } = jobsList(tmpRoot(), clock)
+  it('lists the fixture jobs', async () => {
+    const { jobs } = await jobsList(tmpRoot(), clock)
     expect(jobs.map((j) => j.name)).toEqual([
       'broken',
       'manual-check',

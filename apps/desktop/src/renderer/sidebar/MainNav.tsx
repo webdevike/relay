@@ -1,5 +1,6 @@
 import relayIcon from '../assets/brand/relay-icon.png'
-import { ActionIcon, Tooltip } from '@mantine/core'
+import { ActionIcon } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { DndContext, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
 import { IconFolderPlus } from '@tabler/icons-react'
 import { useEffect, useMemo, useState, type MouseEvent } from 'react'

@@ -1,4 +1,4 @@
-import { Tooltip } from '@mantine/core'
+import { Tooltip } from '../../ui/Tooltip'
 import { contextPercent } from '@evaos/chat-core/launch'
 
 const SIZE = 20

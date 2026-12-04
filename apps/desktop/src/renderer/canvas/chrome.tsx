@@ -1,5 +1,6 @@
 /** The board's floating chrome: the tool bar, the zoom and history controls and the card toolbar. */
-import { ActionIcon, Tooltip } from '@mantine/core'
+import { ActionIcon } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import {
   IconArrowBackUp,
   IconArrowForwardUp,

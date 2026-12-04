@@ -7,7 +7,7 @@ import type { ParsedSession } from '@evaos/chat-core/session'
 import type { Batch } from '@evaos/contract'
 import { RelayCommandError, type RelayLink, type RelaySessionEvent } from '../relay/client'
 import type { RelayCommand } from '../relay/commands'
-import type { RelaySession } from '../relay/feed'
+import type { LiveRow, RelaySession } from '../relay/feed'
 import {
   APPROVE_ON_PHONE,
   AWAY_SETTING,
@@ -129,6 +129,14 @@ class StubTransport implements ChatTransport {
 
 const user = (id: string, text: string): ChatMessage => makeMessage(id, 'user', text)
 const reply = (id: string, text: string): ChatMessage => makeMessage(id, 'assistant', text)
+/** A reply as the session's Relay bridge has it, `at` being omp's timestamp of it. */
+const live = (id: string, text: string, at: number, streaming: boolean): LiveRow => ({
+  id,
+  role: 'assistant',
+  text,
+  at,
+  streaming,
+})
 
 function setup(deps: Partial<SessionManagerDeps> = {}) {
   vi.useFakeTimers()
@@ -228,7 +236,7 @@ describe('SessionManager with Relay: chats omp runs outside this app', () => {
     relay.emit({ kind: 'stream', session: 'out', id: 'm1', text: 'Foxes hunt', streaming: true })
     expect(shown()).toEqual(['user:hi', 'assistant:Foxes hunt'])
     expect(mgr.snapshot('pane-1').messages.at(-1)).toMatchObject({
-      id: STREAM_ROW,
+      id: `${STREAM_ROW}-m1`,
       streaming: true,
     })
     relay.emit({
@@ -253,6 +261,102 @@ describe('SessionManager with Relay: chats omp runs outside this app', () => {
     mgr.open('pane-1', FILE, [user('u1', 'hi'), reply('a1', 'Done.')], meta)
     relay.emit({ kind: 'stream', session: 'out', id: 'm1', text: 'Done.', streaming: false })
     expect(shown()).toEqual(['user:hi', 'assistant:Done.'])
+  })
+
+  it("a reply the file has shows once by omp's timestamp, however stale Relay's copy of it is", () => {
+    const { mgr, relay, write, shown } = setup()
+    relay.set([{ id: 'out', status: 'working' }])
+    const hi = makeMessage('u1', 'user', 'hi', { at: 100 })
+    mgr.open('pane-1', FILE, [hi], meta)
+    relay.emit({
+      kind: 'conversation',
+      session: 'out',
+      whole: false,
+      rows: [live('m1', '', 200, true)],
+    })
+    relay.emit({ kind: 'stream', session: 'out', id: 'm1', text: 'Foxes hunt', streaming: true })
+    expect(shown()).toEqual(['user:hi', 'assistant:Foxes hunt'])
+    // Its last update never came (a thin client, 2026-12-04): the file's reply replaces the stream.
+    write(FILE, [hi, makeMessage('a1', 'assistant', 'Foxes hunt at night.', { at: 200 })])
+    expect(shown()).toEqual(['user:hi', 'assistant:Foxes hunt at night.'])
+    // A subscribe's conversation the host answered late never takes a finished reply back.
+    relay.emit({
+      kind: 'conversation',
+      session: 'out',
+      whole: false,
+      rows: [live('m2', '', 300, true)],
+    })
+    relay.emit({ kind: 'stream', session: 'out', id: 'm2', text: 'Owls too.', streaming: false })
+    relay.emit({
+      kind: 'conversation',
+      session: 'out',
+      whole: true,
+      rows: [live('m1', 'Foxes', 200, true), live('m2', 'Owls', 300, true)],
+    })
+    expect(shown()).toEqual(['user:hi', 'assistant:Foxes hunt at night.', 'assistant:Owls too.'])
+    expect(mgr.snapshot('pane-1').messages.at(-1)?.streaming).toBe(false)
+  })
+
+  it("shows a prompt omp took mid-reply under that reply and one it has not taken last, in omp's order", async () => {
+    const { mgr, relay, write, shown } = setup()
+    relay.set([{ id: 'out', status: 'working' }])
+    const hi = makeMessage('u1', 'user', 'hi', { at: 100 })
+    mgr.open('pane-1', FILE, [hi], meta)
+    relay.emit({
+      kind: 'conversation',
+      session: 'out',
+      whole: false,
+      rows: [live('m1', '', 200, true)],
+    })
+    relay.emit({ kind: 'stream', session: 'out', id: 'm1', text: 'Lighthouses', streaming: true })
+    await mgr.send('pane-1', 'and lenses?')
+    await mgr.send('pane-1', 'and keepers?')
+    // Neither is taken yet: both wait under the reply in progress.
+    expect(shown()).toEqual([
+      'user:hi',
+      'assistant:Lighthouses',
+      'user:and lenses??',
+      'user:and keepers??',
+    ])
+    relay.emit({
+      kind: 'stream',
+      session: 'out',
+      id: 'm1',
+      text: 'Lighthouses guide.',
+      streaming: false,
+    })
+    relay.emit({
+      kind: 'conversation',
+      session: 'out',
+      whole: false,
+      rows: [
+        { id: 'p1', role: 'user', text: `${TAG}and lenses?`, at: 250, streaming: false },
+        live('m2', 'Fresnel', 300, true),
+      ],
+    })
+    // omp took the first after the reply and answers it; the second still waits, last.
+    expect(shown()).toEqual([
+      'user:hi',
+      'assistant:Lighthouses guide.',
+      'user:and lenses??',
+      'assistant:Fresnel',
+      'user:and keepers??',
+    ])
+    // The mirror catches up on the first reply: the file's row takes its place, nothing moves.
+    write(FILE, [hi, makeMessage('a1', 'assistant', 'Lighthouses guide.', { at: 200 })])
+    expect(shown()).toEqual([
+      'user:hi',
+      'assistant:Lighthouses guide.',
+      'user:and lenses??',
+      'assistant:Fresnel',
+      'user:and keepers??',
+    ])
+    expect(
+      mgr
+        .snapshot('pane-1')
+        .messages.map((m) => m.id)
+        .slice(0, 2),
+    ).toEqual(['u1', 'a1'])
   })
 
   it("a resumed omp's new file, named after another id, still replies through Relay to its session", async () => {
@@ -325,8 +429,8 @@ describe('SessionManager with Relay: chats omp runs outside this app', () => {
     mgr.open('pane-1', FILE, [user('u1', 'hi')], meta)
     relay.emit({ kind: 'stream', session: 'out', id: 'm1', text: 'Thinking', streaming: true })
     await mgr.send('pane-1', 'steer this way')
-    // Like native, the reply streaming in stays last, under the steer.
-    expect(shown()).toEqual(['user:hi', 'user:steer this way?', 'assistant:Thinking'])
+    // A steer omp has not taken yet waits under the reply in progress.
+    expect(shown()).toEqual(['user:hi', 'assistant:Thinking', 'user:steer this way?'])
     relay.emit({
       kind: 'stream',
       session: 'out',
@@ -349,9 +453,9 @@ describe('SessionManager with Relay: chats omp runs outside this app', () => {
     expect(transports).toEqual([])
     expect(shown()).toEqual([
       'user:hi',
+      'assistant:Thinking done',
       'user:steer this way?',
       'user:next turn?',
-      'assistant:Thinking done',
     ])
     // Each prompt shows until the file has it, once; the reply once the file has it too.
     write(FILE, [user('u1', 'hi'), user('u2', 'steer this way'), reply('a1', 'Thinking done')])

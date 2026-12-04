@@ -52,7 +52,7 @@ export interface SnapshotDeps {
   /** Cached facts, refreshed in the background (hot: sooner). */
   pr: (repo: string, number: number, hot: boolean) => PrFacts | null
   git: (dir: string, base: string | null, hot: boolean) => GitFacts | null
-  jobs: () => JobSummary[]
+  jobs: () => Promise<JobSummary[]>
   experiments: () => Promise<ExperimentRow[]>
 }
 
@@ -639,11 +639,32 @@ function chatHere(c: Ctx, file: string): Here {
   }
 }
 
+type OwnerAgent = { id: string; scope: string; notes: string }
+
+/** The last answer: the same items and agents (notes are cached strings) answer it again. */
+let ownersMemo: {
+  items: readonly Item[]
+  agents: readonly OwnerAgent[]
+  owners: Map<string, string>
+} | null = null
+
 /** Who owns each work item: the assistant whose scope names its workspace, else one whose notes name its key. */
 export function itemOwners(
   items: readonly Item[],
-  agents: ReadonlyArray<{ id: string; scope: string; notes: string }>,
+  agents: readonly OwnerAgent[],
 ): Map<string, string> {
+  const m = ownersMemo
+  if (
+    m !== null &&
+    m.items === items &&
+    m.agents.length === agents.length &&
+    m.agents.every(
+      (a, i) =>
+        a.id === agents[i]!.id && a.scope === agents[i]!.scope && a.notes === agents[i]!.notes,
+    )
+  ) {
+    return m.owners
+  }
   const squash = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, '')
   const owners = new Map<string, string>()
   for (const item of items) {
@@ -655,6 +676,7 @@ export function itemOwners(
     const owner = byScope ?? agents.find((a) => keyRe.test(a.notes))
     if (owner) owners.set(item.key, owner.id)
   }
+  ownersMemo = { items, agents: [...agents], owners }
   return owners
 }
 
@@ -873,7 +895,7 @@ export async function buildSnapshot(d: SnapshotDeps, q: ContextQuery): Promise<C
     now,
     hot: q.open,
     items: d.items(),
-    jobs: d.jobs(),
+    jobs: await d.jobs(),
     experiments: await d.experiments(),
   }
   let here: Here | null = null

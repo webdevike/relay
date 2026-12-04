@@ -1,12 +1,10 @@
-import * as fs from 'node:fs'
 import * as os from 'node:os'
-import * as path from 'node:path'
 import { sessionId } from '@evaos/chat-core/session-id'
 import type { MainContext } from '../context'
 import { ChatAlertTracker } from './chat-alerts'
 import { registerNotifications, type Notifier } from '../notifications'
 import { registerAssistantsIpc } from '../assistants/assistants-ipc'
-import { emit } from '../ipc/handle'
+import { emit, handle } from '../ipc/handle'
 import { startRelay } from '../relay'
 import { awaySignature } from '../relay/away'
 import { registerBoardsIpc } from '../relay/boards-ipc'
@@ -34,6 +32,7 @@ import { createMini, type Mini } from '../relay/mini'
 import type { WriteQueue } from '../write-queue'
 import { AUTO_SETTLE_DAYS } from './chat-order'
 import { ChatListService, chatSessionsDirs } from './chat-list'
+import { ChatFeed } from './chat-feed'
 import { RemoteSessions } from './remote-sessions'
 import { importNativeChatState, nativeConfigDir } from './native-import'
 import { ChatWatch } from './chat-watch'
@@ -45,7 +44,7 @@ import { registerTranscriptIpc, resolveInsideSessionsDir } from './transcript-ip
 import { ThreadHistory } from './thread-history'
 import type { Place } from '@evaos/chat-core/work'
 import { machineLabel, tagged } from '@evaos/chat-core/tagged'
-import { surfaceDetail, type Assistants, type NoteOwner } from '@evaos/contract'
+import { surfaceDetail, type Assistants, type ChatList, type NoteOwner } from '@evaos/contract'
 import {
   ASSISTANT_TURN_TIMEOUT_MS,
   relayImages,
@@ -168,8 +167,15 @@ export function registerChat(ctx: MainContext, queue: WriteQueue): ChatHandles {
   registerLiveIpc(ctx, manager, mini, computer)
   // Before the list loads its order: a fresh live config starts from the native app's history.
   if (ctx.env.live) importNativeChatState(ctx.config, nativeConfigDir())
+  // The session files of every dir, kept by fs events and cheap async polls: the list reads this
+  // index, never the disk, on each change.
+  const watch = new ChatWatch({
+    dirs: sessionsDirs,
+    liveFiles: () => manager.liveFiles(),
+  })
   const list = new ChatListService({
     sessionsDirs,
+    index: watch,
     agentDir: ctx.env.agentDir,
     evaRoot: ctx.env.evaRoot,
     config: ctx.config,
@@ -200,11 +206,27 @@ export function registerChat(ctx: MainContext, queue: WriteQueue): ChatHandles {
   relay.watchActivity()
   const offNotifyActivity = relay.onActivity(() => notifier.onActivity(relay.activity()))
   const offNotifyRooms = relay.onCanvasRoomsChange(() => notifier.onRooms(relay.canvasRooms()))
+  // The renderer holds a window of the list (ChatFeed) and gets only what changed in it.
+  const feed = new ChatFeed({ paneFiles: () => manager.paneFiles().map((p) => p.file) })
+  let full: ChatList | null = null
+  let indexed = false
   const emitList = (): void => {
-    const l = list.list()
-    emit(ctx, 'chat.listChanged', l)
-    notifier.onChatList(l, alerts.update(l))
+    // Before the first index every chat would read as gone.
+    if (!indexed) return
+    full = list.list()
+    const patch = feed.patch(full)
+    if (patch) emit(ctx, 'chat.listChanged', patch)
+    notifier.onChatList(full, alerts.update(full))
   }
+  handle(ctx, 'chat.list', async (input) => {
+    await watch.ready()
+    full = list.list()
+    return feed.view(full, input)
+  })
+  handle(ctx, 'chat.search', async ({ query, limit, agent }) => {
+    await watch.ready()
+    return feed.search(full ?? list.list(), query, { limit, agent })
+  })
   registerChatListIpc(ctx, queue, list, manager, sessionsDirs, emitList)
   // The host's dashboards, as Relay streams them.
   const offBoards = registerBoardsIpc(ctx, relay)
@@ -231,9 +253,10 @@ export function registerChat(ctx: MainContext, queue: WriteQueue): ChatHandles {
   // What the host's omp sessions cost, for Settings > Usage.
   const offStats = registerStatsIpc(ctx, relay)
 
-  const watch = new ChatWatch({
-    dirs: sessionsDirs,
-    isLive: (f) => manager.liveFiles().has(f),
+  watch.start()
+  void watch.ready().then(() => {
+    indexed = true
+    emitList()
   })
   watch.onChange((files) => {
     for (const f of files) list.invalidate(f)
@@ -264,7 +287,6 @@ export function registerChat(ctx: MainContext, queue: WriteQueue): ChatHandles {
     relaySeen = next
     scheduleList()
   })
-  watch.start()
 
   ctx.onBeforeQuit(async () => {
     offStatus()
@@ -294,16 +316,7 @@ export function registerChat(ctx: MainContext, queue: WriteQueue): ChatHandles {
     assistants: () => assistants.list(),
     relaySessions: () => relay.sessions(),
     sessionFile: (id) => {
-      for (const dir of sessionsDirs) {
-        let names: string[]
-        try {
-          names = fs.readdirSync(dir)
-        } catch {
-          continue
-        }
-        const name = names.find((n) => n.endsWith('.jsonl') && sessionId(n) === id)
-        if (name !== undefined) return path.join(dir, name)
-      }
+      for (const file of watch.files().keys()) if (sessionId(file) === id) return file
       return null
     },
     artifacts: relay,
@@ -322,10 +335,7 @@ export function registerChat(ctx: MainContext, queue: WriteQueue): ChatHandles {
       }
       const id = sessionId(owner.file)
       const name =
-        list
-          .list()
-          .rows.find((r) => sessionId(r.file) === id)
-          ?.title.trim() || 'the chat'
+        (full ?? list.list()).rows.find((r) => sessionId(r.file) === id)?.title.trim() || 'the chat'
       const pane = manager.paneFiles().find((p) => sessionId(p.file) === id)
       if (pane) {
         await manager.send(pane.paneId, text, { images })

@@ -1,4 +1,4 @@
-import type { ChatList, ChatRow } from '@evaos/contract'
+import type { ChatList, ChatListView, ChatRow } from '@evaos/contract'
 
 /** A read, idle Eva chat that returned at `returnedMs` (default 1000); tests override fields. */
 export function chatRow(id: string, title: string, extra: Partial<ChatRow> = {}): ChatRow {
@@ -37,3 +37,15 @@ export const listPrefs = (extra: Partial<ChatList['prefs']> = {}): ChatList['pre
   chat_agent: 'Eva',
   ...extra,
 })
+
+/** Main's view of `rows`: every row loaded, counts over them, version 1. */
+export function listView(rows: ChatRow[], prefs = listPrefs()): ChatListView {
+  const agents: Record<string, number> = {}
+  const archived: Record<string, number> = {}
+  for (const r of rows) {
+    if (r.owner !== null) continue
+    agents[r.agent] = (agents[r.agent] ?? 0) + 1
+    if (r.archived) archived[r.agent] = (archived[r.agent] ?? 0) + 1
+  }
+  return { rows, prefs, error: null, version: 1, counts: { agents, archived }, archivedLimit: 40 }
+}

@@ -1,4 +1,5 @@
-import { ActionIcon, Avatar, Tooltip } from '@mantine/core'
+import { ActionIcon, Avatar } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { IconMoodSmile, IconPin } from '@tabler/icons-react'
 import { useState, type ReactNode } from 'react'
 import { Markdown } from '../chat/markdown/Markdown'

@@ -1,4 +1,5 @@
-import { ActionIcon, Kbd, Tooltip } from '@mantine/core'
+import { ActionIcon, Kbd } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { IconLayoutSidebar, IconLayoutSidebarRight } from '@tabler/icons-react'
 import type { Place } from '@evaos/shell-core'
 import { AgentCrumb } from '../assistants/AgentCrumb'

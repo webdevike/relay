@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { ActionIcon, Tooltip, UnstyledButton } from '@mantine/core'
+import { ActionIcon, UnstyledButton } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { IconAt, IconChevronLeft, IconChevronRight } from '@tabler/icons-react'
 import type { AgentCard } from '@evaos/contract'
 import type { Place } from '@evaos/shell-core'

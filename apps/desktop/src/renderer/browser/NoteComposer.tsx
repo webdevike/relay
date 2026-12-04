@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
-import { ActionIcon, Textarea, Tooltip } from '@mantine/core'
+import { ActionIcon, Textarea } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { IconArrowUp, IconMessagePlus, IconX } from '@tabler/icons-react'
 import type { AnnotateMark } from '@evaos/contract'
 

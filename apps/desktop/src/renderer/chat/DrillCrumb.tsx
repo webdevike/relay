@@ -1,4 +1,4 @@
-import { Tooltip } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { IconChevronLeft } from '@tabler/icons-react'
 import '../assistants/assistants.css'
 import { elapsedLabel } from '../context/format'

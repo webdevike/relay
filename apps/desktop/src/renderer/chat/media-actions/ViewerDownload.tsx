@@ -1,4 +1,5 @@
-import { ActionIcon, Tooltip } from '@mantine/core'
+import { ActionIcon } from '@mantine/core'
+import { Tooltip } from '../../ui/Tooltip'
 import { IconDownload } from '@tabler/icons-react'
 import { keyLabel } from '@evaos/shell-core'
 import { saveMedia, type MediaTarget } from './media-actions'

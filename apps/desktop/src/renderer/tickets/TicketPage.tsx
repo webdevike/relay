@@ -8,7 +8,8 @@
 // Reviews (when it came from there) or the board through the window's history, so the page left
 // comes back as it was.
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { ActionIcon, Tooltip, UnstyledButton } from '@mantine/core'
+import { ActionIcon, UnstyledButton } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { useElementSize, useMergedRef } from '@mantine/hooks'
 import { notifications } from '@mantine/notifications'
 import {

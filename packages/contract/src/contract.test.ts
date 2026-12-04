@@ -535,14 +535,17 @@ describe('contract', () => {
         chat_agent: 'Eva',
       }
       const list = invokeContract['chat.list'].output
-      expect(list.safeParse({ rows: [row], prefs, error: null }).success).toBe(true)
-      expect(
-        list.safeParse({ rows: [{ ...row, agent: 'Nova' }], prefs, error: null }).success,
-      ).toBe(false)
-      expect(
-        list.safeParse({ rows: [{ ...row, work: { ...row.work, pr: 0 } }], prefs, error: null })
-          .success,
-      ).toBe(false)
+      const view = (rows: unknown[]) => ({
+        rows,
+        prefs,
+        error: null,
+        version: 1,
+        counts: { agents: { Eren: 1 }, archived: {} },
+        archivedLimit: 40,
+      })
+      expect(list.safeParse(view([row])).success).toBe(true)
+      expect(list.safeParse(view([{ ...row, agent: 'Nova' }])).success).toBe(false)
+      expect(list.safeParse(view([{ ...row, work: { ...row.work, pr: 0 } }])).success).toBe(false)
     })
     it('launch patch strings cannot read as omp flags', () => {
       const r = invokeContract['chat.setLaunch'].input

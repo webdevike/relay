@@ -8,7 +8,8 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react'
-import { ActionIcon, Button, Tooltip } from '@mantine/core'
+import { ActionIcon, Button } from '@mantine/core'
+import { Tooltip } from '../../ui/Tooltip'
 import { EvaMenu } from '../../overlay'
 import {
   IconBookmark,

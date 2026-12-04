@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { ActionIcon, Progress, SegmentedControl, Tooltip, UnstyledButton } from '@mantine/core'
+import { ActionIcon, Progress, SegmentedControl, UnstyledButton } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import {
   IconActivity,
   IconCalendarTime,

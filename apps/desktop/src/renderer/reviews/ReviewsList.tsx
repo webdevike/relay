@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { ActionIcon, Loader, SegmentedControl, TextInput, Tooltip } from '@mantine/core'
+import { ActionIcon, Loader, SegmentedControl, TextInput } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import {
   IconGitPullRequest,
   IconGitPullRequestDraft,

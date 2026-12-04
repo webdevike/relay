@@ -1,5 +1,6 @@
 import { useEffect, useReducer, type RefObject } from 'react'
-import { ActionIcon, CloseButton, Tooltip } from '@mantine/core'
+import { ActionIcon, CloseButton } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { notifications } from '@mantine/notifications'
 import { IconMessagePlus } from '@tabler/icons-react'
 import { FILE_NOTE_CODE_MAX, lineSpan } from '@evaos/contract'

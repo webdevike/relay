@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Badge, Loader, Tooltip, UnstyledButton } from '@mantine/core'
+import { Badge, Loader, UnstyledButton } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { notifications } from '@mantine/notifications'
 import { IconAlertTriangle, IconChevronDown, IconStack2 } from '@tabler/icons-react'
 import type { SwitchApp, TabState } from '@evaos/contract'

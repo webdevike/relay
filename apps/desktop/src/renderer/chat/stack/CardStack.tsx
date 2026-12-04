@@ -1,6 +1,7 @@
 import './stack.css'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ActionIcon, Tooltip } from '@mantine/core'
+import { ActionIcon } from '@mantine/core'
+import { Tooltip } from '../../ui/Tooltip'
 import { useElementSize } from '@mantine/hooks'
 import { IconChevronDown, IconChevronUp, IconX } from '@tabler/icons-react'
 import { AnimatePresence, MotionGlobalConfig, motion, type Variants } from 'motion/react'

@@ -18,9 +18,9 @@ function coded(message: string, code: string): Error {
 
 const jobPath = (name: string): string => `jobs/${name}/job.md`
 
-export function jobsList(root: string, clock: Clock) {
+export async function jobsList(root: string, clock: Clock) {
   const now = clock.now().getTime()
-  return { now, jobs: listJobs(root, now) }
+  return { now, jobs: await listJobs(root) }
 }
 
 export function jobsGet(root: string, name: string) {
@@ -51,7 +51,7 @@ export async function jobsSave(
     steps: string
   },
 ): Promise<{ text: string; changed: boolean }> {
-  const existingNames = listJobs(root, 0).map((j) => j.name)
+  const existingNames = (await listJobs(root)).map((j) => j.name)
   const errors = validateJob({
     name: input.name,
     mode: input.mode,
@@ -102,7 +102,7 @@ export async function jobsRun(
   name: string,
   spawner: JobSpawner,
 ): Promise<{ started: true }> {
-  if (!listJobs(root, 0).some((j) => j.name === name)) {
+  if (!(await listJobs(root)).some((j) => j.name === name)) {
     throw coded(`No job named ${name}.`, 'not-found')
   }
   await spawner(name)

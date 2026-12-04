@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { LaunchPatch, LaunchState } from '@evaos/contract'
 import type { ModelInfo } from '@evaos/chat-core/launch'
 import { invoke } from '../../ipc'
@@ -102,13 +102,10 @@ export function useLaunchState(paneId: string, enabled: boolean): LaunchControls
     [paneId],
   )
 
-  return {
-    state,
-    models,
-    defaultThinking,
-    busy,
-    error,
-    apply,
-    clearError: () => setError(null),
-  }
+  const clearError = useCallback(() => setError(null), [])
+  // One object while nothing in it changed: the memoized toolbar skips a keystroke's render.
+  return useMemo(
+    () => ({ state, models, defaultThinking, busy, error, apply, clearError }),
+    [state, models, defaultThinking, busy, error, apply, clearError],
+  )
 }

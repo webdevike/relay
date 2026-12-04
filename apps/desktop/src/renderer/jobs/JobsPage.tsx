@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
-import { ActionIcon, Button, Switch, Tooltip, VisuallyHidden } from '@mantine/core'
+import { ActionIcon, Button, Switch, VisuallyHidden } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import {
   IconAlertTriangle,
   IconClockExclamation,

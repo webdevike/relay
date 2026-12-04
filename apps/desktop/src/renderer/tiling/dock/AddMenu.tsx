@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { ActionIcon, Kbd, TextInput, Tooltip } from '@mantine/core'
+import { ActionIcon, Kbd, TextInput } from '@mantine/core'
+import { Tooltip } from '../../ui/Tooltip'
 import {
   IconArrowsMaximize,
   IconChevronRight,

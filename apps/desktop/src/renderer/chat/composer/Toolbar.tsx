@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { memo, type ReactNode } from 'react'
 import { AccountPicker } from './AccountPicker'
 import { ContextRing } from './ContextRing'
 import { ModelPicker } from './ModelPicker'
@@ -8,8 +8,9 @@ import { useChatStore } from '../chat-store'
 /**
  * Native wrapping toolbar: attach and account at the left; context, model and
  * actions at the right (an assistant's thread has no model picker). The right group wraps as a unit at narrow panel widths.
+ * Memoized: the composer passes stable props, so a keystroke re-renders the text field, not this.
  */
-export function Toolbar({
+export const Toolbar = memo(function Toolbar({
   paneId,
   disabled,
   launch,
@@ -69,4 +70,4 @@ export function Toolbar({
       ) : null}
     </>
   )
-}
+})

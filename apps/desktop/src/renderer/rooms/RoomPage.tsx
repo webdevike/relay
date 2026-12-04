@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Button, Tooltip } from '@mantine/core'
+import { Button } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { IconPlayerPause, IconPlayerPlay, IconPlayerStop } from '@tabler/icons-react'
 import { councilResumeCap } from '@relay/protocol'
 import { roomIsLive, type RoomCouncil } from '@evaos/contract'

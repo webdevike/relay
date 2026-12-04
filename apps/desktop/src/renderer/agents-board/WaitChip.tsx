@@ -1,5 +1,6 @@
 import type { MouseEvent } from 'react'
-import { ActionIcon, Button, Tooltip, UnstyledButton } from '@mantine/core'
+import { ActionIcon, Button, UnstyledButton } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { notifications } from '@mantine/notifications'
 import { IconAlertCircle, IconAt, IconCheck } from '@tabler/icons-react'
 import { PersonAvatar, stopKeys } from './CardChips'

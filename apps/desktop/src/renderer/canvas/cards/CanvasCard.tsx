@@ -2,7 +2,8 @@
  * How each node type draws, from its board-file spec (native canvas_view/cards.rs). Sizes are flow
  * units (pixels at zoom 1); colors are theme roles, so light and dark both follow the theme.
  */
-import { ActionIcon, Tooltip } from '@mantine/core'
+import { ActionIcon } from '@mantine/core'
+import { Tooltip } from '../../ui/Tooltip'
 import {
   IconExternalLink,
   IconFrame,

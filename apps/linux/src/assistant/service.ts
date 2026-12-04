@@ -47,6 +47,7 @@ import {
   type ProfileAuth,
   type ServerMessage,
 } from "@relay/protocol";
+import { isProbeLine } from "../agents/ask-hold";
 import type { LaunchOptions } from "../agents/herdr";
 import { liveSessionId } from "../agents/session-ref";
 import { parseSessionRows } from "../agents/transcript";
@@ -177,8 +178,9 @@ function guestCardText(entry: GuestEntry, content: string): string {
  * rows, which the phone draws as quiet background rows (an older phone hides them). Left out: tool
  * rows, omp's synthetic system rows, the persona prime (including the pre-registry Eva and Astra
  * primes), a reply with nothing to show (still empty
- * while streaming, or a prime turn that only ran tools) and the silence marker, whole or still
- * streaming in. Isaac's turns show without the surface tag the sending client put on them. A turn
+ * while streaming, or a prime turn that only ran tools), the silence marker, whole or still
+ * streaming in, and probe turns (a `[probe]` job line and every reply to it, `isProbeLine`).
+ * Isaac's turns show without the surface tag the sending client put on them. A turn
  * said on a call shows its words without the voice note, marked `voice`; a reply's details marker
  * becomes a paragraph break, and its answers token becomes the row's `replies`. `asking`, when
  * given, collects the settled rows that end on answers, with their `[[ask-label]]` (the open asks'
@@ -205,6 +207,7 @@ export function toAssistantMessages(
     else if (replied && message.error !== undefined && message.error.prompt === undefined) answered.add(message.id);
   }
   let firstUser = true;
+  let probing = false;
   for (const message of messages) {
     if (message.error !== undefined) {
       if (!answered.has(message.id))
@@ -249,6 +252,8 @@ export function toAssistantMessages(
           LEGACY_PRIME_STARTS.some((start) => said.startsWith(start)));
       firstUser = false;
       if (isPrime) continue;
+      probing = isProbeLine(said);
+      if (probing) continue;
       // A job line (heartbeat, job report, handoff) is not Isaac's: a `status` row, which a phone from
       // before background rows never shows and a newer one draws as a quiet row, not his bubble.
       if (
@@ -268,7 +273,7 @@ export function toAssistantMessages(
         ...images,
         ...(voice ? { voice } : {}),
       });
-    } else if (message.role === "assistant" && (message.text.length > 0 || "images" in images)) {
+    } else if (message.role === "assistant" && !probing && (message.text.length > 0 || "images" in images)) {
       const trimmed = message.text.trim();
       if (
         trimmed === SILENCE_MARKER ||
@@ -383,6 +388,8 @@ export class AssistantService implements AssistantThread {
   private closing = false;
   /** Turns the host saw end because omp stopped mid-turn ("exit" error rows), oldest first; kept in memory. */
   private exits: AssistantMessage[] = [];
+  /** The live turn answers a probe line (`isProbeLine`): its replies push nothing. */
+  private probing = false;
   private cancelFlush: (() => void) | null = null;
   private starting: Promise<AgentSession> | null = null;
   private waiter: Starting | null = null;
@@ -817,14 +824,15 @@ export class AssistantService implements AssistantThread {
             );
           continue;
         }
+        if (message.role === "user") this.probing = isProbeLine(untagged(message.text));
         if (message.role !== "assistant" || message.streaming === true) continue;
         settled = true;
-        if (message.text.length > 0) this.push(message.text);
+        if (message.text.length > 0 && !this.probing) this.push(message.text);
       }
       return settled;
     }
     if (change.streaming) return false;
-    if (change.text.length > 0) this.push(change.text);
+    if (change.text.length > 0 && !this.probing) this.push(change.text);
     return true;
   }
 

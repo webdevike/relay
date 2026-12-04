@@ -8,17 +8,17 @@ vi.mock('@mantine/notifications', () => ({
 }))
 vi.mock('../../ipc', () => ({ invoke: (...a: unknown[]) => invoke(...a), on: () => () => {} }))
 
-import type { ChatList } from '@evaos/contract'
+import type { ChatListView } from '@evaos/contract'
 import { HIGHLIGHT_MS, LIST_LOAD_ERROR, listStore, resetListForTests } from './list-store'
-import { chatRow, listPrefs } from './test-rows'
+import { chatRow, listPrefs, listView } from './test-rows'
 
 const prefs = listPrefs({ collapsed_groups: ['eCard'] })
 const row = (i: number) => chatRow(`g${i}`, `Grocery ${i}`, { returnedMs: 1000 - i })
-const value = (n: number): ChatList => ({
-  rows: Array.from({ length: n }, (_, i) => row(i)),
-  prefs,
-  error: null,
-})
+const value = (n: number): ChatListView =>
+  listView(
+    Array.from({ length: n }, (_, i) => row(i)),
+    prefs,
+  )
 
 beforeEach(() => {
   show.mockReset()
@@ -31,10 +31,41 @@ describe('list-store', () => {
   it('load stores the chat.list value and seeds collapsed from prefs', async () => {
     invoke.mockResolvedValueOnce({ ok: true, value: value(2) })
     await listStore.getState().load()
-    expect(invoke).toHaveBeenCalledWith('chat.list', {})
+    expect(invoke).toHaveBeenCalledWith('chat.list', { keep: [] })
     expect(listStore.getState().list?.rows).toHaveLength(2)
     expect([...listStore.getState().collapsed]).toEqual(['eCard'])
     expect(listStore.getState().error).toBeNull()
+  })
+
+  it('a patch updates, adds and drops rows; a patch on another base loads the view again', async () => {
+    listStore.getState().setList(value(3))
+    const kept = listStore.getState().list!.rows[2]
+    listStore.getState().applyPatch({
+      base: 1,
+      version: 2,
+      upserts: [{ ...row(0), title: 'Renamed' }, chatRow('n', 'New', { returnedMs: 2000 })],
+      removed: ['g1'],
+      prefs: null,
+      counts: null,
+      error: null,
+    })
+    const rows = listStore.getState().list!.rows
+    expect(rows.map((r) => r.id)).toEqual(['n', 'g0', 'g2'])
+    expect(rows[1]!.title).toBe('Renamed')
+    expect(rows[2]).toBe(kept)
+    expect(listStore.getState().version).toBe(2)
+    invoke.mockResolvedValueOnce({ ok: true, value: { ...value(1), version: 9 } })
+    listStore.getState().applyPatch({
+      base: 5,
+      version: 6,
+      upserts: [],
+      removed: ['g0'],
+      prefs: null,
+      counts: null,
+      error: null,
+    })
+    await vi.waitFor(() => expect(listStore.getState().version).toBe(9))
+    expect(listStore.getState().list!.rows.map((r) => r.id)).toEqual(['g0'])
   })
 
   it('a failed invoke stores the list load error copy', async () => {

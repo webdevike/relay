@@ -8,7 +8,8 @@ import {
   type MouseEvent,
   type ReactNode,
 } from 'react'
-import { ActionIcon, Tooltip } from '@mantine/core'
+import { ActionIcon } from '@mantine/core'
+import { Tooltip } from '../../ui/Tooltip'
 import { IconMoodSmile, IconPin, IconPinFilled } from '@tabler/icons-react'
 import type { ChatMessage } from '@evaos/chat-core/message'
 import { pinId, pinOfText } from '@evaos/chat-core/pins'

@@ -1,5 +1,6 @@
-// Read-only reader for jobs/ and jobs/.runs/. Never writes: the runner owns .runs.
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+// Read-only reader for jobs/ and jobs/.runs/. Never writes: the runner owns .runs. Async all the
+// way: the desktop calls it on its main thread, which every keypress passes through.
+import { access, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { everyMs, JobDoc, nameError, nextDue } from './jobs'
 
@@ -24,7 +25,7 @@ export interface JobSummary {
 
 export interface JobsReadOpts {
   pidAlive?: (pid: number) => boolean
-  fileExists?: (path: string) => boolean
+  fileExists?: (path: string) => boolean | Promise<boolean>
 }
 
 const RUN_ID = /^\d{4}-\d{2}-\d{2}T\d{6}$/
@@ -39,6 +40,15 @@ function defaultPidAlive(pid: number): boolean {
   }
 }
 
+async function exists(path: string): Promise<boolean> {
+  try {
+    await access(path)
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** A lock is live when its first whitespace token is a live pid (the runner's rule). */
 export function isLockLive(text: string, pidAlive: (pid: number) => boolean): boolean {
   const pid = Number(text.trim().split(/\s+/)[0])
@@ -46,17 +56,17 @@ export function isLockLive(text: string, pidAlive: (pid: number) => boolean): bo
   return pidAlive(pid)
 }
 
-function readText(path: string): string | null {
+async function readText(path: string): Promise<string | null> {
   try {
-    return readFileSync(path, 'utf8')
+    return await readFile(path, 'utf8')
   } catch {
     return null
   }
 }
 
-function lockLive(path: string, pidAlive: (pid: number) => boolean): boolean {
-  if (!existsSync(path)) return false
-  const text = readText(path)
+async function lockLive(path: string, pidAlive: (pid: number) => boolean): Promise<boolean> {
+  if (!(await exists(path))) return false
+  const text = await readText(path)
   // Unreadable lock: conservative, treat as live.
   if (text === null) return true
   return isLockLive(text, pidAlive)
@@ -68,47 +78,55 @@ interface Latest {
   sessionFile: string | null
 }
 
-function latestRun(runsDir: string): Latest | null {
+/** The newest run that wrote its status: run ids sort by time, so it is probed newest first. */
+async function latestRun(runsDir: string): Promise<Latest | null> {
   let ids: string[]
   try {
-    ids = readdirSync(runsDir, { withFileTypes: true })
+    ids = (await readdir(runsDir, { withFileTypes: true }))
       .filter((e) => e.isDirectory() && RUN_ID.test(e.name))
-      .filter((e) => existsSync(join(runsDir, e.name, 'status.json')))
       .map((e) => e.name)
+      .sort()
   } catch {
     return null
   }
-  const id = ids.sort().at(-1)
-  if (!id) return null
-  const text = readText(join(runsDir, id, 'status.json'))
-  if (text === null) return null
-  try {
-    const json = JSON.parse(text) as Record<string, unknown>
-    const str = (k: string) => (typeof json[k] === 'string' ? (json[k] as string) : null)
-    return { state: str('state') ?? 'unknown', note: str('note'), sessionFile: str('sessionFile') }
-  } catch {
-    return null
+  for (let i = ids.length - 1; i >= 0; i--) {
+    const text = await readText(join(runsDir, ids[i]!, 'status.json'))
+    // No status yet (a run just starting): the one before it is the latest that says anything.
+    if (text === null) continue
+    try {
+      const json = JSON.parse(text) as Record<string, unknown>
+      const str = (k: string) => (typeof json[k] === 'string' ? (json[k] as string) : null)
+      return {
+        state: str('state') ?? 'unknown',
+        note: str('note'),
+        sessionFile: str('sessionFile'),
+      }
+    } catch {
+      return null
+    }
   }
+  return null
 }
 
-export function readJobRun(
+export async function readJobRun(
   root: string,
   name: string,
   opts: JobsReadOpts = {},
-): Pick<JobSummary, 'lastRunAt' | 'runState' | 'runStateRaw' | 'runNote' | 'sessionFile'> {
+): Promise<Pick<JobSummary, 'lastRunAt' | 'runState' | 'runStateRaw' | 'runNote' | 'sessionFile'>> {
   const pidAlive = opts.pidAlive ?? defaultPidAlive
-  const fileExists = opts.fileExists ?? existsSync
+  const fileExists = opts.fileExists ?? exists
   const runs = join(root, 'jobs', '.runs')
-  const lastText = readText(join(runs, name, 'last-run'))
+  const [lastText, latest, locked] = await Promise.all([
+    readText(join(runs, name, 'last-run')),
+    latestRun(join(runs, name)),
+    lockLive(join(runs, `${name}.lock`), pidAlive),
+  ])
   const lastN = lastText === null ? NaN : Number(lastText.trim())
   const lastRunAt = Number.isFinite(lastN) && lastN > 0 ? Math.floor(lastN) : null
-  const latest = latestRun(join(runs, name))
   const sessionFile =
-    latest?.sessionFile && fileExists(latest.sessionFile) ? latest.sessionFile : null
+    latest?.sessionFile && (await fileExists(latest.sessionFile)) ? latest.sessionFile : null
   const base = { lastRunAt, runNote: latest?.note?.slice(0, 500) ?? null, sessionFile }
-  if (lockLive(join(runs, `${name}.lock`), pidAlive)) {
-    return { ...base, runState: 'running', runStateRaw: null }
-  }
+  if (locked) return { ...base, runState: 'running', runStateRaw: null }
   if (!latest) return { ...base, runState: 'never', runStateRaw: null }
   switch (latest.state) {
     case 'done':
@@ -131,11 +149,10 @@ function firstLine(body: string): string | null {
 }
 
 /** Every job under root/jobs, sorted by name. */
-export function listJobs(root: string, nowMs: number, opts: JobsReadOpts = {}): JobSummary[] {
-  void nowMs
+export async function listJobs(root: string, opts: JobsReadOpts = {}): Promise<JobSummary[]> {
   let names: string[]
   try {
-    names = readdirSync(join(root, 'jobs'), { withFileTypes: true })
+    names = (await readdir(join(root, 'jobs'), { withFileTypes: true }))
       .filter(
         (e) =>
           e.isDirectory() &&
@@ -147,25 +164,26 @@ export function listJobs(root: string, nowMs: number, opts: JobsReadOpts = {}): 
   } catch {
     return []
   }
-  const out: JobSummary[] = []
-  for (const name of names.sort()) {
-    const text = readText(join(root, 'jobs', name, 'job.md'))
-    if (text === null) continue
-    const doc = JobDoc.parse(text)
-    const s = doc.settings()
-    const run = readJobRun(root, name, opts)
-    out.push({
-      name,
-      description: firstLine(doc.steps()),
-      every: s.every || null,
-      enabled: s.enabled,
-      scheduled: s.enabled && everyMs(s.every) !== null,
-      maxRun: s.maxRun || null,
-      keep: s.keep || null,
-      ...run,
-      nextDueAt: nextDue(s, run.lastRunAt),
-      hasScript: doc.get('script') !== null,
-    })
-  }
-  return out
+  const jobs = await Promise.all(
+    names.sort().map(async (name): Promise<JobSummary | null> => {
+      const text = await readText(join(root, 'jobs', name, 'job.md'))
+      if (text === null) return null
+      const doc = JobDoc.parse(text)
+      const s = doc.settings()
+      const run = await readJobRun(root, name, opts)
+      return {
+        name,
+        description: firstLine(doc.steps()),
+        every: s.every || null,
+        enabled: s.enabled,
+        scheduled: s.enabled && everyMs(s.every) !== null,
+        maxRun: s.maxRun || null,
+        keep: s.keep || null,
+        ...run,
+        nextDueAt: nextDue(s, run.lastRunAt),
+        hasScript: doc.get('script') !== null,
+      }
+    }),
+  )
+  return jobs.filter((j): j is JobSummary => j !== null)
 }

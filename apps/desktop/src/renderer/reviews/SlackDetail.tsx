@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
-import { Button, Loader, Textarea, Tooltip } from '@mantine/core'
+import { Button, Loader, Textarea } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { notifications } from '@mantine/notifications'
 import {
   IconCheck,

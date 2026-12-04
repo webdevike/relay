@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import { ActionIcon } from '@mantine/core'
 import { IconX } from '@tabler/icons-react'
 
@@ -8,7 +9,7 @@ export interface Chip {
 }
 
 /** Native attachment chips: compact preview, truncated filename and a quiet remove action. */
-export function ImageChips({
+export const ImageChips = memo(function ImageChips({
   chips,
   onRemove,
 }: {
@@ -37,4 +38,4 @@ export function ImageChips({
       ))}
     </div>
   )
-}
+})

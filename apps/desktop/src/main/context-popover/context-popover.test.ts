@@ -199,7 +199,7 @@ describe('tasks', () => {
         sessionFile: (id) => `/s/2026-10-28T10-00-00-000Z_${id}.jsonl`,
         pr: () => null,
         git: () => null,
-        jobs: () => [
+        jobs: async () => [
           job('furry-drop', 'running', NOW - 120_000),
           job('sweep', 'ok', NOW - 3_600_000),
           job('backup', 'failed', NOW - 7_200_000),
@@ -287,7 +287,7 @@ describe('tasks', () => {
         sessionFile: () => null,
         pr: () => null,
         git: () => null,
-        jobs: () => [],
+        jobs: async () => [],
         experiments: async () => [],
       },
       { file: null, agent: null, scope: 'everywhere', open: false },

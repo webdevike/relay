@@ -4,7 +4,8 @@
  * clock formatter for players.
  */
 import { useEffect, useState, type ReactNode } from 'react'
-import { ActionIcon, Group, Text, Tooltip, useMantineTheme } from '@mantine/core'
+import { ActionIcon, Group, Text, useMantineTheme } from '@mantine/core'
+import { Tooltip } from '../../../ui/Tooltip'
 import { IconChevronLeft, IconChevronRight, IconExternalLink } from '@tabler/icons-react'
 import type { Tone } from '@evaos/chat-core/widget'
 import { openLink } from '../../../navigation/open-link'

@@ -102,24 +102,44 @@ describe('artifacts IPC', () => {
     sent.length = 0
   })
 
-  it("watches a thread while any panel shows it, and pushes that thread's snapshots", async () => {
+  it("watches a thread while any panel shows it, and pushes what changed in that thread's snapshots", async () => {
     const relay = new FakeRelay()
     registerArtifactsIpc(ctx, relay)
     const a = item('url:https://a.dev')
     relay.map.set('assistant:astra', { items: [a], tabs: [] })
     expect(await call('artifacts.watch', { file: '', agent: 'astra' })).toEqual({
       ok: true,
-      value: { thread: 'assistant:astra', up: true, loaded: true, items: [a], tabs: [] },
+      value: {
+        thread: 'assistant:astra',
+        up: true,
+        loaded: true,
+        items: [a],
+        tabs: [],
+        version: 1,
+      },
     })
     await call('artifacts.watch', { file: '', agent: 'astra' })
     expect(relay.watching).toEqual(['assistant:astra', 'assistant:astra'])
     relay.snapshot('assistant:nova', { items: [], tabs: [] })
     expect(sent).toEqual([])
+    // The host pushes the whole thread again with nothing new in it: nothing reaches the page.
+    relay.snapshot('assistant:astra', { items: [a], tabs: [] })
+    expect(sent).toEqual([])
     relay.snapshot('assistant:astra', { items: [], tabs: [] })
     expect(sent).toEqual([
       [
         'artifacts.changed',
-        { thread: 'assistant:astra', up: true, loaded: true, items: [], tabs: [] },
+        {
+          thread: 'assistant:astra',
+          up: true,
+          loaded: true,
+          base: 2,
+          version: 3,
+          upserts: [],
+          removed: [a.id],
+          order: [],
+          tabs: null,
+        },
       ],
     ])
     await call('artifacts.unwatch', { thread: 'assistant:astra' })

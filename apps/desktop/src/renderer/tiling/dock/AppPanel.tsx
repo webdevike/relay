@@ -1,6 +1,6 @@
 import { useCallback, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { Tooltip } from '@mantine/core'
+import { Tooltip } from '../../ui/Tooltip'
 import { IconAsterisk, IconPin, IconX } from '@tabler/icons-react'
 import type { IDockviewPanelHeaderProps, IDockviewPanelProps } from 'dockview-react'
 import { appTabOf, switchTo, type Place } from '@evaos/shell-core'

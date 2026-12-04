@@ -357,6 +357,21 @@ describe('last reply', () => {
     expect(lastReply(tail)?.text).toBe('ENG-6409 needs review.')
   })
 
+  it('skips every reply to a probe line, and only those', () => {
+    const tail = [
+      user('hi'),
+      reply([{ type: 'text', text: 'Hello.' }]),
+      user(
+        "[From Nova's background jobs] [probe] Relay Host install check: reply with just NOVA-1",
+      ),
+      reply([{ type: 'text', text: 'Checking.' }]),
+      reply([{ type: 'text', text: 'NOVA-1' }], '2026-10-24T10:00:00.000Z'),
+    ].join('\n')
+    expect(lastReply(tail)?.text).toBe('Hello.')
+    // Without the marker the same line is an ordinary job line whose answer counts.
+    expect(lastReply(tail.replace('[probe] ', ''))?.text).toBe('NOVA-1')
+  })
+
   it('joins text blocks on one line, clips long ones and keeps no time when none is readable', () => {
     const long = 'word '.repeat(100)
     const r = lastReply(

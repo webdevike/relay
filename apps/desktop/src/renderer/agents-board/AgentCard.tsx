@@ -1,5 +1,5 @@
 import { useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react'
-import { Tooltip } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { IconLoader2 } from '@tabler/icons-react'
 import { MouseSensor, TouchSensor, useDraggable, useSensor, useSensors } from '@dnd-kit/core'
 import type { AgentCard } from '@evaos/contract'

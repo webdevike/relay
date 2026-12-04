@@ -7,22 +7,28 @@ export interface ChatWatchOptions {
   /** Sessions dirs to watch (the chat list spans several omp stores). */
   dirs: readonly string[]
   debounceMs?: number
-  /** Stat poll period for recently active or live files. */
+  /** Stat poll period for recently active or live files (the belt under fs events). */
   pollMs?: number
   /** A file written within this window is polled. */
   recentMs?: number
-  /** Whole-directory stat sweep period (belt for old files; fs events are the first line). */
+  /** Stat poll period for the subagent folders of sessions active within `folderHotMs`. */
+  folderPollMs?: number
+  folderHotMs?: number
+  /** Whole-directory sweep period: a rare safety net for anything fs events and polls missed. */
   sweepMs?: number
-  isLive?: (file: string) => boolean
+  /** Session files this app runs an omp for (polled whatever their age). */
+  liveFiles?: () => ReadonlySet<string>
   now?: () => number
 }
 
-interface Stamp {
+export interface Stamp {
   mtimeMs: number
   size: number
 }
 
 const SUBAGENT_EXT = /\.(jsonl|md)$/
+/** Stats in flight at once during a sweep; the rest wait, so a sweep never floods libuv's pool. */
+const SWEEP_BATCH = 64
 
 /**
  * Which path a raw fs event stands for: a top-level session `.jsonl`, or the subagent folder
@@ -37,16 +43,38 @@ export function classify(dir: string, p: string): string | null {
   return null
 }
 
+async function stampOf(f: string): Promise<Stamp | null> {
+  try {
+    const st = await fs.promises.lstat(f)
+    return st.isFile() ? { mtimeMs: st.mtimeMs, size: st.size } : null
+  } catch {
+    return null
+  }
+}
+
+async function dirMtime(dir: string): Promise<number | null> {
+  try {
+    const st = await fs.promises.stat(dir)
+    return st.isDirectory() ? st.mtimeMs : null
+  } catch {
+    return null
+  }
+}
+
 /**
- * Debounced batches of changed session paths. FSEvents can miss appends to a file its writer holds
- * open (the reason the Rust app polls), so the folder watch is backed by a fast stat poll of recent
- * or live files and a slower sweep of the rest. Poll cost stays flat: only recent files are stat'd
- * fast.
+ * Debounced batches of changed session paths, and the index of every session file (path to mtime
+ * and size) the chat list reads instead of the disk. Fs events (one FSEvents stream per dir) are
+ * the first line. FSEvents can miss appends to a file its writer holds open, so a cheap poll stats
+ * only live or recently written files (and the subagent folders of sessions active lately), and a
+ * rare sweep re-reads the dirs for anything missed. All fs work is async: none of it blocks the
+ * main thread, which every keypress passes through.
  */
 export class ChatWatch {
   private readonly debounceMs: number
   private readonly pollMs: number
   private readonly recentMs: number
+  private readonly folderPollMs: number
+  private readonly folderHotMs: number
   private readonly sweepMs: number
   private readonly now: () => number
   private readonly cbs = new Set<(files: string[]) => void>()
@@ -54,16 +82,25 @@ export class ChatWatch {
   private readonly stamps = new Map<string, Stamp>()
   private readonly folders = new Map<string, number>()
   private watcher: TreeWatch | null = null
-  private pollTimer: NodeJS.Timeout | null = null
-  private sweepTimer: NodeJS.Timeout | null = null
+  private timers: NodeJS.Timeout[] = []
   private flushTimer: NodeJS.Timeout | null = null
   private closed = false
+  private indexed: Promise<void> | null = null
+  private dirsReadable = false
+  /** One poll of each kind at a time: a slow disk never stacks them. */
+  private readonly busy: Record<'poll' | 'folders' | 'sweep', boolean> = {
+    poll: false,
+    folders: false,
+    sweep: false,
+  }
 
   constructor(private readonly o: ChatWatchOptions) {
     this.debounceMs = o.debounceMs ?? 100
-    this.pollMs = o.pollMs ?? 200
+    this.pollMs = o.pollMs ?? 250
     this.recentMs = o.recentMs ?? RECENTLY_ACTIVE_MS
-    this.sweepMs = o.sweepMs ?? 1000
+    this.folderPollMs = o.folderPollMs ?? 1000
+    this.folderHotMs = o.folderHotMs ?? 6 * 3600_000
+    this.sweepMs = o.sweepMs ?? 30_000
     this.now = o.now ?? Date.now
   }
 
@@ -74,29 +111,62 @@ export class ChatWatch {
     }
   }
 
+  /** Resolves once the first index of every dir is in (immediately after that). */
+  ready(): Promise<void> {
+    return this.indexed ?? Promise.resolve()
+  }
+
+  /** Every session file directly in the dirs, with its last seen mtime and size. */
+  files(): ReadonlyMap<string, Stamp> {
+    return this.stamps
+  }
+
+  /** Whether any of the dirs could be read at the last sweep. */
+  readable(): boolean {
+    return this.dirsReadable
+  }
+
   start(): void {
     if (this.watcher || this.closed) return
-    this.snapshot()
     this.watcher = watchTrees(
       this.o.dirs,
       (p) => {
         for (const dir of this.o.dirs) {
           const target = classify(dir, p)
-          if (target !== null) return this.mark(target)
+          if (target === null) continue
+          // A session file: its stamp follows (an add or a removal shows in the index at once).
+          if (target === p) void this.check(p, true)
+          else this.mark(target)
+          return
         }
       },
       { depth: 1, label: 'chat-watch' },
     )
-    this.pollTimer = setInterval(() => this.poll(false), this.pollMs)
-    this.sweepTimer = setInterval(() => this.poll(true), this.sweepMs)
+    this.indexed = this.sweep(false)
+    const every = (
+      ms: number,
+      fn: () => Promise<void>,
+      key: 'poll' | 'folders' | 'sweep',
+    ): void => {
+      const t = setInterval(() => {
+        if (this.busy[key] || this.closed) return
+        this.busy[key] = true
+        void fn().finally(() => (this.busy[key] = false))
+      }, ms)
+      t.unref?.()
+      this.timers.push(t)
+    }
+    every(this.pollMs, () => this.pollHot(), 'poll')
+    every(this.folderPollMs, () => this.pollFolders(), 'folders')
+    every(this.sweepMs, () => this.sweep(true), 'sweep')
   }
 
   async close(): Promise<void> {
     this.closed = true
-    if (this.pollTimer) clearInterval(this.pollTimer)
-    if (this.sweepTimer) clearInterval(this.sweepTimer)
-    if (this.flushTimer) clearTimeout(this.flushTimer)
-    this.pollTimer = this.sweepTimer = this.flushTimer = null
+    for (const t of this.timers) clearInterval(t)
+    this.timers = []
+    clearTimeout(this.flushTimer ?? undefined)
+    this.flushTimer = null
     this.pending.clear()
     this.cbs.clear()
     this.watcher?.close()
@@ -122,50 +192,30 @@ export class ChatWatch {
     }, this.debounceMs)
   }
 
-  /** Every session file directly in the dirs. */
-  private files(): string[] {
-    const out: string[] = []
-    for (const dir of this.o.dirs) {
-      try {
-        for (const n of fs.readdirSync(dir)) if (n.endsWith('.jsonl')) out.push(path.join(dir, n))
-      } catch {
-        // a missing store: nothing to watch yet
-      }
+  /** Re-stats `f`; reports it when it changed, appeared or went away (or always, for an fs event). */
+  private async check(f: string, event = false): Promise<void> {
+    const st = await stampOf(f)
+    if (this.closed) return
+    const prev = this.stamps.get(f)
+    if (!st) {
+      if (prev) this.stamps.delete(f)
+      if (prev || event) this.mark(f)
+      return
     }
-    return out
-  }
-
-  private snapshot(): void {
-    for (const f of this.files()) {
-      const st = this.statOf(f)
-      if (st) this.stamps.set(f, st)
-    }
-  }
-
-  private statOf(f: string): Stamp | null {
-    try {
-      const st = fs.lstatSync(f)
-      return st.isFile() ? { mtimeMs: st.mtimeMs, size: st.size } : null
-    } catch {
-      return null
-    }
+    this.stamps.set(f, st)
+    if (event || !prev || prev.mtimeMs !== st.mtimeMs || prev.size !== st.size) this.mark(f)
   }
 
   /**
    * A session's subagent folder changes (`.md` written, transcript added) bump its own mtime. FSEvents
-   * can miss those, and the session file itself is quiet while its subagents work, so the poll
-   * watches the folder too: a chip must not wait for the next unrelated change to read done.
+   * can miss those, and the session file itself is quiet while its subagents work, so the folder is
+   * polled too: a chip must not wait for the next unrelated change to read done.
    */
-  private checkFolder(f: string): void {
+  private async checkFolder(f: string): Promise<void> {
     const dir = f.replace(/\.jsonl$/, '')
     if (dir === f) return
-    let mtimeMs: number | null = null
-    try {
-      const st = fs.statSync(dir)
-      if (st.isDirectory()) mtimeMs = st.mtimeMs
-    } catch {
-      // no subagents
-    }
+    const mtimeMs = await dirMtime(dir)
+    if (this.closed) return
     const prev = this.folders.get(dir)
     if (mtimeMs === null) {
       if (prev !== undefined) {
@@ -179,35 +229,69 @@ export class ChatWatch {
     if (prev !== undefined && prev !== mtimeMs) this.mark(dir)
   }
 
-  /** `all` sweeps every file and detects adds and removals; otherwise only recent or live files. */
-  private poll(all: boolean): void {
-    if (this.closed) return
+  /** Live files and files written within `recentMs`: a handful, stat'd often. */
+  private async pollHot(): Promise<void> {
     const t = this.now()
-    const check = (f: string): void => {
-      this.checkFolder(f)
-      const st = this.statOf(f)
-      const prev = this.stamps.get(f)
-      if (!st) {
-        if (prev) {
-          this.stamps.delete(f)
-          this.mark(f)
+    const live = this.o.liveFiles?.() ?? null
+    const hot: string[] = []
+    for (const [f, st] of this.stamps) if (t - st.mtimeMs < this.recentMs) hot.push(f)
+    if (live)
+      for (const f of live)
+        if (!this.stamps.has(f) || t - this.stamps.get(f)!.mtimeMs >= this.recentMs) hot.push(f)
+    await Promise.all(hot.map((f) => this.check(f)))
+  }
+
+  /** Subagent folders of sessions active within `folderHotMs` (their subagents may still run). */
+  private async pollFolders(): Promise<void> {
+    const t = this.now()
+    const hot: string[] = []
+    for (const [f, st] of this.stamps) {
+      const dir = f.slice(0, -'.jsonl'.length)
+      const folder = this.folders.get(dir)
+      if (
+        t - st.mtimeMs < this.folderHotMs ||
+        (folder !== undefined && t - folder < this.folderHotMs)
+      )
+        hot.push(f)
+    }
+    await Promise.all(hot.map((f) => this.checkFolder(f)))
+  }
+
+  /**
+   * Lists every dir and stats every session file and its folder, a batch at a time. The first one
+   * builds the index quietly; later ones report adds, removals and changes the rest missed.
+   */
+  private async sweep(report: boolean): Promise<void> {
+    const present: string[] = []
+    let readable = false
+    for (const dir of this.o.dirs) {
+      try {
+        for (const n of await fs.promises.readdir(dir)) {
+          if (n.endsWith('.jsonl')) present.push(path.join(dir, n))
         }
-        return
+        readable = true
+      } catch {
+        // a missing store: nothing to watch yet
       }
-      this.stamps.set(f, st)
-      if (!prev || prev.mtimeMs !== st.mtimeMs || prev.size !== st.size) this.mark(f)
     }
-    if (all) {
-      const present = new Set<string>()
-      for (const f of this.files()) {
-        present.add(f)
-        check(f)
-      }
-      for (const f of [...this.stamps.keys()]) if (!present.has(f)) check(f)
-      return
-    }
-    for (const [f, st] of [...this.stamps]) {
-      if (t - st.mtimeMs < this.recentMs || this.o.isLive?.(f)) check(f)
+    if (this.closed) return
+    this.dirsReadable = readable
+    const seen = new Set(present)
+    for (const f of this.stamps.keys()) if (!seen.has(f)) present.push(f)
+    for (let i = 0; i < present.length; i += SWEEP_BATCH) {
+      await Promise.all(
+        present.slice(i, i + SWEEP_BATCH).map(async (f) => {
+          if (report) {
+            await Promise.all([this.check(f), this.checkFolder(f)])
+            return
+          }
+          const [st, folder] = await Promise.all([stampOf(f), dirMtime(f.replace(/\.jsonl$/, ''))])
+          // An fs event may have filled it in meanwhile; the newer read wins.
+          if (st && !this.stamps.has(f)) this.stamps.set(f, st)
+          if (folder !== null) this.folders.set(f.replace(/\.jsonl$/, ''), folder)
+        }),
+      )
+      if (this.closed) return
     }
   }
 }

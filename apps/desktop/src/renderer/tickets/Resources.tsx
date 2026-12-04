@@ -2,7 +2,8 @@
 // agent's session, its ledger and worktree, the hand-off to Astra (asked first), and the pull
 // requests (each opens its page). Every link the board's side panel had lives here.
 import { useState } from 'react'
-import { ActionIcon, Button, Group, Textarea, Tooltip, UnstyledButton } from '@mantine/core'
+import { ActionIcon, Button, Group, Textarea, UnstyledButton } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { notifications } from '@mantine/notifications'
 import {
   IconChevronDown,

@@ -1,5 +1,6 @@
 import { useContext, useEffect, useState } from 'react'
-import { ActionIcon, Tooltip } from '@mantine/core'
+import { ActionIcon } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { IconAlertTriangle, IconMessagePlus } from '@tabler/icons-react'
 import { pageFromKey, placeOf } from '@evaos/shell-core'
 import { workLink, type GuestEntry } from '@evaos/chat-core/guest-entry'

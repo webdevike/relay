@@ -1,4 +1,5 @@
-import { ActionIcon, Kbd, Tooltip } from '@mantine/core'
+import { ActionIcon, Kbd } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { IconArrowLeft, IconArrowRight } from '@tabler/icons-react'
 import { useRef, useState, type MouseEvent, type PointerEvent } from 'react'
 import type { Spot } from '@evaos/shell-core'

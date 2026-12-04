@@ -14,6 +14,7 @@ import type { Photo } from "@/lib/photo";
 import { previewText } from "@/agents/markdown";
 import { agentHealth } from "@/lib/signin";
 import { backgroundOf } from "@/lib/background";
+import { dropProbeTurns } from "@evaos/chat-core/quiet";
 
 /** Where an echo's turn is (`state/turnMachine.ts`): "Sending", "Sent", or "Not confirmed" with Try again. */
 export type PendingTurnState = "sending" | "sent" | "unconfirmed";
@@ -114,9 +115,13 @@ export function pendingTurn(snapshot: AssistantSnapshot | null, turn: { id: stri
 /**
  * The thread as the phone shows it: Isaac's turns without the surface tag a client put on them (a
  * turn typed on the desktop carries `<surface>Mac Mini - Relay Desktop</surface>`; hosts from before
- * the host stripped it send it as is). The same snapshot when no turn carries one.
+ * the host stripped it send it as is), and without probe turns (an install or health check's
+ * `[probe]` job line and the agent's answer; a host that predates them still sends them). The same
+ * snapshot when nothing changes.
  */
-export function shownSnapshot(snapshot: AssistantSnapshot): AssistantSnapshot {
+export function shownSnapshot(received: AssistantSnapshot): AssistantSnapshot {
+  const kept = dropProbeTurns(received.messages);
+  const snapshot = kept === received.messages ? received : { ...received, messages: kept };
   const tagged = (message: AssistantSnapshot["messages"][number]): boolean => message.role === "user" && untagged(message.text) !== message.text;
   if (!snapshot.messages.some(tagged)) return snapshot;
   return { ...snapshot, messages: snapshot.messages.map((message) => (tagged(message) ? { ...message, text: untagged(message.text) } : message)) };

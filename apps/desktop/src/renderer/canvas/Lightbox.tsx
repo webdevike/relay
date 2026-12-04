@@ -4,7 +4,8 @@
  * size, Left/Right step through the board's images in board order, + and - zoom, 0 fits, 1 shows
  * actual size, Escape closes.
  */
-import { ActionIcon, Tooltip } from '@mantine/core'
+import { ActionIcon } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import {
   IconArrowLeft,
   IconArrowRight,

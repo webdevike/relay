@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { ActionIcon, Button, Slider, Text, TextInput, Tooltip, UnstyledButton } from '@mantine/core'
+import { ActionIcon, Button, Slider, Text, TextInput, UnstyledButton } from '@mantine/core'
+import { Tooltip } from '../../ui/Tooltip'
 import {
   IconBrandOpenai,
   IconChevronDown,

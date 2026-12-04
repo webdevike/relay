@@ -58,7 +58,7 @@ import { browserStore } from '../browser/browser-store'
 import { paneTabTitle } from '../tiling/pane-tab-meta'
 import { chatStore } from '../chat/chat-store'
 import { frontChatPaneOf } from '../chat/front-chat'
-import { listStore } from '../chat/list/list-store'
+import { listStore, rowsMatching } from '../chat/list/list-store'
 import { currentSpace, filesStore, locatePath, showPath } from '../files/files-store'
 import { requestExperiment } from '../test-bench/bench-request'
 import { requestStudioOpen, studioStore } from '../studio/studio-store'
@@ -95,9 +95,12 @@ function textOf(selector: string): string {
   return text.length > TEXT_CAP ? `${text.slice(0, TEXT_CAP)}…` : text
 }
 
-async function chatRows(): Promise<ChatRow[]> {
-  if (!listStore.getState().list) await listStore.getState().load()
-  return listStore.getState().list?.rows ?? []
+/** The chats `findChat` picks from: loaded ones and main's hits for the query's longest word. */
+function chatRows(query: string): Promise<ChatRow[]> {
+  const q = query.trim()
+  const longest = q.split(/\s+/).reduce((a, w) => (w.length > a.length ? w : a), '')
+  // An id or a file is one word; a title search narrows by any word, findChat checks them all.
+  return rowsMatching(longest)
 }
 
 /** One chat by session id, file path, exact title, or every word of its title. */
@@ -665,7 +668,7 @@ export const rendererActions: AgentRunners<'renderer'> = {
       return { zoom: paneSnapshot().zoom }
     }),
   'chat.open': async ({ query, newTab }) => {
-    const row = findChat(await chatRows(), query)
+    const row = findChat(await chatRows(query), query)
     navigateTo(placeOf('chat', { chat: row.file }), { newTab })
     return { id: row.id, file: row.file, title: row.title }
   },

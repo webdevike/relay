@@ -1,7 +1,8 @@
 // The create bar's model picker: a rail of what to make (image, video, edit), the labs behind the
 // models as a grid of logos, a lab's models, and a search over every model of the open tab.
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { TextInput, Tooltip } from '@mantine/core'
+import { TextInput } from '@mantine/core'
+import { Tooltip } from '../../ui/Tooltip'
 import {
   IconArrowLeft,
   IconCheck,

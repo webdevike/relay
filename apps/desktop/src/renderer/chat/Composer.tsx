@@ -1,15 +1,19 @@
 import { IS_MAC, chordOf, keyLabel } from '@evaos/shell-core'
 import {
+  useCallback,
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type Ref,
 } from 'react'
 import { slashMatches, type SlashCommand } from '@evaos/chat-core/launch'
-import { ActionIcon, Textarea, Tooltip } from '@mantine/core'
+import type { Modes } from '@evaos/chat-core/modes'
+import { ActionIcon, Textarea } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import {
   IconArrowUp,
   IconChevronLeft,
@@ -197,6 +201,14 @@ export function Composer({
   const [slashHidden, setSlashHidden] = useState(false)
   const ompChat = launch.state?.harness !== 'claude'
   const [caret, setCaret] = useState(0)
+  // The browser's `select` follows every input with the caret the change already set: only a real
+  // move sets state, so a keystroke is one React commit.
+  const caretRef = useRef(0)
+  const moveCaret = (at: number): void => {
+    if (at === caretRef.current) return
+    caretRef.current = at
+    setCaret(at)
+  }
   const atQuery = !disabled && !text.startsWith('/') ? atQueryAt(text, caret) : null
   const wantsCommands = ompChat && commands === null && (text.startsWith('/') || atQuery !== null)
   useEffect(() => {
@@ -234,7 +246,7 @@ export function Composer({
   useLayoutEffect(() => {
     if (pendingCaret.current === null) return
     input.current?.setSelectionRange(pendingCaret.current, pendingCaret.current)
-    setCaret(pendingCaret.current)
+    moveCaret(pendingCaret.current)
     pendingCaret.current = null
   })
   const enter = (to: AtLevel): void => {
@@ -455,13 +467,13 @@ export function Composer({
     }
   }
 
-  const remove = (id: string): void => {
+  const remove = useCallback((id: string): void => {
     setImages((cur) => {
       const gone = cur.find((i) => i.id === id)
       if (gone) URL.revokeObjectURL(gone.previewUrl)
       return cur.filter((i) => i.id !== id)
     })
-  }
+  }, [])
 
   const canSend = !disabled && (text.trim() !== '' || images.length > 0 || design !== null)
 
@@ -535,11 +547,98 @@ export function Composer({
     }
   }
 
+  // A keystroke re-renders this component. The toolbar, its buttons and the writer prompt get
+  // stable props (handlers read the newest state through `latest`), so they skip that render.
+  const latest = useRef({ attach, send, abort })
+  latest.current = { attach, send, abort }
+  const onModes = useCallback((next: Modes) => setChatModes(draftKey, next), [draftKey])
+  const tools = useMemo(
+    () => (
+      <>
+        <input
+          ref={picker}
+          type="file"
+          hidden
+          multiple
+          accept={ACCEPTED_IMAGE_TYPES.join(',')}
+          data-testid="composer-file-input"
+          onChange={(e) => {
+            const files = Array.from(e.currentTarget.files ?? [])
+            e.currentTarget.value = ''
+            void latest.current.attach(files)
+          }}
+        />
+        <ActionIcon
+          className="eva-composer-attach"
+          size="var(--eva-kit-control-sm)"
+          variant="subtle"
+          aria-label="Attach image"
+          aria-disabled={disabled || imagesBlocked}
+          disabled={disabled || imagesBlocked}
+          onClick={() => picker.current?.click()}
+        >
+          <IconPlus size="calc(var(--eva-font-size) * .875)" />
+        </ActionIcon>
+        <ModesButton modes={modes} onChange={onModes} />
+      </>
+    ),
+    [disabled, imagesBlocked, modes, onModes],
+  )
+  const actions = useMemo(
+    () => (
+      <>
+        {running ? (
+          <Tooltip label={STOP_TOOLTIP} openDelay={400}>
+            <ActionIcon
+              className="eva-composer-round"
+              size="var(--eva-tile-md)"
+              variant="default"
+              data-testid="composer-stop"
+              aria-label="Stop response"
+              onClick={() => void latest.current.abort()}
+            >
+              <IconPlayerStopFilled size="calc(var(--eva-font-size) * .75)" />
+            </ActionIcon>
+          </Tooltip>
+        ) : null}
+        <ActionIcon
+          className="eva-composer-round"
+          size="var(--eva-tile-md)"
+          variant="filled"
+          data-testid="composer-send"
+          aria-label="Send message"
+          disabled={!canSend}
+          onClick={() => void latest.current.send()}
+        >
+          <IconArrowUp size="calc(var(--eva-font-size) * .875)" />
+        </ActionIcon>
+      </>
+    ),
+    [running, canSend],
+  )
+  const writer = useMemo(
+    () => (
+      <WriterPrompt
+        opened={writerPrompt !== null}
+        message={writerPrompt ?? ''}
+        onCancel={() => {
+          pendingReply.current = null
+          setWriterPrompt(null)
+        }}
+        onConfirm={() => {
+          setWriterPrompt(null)
+          void latest.current.send(true, pendingReply.current ?? undefined)
+        }}
+      />
+    ),
+    [writerPrompt],
+  )
+
   useImperativeHandle(ref, () => ({ sendReply: (reply) => void send(false, reply) }))
 
   const edit = (value: string, caretAt: number): void => {
     setText(value)
-    setCaret(caretAt)
+    moveCaret(caretAt)
     setSlashIx(0)
     setAtIx(atLevel === 'computer' ? 1 : 0)
     setSlashHidden(false)
@@ -619,10 +718,10 @@ export function Composer({
             />
           ) : null}
           <Textarea
-            autosize
+            // Grows with its text by CSS (field-sizing), not a measuring pass every keystroke.
             ref={input}
-            minRows={minRows}
-            maxRows={8}
+            rows={minRows}
+            style={{ '--eva-composer-rows': minRows } as CSSProperties}
             className="eva-composer-field"
             classNames={{ input: 'eva-composer-input' }}
             variant="unstyled"
@@ -638,7 +737,7 @@ export function Composer({
             disabled={disabled}
             value={text}
             onChange={(e) => edit(e.currentTarget.value, e.currentTarget.selectionStart)}
-            onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+            onSelect={(e) => moveCaret(e.currentTarget.selectionStart)}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
             onKeyDown={(e) => {
@@ -732,75 +831,12 @@ export function Composer({
           disabled={disabled}
           launch={launch}
           assistant={agent !== null}
-          attach={
-            <>
-              <input
-                ref={picker}
-                type="file"
-                hidden
-                multiple
-                accept={ACCEPTED_IMAGE_TYPES.join(',')}
-                data-testid="composer-file-input"
-                onChange={(e) => {
-                  const files = Array.from(e.currentTarget.files ?? [])
-                  e.currentTarget.value = ''
-                  void attach(files)
-                }}
-              />
-              <ActionIcon
-                className="eva-composer-attach"
-                size="var(--eva-kit-control-sm)"
-                variant="subtle"
-                aria-label="Attach image"
-                aria-disabled={disabled || imagesBlocked}
-                disabled={disabled || imagesBlocked}
-                onClick={() => picker.current?.click()}
-              >
-                <IconPlus size="calc(var(--eva-font-size) * .875)" />
-              </ActionIcon>
-              <ModesButton modes={modes} onChange={(next) => setChatModes(draftKey, next)} />
-            </>
-          }
+          attach={tools}
         >
-          {running ? (
-            <Tooltip label={STOP_TOOLTIP} openDelay={400}>
-              <ActionIcon
-                className="eva-composer-round"
-                size="var(--eva-tile-md)"
-                variant="default"
-                data-testid="composer-stop"
-                aria-label="Stop response"
-                onClick={() => void abort()}
-              >
-                <IconPlayerStopFilled size="calc(var(--eva-font-size) * .75)" />
-              </ActionIcon>
-            </Tooltip>
-          ) : null}
-          <ActionIcon
-            className="eva-composer-round"
-            size="var(--eva-tile-md)"
-            variant="filled"
-            data-testid="composer-send"
-            aria-label="Send message"
-            disabled={!canSend}
-            onClick={() => void send()}
-          >
-            <IconArrowUp size="calc(var(--eva-font-size) * .875)" />
-          </ActionIcon>
+          {actions}
         </Toolbar>
       </div>
-      <WriterPrompt
-        opened={writerPrompt !== null}
-        message={writerPrompt ?? ''}
-        onCancel={() => {
-          pendingReply.current = null
-          setWriterPrompt(null)
-        }}
-        onConfirm={() => {
-          setWriterPrompt(null)
-          void send(true, pendingReply.current ?? undefined)
-        }}
-      />
+      {writer}
       {notice ? (
         <div className="eva-composer-notice" role="status">
           {notice}

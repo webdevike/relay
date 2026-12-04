@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { ActionIcon, Indicator, SegmentedControl, Stack, Text, Tooltip } from '@mantine/core'
+import { ActionIcon, Indicator, SegmentedControl, Stack, Text } from '@mantine/core'
+import { Tooltip } from '../../ui/Tooltip'
 import { IconAdjustmentsHorizontal } from '@tabler/icons-react'
 import { MODES, activeModes, modeValue, withMode, type Modes } from '@evaos/chat-core/modes'
 import { EvaPopover } from '../../overlay'

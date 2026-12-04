@@ -813,6 +813,16 @@ describe("toAssistantMessages machinery", () => {
       { id: "a5", role: "assistant", text: "(", at: 8 },
     ]);
   });
+
+  it("hides a probe line and every reply to it, up to the next turn", () => {
+    const rows: AgentMessage[] = [
+      { id: "j1", role: "user", text: `${STATUS_PREFIX}[probe] install check: reply with just X-1`, at: 1 },
+      { id: "a1", role: "assistant", text: "X-1", at: 2 },
+      { id: "u2", role: "user", text: "hi", at: 3 },
+      { id: "a2", role: "assistant", text: "Hello.", at: 4 },
+    ];
+    expect(toAssistantMessages(rows, null, STATUS_PREFIX).map((m) => m.id)).toEqual(["u2", "a2"]);
+  });
 });
 
 describe("toAssistantMessages images", () => {
@@ -1216,6 +1226,31 @@ describe("AssistantService changes", () => {
     });
     await flush();
     expect(h.pushes).toEqual([]);
+  });
+
+  it("never pushes a reply to a probe line, and pushes the next turn's", async () => {
+    const h = harness();
+    h.register("working");
+    h.viewing.add("phone-2");
+    h.service.observe({
+      kind: "conversation",
+      sessionId: "eva-1",
+      appended: [
+        { id: "j1", role: "user", text: `${STATUS_PREFIX}[probe] install check: reply with just X-1`, at: 1 },
+        { id: "a1", role: "assistant", text: "X-1", at: 2 },
+      ],
+    });
+    h.service.observe({ kind: "message", sessionId: "eva-1", id: "a1", text: "X-1", streaming: false });
+    h.service.observe({
+      kind: "conversation",
+      sessionId: "eva-1",
+      appended: [
+        { id: "u2", role: "user", text: "hi", at: 3 },
+        { id: "a2", role: "assistant", text: "Hello.", at: 4 },
+      ],
+    });
+    await flush();
+    expect(h.pushes.map((p) => p.body)).toEqual(["Hello."]);
   });
 
   it("never pushes a surface tag an agent echoed back", async () => {

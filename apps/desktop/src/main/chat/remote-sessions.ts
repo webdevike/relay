@@ -79,6 +79,12 @@ interface Entry {
   /** Bytes of the host file mirrored so far (a prefix of it). */
   have: number
   full: boolean
+  /**
+   * The whole-ms mtime the mirror file has (set here, or found at start); undefined once its bytes
+   * change. Every host list names every chat: re-stamping all of them each time was ~6,000
+   * `utimes` per list on the main thread (2026-12-04).
+   */
+  stamped?: number
   reading: boolean
   waiters: Array<() => void>
 }
@@ -501,7 +507,9 @@ export class RemoteSessions {
         this.entries.set(name, e)
         // Restarted app: the mirrored prefix stays, read on from its end.
         try {
-          e.have = fs.statSync(this.local(e)).size
+          const st = fs.statSync(this.local(e))
+          e.have = st.size
+          e.stamped = Math.floor(st.mtimeMs)
         } catch {
           // not mirrored yet
         }
@@ -605,11 +613,12 @@ export class RemoteSessions {
       // Truncated or rewritten on the host: start over.
       fs.rmSync(this.local(e), { force: true })
       e.have = 0
+      e.stamped = undefined
     }
     // A head is a few whole lines; once read it stays as is until the file is opened or recent.
     const want = e.full ? e.size : e.have > 0 ? e.have : Math.min(e.size, HEAD_BYTES)
     if (e.have >= want) {
-      if (e.have === 0) fs.closeSync(fs.openSync(this.local(e), 'a'))
+      if (e.have === 0 && e.stamped === undefined) fs.closeSync(fs.openSync(this.local(e), 'a'))
       this.touch(e)
       for (const done of [...e.waiters]) done()
       return false
@@ -650,7 +659,10 @@ export class RemoteSessions {
       if (end === 0) e.full = true
       else bytes = bytes.subarray(0, end)
     }
-    if (bytes.length > 0) fs.appendFileSync(this.local(e), bytes)
+    if (bytes.length > 0) {
+      fs.appendFileSync(this.local(e), bytes)
+      e.stamped = undefined
+    }
     // Past the size the host last listed: a tail found it written just now (the list's mtime is older).
     if (e.have + bytes.length > e.size) e.mtime = Math.max(e.mtime, this.now())
     e.have += bytes.length
@@ -660,8 +672,11 @@ export class RemoteSessions {
 
   /** The host's mtime on the mirror, so the list orders and dates chats as the host has them. */
   private touch(e: Entry): void {
+    const mtime = Math.floor(e.mtime)
+    if (e.stamped === mtime) return
     try {
-      fs.utimesSync(this.local(e), new Date(), new Date(e.mtime))
+      fs.utimesSync(this.local(e), new Date(), new Date(mtime))
+      e.stamped = mtime
     } catch {
       // the next list writes it
     }

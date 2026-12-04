@@ -1,22 +1,17 @@
 // What the chat pane shows of a session omp runs outside this app (a terminal, a job, herdr), read
-// from its session file and driven through Relay: native chat_view.rs's past chat with the Relay
-// stream row, the question card and the `Starting omp in herdr` row.
+// from its session file and driven through Relay: native chat_view.rs's past chat with the
+// replies streaming in, the question card and the `Starting omp in herdr` row.
 import { answerSummary, SKIPPED, type DialogAnswer } from '@evaos/chat-core/dialogs'
 import { makeMessage, type ChatMessage, type Dialog } from '@evaos/chat-core/message'
+import { untagged } from '@evaos/chat-core/session'
 import { answerCommand, decideCommand, type RelayCommand, type RelayImage } from '../relay/commands'
-import type { RelayApproval, RelayAsk } from '../relay/feed'
+import type { LiveRow, RelayApproval, RelayAsk } from '../relay/feed'
 
 export const STARTING_TEXT = 'Starting omp in herdr'
 export const MINI_STARTING_TEXT = 'Starting omp on the Mini'
 export const STARTING_ROW = 'herdr-starting'
+/** The id prefix of a reply shown from Relay before the session file has it (`<prefix>-<bridge id>`). */
 export const STREAM_ROW = 'relay-stream'
-
-/** The text so far of the reply a subscribed session is streaming. */
-export interface Stream {
-  id: string
-  text: string
-  streaming: boolean
-}
 
 /** A prompt sent through Relay (or waiting to be), shown until the session file has it. */
 export interface SentPrompt {
@@ -39,7 +34,8 @@ export interface RemoteView {
   prompts: readonly SentPrompt[]
   /** The row's text while herdr or the Mini starts omp, or its first prompt waits for omp to join Relay. */
   starting: string | null
-  stream: Stream | null
+  /** The session's conversation as its Relay bridge has it (`takeRows`, `updateRow`), in omp's order. */
+  live: readonly LiveRow[]
 }
 
 /** How many prompts in `history` read `text`. */
@@ -49,27 +45,99 @@ export function promptCount(history: readonly ChatMessage[], text: string): numb
 }
 
 /**
- * The streamed reply shows until the session file has it: while it streams, and after that until
- * the file's last reply reads the same (native's relay-stream row).
+ * The further along of two versions of one bridge row: a finished one over one still streaming,
+ * else the longer text while both stream, else the newer. A stale copy (a subscribe's conversation
+ * the host answered after later updates, 2026-12-04) never takes a finished reply back.
  */
-export function streamShown(stream: Stream | null, history: readonly ChatMessage[]): boolean {
-  if (stream === null || stream.text === '') return false
-  if (stream.streaming) return true
-  const last = history.findLast((m) => m.role === 'assistant')
-  return last === undefined || last.text.trim() !== stream.text.trim()
+function further(old: LiveRow, next: LiveRow): LiveRow {
+  const keep =
+    old.streaming !== next.streaming
+      ? old.streaming
+        ? next
+        : old
+      : next.streaming && next.text.length < old.text.length
+        ? old
+        : next
+  return keep.at === null ? { ...keep, at: old.at ?? next.at } : keep
 }
 
-/** The rows a session read through Relay shows: its file, then what only this app knows yet. */
+/**
+ * `live` with the rows a frame brought: a subscribe's whole conversation (`whole`), in its order,
+ * followed by the rows only `live` has (appended since the host read it), or rows appended.
+ */
+export function takeRows(
+  live: readonly LiveRow[],
+  rows: readonly LiveRow[],
+  whole: boolean,
+): LiveRow[] {
+  const known = new Map(live.map((r) => [r.id, r]))
+  const came = new Map(rows.map((r) => [r.id, r]))
+  const merged = rows.map((r) => {
+    const old = known.get(r.id)
+    return old ? further(old, r) : r
+  })
+  if (whole) return [...merged, ...live.filter((r) => !came.has(r.id))]
+  const byId = new Map(merged.map((r) => [r.id, r]))
+  return [...live.map((r) => byId.get(r.id) ?? r), ...merged.filter((r) => !known.has(r.id))]
+}
+
+/** `live` after an update of reply `id`'s text; one never announced is added at the end. */
+export function updateRow(
+  live: readonly LiveRow[],
+  id: string,
+  text: string,
+  streaming: boolean,
+): LiveRow[] {
+  const ix = live.findIndex((r) => r.id === id)
+  if (ix < 0) return [...live, { id, role: 'assistant', text, at: null, streaming }]
+  const old = live[ix]!
+  const out = live.slice()
+  out[ix] = further(old, { ...old, text, streaming })
+  return out
+}
+
+/** The file has this bridge row: omp's timestamp is the identity both share. */
+function filedIn(history: readonly ChatMessage[]): (r: LiveRow) => boolean {
+  const keys = new Set<string>()
+  for (const m of history) {
+    if ((m.role === 'user' || m.role === 'assistant') && m.at !== undefined)
+      keys.add(`${m.role} ${m.at}`)
+  }
+  return (r) => r.at !== null && keys.has(`${r.role} ${r.at}`)
+}
+
+/** The rows of `live` after the last one the session file has: what only Relay knows yet. */
+export function unfiled(live: readonly LiveRow[], history: readonly ChatMessage[]): LiveRow[] {
+  const filed = filedIn(history)
+  return live.slice(live.findLastIndex(filed) + 1)
+}
+
+/**
+ * The rows a session read through Relay shows, in the transcript's own order: its file, then the
+ * rows its bridge has and the file does not yet (replies streaming or just finished, and prompts
+ * from here omp already took), then the question card and the prompts omp has not taken yet. A
+ * reply shows once, by identity: the file's row replaces it, never sits beside it.
+ */
 export function remoteRows(v: RemoteView): ChatMessage[] {
   const rows = [...v.history, ...v.notes]
-  if (v.dialog) rows.push(makeMessage(dialogRowId(v.dialog.id), 'notice', dialogTitle(v.dialog)))
-  for (const p of v.prompts) rows.push(p.row)
-  if (v.starting !== null) rows.push(makeMessage(STARTING_ROW, 'notice', v.starting))
-  if (v.stream && streamShown(v.stream, v.history)) {
-    rows.push(
-      makeMessage(STREAM_ROW, 'assistant', v.stream.text, { streaming: v.stream.streaming }),
-    )
+  const waiting = [...v.prompts]
+  const last = v.history.findLast((m) => m.role === 'assistant')
+  for (const r of unfiled(v.live, v.history)) {
+    if (r.role === 'user') {
+      // A prompt from here omp took: it shows where omp put it, ahead of its reply.
+      const text = untagged(r.text).trim()
+      const ix = waiting.findIndex((p) => p.row.text.trim() === text)
+      if (ix >= 0) rows.push(waiting.splice(ix, 1)[0]!.row)
+      continue
+    }
+    if (r.text === '') continue
+    // A reply known only by an update has no timestamp: the file's last reply reading the same has it.
+    if (r.at === null && !r.streaming && last?.text.trim() === r.text.trim()) continue
+    rows.push(makeMessage(`${STREAM_ROW}-${r.id}`, 'assistant', r.text, { streaming: r.streaming }))
   }
+  if (v.dialog) rows.push(makeMessage(dialogRowId(v.dialog.id), 'notice', dialogTitle(v.dialog)))
+  for (const p of waiting) rows.push(p.row)
+  if (v.starting !== null) rows.push(makeMessage(STARTING_ROW, 'notice', v.starting))
   return rows
 }
 

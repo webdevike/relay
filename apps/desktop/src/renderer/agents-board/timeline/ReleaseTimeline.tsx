@@ -8,17 +8,8 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react'
-import {
-  Anchor,
-  Badge,
-  Button,
-  CloseButton,
-  Group,
-  Paper,
-  Stack,
-  Text,
-  Tooltip,
-} from '@mantine/core'
+import { Anchor, Badge, Button, CloseButton, Group, Paper, Stack, Text } from '@mantine/core'
+import { Tooltip } from '../../ui/Tooltip'
 import {
   IconAlertTriangle,
   IconArrowsHorizontal,

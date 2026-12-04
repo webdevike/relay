@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { Artifact, ArtifactAction, ArtifactTab, ArtifactThread } from '@evaos/chat-core/artifacts'
+import { keyedPatchSchema } from './keyed'
 
 /** A thread's artifacts as the panel shows them, and whether Relay can take a change now. */
 export const ArtifactsViewSchema = z.object({
@@ -23,6 +24,24 @@ export const ArtifactsActedSchema = z.object({
 })
 export type ArtifactsActed = z.infer<typeof ArtifactsActedSchema>
 
+/** A thread's artifacts in full, and the version `artifacts.changed` patches build on. */
+export const ArtifactsWatchSchema = ArtifactsViewSchema.extend({
+  version: z.number().int().nonnegative(),
+})
+export type ArtifactsWatch = z.infer<typeof ArtifactsWatchSchema>
+
+/**
+ * What changed in a watched thread since the last push or full view: its items as a keyed patch,
+ * its tabs when they changed (null: as before). Main sends none when nothing changed.
+ */
+export const ArtifactsPatchSchema = keyedPatchSchema(Artifact).extend({
+  thread: ArtifactThread,
+  up: z.boolean(),
+  loaded: z.boolean(),
+  tabs: z.array(ArtifactTab).nullable(),
+})
+export type ArtifactsPatch = z.infer<typeof ArtifactsPatchSchema>
+
 export const artifactsInvoke = {
   /**
    * Follows the artifacts of the chat in `file` (an assistant page names its `agent`): resolves its
@@ -30,7 +49,12 @@ export const artifactsInvoke = {
    */
   'artifacts.watch': {
     input: z.object({ file: z.string().max(4096), agent: z.string().max(128).nullable() }).strict(),
-    output: ArtifactsViewSchema,
+    output: ArtifactsWatchSchema,
+  },
+  /** A watched thread in full again (a patch on another base: one went missing). */
+  'artifacts.get': {
+    input: z.object({ thread: ArtifactThread }).strict(),
+    output: ArtifactsWatchSchema,
   },
   'artifacts.unwatch': {
     input: z.object({ thread: ArtifactThread }).strict(),
@@ -49,8 +73,8 @@ export const artifactsInvoke = {
 } as const
 
 export const artifactsEvents = {
-  /** A watched thread's artifacts as the host's latest snapshot has them. */
-  'artifacts.changed': ArtifactsViewSchema.extend({ thread: ArtifactThread }),
+  /** What changed in a watched thread since the host's last snapshot of it. */
+  'artifacts.changed': ArtifactsPatchSchema,
   /** Relay came up or went down: a panel whose thread was resolved without it resolves it again. */
   'artifacts.status': z.object({ up: z.boolean() }),
 } as const

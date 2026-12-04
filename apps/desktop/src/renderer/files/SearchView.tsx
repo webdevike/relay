@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { ActionIcon, Tooltip } from '@mantine/core'
+import { ActionIcon } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { IconChevronRight, IconLetterCase, IconLetterW, IconRegex } from '@tabler/icons-react'
 import type { SearchMatch } from '@evaos/contract'
 import { FileIcon } from './FileIcon'

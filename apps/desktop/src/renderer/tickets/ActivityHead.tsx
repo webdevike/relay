@@ -2,7 +2,8 @@
 // gate's `subscribe` write, shown only when the gate is open) and the ticket's people as an avatar
 // stack; then the "created the issue" event that opens the activity.
 import { useState } from 'react'
-import { Tooltip, UnstyledButton } from '@mantine/core'
+import { UnstyledButton } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import { notifications } from '@mantine/notifications'
 import type { TicketDetail } from '@relay/protocol'
 import { PersonAvatar } from '../agents-board/CardChips'

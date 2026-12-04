@@ -1,6 +1,7 @@
 // A comment's "..." menu: the actions `commentActions` allows for it (ownership, root, write mode).
 import { Fragment, useState, type ReactNode } from 'react'
-import { ActionIcon, Tooltip } from '@mantine/core'
+import { ActionIcon } from '@mantine/core'
+import { Tooltip } from '../ui/Tooltip'
 import {
   IconCircleCheck,
   IconCircleDashed,

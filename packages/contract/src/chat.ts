@@ -88,9 +88,45 @@ export const ChatPrefsSchema = z.object({
   collapsed_groups: z.array(z.string()),
   chat_agent: ChatAgentSchema,
 })
+/** Every chat main lists (main only: the renderer gets a ChatListView and patches). */
 export const ChatListSchema = z.object({
   rows: z.array(ChatRowSchema),
   prefs: ChatPrefsSchema,
+  error: z.string().nullable(),
+})
+
+/** Counts over every chat, loaded or not: the agent tabs and the Settled fold. */
+export const ChatCountsSchema = z.object({
+  /** Isaac's own chats (no owner) by agent, settled too. */
+  agents: z.record(z.string(), z.number().int().nonnegative()),
+  /** Of those, the archived ones by agent. */
+  archived: z.record(z.string(), z.number().int().nonnegative()),
+})
+
+/**
+ * What the renderer holds of the chat list: every chat that is not settled away (unsettled, pinned,
+ * running, waiting on Isaac, or in a tab), plus the newest `archived` settled chats of the chosen
+ * agent. Older settled chats load on scroll and through `chat.search`. `version` is the base the
+ * next `chat.listChanged` patch applies to.
+ */
+export const ChatListViewSchema = ChatListSchema.extend({
+  version: z.number().int().nonnegative(),
+  counts: ChatCountsSchema,
+  /** How many archived chats of the chosen agent this view holds at most. */
+  archivedLimit: z.number().int().nonnegative(),
+})
+
+/**
+ * The change since view `base`: rows added or changed, ids that left the view, and prefs or
+ * counts when they changed (null: as before). Main sends none when nothing the view shows changed.
+ */
+export const ChatListPatchSchema = z.object({
+  base: z.number().int().nonnegative(),
+  version: z.number().int().positive(),
+  upserts: z.array(ChatRowSchema),
+  removed: z.array(z.string()),
+  prefs: ChatPrefsSchema.nullable(),
+  counts: ChatCountsSchema.nullable(),
   error: z.string().nullable(),
 })
 
@@ -162,6 +198,9 @@ export const ExtrasSchema = z.object({
 })
 
 export type ChatList = z.infer<typeof ChatListSchema>
+export type ChatListView = z.infer<typeof ChatListViewSchema>
+export type ChatListPatch = z.infer<typeof ChatListPatchSchema>
+export type ChatCounts = z.infer<typeof ChatCountsSchema>
 export type ChatRow = z.infer<typeof ChatRowSchema>
 export type ChatPrefs = z.infer<typeof ChatPrefsSchema>
 export type DialogResponse = z.infer<typeof DialogResponseSchema>
@@ -271,7 +310,35 @@ export const chatInvoke = {
       title: z.string().optional(),
     }),
   },
-  'chat.list': { input: z.object({}).strict(), output: ChatListSchema },
+  /**
+   * The renderer's view of the list (ChatListView), and the window later patches keep current:
+   * `archived` settled chats of the chosen agent (default a first page), and the chats in `keep`
+   * (session files in tabs) whatever their state.
+   */
+  'chat.list': {
+    input: z
+      .object({
+        archived: z.number().int().nonnegative().max(10_000).optional(),
+        keep: z.array(z.string().max(4096)).max(1000).optional(),
+      })
+      .strict(),
+    output: ChatListViewSchema,
+  },
+  /**
+   * Chats whose title holds `query` (any case), or whose session id or file it is, newest first,
+   * across every chat main knows (the renderer holds only a window of them). With `agent`: only
+   * Isaac's own chats (no owner) of that agent, as the chat list shows them.
+   */
+  'chat.search': {
+    input: z
+      .object({
+        query: z.string().min(1).max(200),
+        limit: z.number().int().positive().max(1000).optional(),
+        agent: ChatAgentSchema.optional(),
+      })
+      .strict(),
+    output: z.object({ rows: z.array(ChatRowSchema), more: z.boolean() }),
+  },
   'chat.setCollapsed': {
     input: z.object({ groups: z.array(z.string().max(120)).max(200) }).strict(),
     output: z.object({ saved: z.literal(true) }),
@@ -400,7 +467,7 @@ export type Op = z.infer<typeof OpSchema>
 
 export const chatEvents = {
   'chat.batch': BatchSchema,
-  'chat.listChanged': ChatListSchema,
+  'chat.listChanged': ChatListPatchSchema,
   'chat.extras': ExtrasSchema,
   /** A desktop notification was clicked: show this chat. */
   'chat.openRequested': z.object({ file: z.string() }),

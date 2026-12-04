@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Tooltip } from '@mantine/core'
+import { Tooltip } from '../../ui/Tooltip'
 import { IconCheck, IconCopy } from '@tabler/icons-react'
 import hljs from 'highlight.js/lib/common'
 

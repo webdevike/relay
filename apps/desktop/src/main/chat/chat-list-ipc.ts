@@ -171,7 +171,6 @@ export function registerChatListIpc(
       await renameViaResume({ cmd, cwd: ctx.env.evaRoot, file, name })
     },
   }
-  handle(ctx, 'chat.list', () => service.list())
   handle(ctx, 'chat.setCollapsed', ({ groups }) =>
     queue.enqueue(() => saveCollapsed(ctx.config, groups)),
   )

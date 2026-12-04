@@ -17,7 +17,7 @@ import {
   type TurnFailure,
 } from '@evaos/contract'
 import { oneLine } from '@evaos/chat-core/session'
-import { isNothingToReport } from '@evaos/chat-core/quiet'
+import { isNothingToReport, isProbeLine } from '@evaos/chat-core/quiet'
 import { stripComputerPlan } from '@evaos/chat-core/computer-plan'
 import { sessionId } from '@evaos/chat-core/session-id'
 import type { RelaySession } from '../relay/feed'
@@ -234,13 +234,15 @@ export interface Reply {
 /**
  * The newest assistant message in `tail` that has text, newest last in the file. Turns that only
  * called tools have none and are skipped (native assistants_view::last_reply), and so are
- * background turns answered "(nothing to report)".
+ * background turns answered "(nothing to report)" and every answer to a probe line (an install or
+ * health check): the reply counts once the user row that opened its turn is known not to be one.
  */
 export function lastReply(tail: string): Reply | null {
   const lines = tail.split('\n')
+  let reply: Reply | null = null
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i]!
-    if (!line.includes('"role":"assistant"')) continue
+    if (!line.includes('"role":"assistant"') && !line.includes('"role":"user"')) continue
     let record: {
       type?: unknown
       timestamp?: unknown
@@ -251,8 +253,9 @@ export function lastReply(tail: string): Reply | null {
     } catch {
       continue
     }
-    if (record?.type !== 'message' || record.message?.role !== 'assistant') continue
-    const content = record.message.content
+    const role = record?.type === 'message' ? record.message?.role : undefined
+    if (role !== 'assistant' && role !== 'user') continue
+    const content = record.message!.content
     let text: string
     if (typeof content === 'string') text = content
     else if (Array.isArray(content))
@@ -264,12 +267,19 @@ export function lastReply(tail: string): Reply | null {
         .map((b) => b.text)
         .join(' ')
     else continue
+    if (role === 'user') {
+      if (reply === null) continue
+      if (!isProbeLine(text)) return reply
+      reply = null
+      continue
+    }
+    if (reply !== null) continue
     const one = oneLine(stripComputerPlan(text), PREVIEW_CHARS)
     if (one === '' || isNothingToReport(one)) continue
     const ms = typeof record.timestamp === 'string' ? Date.parse(record.timestamp) : NaN
-    return { text: one, at: Number.isNaN(ms) ? null : ms }
+    reply = { text: one, at: Number.isNaN(ms) ? null : ms }
   }
-  return null
+  return reply
 }
 
 /** The last `TAIL_BYTES` of `file`, from the start of its first whole line; null when unreadable. */
