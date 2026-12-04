@@ -38,11 +38,11 @@
 .relay-mini-nav {
   display: flex;
   flex-direction: column;
-  gap: var(--eva-space-xs);
-  padding-bottom: var(--eva-space-md);
+  gap: var(--mantine-spacing-xs);
+  padding-bottom: var(--mantine-spacing-md);
 }
 .relay-mini-nav .eva-list-glabel {
-  padding: var(--eva-space-sm) var(--eva-space-native-sm) 0;
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-sm) 0;
   color: var(--eva-text-dim);
 }
 .relay-mini-grow {
@@ -69,11 +69,17 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: var(--eva-space-xs);
-  padding-left: var(--eva-traffic);
+  gap: var(--mantine-spacing-xs);
+}
+/* Room for the traffic lights, as in the real tab strip. */
+.relay-mini-tabs::before {
+  content: '';
+  flex: none;
+  width: var(--eva-traffic);
+  margin-right: calc(-1 * var(--mantine-spacing-xs));
 }
 .relay-mini-tab {
-  padding: var(--eva-space-xs) var(--eva-space-native-sm);
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-sm);
   border-radius: var(--eva-radius);
   font-size: var(--eva-fz-label);
   color: var(--eva-c-foreground);
@@ -85,12 +91,12 @@
 }
 .relay-mini-log {
   overflow: hidden;
-  padding-top: var(--eva-space-sm);
+  padding-top: var(--mantine-spacing-sm);
 }
 .relay-mini-tools {
   display: flex;
   flex-direction: column;
-  gap: var(--eva-space-xs);
+  gap: var(--mantine-spacing-xs);
 }
 .relay-mini-placeholder {
   color: var(--eva-text-dim);
@@ -112,7 +118,13 @@
   display: flex;
   flex-direction: column;
   gap: var(--eva-gap);
-  padding-top: var(--eva-tab-strip-h);
+}
+/* The side column starts under the tab strip's height, as in the real window. */
+.relay-mini-side::before {
+  content: '';
+  flex: none;
+  height: var(--eva-tab-strip-h);
+  margin-bottom: calc(-1 * var(--eva-gap));
 }
 .relay-mini-side > .dv-groupview {
   flex: none;
@@ -127,18 +139,18 @@
 .relay-mini-card {
   display: flex;
   flex-direction: column;
-  gap: var(--eva-space-sm);
-  padding: var(--eva-space-md);
+  gap: var(--mantine-spacing-sm);
+  padding: var(--mantine-spacing-md);
   font-size: var(--eva-fz-body);
 }
 .relay-mini-line {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--eva-space-sm);
+  gap: var(--mantine-spacing-sm);
 }
 .relay-mini-pill {
-  padding: 2px var(--eva-space-sm);
+  padding: calc(var(--mantine-spacing-xs) / 5) var(--mantine-spacing-sm);
   border-radius: var(--eva-radius-round);
   font-size: var(--eva-fz-label);
   color: var(--mantine-color-green-text);

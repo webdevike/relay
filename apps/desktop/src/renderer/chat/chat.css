@@ -127,8 +127,7 @@
   flex-direction: column;
   gap: var(--eva-space-xs);
   min-width: 0;
-  /* Rows of their own under a shell look (theme/look.ts); plain lines otherwise. */
-  padding: var(--relay-tool-pad, 0);
+  /* Rows of their own under a shell look (theme/look.ts, padding in look.css); plain lines otherwise. */
   border-radius: var(--relay-tool-radius, 0);
   background: var(--relay-tool-row, none);
   backdrop-filter: var(--relay-filter, none);

@@ -119,7 +119,7 @@ export const defaultLook: ShellLook = {
     opacity: 0.6,
     blur: 18,
   },
-  chatBackdrop: { enabled: true, blur: 14, opacity: 0.4 },
+  chatBackdrop: { enabled: true, blur: 24, opacity: 0.55 },
   labels: 'normal',
   decorations: { hazardStripes: false, cornerBrackets: false },
 }
@@ -223,8 +223,8 @@ const mix = (color: string, amount: number): string =>
  * - `--relay-pane`: tool panes; `--relay-pane-app` (+ `-filter`) the pane holding the chat;
  *   `--relay-page` (+ `-filter`) a page in that pane when the pane itself is clear.
  * - `--relay-panel` / `--relay-panel-border`: floating panels (composer, cards over the composer).
- * - `--relay-row`: rows in the chat (user bubbles, worker chips); `--relay-tool-row`, `-pad`,
- *   `-radius` give tool calls a row of their own.
+ * - `--relay-row`: rows in the chat (user bubbles, worker chips); `--relay-tool-row` and
+ *   `-radius` give tool calls a row of their own (its padding is in look.css).
  * - `--relay-filter`: backdrop filter for every glass surface.
  * - `--relay-chat-tint`, `--relay-chat-blur`: the chat's text backdrop.
  * - `--relay-strip` (+ `-filter`): the frost on strips that sit on the art (tab strip, footer,
@@ -250,10 +250,13 @@ export function lookStyle(
   const opacity = glass ? look.surface.opacity : 1
   const panel = mix(tint, opacity)
   const strong = mix(tint, Math.min(1, opacity + 0.18))
-  // Rows (bubbles, tool rows, chips) lean toward the text color, so they read on their own glass.
-  const row = glass
-    ? `color-mix(in srgb, ${colors.text} ${scheme === 'dark' ? 12 : 8}%, ${panel})`
-    : colors.muted
+  // Rows (bubbles, tool rows, chips): in dark, a darker translucent pill of the glass tint; in
+  // light, the glass leaning toward the text color. Either way they read on their own glass.
+  const row = !glass
+    ? colors.muted
+    : scheme === 'dark'
+      ? mix(`color-mix(in srgb, #000 35%, ${tint})`, Math.min(1, opacity + 0.1))
+      : `color-mix(in srgb, ${colors.text} 8%, ${panel})`
   const filter =
     glass && look.surface.blur > 0 ? `blur(${look.surface.blur}px) saturate(1.3)` : 'none'
   const border = glass
@@ -265,7 +268,6 @@ export function lookStyle(
     '--relay-panel-border': border,
     '--relay-row': row,
     '--relay-tool-row': row,
-    '--relay-tool-pad': '6px 10px',
     '--relay-tool-radius': 'var(--eva-radius)',
     '--relay-filter': filter,
     '--eva-bg': 'transparent',

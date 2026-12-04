@@ -124,7 +124,6 @@ export const LOOK_PRESETS: LookPreset[] = [
         opacity: 0.55,
         blur: 18,
       },
-      chatBackdrop: { opacity: 0.45 },
     },
   ),
   lookPreset(
@@ -218,7 +217,6 @@ export const LOOK_PRESETS: LookPreset[] = [
         opacity: 0.82,
         blur: 6,
       },
-      chatBackdrop: { opacity: 0.35, blur: 8 },
     },
   ),
   lookPreset(

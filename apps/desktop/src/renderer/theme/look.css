@@ -52,6 +52,11 @@
   border-radius: 0 var(--eva-card-radius) var(--eva-card-radius) 0;
 }
 
+/* Tool calls get a row of their own (--relay-tool-row) under a look; it needs room inside. */
+:is([data-look-backdrop], [data-look-surface]) :is(.eva-tool, .eva-tool-group) {
+  padding: calc(var(--mantine-spacing-xs) / 2) var(--mantine-spacing-xs);
+}
+
 /*
  * Text backdrop: a feathered blur column behind the chat's messages and composer, so the words
  * never sit straight on busy art. A soft edge (mask), never a hard panel.
@@ -67,12 +72,12 @@
   top: 0;
   bottom: 0;
   left: 50%;
-  width: min(100%, calc(var(--eva-chat-column-w) + 160px));
+  width: min(100%, calc(var(--eva-chat-column-w) + 320px));
   transform: translateX(-50%);
   background: var(--relay-chat-tint);
   backdrop-filter: var(--relay-chat-blur);
   mask-image:
-    linear-gradient(to right, transparent, #000 80px, #000 calc(100% - 80px), transparent),
+    linear-gradient(to right, transparent, #000 160px, #000 calc(100% - 160px), transparent),
     linear-gradient(to bottom, transparent, #000 48px, #000 calc(100% - 24px), transparent);
   mask-composite: intersect;
   pointer-events: none;
