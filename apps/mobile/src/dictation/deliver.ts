@@ -10,7 +10,9 @@
 import type { Command } from "@relay/protocol";
 import { createActor } from "xstate";
 import type { DeliverInput } from "./machine";
-import { tagged } from "./surface";
+import { draftKey } from "@/state/drafts";
+import { threadModes } from "@/state/modes";
+import { tagged, turnText } from "./surface";
 import { targetOf, targetStackMachine, type DictationTarget } from "./targetStack.machine";
 
 const targets = createActor(targetStackMachine).start();
@@ -88,7 +90,7 @@ export function commandsFor(input: DeliverInput, to: DictationTarget, clientId: 
       {
         kind: "assistant.turn",
         agent: to.agent,
-        text,
+        text: turnText(text, threadModes(draftKey("assistant", to.agent))),
         clientId,
         ...(images.length > 0 ? { images } : {}),
       },

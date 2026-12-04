@@ -15,6 +15,7 @@ import { makeMessage, type ChatMessage, type SessionMeta } from '@evaos/chat-cor
 import { parseSession, type ParsedSession } from '@evaos/chat-core/session'
 import { sessionId } from '@evaos/chat-core/session-id'
 import { tagged } from '@evaos/chat-core/tagged'
+import { modesDetail, type Modes } from '@evaos/chat-core/modes'
 import { isRecentlyActive } from '@evaos/chat-core/chat-groups'
 import type { ChatTransport, PromptImage, TransportExit } from '@evaos/chat-core/transport'
 import {
@@ -194,6 +195,8 @@ interface Pane {
   named: string | null
   /** The title the renderer was last given through a batch; null: the one it opened with. */
   title: string | null
+  /** The composer's modes on its latest send (`chat.send` `modes`), told to omp in the surface tag. */
+  modes: Modes
 }
 
 /**
@@ -280,6 +283,7 @@ export class SessionManager {
       remote: null,
       named,
       title: null,
+      modes: {},
     }
     this.panes.set(paneId, pane)
     // A chat omp runs elsewhere shows through Relay from here on; its first batch goes out on the
@@ -311,6 +315,7 @@ export class SessionManager {
       remote: null,
       named: null,
       title: null,
+      modes: {},
     })
     this.syncSubscriptions()
   }
@@ -440,9 +445,14 @@ export class SessionManager {
   async send(
     paneId: string,
     text: string,
-    opts: { images?: ReadonlyArray<{ mimeType: string; data: string }>; force?: boolean } = {},
+    opts: {
+      images?: ReadonlyArray<{ mimeType: string; data: string }>
+      force?: boolean
+      modes?: Modes
+    } = {},
   ): Promise<void> {
     const pane = this.pane(paneId)
+    if (opts.modes !== undefined) pane.modes = opts.modes
     const goal = !opts.images?.length && goalCommand(text) !== null
     const route = this.remoteRoute(pane, opts.force === true, goal)
     if (route === 'relay') return this.replyAway(pane, text, opts.images)
@@ -452,6 +462,7 @@ export class SessionManager {
     if (route === 'resume') return this.startOnMini(pane, text, opts.images, sessionId(pane.file!))
     const routed = this.writerFor(pane, opts.force === true)
     if (routed) {
+      routed.pane.modes = pane.modes
       await this.deliver(routed.pane, routed.transport, text, opts.images)
       return
     }
@@ -574,7 +585,7 @@ export class SessionManager {
     const away = pane.remote!.away!
     const sending = relayImagesOrThrow(images)
     const sent = this.addPrompt(pane, text, images)
-    const words = tagged(text, this.deps.machineLabel, this.deps.surfaceDetail?.())
+    const words = this.surfaceTagged(pane, text)
     const agent = this.turnAgent(away)
     try {
       if (agent !== null)
@@ -617,7 +628,7 @@ export class SessionManager {
   ): Promise<void> {
     const r = pane.remote!
     const queued = {
-      text: tagged(text, this.deps.machineLabel, this.deps.surfaceDetail?.()),
+      text: this.surfaceTagged(pane, text),
       images: relayImagesOrThrow(images),
     }
     if (r.session === null) {
@@ -639,7 +650,7 @@ export class SessionManager {
     images: ReadonlyArray<{ mimeType: string; data: string }> | undefined,
   ): Promise<void> {
     const queued = {
-      text: tagged(text, this.deps.machineLabel, this.deps.surfaceDetail?.()),
+      text: this.surfaceTagged(pane, text),
       images: relayImagesOrThrow(images),
     }
     const args = this.startArgs(pane, 'omp') ?? []
@@ -688,7 +699,7 @@ export class SessionManager {
     resume: string | null,
   ): Promise<void> {
     const queued = {
-      text: tagged(text, this.deps.machineLabel, this.deps.surfaceDetail?.()),
+      text: this.surfaceTagged(pane, text),
       images: relayImagesOrThrow(images),
     }
     const prompted = pane.prompted
@@ -1164,6 +1175,12 @@ export class SessionManager {
     return row
   }
 
+  /** `text` with the surface tag: this Mac and build, and the pane's modes away from their default. */
+  private surfaceTagged(pane: Pane, text: string): string {
+    const detail = (this.deps.surfaceDetail?.() ?? '') + modesDetail(pane.modes)
+    return tagged(text, this.deps.machineLabel, detail)
+  }
+
   /**
    * Writes an echoed prompt to omp. omp's RPC `prompt` does not run `/goal`, so a `/goal` without
    * images goes as the RPC `goal` command instead (native chat.rs goal_command); omp's response
@@ -1187,10 +1204,7 @@ export class SessionManager {
         images && images.length > 0
           ? images.map((i) => ({ type: 'image', data: i.data, mimeType: i.mimeType }))
           : undefined
-      await transport.send(
-        tagged(text, this.deps.machineLabel, this.deps.surfaceDetail?.()),
-        promptImages,
-      )
+      await transport.send(this.surfaceTagged(pane, text), promptImages)
     } catch (e) {
       // omp never received the prompt (EPIPE after exit, for example).
       this.takeBack(pane, rowId)

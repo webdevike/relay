@@ -31,6 +31,8 @@ import { useLaunchState } from './composer/useLaunchState'
 import { SlashMenu, type MenuRow } from './composer/SlashMenu'
 import { ComputerChip } from './composer/ComputerChip'
 import { MentionBackdrop } from './composer/MentionBackdrop'
+import { ModesButton } from './composer/ModesButton'
+import { setChatModes, useChatModes } from './composer/modes-store'
 import {
   atQueryAt,
   atRows,
@@ -117,6 +119,8 @@ export function Composer({
   const loaded = useDraftsLoaded()
   const key = loaded ? draftKey : undefined
   const boundTo = useChatStore((s) => s.panes[paneId]?.boundTo ?? null)
+  // Modes are kept per chat like its draft; a chat without its own takes the last set.
+  const modes = useChatModes(draftKey)
   const [box, setBox] = useState<Box>(() => boxFor(key))
   if (box.key !== key) {
     // Another chat shows: its saved draft replaces the text. Text typed before drafts loaded
@@ -479,6 +483,7 @@ export function Composer({
       paneId,
       text: value,
       ...(force ? { force: true } : {}),
+      modes,
       ...(sending.length + shots.length > 0
         ? {
             images: [
@@ -738,6 +743,7 @@ export function Composer({
               >
                 <IconPlus size="calc(var(--eva-font-size) * .875)" />
               </ActionIcon>
+              <ModesButton modes={modes} onChange={(next) => setChatModes(draftKey, next)} />
             </>
           }
         >

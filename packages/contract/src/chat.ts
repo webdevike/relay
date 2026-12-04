@@ -220,6 +220,8 @@ export const chatInvoke = {
         text: z.string().max(200_000),
         images: z.array(PromptImageSchema).max(8).optional(),
         force: z.boolean().optional(),
+        /** The composer's modes away from their default (`@evaos/chat-core/modes`), for the surface tag. */
+        modes: z.record(z.string().max(32), z.string().max(32)).optional(),
       })
       .strict()
       .refine((v) => v.text.trim() !== '' || (v.images?.length ?? 0) > 0, {

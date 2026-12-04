@@ -55,9 +55,13 @@ export interface AssistantComposerProps {
   onWalkie: () => void;
   /** The pill's height on screen, frame by frame (`ComposerPill` `height`). */
   height: SharedValue<number>;
+  /** Some composer mode is away from its default: the Modes button carries a dot. */
+  modesActive: boolean;
+  /** Opens the Modes sheet. */
+  onModes: () => void;
 }
 
-export function AssistantComposer({ title, connected, draft, setDraft, photos, setPhotos, inputRef, cursor, onComposing, onAttach, onSend, onWalkie, height }: AssistantComposerProps) {
+export function AssistantComposer({ title, connected, draft, setDraft, photos, setPhotos, inputRef, cursor, onComposing, onAttach, onSend, onWalkie, height, modesActive, onModes }: AssistantComposerProps) {
   const colors = useColors();
   const dark = useScheme() === "dark";
   const button = dark ? BUTTON_DARK : colors.surfaceRaised;
@@ -157,6 +161,12 @@ export function AssistantComposer({ title, connected, draft, setDraft, photos, s
   );
 
   const attach = <IconButton symbol="plus" size={COMPOSER_BUTTON} glyphSize={19} backgroundColor={button} onPress={onAttach} disabled={!connected} accessibilityLabel="Attach image" />;
+  const modes = (
+    <View>
+      <IconButton symbol="slider.horizontal.3" size={COMPOSER_BUTTON} glyphSize={16} backgroundColor={button} onPress={onModes} accessibilityLabel={modesActive ? "Modes, changed" : "Modes"} />
+      {modesActive && <View pointerEvents="none" style={[styles.dot, { backgroundColor: colors.accent }]} />}
+    </View>
+  );
   const mic = (
     <ComposerMic
       size={COMPOSER_BUTTON}
@@ -190,7 +200,16 @@ export function AssistantComposer({ title, connected, draft, setDraft, photos, s
           ) : undefined
         }
         field={field}
-        leading={dictating ? <IconButton symbol="xmark" size={COMPOSER_BUTTON} glyphSize={17} backgroundColor={button} onPress={tap.cancel} accessibilityLabel="Cancel dictation" /> : attach}
+        leading={
+          dictating ? (
+            <IconButton symbol="xmark" size={COMPOSER_BUTTON} glyphSize={17} backgroundColor={button} onPress={tap.cancel} accessibilityLabel="Cancel dictation" />
+          ) : (
+            <>
+              {attach}
+              {modes}
+            </>
+          )
+        }
         trailing={
           dictating ? (
             <>
@@ -226,4 +245,6 @@ const styles = StyleSheet.create({
   /** The same metrics in both shapes (`COMPOSER_FIELD`): opening the card moves the field, never restyles it. */
   input: { fontSize: 17, lineHeight: COMPOSER_FIELD.line, paddingHorizontal: spacing.xs, paddingTop: COMPOSER_FIELD.padTop, paddingBottom: COMPOSER_FIELD.padBottom, minHeight: COMPOSER_FIELD.min, maxHeight: COMPOSER_FIELD.max, textAlignVertical: "top" },
   tray: { paddingBottom: spacing.sm },
+  /** The Modes button's mark: some mode is away from its default. */
+  dot: { position: "absolute", top: 3, right: 3, width: 8, height: 8, borderRadius: 4 },
 });

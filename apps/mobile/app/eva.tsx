@@ -132,6 +132,10 @@ import { choosePhoto, chooseLibraryPhotos, type Photo } from "@/lib/photo";
 import { ArtifactsButton } from "@/artifacts/ArtifactsButton";
 import { CanvasEntryRow } from "@/canvas/CanvasEntryRow";
 import { draftKey, useThreadDraft } from "@/state/drafts";
+import { useThreadModes } from "@/state/modes";
+import { turnText } from "@/dictation/surface";
+import { ModesSheet } from "@/agents/ModesSheet";
+import { activeModes } from "@evaos/chat-core/modes";
 import { placeDraft, useThreadHandoff } from "@/state/threadHandoff";
 import { ArtifactsSheet } from "@/artifacts/ArtifactsSheet";
 import { CardStackCarousel, CardStackProvider, CardStackTab } from "@/agents/CardStack";
@@ -232,6 +236,9 @@ function Thread({ agent }: { agent: string }) {
   const pending = useAssistantStore((state) => threadOf(state, agent).pending);
   const connected = useConnectionStore((state) => state.status === "connected");
   const [draft, setDraft] = useThreadDraft(draftKey("assistant", agent));
+  // The composer's Modes (per thread, else the last set): told to the assistant in each turn's surface tag.
+  const [modes, setModes] = useThreadModes(draftKey("assistant", agent));
+  const [modesOpen, setModesOpen] = useState(false);
   const composer = useRef<TextInput>(null);
   // Where the composer's cursor is, for Reply to quote above it.
   const cursor = useRef(0);
@@ -417,7 +424,7 @@ function Thread({ agent }: { agent: string }) {
     const command = {
       kind: "assistant.turn" as const,
       agent,
-      text: words,
+      text: turnText(words, modes),
       clientId,
       ...(sent.length > 0 ? { images: sent.map((photo) => photo.image) } : {}),
     };
@@ -1134,6 +1141,11 @@ function Thread({ agent }: { agent: string }) {
               }}
               onWalkie={walkieOrb.start}
               height={pillHeight}
+              modesActive={activeModes(modes).length > 0}
+              onModes={() => {
+                composer.current?.blur();
+                setModesOpen(true);
+              }}
             />
           </View>
         </Animated.View>
@@ -1190,6 +1202,14 @@ function Thread({ agent }: { agent: string }) {
           }}
         />
         <TurnWorkSheet actor={turnWork} />
+        <ModesSheet
+          open={modesOpen}
+          onClose={() => {
+            setModesOpen(false);
+          }}
+          modes={modes}
+          onChange={setModes}
+        />
         {/* The avatar menu, last, over everything. */}
         <AssistantMenuSheet
           open={menu.open}
