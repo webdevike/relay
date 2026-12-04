@@ -174,8 +174,9 @@
     .eva-composer-toolbar {
     opacity: 1;
   }
-  /* No frame for the ask card to tuck behind: it stops at the composer's top, its own card. */
-  :scope[data-look-input='minimal'] .eva-stack-card {
+  /* No frame for the ask card to tuck behind: it stops at the composer's top, its own card. (The
+     doubled attribute outranks look.css's glass clip, whichever loads first.) */
+  :scope[data-look-input='minimal'][data-look-input] .eva-stack-card {
     clip-path: inset(0 0 18px 0 round 0 0 var(--eva-radius-xl) var(--eva-radius-xl));
   }
 

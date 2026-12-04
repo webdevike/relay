@@ -53,6 +53,7 @@ import {
   type ReadImage,
 } from './composer/image-input'
 import './composer/composer.css'
+import '../theme/input-styles.css'
 import { DISMISS_PRIORITY, useDismissable } from '../hotkeys/dismiss'
 import { notifications } from '@mantine/notifications'
 import type { InputStyle } from '../theme/look'
