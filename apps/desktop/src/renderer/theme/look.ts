@@ -392,6 +392,21 @@ const mix = (color: string, amount: number): string =>
 const over = (color: string, amount: number): string =>
   `color-mix(in srgb, ${color} calc(max(${amount}, var(--relay-need, 0)) * 100%), transparent)`
 
+/** How far quiet text over art or glass leans toward the text color, per scheme. */
+const QUIET_PULL: Record<ColorScheme, number> = { light: 0.6, dark: 0.3 }
+
+/**
+ * The quiet text (dimmed: labels, status, placeholders) of a look over art or glass: the scheme's
+ * dimmed pulled toward its text. Relay's light dimmed reads at 3:1 even on white, so the art under
+ * it could never be washed enough and every light surface frosted to its cap; pulled in, it reads
+ * at 8:1 on the body and asks the surfaces for about half the wash, so the art shows through them.
+ * The scheme's own dimmed without art or glass (the Default look stays Relay).
+ */
+export function quietText(look: ShellLook, scheme: ColorScheme, colors: SemanticColors): string {
+  if (look.surface.style !== 'glass' && look.background.kind === 'none') return colors.dimmed
+  return mixHex(colors.text, colors.dimmed, QUIET_PULL[scheme]) ?? colors.dimmed
+}
+
 /**
  * The look's tokens for one scope (the window's shell, or the editor's preview window). Empty for
  * the default look, so the shell keeps every value it had. The shell's CSS reads:
@@ -403,7 +418,7 @@ const over = (color: string, amount: number): string =>
  *   `-radius` give tool calls a row of their own (its padding is in look.css).
  * - `--relay-filter`: backdrop filter for every glass surface.
  * - `--relay-chat-tint`, `--relay-chat-blur`: the chat's text backdrop.
- * - `--relay-footer`: the scrim under the footer's words over a background.
+ * - `--relay-footer`, `--relay-top-scrim`: the scrims under the footer's words and the tab strip.
  * - `--relay-accent-text`: accent words (links, waiting tags, the open nav row), contrast-checked.
  * - `--relay-need` (set by LookBackdrop, not here): the wash the art still owes the text, which
  *   the surfaces over it (`over` above) take up.
@@ -486,9 +501,19 @@ export function lookStyle(
     // fill (glass, or the solid surface colors), so nothing hides it but the panels themselves.
     Object.assign(vars, {
       '--eva-chrome': 'transparent',
-      // The footer's scrim (look.css): its words stay readable over the art.
-      '--relay-footer': over(colors.body, 0.6),
+      // The footer's scrim (look.css): its words stay readable over the art, light ones fully;
+      // the tab strip's (a lighter fall from the top edge, so the art starts right under it).
+      '--relay-footer': over(colors.body, scheme === 'light' ? 0.85 : 0.6),
+      '--relay-top-scrim': over(colors.body, 0.6),
     })
+    if (scheme === 'light') {
+      // The footer's usage warnings: yellow and red text read at 3:1 at best on white; pulled
+      // toward the text, they read on the scrim.
+      vars['--relay-warn-ink'] =
+        `color-mix(in srgb, var(--mantine-color-yellow-9) 60%, ${colors.text})`
+      vars['--relay-danger-ink'] =
+        `color-mix(in srgb, var(--mantine-color-red-8) 75%, ${colors.text})`
+    }
     if (!glass) {
       // Solid panels over the art: the surface colors as they are, opaque.
       vars['--relay-sidebar'] = colors.surface
@@ -534,7 +559,8 @@ export function lookStyle(
     // through it (as close to the text as dimmed text allows), and on the open nav row's accent
     // wash over either; placeholders as dimmed as other quiet text.
     const base = glass ? look.surface.tint[scheme] : colors.body
-    const worst = worstBacking(colors.body, colors.text, colors.dimmed) ?? base
+    const quiet = quietText(look, scheme, colors)
+    const worst = worstBacking(colors.body, colors.text, quiet) ?? base
     const accentText =
       readableToward(accent, colors.text, [
         [colors.body, 5],
@@ -545,11 +571,31 @@ export function lookStyle(
       ]) ?? `color-mix(in srgb, var(--mantine-primary-color-filled) 55%, ${colors.text})`
     vars['--relay-accent-text'] = accentText
     vars['--mantine-color-anchor'] = accentText
-    vars['--mantine-color-placeholder'] = colors.dimmed
+    Object.assign(vars, quietMarks(look, scheme, colors))
     if (glass) vars['--eva-nav-active-fg'] = accentText
     Object.assign(vars, accentMarks(look, scheme, colors, accent, primary))
   }
   return vars
+}
+
+/**
+ * The quiet text of a look over art or glass (quietText) on every name the shell and Mantine read
+ * it by; empty otherwise. The theme editor's draft scope sets them over its own variables too.
+ */
+export function quietMarks(
+  look: ShellLook,
+  scheme: ColorScheme,
+  colors: SemanticColors,
+): Record<string, string> {
+  if (look.surface.style !== 'glass' && look.background.kind === 'none') return {}
+  const quiet = quietText(look, scheme, colors)
+  return {
+    '--mantine-color-placeholder': quiet,
+    '--mantine-color-dimmed': quiet,
+    '--eva-c-muted-foreground': quiet,
+    '--eva-c-tab-foreground': quiet,
+    '--eva-text-dim': quiet,
+  }
 }
 
 /**
@@ -570,7 +616,7 @@ export function accentMarks(
   const glass = look.surface.style === 'glass'
   if (scheme !== 'light' || (!glass && look.background.kind === 'none')) return {}
   const base = glass ? look.surface.tint[scheme] : colors.body
-  const worst = worstBacking(colors.body, colors.text, colors.dimmed) ?? base
+  const worst = worstBacking(colors.body, colors.text, quietText(look, scheme, colors)) ?? base
   const mark = readableToward(
     accent,
     colors.text,

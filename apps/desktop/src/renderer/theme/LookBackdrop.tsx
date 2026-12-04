@@ -4,7 +4,7 @@ import type { ColorScheme, SemanticColors } from '@relay/widget-runtime/theme'
 import { ANIM_SCENES, animSettings } from './anim'
 import { playAnim } from './anim/player'
 import { EffectRenderer } from './effects'
-import { imageUrl, type ShellLook } from './look'
+import { imageUrl, quietText, type ShellLook } from './look'
 import { readableWash, sampleArt } from './readable'
 
 /**
@@ -197,7 +197,9 @@ export function LookBackdrop({
   // The surfaces over the art (glass, the text backdrop) are tinted with the glass tint: the soft
   // wash is measured toward it as well as toward the body (whichever needs more).
   const surface = look.surface.style === 'glass' ? look.surface.tint[scheme] : colors.body
-  const artKey = [lookKey, bg.image, colors.body, colors.dimmed, surface].join('|')
+  // The quietest words the look draws over its art (look.ts quietText).
+  const quiet = quietText(look, scheme, colors)
+  const artKey = [lookKey, bg.image, colors.body, quiet, surface].join('|')
   const washKey = `${artKey}|${size ? `${Math.round(size.w / 200)}x${Math.round(size.h / 200)}` : ''}`
   const [measured, setMeasured] = useState<{ key: string; art: string; wash: Wash } | null>(null)
   const [drawn, setDrawn] = useState(false)
@@ -318,17 +320,17 @@ export function LookBackdrop({
         setDrawn(true)
         if (washes.has(washKey)) return
         void sampleArt(el).then((art) => {
-          // Measured against the quietest text (dimmed: labels, status, placeholders); the body
-          // text, stronger, then reads with room to spare.
+          // Measured against the quietest text (labels, status, placeholders); the body text,
+          // stronger, then reads with room to spare.
           const w: Wash = art
             ? {
                 // Bare words (Text, no backdrop) may sit on any small detail: 95% of the art.
-                sharp: readableWash(art.sharp, colors.body, colors.dimmed, 4.8, 0.95),
+                sharp: readableWash(art.sharp, colors.body, quiet, 4.8, 0.95),
                 // Surfaces blur the art, so nearly all of it (98%) must read: the words can sit
                 // anywhere on them. 4.8:1 leaves room for what the coarse sample smooths over.
                 soft: Math.max(
-                  readableWash(art.soft, colors.body, colors.dimmed, 4.8, 0.98),
-                  readableWash(art.soft, surface, colors.dimmed, 4.8, 0.98),
+                  readableWash(art.soft, colors.body, quiet, 4.8, 0.98),
+                  readableWash(art.soft, surface, quiet, 4.8, 0.98),
                 ),
               }
             : { sharp: 0, soft: 0 }
@@ -390,7 +392,7 @@ export function LookBackdrop({
     accent,
     colors.body,
     colors.text,
-    colors.dimmed,
+    quiet,
     surface,
     washKey,
     motionAllowed,

@@ -60,12 +60,28 @@ html[data-eva-motion='off'] :is(.relay-backdrop-art, .relay-backdrop-dim) {
      strip's icons (and a text chat's header) get the same falling from the top edge. The body's
      own background shows only where its panels leave the window clear. */
   :scope[data-look-backdrop] > .eva-footer {
-    background: linear-gradient(to top, var(--relay-footer) 55%, transparent);
+    background: linear-gradient(to top, var(--relay-footer) 80%, transparent);
+  }
+  :scope[data-look-backdrop] .eva-usage-item[data-level='warn'] {
+    color: var(--relay-warn-ink, var(--eva-c-warning));
+  }
+  :scope[data-look-backdrop] .eva-usage-item[data-level='danger'] {
+    color: var(--relay-danger-ink, var(--eva-c-danger));
+  }
+  /* A pin's hover actions take the place of its "pinned by" portrait: on glass nothing opaque sits
+     under the actions to hide it, so it fades out instead. */
+  :scope[data-look-surface='glass'] .eva-pin-by {
+    transition: opacity var(--eva-dur-fast);
+  }
+  :scope[data-look-surface='glass']
+    .eva-pin:is(:hover, :focus-within, [data-copied='true'])
+    .eva-pin-by {
+    opacity: 0;
   }
   :scope[data-look-backdrop] > .eva-shell-body {
     background: linear-gradient(
       to bottom,
-      var(--relay-footer) calc(var(--eva-tab-strip-h) * 0.6),
+      var(--relay-top-scrim) calc(var(--eva-tab-strip-h) * 0.6),
       transparent calc(var(--eva-tab-strip-h) + 56px)
     );
   }
@@ -89,14 +105,14 @@ html[data-eva-motion='off'] :is(.relay-backdrop-art, .relay-backdrop-dim) {
     --eva-c-border: transparent;
     --eva-c-input-border: var(--relay-panel-border);
   }
-  :scope[data-look-surface='glass'] .eva-files-side {
+  :scope:is([data-look-surface='glass'], [data-look-panels='floating']) .eva-files-side {
     background: transparent;
     box-shadow: none;
   }
-  /* A narrow Files pane lays its explorer over the editor. Under glass the explorer is clear and
-     the editor hides while it is open, so the pane stays one glass surface (no second layer, no
-     strip of editor beside it, no welcome copy cut in half). */
-  :scope[data-look-surface='glass']
+  /* A narrow Files pane lays its explorer over the editor. Under glass or on a floating card the
+     explorer is clear and the editor hides while it is open, so the pane stays one surface (no
+     second layer, no strip of editor beside it, no welcome copy cut in half). */
+  :scope:is([data-look-surface='glass'], [data-look-panels='floating'])
     .eva-files-body[data-narrow]:has(> .eva-files-side)
     > .eva-files-main {
     visibility: hidden;
@@ -284,7 +300,7 @@ html[data-eva-motion='off'] :is(.relay-backdrop-art, .relay-backdrop-dim) {
     left: var(--eva-sidebar-w);
   }
   /* A floating card holds no inner lines of its own: the Pinned rows part by their spacing, and
-     the narrow Files explorer by its shadow over the editor. */
+     the narrow Files explorer stands alone in its pane (above). */
   :scope[data-look-panels='floating'] .eva-pins-rail .eva-pin {
     border-top-color: transparent;
   }
@@ -426,11 +442,11 @@ html[data-eva-motion='off'] :is(.relay-backdrop-art, .relay-backdrop-dim) {
     transform: translateX(-50%);
     background: var(--relay-chat-tint);
     backdrop-filter: var(--relay-chat-blur);
-    /* The feather fills all the room beside the column (at least 64px; on a glass card the column
+    /* The feather fills all the room beside the column (at least 120px; on a glass card the column
        spans 480px more than the words), so the full tint starts only at the words and the edge
        never reads as a panel. Eased stops (a smoothstep), so the ramp has no visible start or end
        line; top and bottom ease the same way. */
-    --relay-feather: max(64px, calc((100% - var(--eva-chat-column-w)) / 2));
+    --relay-feather: max(120px, calc((100% - var(--eva-chat-column-w)) / 2));
     mask-image:
       linear-gradient(
         to right,

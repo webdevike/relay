@@ -22,7 +22,7 @@ import {
 } from '@relay/widget-runtime/theme'
 import '@relay/widget-runtime/theme-components.css'
 import { invoke } from '../ipc'
-import { accentMarks, defaultLook, parseLook, type ShellLook } from './look'
+import { accentMarks, defaultLook, parseLook, quietMarks, type ShellLook } from './look'
 import { LOOK_PRESETS } from './look-presets'
 
 // The theme model, presets and their Mantine override live in @relay/widget-runtime/theme, shared
@@ -562,14 +562,17 @@ export function DraftThemeScope({ children }: { children: ReactNode }) {
           className="relay-draft-scope"
           data-mantine-color-scheme={scheme}
           // Over the scope's own Mantine variables (its stylesheet rule): the look's readable
-          // unfilled accent controls, as the window has them.
-          style={accentMarks(
-            config.look,
-            scheme,
-            config.semantic[scheme],
-            config.primaryPalette[config.primaryShade[scheme]],
-            config.primaryColor,
-          )}
+          // unfilled accent controls and quiet text, as the window has them.
+          style={{
+            ...accentMarks(
+              config.look,
+              scheme,
+              config.semantic[scheme],
+              config.primaryPalette[config.primaryShade[scheme]],
+              config.primaryColor,
+            ),
+            ...quietMarks(config.look, scheme, config.semantic[scheme]),
+          }}
         >
           {children}
         </div>
