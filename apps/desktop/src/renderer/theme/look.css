@@ -56,9 +56,18 @@ html[data-eva-motion='off'] :is(.relay-backdrop-art, .relay-backdrop-dim) {
   :scope[data-look-backdrop] > .eva-shell-body {
     z-index: 2;
   }
-  /* The footer's words over the art: a soft scrim rising from the window's bottom edge. */
+  /* The footer's words over the art: a soft scrim rising from the window's bottom edge; the tab
+     strip's icons (and a text chat's header) get the same falling from the top edge. The body's
+     own background shows only where its panels leave the window clear. */
   :scope[data-look-backdrop] > .eva-footer {
     background: linear-gradient(to top, var(--relay-footer) 55%, transparent);
+  }
+  :scope[data-look-backdrop] > .eva-shell-body {
+    background: linear-gradient(
+      to bottom,
+      var(--relay-footer) calc(var(--eva-tab-strip-h) * 0.6),
+      transparent calc(var(--eva-tab-strip-h) + 56px)
+    );
   }
 
   /*
@@ -190,13 +199,28 @@ html[data-eva-motion='off'] :is(.relay-backdrop-art, .relay-backdrop-dim) {
     );
   }
 
-  /* The chat as text: its pane is clear and unlined; the header sits on the window with the words. */
+  /* The chat as text: its pane is clear and unlined; the header sits on the window with the words.
+     A page in that pane is no chat: it keeps the pane's frame, as with the chat on a card. */
   /* (The doubled attribute outranks dock.css's focused-pane border.) */
   :scope[data-look-chat='text'][data-look-chat]
     .dockview-theme-relay
     .dv-groupview[data-pane-kind='app']
-    > .dv-content-container {
+    > .dv-content-container:not(:has(.eva-app-panel[data-app-kind='page'])) {
     border-color: transparent;
+  }
+  /* A page's own fill (--relay-page) is its only tint whichever way the chat is laid out: the pane
+     under it stays clear rather than stacking the chat card's tint below. On the docked sheet the
+     page adds only what the sheet leaves of the art's need, as the chat's column does. */
+  :scope:is([data-look-backdrop], [data-look-surface])
+    .dockview-theme-relay
+    .dv-groupview[data-pane-kind='app']
+    > .dv-content-container:has(.eva-app-panel[data-app-kind='page']) {
+    background: transparent;
+  }
+  :scope[data-look-panels='docked']:not([data-look-chat='text'])
+    .dv-groupview[data-pane-kind='app']
+    .eva-app-panel[data-app-kind='page'] {
+    background: var(--relay-card-column, var(--relay-page));
   }
   /* The composer's wrapper too (it spans the chat's width): only the composer's frame shows. */
   :scope[data-look-chat='text']
@@ -210,7 +234,9 @@ html[data-eva-motion='off'] :is(.relay-backdrop-art, .relay-backdrop-dim) {
     --eva-c-border: transparent;
   }
   /* The chat pane's tabs sit on the art too: the open one is a pill, as the chat's rows are. */
-  :scope[data-look-chat='text'] .dv-groupview[data-pane-kind='app'] .eva-tab[data-active='true'] {
+  :scope[data-look-chat='text']
+    .dv-groupview[data-pane-kind='app']:not(:has(.eva-app-panel[data-app-kind='page']))
+    .eva-tab[data-active='true'] {
     background: var(--relay-row, var(--relay-pane));
     border-color: transparent;
   }
@@ -351,6 +377,18 @@ html[data-eva-motion='off'] :is(.relay-backdrop-art, .relay-backdrop-dim) {
   /* Tool calls get a row of their own (--relay-tool-row) under a look; it needs room inside. */
   :scope:is([data-look-backdrop], [data-look-surface]) :is(.eva-tool, .eva-tool-group) {
     padding: calc(var(--mantine-spacing-xs) / 2) var(--mantine-spacing-xs);
+  }
+
+  /* The Board paints its own near-black page, wells and cards in dark (agents-board.css, after
+     Linear's board): under glass they are the glass's own fills, so the Board is the pane's glass
+     as every other page is. */
+  :scope[data-look-surface='glass'] .eva-ab {
+    --eva-ab-page: transparent;
+    --eva-ab-well: var(--relay-wash);
+    --eva-ab-card: var(--relay-row);
+    --eva-ab-card-line: var(--relay-panel-border);
+    --eva-ab-chip-line: var(--relay-panel-border);
+    --eva-ab-line: var(--relay-panel-border);
   }
 
   /*

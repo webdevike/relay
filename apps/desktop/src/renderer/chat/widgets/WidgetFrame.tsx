@@ -1,7 +1,6 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { useStore } from 'zustand'
 import { parseFrameMessage } from '@relay/widget-runtime/frame'
-import { themeStore, useColorScheme, widgetConfig } from '../../theme/theme-config'
+import { useAppliedConfig, useColorScheme, widgetConfig } from '../../theme/theme-config'
 import { openLink } from '../../navigation/open-link'
 import { AssistantSend, useWidgetActions } from './actions'
 import { frameThemeFor, frameUrl, type FrameRuntime } from './frame-theme'
@@ -52,7 +51,7 @@ export function WidgetFrame({
   code: string
   height?: number | undefined
 }) {
-  const config = useStore(themeStore, (s) => s.applied)
+  const config = useAppliedConfig()
   const scheme = useColorScheme()
   const fill = runtime === 'mantine' && box !== undefined
   const url = useMemo(() => {

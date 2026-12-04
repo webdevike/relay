@@ -16,7 +16,6 @@ import { IconAlertTriangle, IconHandFinger, IconTemplate } from '@tabler/icons-r
 import { useActorRef, useSelector } from '@xstate/react'
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import type { SnapshotFrom } from 'xstate'
-import { useStore } from 'zustand'
 import type { CanvasNode } from '@evaos/contract'
 import { liveSourceMessage, parseFrameMessage } from '@relay/widget-runtime/frame'
 import type { ProtoAssistant } from '@relay/widget-runtime/proto'
@@ -24,7 +23,7 @@ import { frameOf } from '@relay/widget-runtime/systems'
 import { useAssistants } from '../../assistants/assistants-store'
 import { motionOff } from '../../assistants/motion-gate'
 import { protoFrameUrl } from '../../chat/widgets/frame-theme'
-import { themeStore, useColorScheme, widgetConfig } from '../../theme/theme-config'
+import { useAppliedConfig, useColorScheme, widgetConfig } from '../../theme/theme-config'
 import { sendCardGen, useCardGen } from '../agent/card-gen'
 import { useBoardActions } from '../context'
 import { GenGlow, GenLabel, quietGen } from './CardGen'
@@ -54,7 +53,7 @@ function overflowNote(content: { w: number; h: number } | null, w: number, h: nu
 
 export function ProtoCard({ id, spec }: { id: string; spec: CanvasNode }) {
   const scheme = useColorScheme()
-  const config = useStore(themeStore, (s) => s.applied)
+  const config = useAppliedConfig()
   const { slug, pickVariant, setFrame } = useBoardActions()
   const d = spec.data ?? {}
   const system = d.system ?? 'mantine'

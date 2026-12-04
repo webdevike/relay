@@ -502,20 +502,28 @@ export function lookStyle(
       vars['--relay-chat-blur'] = `blur(${look.chatBackdrop.blur}px)`
     }
   }
+  // A page in the chat's pane (Board, Jobs, Settings ...) under glass: the chat card's clear tint
+  // plus only what the art still needs (--relay-need), blurred like the glass; not the panels' frost
+  // floor, so a page shows the art as the chat beside it does.
+  const page = glass
+    ? over(look.surface.tint[scheme], look.surface.opacity / 2)
+    : backdrop
+      ? 'var(--relay-pane)'
+      : colors.body
   if (text) {
     // The chat's pane is clear (its words sit on the window); a page shown there brings a panel.
     // With neither art nor glass the window is its chrome color, where dimmed words fall under
     // 4.5:1: the pane keeps its own fill and loses only its frame (look.css).
     Object.assign(vars, {
-      '--relay-page': glass || backdrop ? 'var(--relay-pane)' : colors.body,
+      '--relay-page': page,
       '--relay-page-filter': 'var(--relay-filter, none)',
     })
     if (glass || backdrop) vars['--relay-pane-app'] = 'transparent'
   } else if (glass) {
     // The card is a clear tint (the words' column carries the rest); a page shown there brings
-    // the glass panel, as on the clear Text pane.
+    // its own, as on the clear Text pane.
     vars['--relay-pane-app'] = 'var(--relay-pane-plain)'
-    vars['--relay-page'] = 'var(--relay-pane)'
+    vars['--relay-page'] = page
     vars['--relay-page-filter'] = 'var(--relay-filter)'
   } else if (backdrop) {
     vars['--relay-pane-app'] = colors.body

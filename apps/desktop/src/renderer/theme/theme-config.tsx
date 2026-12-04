@@ -407,9 +407,22 @@ export function useThemeConfig() {
   }
 }
 
+/**
+ * The applied theme as the window shows it: ThemeProvider renders a switch as a deferred,
+ * interruptible render (React slices it across frames), so this lags the store by that render.
+ * Surfaces that follow the theme read it here, not from the store: a store subscriber re-renders
+ * synchronously in the switch's own task, so the whole switch would land in one frame again.
+ */
+const ShownThemeContext = createContext<{ config: RelayThemeConfig; scheme: ColorScheme } | null>(
+  null,
+)
+
 /** The theme the window shows (not the editor's draft): for surfaces that follow it. */
 export function useAppliedConfig(): RelayThemeConfig {
-  return useStore(themeStore, (s) => s.applied)
+  const shown = useContext(ShownThemeContext)
+  // Outside ThemeProvider (tests, detached roots) the store itself.
+  const applied = useStore(themeStore, (s) => (shown ? null : s.applied))
+  return shown ? shown.config : (applied as RelayThemeConfig)
 }
 
 export function useColorScheme(): ColorScheme {
@@ -433,21 +446,13 @@ export function useLook() {
   return lookOf(config, scheme)
 }
 
-/**
- * The applied theme as the window shows it: ThemeProvider renders a switch as a deferred,
- * interruptible render (React slices it across frames), so this lags the store by that render.
- */
-const ShownThemeContext = createContext<{ config: RelayThemeConfig; scheme: ColorScheme } | null>(
-  null,
-)
-
 /** What the window's shell look draws with: the shown theme's look, scheme, colors, accent. */
 export function useAppliedLook() {
   const shown = useContext(ShownThemeContext)
-  const config = useStore(themeStore, (s) => s.applied)
-  const scheme = useStore(themeStore, (s) => s.colorScheme)
-  const c = shown?.config ?? config
-  const sc = shown?.scheme ?? scheme
+  const config = useStore(themeStore, (s) => (shown ? null : s.applied))
+  const scheme = useStore(themeStore, (s) => (shown ? null : s.colorScheme))
+  const c = shown ? shown.config : (config as RelayThemeConfig)
+  const sc = shown ? shown.scheme : (scheme as ColorScheme)
   return useMemo(() => lookOf(c, sc), [c, sc])
 }
 
@@ -457,8 +462,11 @@ export const DraftLookContext = createContext<ShellLook | null>(null)
 /** One part of the look (a stable object until it is edited), for components that follow it. */
 export function useLookPart<T>(select: (look: ShellLook) => T): T {
   const draft = useContext(DraftLookContext)
-  const applied = useStore(themeStore, (s) => select(s.applied.look))
-  return draft ? select(draft) : applied
+  const shown = useContext(ShownThemeContext)
+  const applied = useStore(themeStore, (s) => (draft || shown ? null : select(s.applied.look)))
+  if (draft) return select(draft)
+  if (shown) return select(shown.config.look)
+  return applied as T
 }
 
 /** Edits the look of the theme being edited (one undo step, unsaved until he saves). */

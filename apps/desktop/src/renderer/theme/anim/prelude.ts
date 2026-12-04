@@ -55,18 +55,21 @@ float inkK() { return 1.0 + 0.7 * step(0.5, dot(u_pal[0], vec3(0.299, 0.587, 0.1
 // The deepest level a scheme draws: a light scheme stops at a deep green short of the near-black
 // text color, so its strongest marks read as color rather than grey smudges.
 float inkMax() { return 1.0 - 0.2 * (inkK() - 1.0) / 0.7; }
+// The window's top band (tab strip and a text-layout chat header): the art and its noise fade in
+// below it, so the strip's icons and the header's words sit on the page color, as glyph rain's.
+float topBand(float y) { return smoothstep(36.0 * u_dpr, 96.0 * u_dpr, y); }
 // Ordered dither of a 0..1 level into the palette (the effect pass's dither math), its noise scaled
-// by amp; the art and its noise fade out over the top 12 px, so no strip sits above the panels.
+// by amp, faded in below the top band.
 vec3 ditherAmp(float l, vec2 cell, float amp) {
   float n = float(u_levels);
-  float top = smoothstep(0.0, 12.0 * u_dpr, cell.y * u_pixel);
+  float top = topBand(cell.y * u_pixel);
   float v = clamp(min(l, inkMax()) * top + amp * top * (threshold(cell) - 0.5) / (n - 1.0), 0.0, 1.0);
   return pal(floor(v * (n - 1.0) + 0.5));
 }
 vec3 dither(float l, vec2 cell) { return ditherAmp(l, cell, 1.0); }
 vec3 ramp(float l) { float n = float(u_levels); return pal(floor(clamp(l, 0.0, inkMax()) * (n - 1.0) + 0.5)); }
-// A glyph scene's color, faded to the page over the top 12 px (the strip above the panels).
-vec3 topFade(vec3 c, vec2 f) { return mix(u_pal[0], c, smoothstep(0.0, 12.0 * u_dpr, f.y)); }
+// A glyph scene's color, faded to the page over the top band.
+vec3 topFade(vec3 c, vec2 f) { return mix(u_pal[0], c, topBand(f.y)); }
 // 0 in the middle of the chat column (scaled by u_calm), 1 outside it, feathered.
 float calmAt(float x) {
   float side = smoothstep(u_col.y, u_col.y + 160.0 * u_dpr, abs(x - u_col.x));

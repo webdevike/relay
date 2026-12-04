@@ -27,8 +27,8 @@ void main() {
   float line = 1.0 - smoothstep(0.0, 0.1, min(k, 1.0 - k));
   float ink = inkK();
   float r = c * 0.46 * mix(0.25, 1.0, h) * mix(0.7, 1.0, calm);
-  // Clear of the top 12 px (the strip above the panels), fading in below it.
-  float top = smoothstep(0.0, 12.0 * u_dpr, f.y);
+  // Clear of the window's top band, fading in below it.
+  float top = topBand(f.y);
   float a = (1.0 - smoothstep(r - 0.75, r + 0.75, length(f - ctr))) * top;
   float lv = mix(0.25, 0.6, h) * mix(1.0, 1.4, ink - 1.0);
   if (line > 0.5) lv = mix(0.85, 1.0, h);
