@@ -6,13 +6,15 @@ import { mergeActivity, type ActivityItem, type ActivityKind, type AgentSession,
 import type { HerdrAgent, HerdrAgentList } from "../agents/herdr";
 import type { AgentProviderChange } from "../seams";
 import type { SessionClock } from "../session";
-import { readRun, runFailure, runOfTranscript } from "../callme/work";
+import { readRun, runFailure, runOfTranscript, type RunRecord } from "../callme/work";
 import { canvasItems, harnessItems, helperItems, sessionItems } from "./sources";
 
 /** Changes arriving together are read once. */
 export const ACTIVITY_SETTLE_MS = 250;
 /** herdr and the transcripts on disk have no events: they are looked at this often. */
 export const ACTIVITY_POLL_MS = 10_000;
+/** A worker transcript no run record named is looked up again after this long. */
+const RUN_LOOKUP_MS = 60_000;
 
 export interface ActivityServiceDeps {
   readonly sessions: () => readonly AgentSession[];
@@ -31,7 +33,7 @@ export interface ActivityServiceDeps {
   readonly eta?: (items: readonly ActivityItem[]) => Promise<ActivityItem[]>;
   /**
    * Eva's agent-session run records (`callme/work.ts` `runsDir`); null or absent without an agent
-   * home. A worker session whose run failed, timed out or was stopped then ends "failed", not "done".
+   * home. A run's worker sessions are then one item that ends with the run (`runFound`).
    */
   readonly runs?: string | null;
 }
@@ -58,10 +60,10 @@ export class ActivityService implements ActivityRelaying {
   private skippedPanes = new Set<string>();
   /** The last herdr failure logged; the same failure again is not logged. */
   private herdrFailure = "";
-  /** Worker sessions (`RELAY_OWNER`) seen working, by item id: the transcript their run record names. */
-  private workers = new Map<string, string>();
-  /** Ended worker items whose run record still said running, by item id: run id and transcript, read again each pass. */
-  private unsettled = new Map<string, { run: string; file: string }>();
+  /** Worker transcripts looked up in the run records: the run's id, or null (looked up again after RUN_LOOKUP_MS). */
+  private runOf = new Map<string, { run: string | null; at: number }>();
+  /** Agent-session runs on the list, by run id: the item of their live session, and those of the sessions they rotated away from. */
+  private runs = new Map<string, { item: string; retired: string[] }>();
 
   constructor(private readonly deps: ActivityServiceDeps) {}
 
@@ -142,7 +144,8 @@ export class ActivityService implements ActivityRelaying {
         ...canvasItems(this.deps.rooms(), this.deps.roomCost),
       ];
       const found = this.deps.eta === undefined ? sourced : await this.deps.eta(sourced);
-      this.items = this.runEnds(mergeActivity(this.items, found, answered, at), sessions);
+      const runs = this.runFound(found, sessions, at);
+      this.items = this.runEnds(mergeActivity(this.items, runs.found, answered, at), runs.records);
       const key = JSON.stringify(this.items);
       if (force || key !== this.pushed) {
         this.pushed = key;
@@ -158,44 +161,93 @@ export class ActivityService implements ActivityRelaying {
   }
 
   /**
-   * The merge ends a worker session's item "done" once the session stops working. When that session
-   * was an agent-session run's current transcript and the run failed, timed out or was stopped, the
-   * item ends "failed" with what the record says. A record still running when the session stopped
-   * (the supervisor writes it just after) is read again on later passes until it settles; a run
-   * that moved on to another transcript (a rotation) leaves the old item done.
+   * An agent-session run is one item from its start to its end, whatever turns, checkpoints and
+   * rotations it takes (Isaac, 2026-12-04: a run's chip read done with a fresh clock after its
+   * checkpoint turn). The item is its live session's, started when the run started and titled as the
+   * run; between turns, while the session is idle (a checkpoint, the gap before a rotation's fresh
+   * session), it stays working; a session the run rotated away from leaves the list (`runEnds`).
+   * Returns `found` with those items, and the records read for `runEnds`.
    */
-  private runEnds(items: ActivityItem[], sessions: readonly AgentSession[]): ActivityItem[] {
+  private runFound(found: readonly ActivityItem[], sessions: readonly AgentSession[], now: number): { found: readonly ActivityItem[]; records: Map<string, RunRecord> } {
+    const records = new Map<string, RunRecord>();
     const dir = this.deps.runs;
-    if (dir === undefined || dir === null) return items;
-    const byId = new Map(items.map((item, index) => [item.id, index]));
-    for (const [id, file] of this.workers) {
-      const index = byId.get(id);
-      const status = index === undefined ? undefined : items[index]!.status;
-      if (status === "working" || status === "waiting") continue;
-      this.workers.delete(id);
-      const run = index === undefined ? null : runOfTranscript(dir, file);
-      if (run !== null) this.unsettled.set(id, { run: run.id, file });
-    }
+    if (dir === undefined || dir === null) return { found, records };
+    const listed = new Set(found.map((item) => item.id));
+    const files = new Set<string>();
     for (const session of sessions) {
+      if (session.owner === undefined || session.sessionFile === undefined) continue;
+      files.add(session.sessionFile);
       const id = `session:${session.id}`;
-      const index = byId.get(id);
-      const status = index === undefined ? undefined : items[index]!.status;
-      if (session.owner === undefined || session.sessionFile === undefined || (status !== "working" && status !== "waiting")) continue;
-      this.workers.set(id, session.sessionFile);
-      this.unsettled.delete(id);
+      if (!listed.has(id)) continue;
+      const run = this.runOfFile(dir, session.sessionFile, now);
+      if (run === null) continue;
+      const tracked = this.runs.get(run);
+      if (tracked === undefined) this.runs.set(run, { item: id, retired: [] });
+      else if (tracked.item !== id) this.runs.set(run, { item: id, retired: [...tracked.retired, tracked.item] });
     }
-    if (this.unsettled.size === 0) return items;
+    for (const file of this.runOf.keys()) if (!files.has(file)) this.runOf.delete(file);
+    if (this.runs.size === 0) return { found, records };
+    const before = new Map(this.items.map((item) => [item.id, item]));
+    const out = [...found];
+    const index = new Map(out.map((item, at) => [item.id, { item, at }]));
+    for (const [id, tracked] of this.runs) {
+      const run = readRun(dir, id);
+      if (run === null) {
+        this.runs.delete(id);
+        continue;
+      }
+      records.set(id, run);
+      const started = Date.parse(run.startedAt ?? "");
+      const own = { title: run.title, ...(Number.isNaN(started) ? {} : { startedAt: started }) };
+      const listed = index.get(tracked.item);
+      const was = before.get(tracked.item);
+      const running = run.state === "running" || run.state === "starting";
+      if (listed !== undefined) out[listed.at] = { ...listed.item, ...own };
+      else if (running && (was?.status === "working" || was?.status === "waiting")) out.push({ ...was, ...own, status: "working" });
+    }
+    return { found: out, records };
+  }
+
+  /**
+   * After the merge: a run's item ends once its record does, done, or failed with what the record
+   * says when the run failed, timed out or was stopped; until then a record still running holds it.
+   * The items of sessions a run rotated away from leave the list.
+   */
+  private runEnds(items: ActivityItem[], records: ReadonlyMap<string, RunRecord>): ActivityItem[] {
+    if (this.runs.size === 0) return items;
+    const retired = new Set<string>();
     const out = [...items];
-    for (const [id, { run: runId, file }] of this.unsettled) {
-      const index = byId.get(id);
-      const run = index === undefined || out[index]!.status !== "done" ? null : readRun(dir, runId);
-      if (run !== null && run.sessionFile === file && (run.state === "running" || run.state === "starting")) continue;
-      this.unsettled.delete(id);
-      const failure = run === null || run.sessionFile !== file ? null : runFailure(run);
+    for (const [id, tracked] of this.runs) {
+      for (const old of tracked.retired) retired.add(old);
+      const run = records.get(id);
+      const at = out.findIndex((item) => item.id === tracked.item);
+      const item = out[at];
+      if (run === undefined || item === undefined) {
+        this.runs.delete(id);
+        continue;
+      }
+      if (run.state === "running" || run.state === "starting" || item.status === "working" || item.status === "waiting") continue;
+      this.runs.delete(id);
+      const failure = runFailure(run);
       if (failure === null) continue;
-      out[index!] = { ...out[index!]!, status: "failed", intent: failure };
-      this.deps.log(`activity: ${id} ended failed (run ${runId} ${run!.state})`);
+      out[at] = { ...item, status: "failed", intent: failure };
+      this.deps.log(`activity: ${tracked.item} ended failed (run ${id} ${run.state})`);
     }
-    return out;
+    return retired.size === 0 ? out : out.filter((item) => !retired.has(item.id));
+  }
+
+  /** The run whose transcript `file` is: a run already listed first (a rotation's fresh session), else from the records. */
+  private runOfFile(dir: string, file: string, now: number): string | null {
+    const known = this.runOf.get(file);
+    if (known !== undefined && known.run !== null) return known.run;
+    for (const id of this.runs.keys()) {
+      if (readRun(dir, id)?.sessionFile !== file) continue;
+      this.runOf.set(file, { run: id, at: now });
+      return id;
+    }
+    if (known !== undefined && now - known.at < RUN_LOOKUP_MS) return null;
+    const run = runOfTranscript(dir, file)?.id ?? null;
+    this.runOf.set(file, { run, at: now });
+    return run;
   }
 }

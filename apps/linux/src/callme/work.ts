@@ -28,6 +28,7 @@ const RunRecord = z.object({
   owner: z.string(),
   title: z.string(),
   state: z.enum(["starting", "running", "done", "failed", "timeout", "stopped"]),
+  startedAt: z.string().nullish(),
   note: z.string().nullish(),
   sessionFile: z.string().nullish(),
 });
