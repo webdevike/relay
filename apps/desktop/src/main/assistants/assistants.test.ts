@@ -361,7 +361,9 @@ describe('last reply', () => {
     const tail = [
       user('hi'),
       reply([{ type: 'text', text: 'Hello.' }]),
-      user("[From Nova's background jobs] [probe] Relay Host install check: reply with just NOVA-1"),
+      user(
+        "[From Nova's background jobs] [probe] Relay Host install check: reply with just NOVA-1",
+      ),
       reply([{ type: 'text', text: 'Checking.' }]),
       reply([{ type: 'text', text: 'NOVA-1' }], '2026-10-24T10:00:00.000Z'),
     ].join('\n')
