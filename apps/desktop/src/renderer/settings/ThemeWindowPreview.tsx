@@ -1,7 +1,15 @@
 import './window-preview.css'
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import '../files/files.css'
+import {
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type RefObject,
+} from 'react'
 import { ActionIcon, Group, Title, Tooltip } from '@mantine/core'
-import { IconArrowsMaximize, IconCheck, IconLoader2 } from '@tabler/icons-react'
+import { IconArrowsMaximize, IconCheck, IconChevronRight, IconLoader2 } from '@tabler/icons-react'
 import { makeMessage, type ChatMessage } from '@evaos/chat-core/message'
 import { GAP } from '@evaos/shell-core'
 import { EvaModal } from '../overlay'
@@ -11,11 +19,14 @@ import { logItems } from '../chat/ChatLog'
 import { Composer } from '../chat/Composer'
 import { ActivityRunRow, MessageRow, ToolRunRow } from '../chat/MessageRow'
 import { MainNav } from '../sidebar/MainNav'
+import { FileIcon } from '../files/FileIcon'
+import { PinsRail, railFits } from '../pins/PinsRail'
+import type { PinsScopeValue } from '../pins/pins-scope'
 import { useLayout } from '../shell/layout-store'
 import { useSettings } from './settings-store'
-import { lookAttributes, lookStyle } from '../theme/look'
+import { clearedLookVars, lookAttributes, lookStyle } from '../theme/look'
 import { LookBackdrop } from '../theme/LookBackdrop'
-import { useLook } from '../theme/theme-config'
+import { DraftThemeScope, useLook } from '../theme/theme-config'
 
 /**
  * A miniature of the whole Relay window drawn with the theme being edited, out of the shell's own
@@ -64,6 +75,43 @@ const SAMPLE: ChatMessage[] = [
   tool('preview-9', 'bash', 'pnpm typecheck', 'running'),
 ]
 
+/** Two pins, as the chat's right gutter shows them when there is room. */
+const PREVIEW_PINS: PinsScopeValue = {
+  thread: null,
+  up: false,
+  pins: [
+    {
+      id: 'preview-pin-1',
+      kind: 'code',
+      label: 'Checks',
+      value: 'pnpm typecheck',
+      pinnedBy: 'isaac',
+      at: AT,
+    },
+    {
+      id: 'preview-pin-2',
+      kind: 'link',
+      label: 'Stripe dashboard',
+      value: 'https://dashboard.stripe.com/products',
+      pinnedBy: 'isaac',
+      at: AT,
+    },
+  ],
+  file: '',
+  pin: () => {},
+  unpin: () => {},
+  reveal: () => {},
+}
+
+/** A Files pane's top level, as the window's own tool pane lists it. */
+const PREVIEW_FILES: [string, 'dir' | 'file'][] = [
+  ['.omp', 'dir'],
+  ['jobs', 'dir'],
+  ['memory', 'dir'],
+  ['workspaces', 'dir'],
+  ['README.md', 'file'],
+]
+
 /** The chat as ChatLog lays it out (thinking and tool settings, the look's activity style), unvirtualized. */
 function PreviewLog() {
   const showThinking = useSettings((s) => s.show_thinking)
@@ -100,10 +148,34 @@ function PreviewLog() {
   )
 }
 
+/**
+ * Whether the chat body has the Pinned rail's gutter, as the window decides it (railFits), measured
+ * in the miniature's own CSS pixels (its computed width), not its zoomed on-screen size.
+ */
+function useRailFitsUnzoomed(ref: RefObject<HTMLDivElement | null>): boolean {
+  const [ok, setOk] = useState(false)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const measure = (): void => {
+      const style = getComputedStyle(el)
+      const column = parseFloat(style.getPropertyValue('--eva-chat-column-w'))
+      setOk(railFits(parseFloat(style.width), Number.isFinite(column) ? column : 780))
+    }
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [ref])
+  return ok
+}
+
 function MiniWindow({ zoom, width, height }: { zoom: number; width: number; height: number }) {
   const { look, scheme, colors, accent } = useLook()
   const agent = useAssistants((s) => s.data?.agents[0] ?? null)
   const root = useRef<HTMLDivElement>(null)
+  const body = useRef<HTMLDivElement>(null)
+  const rail = useRailFitsUnzoomed(body)
   // The real components carry test ids; the live window's must stay the only ones.
   useLayoutEffect(() => {
     const el = root.current
@@ -119,6 +191,7 @@ function MiniWindow({ zoom, width, height }: { zoom: number; width: number; heig
   // The sidebar at Isaac's width, open (the window's own folds it only when space runs out).
   const sidebar = useLayout((s) => s.sidebarWidth)
   const style = {
+    ...clearedLookVars(scheme, colors),
     ...lookStyle(look, scheme, colors),
     zoom,
     width,
@@ -159,9 +232,6 @@ function MiniWindow({ zoom, width, height }: { zoom: number; width: number; heig
               <span className="eva-tab" data-active="true">
                 <span className="eva-label eva-tab-title">{agent?.title ?? 'Nova'}</span>
               </span>
-              <span className="eva-tab">
-                <span className="eva-label eva-tab-title">Checkout pricing pass</span>
-              </span>
             </div>
             <div className="dv-content-container">
               <div className="eva-app-panel" data-app-kind="chat">
@@ -181,10 +251,11 @@ function MiniWindow({ zoom, width, height }: { zoom: number; width: number; heig
                       Scout · mapped billing
                     </span>
                   </div>
-                  <div className="eva-chat-body">
+                  <div className="eva-chat-body" ref={body}>
                     <div className="eva-log">
                       <PreviewLog />
                     </div>
+                    {rail ? <PinsRail scope={PREVIEW_PINS} /> : null}
                   </div>
                   <Composer paneId="theme-window-preview" disabled={false} />
                 </section>
@@ -193,38 +264,31 @@ function MiniWindow({ zoom, width, height }: { zoom: number; width: number; heig
           </div>
           <div className="relay-mini-side">
             <div className="dv-groupview" data-pane-kind="tool">
-              <div className="dv-tabs-and-actions-container relay-mini-pane-head">Computer</div>
-              <div className="dv-content-container relay-mini-card">
-                <div className="relay-mini-line">
-                  <span>Remote Mac mini</span>
-                  <span className="relay-mini-pill">Connected</span>
-                </div>
-                <div className="eva-dim">relay-monorepo · main</div>
+              <div className="dv-tabs-and-actions-container relay-mini-pane-head">
+                <span className="eva-tab" data-active="true">
+                  <span className="eva-label eva-tab-title">Files</span>
+                </span>
               </div>
-            </div>
-            <div className="dv-groupview" data-pane-kind="tool">
-              <div className="dv-tabs-and-actions-container relay-mini-pane-head">Agent team</div>
-              <div className="dv-content-container relay-mini-card">
-                <div className="eva-list-glabel">Team</div>
-                {[
-                  ['Astra', 'Building'],
-                  ['Sol', 'Queued review'],
-                  ['Scout', 'Done'],
-                  ['Haiku', 'Idle'],
-                ].map(([name, state]) => (
-                  <div className="relay-mini-line" key={name}>
-                    <span>{name}</span>
-                    <span className="eva-dim">{state}</span>
+              <div className="dv-content-container">
+                <div className="eva-files">
+                  <div className="eva-files-tree relay-mini-files">
+                    {PREVIEW_FILES.map(([name, kind]) => (
+                      <div className="eva-files-row" key={name}>
+                        <span className="eva-files-twist">
+                          {kind === 'dir' ? <IconChevronRight size={14} stroke={1.75} /> : null}
+                        </span>
+                        <FileIcon name={name} kind={kind} expanded={false} />
+                        <span className="eva-files-name">{name}</span>
+                      </div>
+                    ))}
                   </div>
-                ))}
+                </div>
               </div>
             </div>
           </div>
         </div>
       </div>
-      <div className="eva-footer">
-        <span className="eva-build-stamp">Preview of the theme being edited</span>
-      </div>
+      <div className="eva-footer" />
     </div>
   )
 }
@@ -295,7 +359,10 @@ export function ThemeWindowPreview() {
         fullScreen
         testid="theme-window-modal"
       >
-        <MiniFrame fill />
+        {/* The modal renders outside the editor's draft scope: it brings its own. */}
+        <DraftThemeScope>
+          <MiniFrame fill />
+        </DraftThemeScope>
       </EvaModal>
     </section>
   )

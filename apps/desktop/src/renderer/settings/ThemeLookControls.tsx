@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useState, type ChangeEvent, type ReactNode } from 'react'
 import {
   ActionIcon,
   Button,
@@ -40,6 +40,8 @@ type Edit<T> = (look: Look, value: T) => Look
 
 const percent = (v: number): string => `${Math.round(v * 100)}%`
 const pixels = (v: number): string => `${Math.round(v)} px`
+/** Every choice row: full width, compact, no divider lines between the unselected options. */
+const SEGMENTED = { fullWidth: true, size: 'xs', withItemsBorders: false } as const
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -49,6 +51,26 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
       </Text>
       {children}
     </Stack>
+  )
+}
+
+/** A switch on the same row grid as the sliders and labelled inputs: dimmed label, then the switch. */
+function LookSwitch({
+  label,
+  checked,
+  onChange,
+}: {
+  label: string
+  checked: boolean
+  onChange: (e: ChangeEvent<HTMLInputElement>) => void
+}) {
+  return (
+    <div className="eva-theme-row" data-kind="switch">
+      <Text size="sm" c="dimmed" fw={500} className="eva-theme-row-label">
+        {label}
+      </Text>
+      <Switch aria-label={label} checked={checked} onChange={onChange} />
+    </div>
   )
 }
 
@@ -78,13 +100,11 @@ function LookSlider({
   const [dragging, setDragging] = useState<number | null>(null)
   const shown = dragging ?? value
   return (
-    <Stack gap={2}>
-      <Group justify="space-between" gap="xs">
-        <Text size="xs">{label}</Text>
-        <Text size="xs" c="dimmed">
-          {format(shown)}
-        </Text>
-      </Group>
+    // A row like the inspector's labelled inputs (settings.css .eva-theme-row): label, slider, value.
+    <div className="eva-theme-row">
+      <Text size="sm" c="dimmed" fw={500} className="eva-theme-row-label">
+        {label}
+      </Text>
       <Slider
         aria-label={label}
         data-testid={testid}
@@ -104,7 +124,10 @@ function LookSlider({
           commitLookPreview()
         }}
       />
-    </Stack>
+      <Text size="xs" c="dimmed" className="eva-theme-row-value">
+        {format(shown)}
+      </Text>
+    </div>
   )
 }
 
@@ -131,8 +154,7 @@ function BackgroundControls({ look }: { look: Look }) {
   return (
     <Section title="Background">
       <SegmentedControl
-        fullWidth
-        size="xs"
+        {...SEGMENTED}
         data-testid="theme-look-background"
         value={bg.kind}
         onChange={(kind) => set({ kind: kind as Look['background']['kind'] })}
@@ -160,30 +182,28 @@ function BackgroundControls({ look }: { look: Look }) {
           >
             Choose a picture
           </Button>
-          <Group grow gap="xs">
-            <Select
-              label="Fit"
-              data={BACKGROUND_FITS.map((f) => ({
-                value: f,
-                label: f[0]!.toUpperCase() + f.slice(1),
-              }))}
-              value={bg.fit}
-              allowDeselect={false}
-              onChange={(fit) => fit && set({ fit: fit as Look['background']['fit'] })}
-            />
-            <Select
-              label="Position"
-              data={BACKGROUND_POSITIONS.map((p) => ({
-                value: p,
-                label: p[0]!.toUpperCase() + p.slice(1),
-              }))}
-              value={bg.position}
-              allowDeselect={false}
-              onChange={(position) =>
-                position && set({ position: position as Look['background']['position'] })
-              }
-            />
-          </Group>
+          <Select
+            label="Fit"
+            data={BACKGROUND_FITS.map((f) => ({
+              value: f,
+              label: f[0]!.toUpperCase() + f.slice(1),
+            }))}
+            value={bg.fit}
+            allowDeselect={false}
+            onChange={(fit) => fit && set({ fit: fit as Look['background']['fit'] })}
+          />
+          <Select
+            label="Position"
+            data={BACKGROUND_POSITIONS.map((p) => ({
+              value: p,
+              label: p[0]!.toUpperCase() + p.slice(1),
+            }))}
+            value={bg.position}
+            allowDeselect={false}
+            onChange={(position) =>
+              position && set({ position: position as Look['background']['position'] })
+            }
+          />
         </>
       ) : null}
       {bg.kind === 'scene' ? (
@@ -195,7 +215,7 @@ function BackgroundControls({ look }: { look: Look }) {
             allowDeselect={false}
             onChange={(scene) => scene && set({ scene: scene as Look['background']['scene'] })}
           />
-          <Switch
+          <LookSwitch
             label="Motion"
             checked={bg.motion}
             onChange={(e) => set({ motion: e.currentTarget.checked })}
@@ -297,8 +317,7 @@ function EffectControls({ look }: { look: Look }) {
       {fx.kind === 'dither' ? (
         <>
           <SegmentedControl
-            fullWidth
-            size="xs"
+            {...SEGMENTED}
             value={fx.dither.mode}
             onChange={(mode) =>
               set({ dither: { ...fx.dither, mode: mode as Look['effect']['dither']['mode'] } })
@@ -369,12 +388,12 @@ function EffectControls({ look }: { look: Look }) {
               effect: { ...l.effect, ascii: { ...l.effect.ascii, cell } },
             })}
           />
-          <Switch
+          <LookSwitch
             label="Picture colors"
             checked={fx.ascii.color}
             onChange={(e) => set({ ascii: { ...fx.ascii, color: e.currentTarget.checked } })}
           />
-          <Switch
+          <LookSwitch
             label="Shimmer"
             checked={fx.ascii.animate}
             onChange={(e) => set({ ascii: { ...fx.ascii, animate: e.currentTarget.checked } })}
@@ -408,8 +427,7 @@ function SurfaceControls({ look }: { look: Look }) {
   return (
     <Section title="Panels">
       <SegmentedControl
-        fullWidth
-        size="xs"
+        {...SEGMENTED}
         data-testid="theme-look-surface"
         value={s.style}
         onChange={(style) => set({ style: style as Look['surface']['style'] })}
@@ -455,7 +473,7 @@ function TextBackdropControls({ look }: { look: Look }) {
   const c = look.chatBackdrop
   return (
     <Section title="Text backdrop">
-      <Switch
+      <LookSwitch
         label="Behind chat text"
         checked={c.enabled}
         onChange={(e) => {
@@ -496,8 +514,7 @@ function LabelControls({ look }: { look: Look }) {
   return (
     <Section title="Labels and accents">
       <SegmentedControl
-        fullWidth
-        size="xs"
+        {...SEGMENTED}
         value={look.labels}
         onChange={(labels) => updateLook((l) => ({ ...l, labels: labels as Look['labels'] }))}
         data={[
@@ -505,12 +522,12 @@ function LabelControls({ look }: { look: Look }) {
           { value: 'mono', label: 'Mono labels' },
         ]}
       />
-      <Switch
+      <LookSwitch
         label="Hazard stripes"
         checked={d.hazardStripes}
         onChange={(e) => setDeco({ hazardStripes: e.currentTarget.checked })}
       />
-      <Switch
+      <LookSwitch
         label="Composer brackets"
         checked={d.cornerBrackets}
         onChange={(e) => setDeco({ cornerBrackets: e.currentTarget.checked })}
@@ -528,8 +545,7 @@ function LayoutControls({ look }: { look: Look }) {
   return (
     <Section title="Layout">
       <SegmentedControl
-        fullWidth
-        size="xs"
+        {...SEGMENTED}
         value={look.layout.panels}
         onChange={(panels) => set({ panels: panels as Look['layout']['panels'] })}
         data={[
@@ -539,8 +555,7 @@ function LayoutControls({ look }: { look: Look }) {
         ]}
       />
       <SegmentedControl
-        fullWidth
-        size="xs"
+        {...SEGMENTED}
         value={look.layout.chat}
         onChange={(chat) => set({ chat: chat as Look['layout']['chat'] })}
         data={[
@@ -559,8 +574,7 @@ function ActivityControls({ look }: { look: Look }) {
   return (
     <Section title="Activity">
       <SegmentedControl
-        fullWidth
-        size="xs"
+        {...SEGMENTED}
         value={a.style}
         onChange={(style) => set({ style: style as Look['activity']['style'] })}
         data={[
@@ -570,17 +584,17 @@ function ActivityControls({ look }: { look: Look }) {
       />
       {a.style === 'tree' ? (
         <>
-          <Switch
+          <LookSwitch
             label="Start collapsed"
             checked={a.collapsed}
             onChange={(e) => set({ collapsed: e.currentTarget.checked })}
           />
-          <Switch
+          <LookSwitch
             label="Detail line"
             checked={a.detail}
             onChange={(e) => set({ detail: e.currentTarget.checked })}
           />
-          <Switch
+          <LookSwitch
             label="Connector lines"
             checked={a.connectors}
             onChange={(e) => set({ connectors: e.currentTarget.checked })}
@@ -602,8 +616,7 @@ function MotionControls({ look }: { look: Look }) {
   return (
     <Section title="Motion">
       <SegmentedControl
-        fullWidth
-        size="xs"
+        {...SEGMENTED}
         value={m.level}
         onChange={(level) => set({ level: level as Look['motion']['level'] })}
         data={[
@@ -614,8 +627,7 @@ function MotionControls({ look }: { look: Look }) {
         ]}
       />
       <SegmentedControl
-        fullWidth
-        size="xs"
+        {...SEGMENTED}
         value={m.spinner}
         onChange={(spinner) => set({ spinner: spinner as Look['motion']['spinner'] })}
         data={[

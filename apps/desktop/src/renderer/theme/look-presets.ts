@@ -169,11 +169,12 @@ export const LOOK_PRESETS: LookPreset[] = [
       },
     },
     {
-      background: { kind: 'scene', scene: 'mecha', image: 'still:mecha', dim: 0.1 },
+      // The scene is dark already; the readable wash (theme/readable.ts) covers light mode.
+      background: { kind: 'scene', scene: 'mecha', image: 'still:mecha', dim: 0 },
       surface: {
         style: 'glass',
         tint: { light: '#eef2fb', dark: '#0a1228' },
-        opacity: 0.66,
+        opacity: 0.55,
         blur: 12,
       },
       labels: 'mono',
@@ -219,7 +220,7 @@ export const LOOK_PRESETS: LookPreset[] = [
       surface: {
         style: 'glass',
         tint: { light: '#ffffff', dark: '#12302a' },
-        opacity: 0.82,
+        opacity: 0.62,
         blur: 6,
       },
     },

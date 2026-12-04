@@ -3,13 +3,16 @@ import type { SemanticColors } from '@relay/widget-runtime/theme'
 import { EffectRenderer } from './effects'
 import { imageUrl, type ShellLook } from './look'
 import { createScene, paintStill } from './scenes'
+import { readableWash, sampleArt } from './readable'
 
 /**
  * The look's background layer: a bundled still, his own picture or an animated scene, fitted,
  * blurred and dimmed, optionally through the WebGL effect. Behind the whole window (`fixed`) or
  * filling the theme editor's preview window. Cheap by construction: a picture draws once; a scene
  * or animated glyphs redraw on a throttled clock (30 fps, 20 with an effect) and stop while the
- * window is hidden or motion is off.
+ * window is hidden or motion is off. The dim is at least the wash the scheme's text needs to read
+ * on this art (theme/readable.ts): dark art under a light scheme, or light art under a dark one,
+ * is washed toward the scheme's body color on its own.
  */
 
 type Source = HTMLCanvasElement | HTMLImageElement
@@ -131,6 +134,7 @@ export function LookBackdrop({
   const host = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const size = useSettledSize(host)
+  const [wash, setWash] = useState(0)
   const picture = usePicture(look)
   const withEffect = look.effect.kind !== 'none'
   const bg = look.background
@@ -143,93 +147,112 @@ export function LookBackdrop({
     bg.position,
     bg.blur,
     look.effect,
+    look.motion.level === 'off',
   ])
 
   useEffect(() => {
     const el = canvas.current
     if (!el || !size || (bg.kind === 'image' && !picture)) return
-    // Effects work at CSS-pixel resolution (they are pixel art anyway); plain art at up to 2x.
-    const dpr = withEffect ? 1 : Math.min(window.devicePixelRatio || 1, 2)
-    const W = Math.round(size.w * dpr)
-    const H = Math.round(size.h * dpr)
-    el.width = W
-    el.height = H
-    const compose = withEffect ? document.createElement('canvas') : el
-    compose.width = W
-    compose.height = H
-    const cg = compose.getContext('2d')
-    if (!cg) return
-    let renderer: EffectRenderer | null = null
-    if (withEffect) {
-      // One renderer per canvas for its life: a canvas keeps the WebGL context it first made.
-      renderer = renderers.get(el) ?? null
-      if (!renderer) {
-        try {
-          renderer = new EffectRenderer(el)
-          renderers.set(el, renderer)
-        } catch {
-          renderer = null
+    // The art builds after the frame that applies the look (a cold scene paints its static layer
+    // and first frame, which would otherwise land in the same frame as the theme switch).
+    const begin = (): (() => void) | undefined => {
+      // Effects work at CSS-pixel resolution (they are pixel art anyway); plain art at up to 2x.
+      const dpr = withEffect ? 1 : Math.min(window.devicePixelRatio || 1, 2)
+      const W = Math.round(size.w * dpr)
+      const H = Math.round(size.h * dpr)
+      el.width = W
+      el.height = H
+      const compose = withEffect ? document.createElement('canvas') : el
+      compose.width = W
+      compose.height = H
+      const cg = compose.getContext('2d')
+      if (!cg) return
+      let renderer: EffectRenderer | null = null
+      if (withEffect) {
+        // One renderer per canvas for its life: a canvas keeps the WebGL context it first made.
+        renderer = renderers.get(el) ?? null
+        if (!renderer) {
+          try {
+            renderer = new EffectRenderer(el)
+            renderers.set(el, renderer)
+          } catch {
+            renderer = null
+          }
         }
       }
-    }
-    const fxColors = { accent, text: colors.text, body: colors.body }
-    const scene = bg.kind === 'scene' ? createScene(bg.scene, size.w, size.h, dpr) : null
-    if (picture) {
-      cg.fillStyle = colors.body
-      cg.fillRect(0, 0, W, H)
-      if (bg.blur > 0) cg.filter = `blur(${bg.blur * dpr}px)`
-      drawFitted(cg, picture, W, H, dpr, look)
-      cg.filter = 'none'
-    }
-    const t0 = performance.now()
-    let last = t0
-    const frame = (): void => {
-      const now = performance.now()
-      const t = (now - t0) / 1000
-      const dt = Math.min(0.05, (now - last) / 1000)
-      last = now
-      scene?.draw(cg, t, dt)
-      renderer?.render(compose, look, fxColors, t)
-    }
-    frame()
-    const animated =
-      // Settings > Theme > Respect reduced motion and the system setting (theme/motion.ts).
-      document.documentElement.dataset['evaMotion'] !== 'off' &&
-      ((scene !== null && bg.motion) ||
-        (renderer !== null && look.effect.kind === 'ascii' && look.effect.ascii.animate))
-    if (!animated) return
-    const interval = 1000 / (renderer ? 20 : 30)
-    let timer = 0
-    let raf = 0
-    const schedule = (): void => {
-      if (timer || raf || document.hidden) return
-      timer = window.setTimeout(() => {
-        timer = 0
-        raf = requestAnimationFrame(() => {
-          raf = 0
-          if (document.hidden) return
-          frame()
-          schedule()
-        })
-      }, interval)
-    }
-    const onVisible = (): void => {
-      // Back from hidden: no catch-up jump in the animation.
-      last = performance.now()
+      const fxColors = { accent, text: colors.text, body: colors.body }
+      const scene = bg.kind === 'scene' ? createScene(bg.scene, size.w, size.h, dpr) : null
+      if (picture) {
+        cg.fillStyle = colors.body
+        cg.fillRect(0, 0, W, H)
+        if (bg.blur > 0) cg.filter = `blur(${bg.blur * dpr}px)`
+        drawFitted(cg, picture, W, H, dpr, look)
+        cg.filter = 'none'
+      }
+      const t0 = performance.now()
+      let last = t0
+      const frame = (): void => {
+        const now = performance.now()
+        const t = (now - t0) / 1000
+        const dt = Math.min(0.05, (now - last) / 1000)
+        last = now
+        scene?.draw(cg, t, dt)
+        renderer?.render(compose, look, fxColors, t)
+      }
+      frame()
+      // Sampled from what shows (after the effect), in the same task as the draw.
+      const art = sampleArt(el)
+      // Measured against the quietest text (dimmed: labels, status, placeholders); the body text,
+      // stronger, then reads with room to spare.
+      setWash(art ? readableWash(art, colors.body, colors.dimmed) : 0)
+      const animated =
+        // Settings > Theme > Respect reduced motion and the system setting (theme/motion.ts), and
+        // the look's own Motion off.
+        document.documentElement.dataset['evaMotion'] !== 'off' &&
+        look.motion.level !== 'off' &&
+        ((scene !== null && bg.motion) ||
+          (renderer !== null && look.effect.kind === 'ascii' && look.effect.ascii.animate))
+      if (!animated) return
+      const interval = 1000 / (renderer ? 20 : 30)
+      let timer = 0
+      let raf = 0
+      const schedule = (): void => {
+        if (timer || raf || document.hidden) return
+        timer = window.setTimeout(() => {
+          timer = 0
+          raf = requestAnimationFrame(() => {
+            raf = 0
+            if (document.hidden) return
+            frame()
+            schedule()
+          })
+        }, interval)
+      }
+      const onVisible = (): void => {
+        // Back from hidden: no catch-up jump in the animation.
+        last = performance.now()
+        schedule()
+      }
+      document.addEventListener('visibilitychange', onVisible)
       schedule()
+      return () => {
+        document.removeEventListener('visibilitychange', onVisible)
+        window.clearTimeout(timer)
+        cancelAnimationFrame(raf)
+      }
     }
-    document.addEventListener('visibilitychange', onVisible)
-    schedule()
+    let stop: (() => void) | undefined
+    const idle = window.requestIdleCallback(() => (stop = begin()), { timeout: 150 })
     return () => {
-      document.removeEventListener('visibilitychange', onVisible)
-      window.clearTimeout(timer)
-      cancelAnimationFrame(raf)
+      window.cancelIdleCallback(idle)
+      stop?.()
     }
     // lookKey stands for the look's drawing values.
-  }, [size, picture, withEffect, lookKey, accent, colors.body, colors.text])
+  }, [size, picture, withEffect, lookKey, accent, colors.body, colors.text, colors.dimmed])
 
   // A scene's blur is CSS (a picture's is baked in when drawn); the slight scale hides the soft edge.
   const cssBlur = bg.kind === 'scene' && bg.blur > 0
+  const dim = Math.max(bg.dim, wash)
   return (
     <div
       ref={host}
@@ -245,8 +268,12 @@ export function LookBackdrop({
         className="relay-backdrop-art"
         style={cssBlur ? { filter: `blur(${bg.blur}px)`, transform: 'scale(1.04)' } : undefined}
       />
-      {bg.dim > 0 ? (
-        <div className="relay-backdrop-dim" style={{ background: colors.body, opacity: bg.dim }} />
+      {dim > 0 ? (
+        <div
+          className="relay-backdrop-dim"
+          data-wash={wash}
+          style={{ background: colors.body, opacity: dim }}
+        />
       ) : null}
     </div>
   )

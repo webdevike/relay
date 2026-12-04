@@ -20,6 +20,10 @@
   justify-content: center;
   border: 0;
 }
+/* The expanded preview brings its own draft scope (the modal renders outside the editor's). */
+.relay-draft-scope:has(> .relay-mini-frame[data-fill]) {
+  width: 100%;
+}
 /* Width and height are the real window's (inline), zoomed to the frame. */
 .eva-shell.relay-mini {
   position: relative;
@@ -65,46 +69,32 @@
   justify-content: flex-end;
 }
 .relay-mini-side {
-  width: 300px;
+  width: 380px;
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: var(--eva-gap);
 }
 /* The side column starts under the tab strip's height, as in the real window. */
 .relay-mini-side::before {
   content: '';
   flex: none;
   height: var(--eva-tab-strip-h);
-  margin-bottom: calc(-1 * var(--eva-gap));
 }
 .relay-mini-side > .dv-groupview {
-  flex: none;
-  height: auto;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.relay-mini-side > .dv-groupview > .dv-content-container {
+  flex: 1;
+  min-height: 0;
+  display: flex;
 }
 .relay-mini-pane-head {
   display: flex;
   align-items: center;
-  font-size: var(--eva-fz-body);
-  font-weight: var(--eva-fw-medium);
 }
-.relay-mini-card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--mantine-spacing-sm);
-  padding: var(--mantine-spacing-md);
-  font-size: var(--eva-fz-body);
-}
-.relay-mini-line {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--mantine-spacing-sm);
-}
-.relay-mini-pill {
-  padding: calc(var(--mantine-spacing-xs) / 5) var(--mantine-spacing-sm);
-  border-radius: var(--eva-radius-round);
-  font-size: var(--eva-fz-label);
-  color: var(--mantine-color-green-text);
-  background: color-mix(in srgb, var(--mantine-color-green-filled) 16%, transparent);
+.relay-mini-files {
+  padding-top: var(--mantine-spacing-xs);
 }

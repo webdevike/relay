@@ -51,10 +51,17 @@ import { ThemeWindowPreview } from './ThemeWindowPreview'
 // a preview of real components.
 
 const compactPillTabs = {
+  // One row at the tool column's width; a narrower column scrolls it sideways, never wraps.
+  list: {
+    flexWrap: 'nowrap' as const,
+    overflowX: 'auto' as const,
+    scrollbarWidth: 'none' as const,
+  },
   tab: {
+    flex: 'none',
     borderRadius: 'var(--mantine-radius-xl)',
     fontSize: 'var(--mantine-font-size-xs)',
-    padding: '4px 10px',
+    padding: '6px 10px',
     whiteSpace: 'nowrap' as const,
   },
 }
@@ -127,7 +134,7 @@ export function ThemeSection() {
 function ThemeApplyBar() {
   const { applyTheme, pending, revertTheme } = useThemeConfig()
   return (
-    <Group className="eva-theme-save-row" gap="xs" wrap="nowrap" data-testid="theme-apply-bar">
+    <Group className="eva-theme-save-row" gap="xs" data-testid="theme-apply-bar">
       <Text size="xs" c="dimmed" className="eva-theme-save-state" data-testid="theme-apply-state">
         {pending ? 'Previewing, not applied' : 'Shown in the window'}
       </Text>
@@ -166,7 +173,7 @@ function ThemeSaveBar() {
   const builtIn = isBuiltIn(preset)
   const edited = builtIn && themes.some((t) => t.value === preset)
   return (
-    <Group className="eva-theme-save-row" gap="xs" wrap="nowrap" data-testid="theme-save-bar">
+    <Group className="eva-theme-save-row" gap="xs" data-testid="theme-save-bar">
       <Text size="xs" c="dimmed" className="eva-theme-save-state" data-testid="theme-save-state">
         {dirty ? 'Unsaved changes' : edited ? 'Your version' : 'Saved'}
       </Text>

@@ -110,7 +110,8 @@
   border-radius: var(--eva-radius-round);
   border: 2px solid var(--eva-border);
   border-top-color: var(--eva-text);
-  animation: eva-spin 0.8s linear infinite;
+  /* A look's motion level sets the turn (0s under Motion off: the ring holds still). */
+  animation: eva-spin var(--relay-motion-spin, 0.8s) linear infinite;
 }
 @keyframes eva-spin {
   to {

@@ -138,7 +138,8 @@ export const defaultLook: ShellLook = {
   surface: {
     style: 'solid',
     tint: { light: '#ffffff', dark: '#1a1b1e' },
-    opacity: 0.6,
+    // Frosted, not a slab: the art reads through; the readable wash keeps text legible on it.
+    opacity: 0.45,
     blur: 18,
   },
   chatBackdrop: { enabled: true, blur: 24, opacity: 0.55 },
@@ -346,6 +347,8 @@ export function lookStyle(
       '--relay-filter':
         look.surface.blur > 0 ? `blur(${look.surface.blur}px) saturate(1.4)` : 'none',
       '--relay-wash': wash,
+      // Activity connectors keep a line inside glass, where --eva-border goes transparent.
+      '--relay-connector': `color-mix(in srgb, ${colors.text} ${dark ? 22 : 18}%, transparent)`,
       '--relay-sidebar': 'var(--relay-pane)',
       '--relay-sidebar-filter': 'var(--relay-filter)',
       '--eva-bg': 'transparent',
@@ -397,7 +400,45 @@ export function lookStyle(
   } else if (backdrop) {
     vars['--relay-pane-app'] = colors.body
   }
+  if (glass || backdrop) {
+    // Accent words (links, "Waiting on you", the open nav row) over art or glass: the accent pulled
+    // toward the text color, so it reads on any backing; placeholders as dimmed as other quiet text.
+    const accentText = `color-mix(in srgb, var(--mantine-primary-color-filled) 55%, ${colors.text})`
+    vars['--relay-accent-text'] = accentText
+    vars['--mantine-color-anchor'] = accentText
+    vars['--mantine-color-placeholder'] = colors.dimmed
+    if (glass) vars['--eva-nav-active-fg'] = accentText
+  }
   return vars
+}
+
+/**
+ * Every --relay-* token a look can set, cleared (`initial`: each reader's fallback applies). A look
+ * scope nested in the window (the editor's preview) starts from these, so the window's tokens
+ * never reach a preview whose own look leaves them unset.
+ */
+export function clearedLookVars(
+  scheme: ColorScheme,
+  colors: SemanticColors,
+): Record<string, string> {
+  const all: ShellLook = {
+    ...defaultLook,
+    background: { ...defaultLook.background, kind: 'scene' },
+    surface: { ...defaultLook.surface, style: 'glass' },
+    decorations: { hazardStripes: true, cornerBrackets: true },
+    motion: { level: 'full', spinner: 'dots' },
+  }
+  const names = new Set([
+    ...Object.keys(
+      lookStyle({ ...all, layout: { panels: 'floating', chat: 'text' } }, scheme, colors),
+    ),
+    ...Object.keys(
+      lookStyle({ ...all, layout: { panels: 'floating', chat: 'card' } }, scheme, colors),
+    ),
+  ])
+  return Object.fromEntries(
+    [...names].filter((n) => n.startsWith('--relay-')).map((n) => [n, 'initial']),
+  )
 }
 
 /** The look's attributes on its scope, for rules no token can express (layout, decorations). */
@@ -414,6 +455,9 @@ export function lookAttributes(look: ShellLook): Record<string, string | undefin
     'data-look-hazard': look.decorations.hazardStripes ? 'on' : undefined,
     'data-look-brackets': look.decorations.cornerBrackets ? 'on' : undefined,
     'data-look-motion': look.motion.level === 'relay' ? undefined : look.motion.level,
+    // Marks the element a look scope (look.css): its rules stop at a nested scope (the editor's
+    // preview window), so each draws only its own look.
+    'data-look-scope': '',
   }
 }
 

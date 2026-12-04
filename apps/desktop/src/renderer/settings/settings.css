@@ -68,7 +68,8 @@
 }
 /* Texo's /theme split (app.module.css) and inspector rows (theme-controls.module.css). */
 .eva-settings-theme {
-  --eva-theme-tools-width: 300px;
+  /* Every row is laid out for this width (label column, input, value; buttons on one line). */
+  --eva-theme-tools-width: 360px;
   height: 100%;
   min-height: 0;
   min-width: 0;
@@ -101,6 +102,29 @@
   flex: 1 1 auto;
   min-height: 0;
 }
+/* The controls keep clear of the scroll area's scrollbar. */
+.eva-theme-controls-scroll .eva-theme-properties {
+  padding-right: var(--mantine-spacing-sm);
+}
+/* A labelled slider or switch row, aligned with the inspector's labelled inputs below. */
+.eva-theme-row {
+  display: grid;
+  grid-template-columns: minmax(96px, 128px) minmax(0, 1fr) 40px;
+  column-gap: var(--mantine-spacing-sm);
+  align-items: center;
+  min-height: 28px;
+}
+.eva-theme-row-label {
+  line-height: 1.2;
+}
+.eva-theme-row-value {
+  text-align: right;
+  white-space: nowrap;
+}
+.eva-theme-properties .eva-theme-row[data-kind='switch'] > :last-child {
+  display: flex;
+  grid-column: 2 / -1;
+}
 .eva-theme-picker-row {
   height: 36px;
 }
@@ -112,11 +136,9 @@
 .eva-theme-save-row {
   min-height: 30px;
 }
+/* The state reads in full; when the row runs out of room its buttons wrap below it. */
 .eva-theme-save-state {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex: 1 0 auto;
   white-space: nowrap;
 }
 .eva-theme-save-form {
@@ -138,7 +160,7 @@
 }
 .eva-theme-properties .mantine-InputWrapper-root {
   display: grid;
-  grid-template-columns: minmax(88px, 112px) minmax(0, 1fr);
+  grid-template-columns: minmax(96px, 128px) minmax(0, 1fr);
   column-gap: var(--mantine-spacing-sm);
   align-items: center;
 }
@@ -165,7 +187,7 @@
 }
 .eva-theme-properties .mantine-Switch-root {
   display: grid;
-  grid-template-columns: minmax(88px, 112px) minmax(0, 1fr);
+  grid-template-columns: minmax(96px, 128px) minmax(0, 1fr);
   column-gap: var(--mantine-spacing-sm);
   align-items: center;
 }

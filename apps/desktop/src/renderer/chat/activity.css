@@ -96,13 +96,14 @@
   white-space: nowrap;
 }
 
-/* Connector lines: a thin trunk down the left with a short branch into each step. */
+/* Connector lines: a thin trunk down the left with a short branch into each step. Their own token
+   under a look: glass panels clear --eva-border inside them (one hairline per surface). */
 .relay-activity[data-connectors] .relay-activity-step::before,
 .relay-activity[data-connectors] .relay-activity-step::after {
   content: '';
   position: absolute;
   left: 6px;
-  background: var(--eva-border);
+  background: var(--relay-connector, var(--eva-border));
   pointer-events: none;
 }
 .relay-activity[data-connectors] .relay-activity-step::before {

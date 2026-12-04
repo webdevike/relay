@@ -3,6 +3,10 @@
  * value as the fallback; this file holds only what a token cannot say: the background layer, the
  * chat's text backdrop, label style and decorations. Every rule is scoped by a data-look-*
  * attribute the default look never sets, so the default Relay window is unchanged.
+ *
+ * A look scope ([data-look-scope]: the window's shell, or the theme editor's preview window inside
+ * it) styles only its own subtree: a preview drawn with another look is a scoping limit, so the
+ * window's look never reaches into it.
  */
 
 .relay-backdrop {
@@ -25,232 +29,304 @@
   inset: 0;
 }
 
-/* Over a background the window's content stacks above the art; the body (whose sidebar reaches
-   down over the footer strip) above the footer, as without a background. */
-[data-look-backdrop] > .eva-shell-body,
-[data-look-backdrop] > .eva-footer {
-  position: relative;
-  z-index: 1;
-}
-[data-look-backdrop] > .eva-shell-body {
-  z-index: 2;
-}
-/* The footer's words over the art: a soft scrim rising from the window's bottom edge (docked
-   panels lay their sheet there instead). */
-[data-look-backdrop]:not([data-look-panels='docked']) > .eva-footer {
-  background: linear-gradient(to top, var(--relay-footer) 55%, transparent);
-}
+@scope ([data-look-scope]) to (:scope [data-look-scope]) {
+  /* Over a background the window's content stacks above the art; the body (whose sidebar reaches
+     down over the footer strip) above the footer, as without a background. */
+  :scope[data-look-backdrop] > .eva-shell-body,
+  :scope[data-look-backdrop] > .eva-footer {
+    position: relative;
+    z-index: 1;
+  }
+  :scope[data-look-backdrop] > .eva-shell-body {
+    z-index: 2;
+  }
+  /* The footer's words over the art: a soft scrim rising from the window's bottom edge (docked
+     panels with the chat on its card lay their sheet there instead). */
+  :scope[data-look-backdrop]:not([data-look-panels='docked']:not([data-look-chat='text']))
+    > .eva-footer {
+    background: linear-gradient(to top, var(--relay-footer) 55%, transparent);
+  }
 
-/*
- * Glass panels: one fill, one blur and one hairline per panel. Inside one nothing stacks another
- * fill or line: inner surfaces take the faint --relay-wash (theme/look.ts) and inner hairlines go.
- */
-[data-look-surface='glass'] .dv-groupview[data-pane-kind='tool'] > .dv-tabs-and-actions-container {
-  border-bottom-color: transparent;
-}
-[data-look-surface='glass'] :is(.dv-content-container, .eva-sidebar-inner, .eva-pins-rail) > *,
-[data-look-surface='glass'] .eva-app-panel[data-app-kind='chat'] {
-  --eva-border: transparent;
-  --eva-c-border: transparent;
-  --eva-c-input-border: var(--relay-panel-border);
-}
-[data-look-surface='glass'] .eva-files-side {
-  background: transparent;
-  box-shadow: none;
-}
-[data-look-surface='glass'] .relay-segmented {
-  background: var(--relay-wash);
-}
-[data-look-surface='glass'] .relay-segmented-indicator {
-  background: var(--relay-row);
-  box-shadow: none;
-}
+  /*
+   * Glass panels: one fill, one blur and one hairline per panel. Inside one nothing stacks another
+   * fill or line: inner surfaces take the faint --relay-wash (theme/look.ts) and inner hairlines go.
+   * (The doubled attribute outranks dock.css's focused-pane header line.)
+   */
+  :scope[data-look-surface='glass'][data-look-surface]
+    .dockview-theme-relay
+    .dv-groupview[data-pane-kind='tool']
+    > .dv-tabs-and-actions-container {
+    border-bottom-color: transparent;
+  }
+  :scope[data-look-surface='glass']
+    :is(.dv-content-container, .eva-sidebar-inner, .eva-pins-rail)
+    > *,
+  :scope[data-look-surface='glass'] .eva-app-panel[data-app-kind='chat'] {
+    --eva-border: transparent;
+    --eva-c-border: transparent;
+    --eva-c-input-border: var(--relay-panel-border);
+  }
+  :scope[data-look-surface='glass'] .eva-files-side {
+    background: transparent;
+    box-shadow: none;
+  }
+  /* A narrow Files pane lays its explorer over the editor: a glass layer of its own, no shadow. */
+  :scope[data-look-surface='glass'] .eva-files-body[data-narrow] .eva-files-side {
+    background: var(--relay-panel);
+    backdrop-filter: var(--relay-filter);
+  }
+  /* Its welcome copy (centered on the whole editor) would show cut in half through that layer. */
+  :scope[data-look-surface='glass']
+    .eva-files-body[data-narrow]:has(> .eva-files-side)
+    .eva-files-welcome {
+    visibility: hidden;
+  }
+  :scope[data-look-surface='glass'] .relay-segmented {
+    background: var(--relay-wash);
+  }
+  :scope[data-look-surface='glass'] .relay-segmented-indicator {
+    background: var(--relay-row);
+    box-shadow: none;
+  }
+  /* The ask card's bottom hangs 18px behind the composer (chat/stack/stack.css); a glass composer
+     would show it through, so it stops at the composer's edge. */
+  :scope[data-look-surface='glass'] .eva-stack-card {
+    clip-path: inset(0 0 18px 0);
+  }
+  /*
+   * The chat on a glass card: the header keeps one line, the notch's outline continuing it. The
+   * notch is clear glass, so the header's line runs only beside it (two segments ending where the
+   * notch's fillets start) instead of across its opening.
+   */
+  :scope[data-look-surface='glass']:not([data-look-chat='text'])
+    .eva-app-panel[data-app-kind='chat']
+    .eva-chat-header:has(> .eva-as-notch) {
+    --relay-notch-gap: calc(min(var(--eva-control-xs) * 4, 25%) + var(--mantine-spacing-xs));
+    border-bottom-color: transparent;
+    background:
+      linear-gradient(var(--relay-panel-border), var(--relay-panel-border)) left bottom /
+        calc(50% - var(--relay-notch-gap)) 1px no-repeat,
+      linear-gradient(var(--relay-panel-border), var(--relay-panel-border)) right bottom /
+        calc(50% - var(--relay-notch-gap)) 1px no-repeat;
+    background-origin: border-box;
+  }
+  :scope[data-look-surface='glass']:not([data-look-chat='text'])
+    .eva-app-panel[data-app-kind='chat']
+    .eva-as-notch {
+    --eva-c-border: var(--relay-panel-border);
+  }
 
-/* The chat as text: its pane is clear and unlined; the header sits on the window with the words. */
-/* (The doubled attribute outranks dock.css's focused-pane border.) */
-[data-look-chat='text'][data-look-chat]
-  .dockview-theme-relay
-  .dv-groupview[data-pane-kind='app']
-  > .dv-content-container {
-  border-color: transparent;
-}
-[data-look-chat='text'] .eva-app-panel[data-app-kind='chat'] .eva-chat-header {
-  background: transparent;
-  border-bottom-color: transparent;
-}
-[data-look-chat='text'] .eva-app-panel[data-app-kind='chat'] .eva-as-notch {
-  --eva-c-background: transparent;
-  --eva-c-border: transparent;
-}
-/* The chat pane's tabs sit on the art too: the open one is a pill, as the chat's rows are. */
-[data-look-chat='text'] .dv-groupview[data-pane-kind='app'] .eva-tab[data-active='true'] {
-  background: var(--relay-row, var(--relay-pane));
-  border-color: transparent;
-}
+  /* The chat as text: its pane is clear and unlined; the header sits on the window with the words. */
+  /* (The doubled attribute outranks dock.css's focused-pane border.) */
+  :scope[data-look-chat='text'][data-look-chat]
+    .dockview-theme-relay
+    .dv-groupview[data-pane-kind='app']
+    > .dv-content-container {
+    border-color: transparent;
+  }
+  :scope[data-look-chat='text']
+    .eva-app-panel[data-app-kind='chat']
+    :is(.eva-chat, .eva-chat-header) {
+    background: transparent;
+    border-bottom-color: transparent;
+  }
+  :scope[data-look-chat='text'] .eva-app-panel[data-app-kind='chat'] .eva-as-notch {
+    --eva-c-background: transparent;
+    --eva-c-border: transparent;
+  }
+  /* The chat pane's tabs sit on the art too: the open one is a pill, as the chat's rows are. */
+  :scope[data-look-chat='text'] .dv-groupview[data-pane-kind='app'] .eva-tab[data-active='true'] {
+    background: var(--relay-row, var(--relay-pane));
+    border-color: transparent;
+  }
 
-/* Panels as Relay has them, over a background: the sidebar a panel inset from top and bottom. */
-[data-look-backdrop]:not([data-look-panels]) .eva-sidebar-inner {
-  height: calc(100% - var(--eva-gap) * 2);
-  margin-top: var(--eva-gap);
-  border: 1px solid var(--relay-panel-border);
-  border-left: 0;
-  border-radius: 0 var(--eva-card-radius) var(--eva-card-radius) 0;
-}
+  /* Panels as Relay has them, over a background: the sidebar a panel inset from top and bottom,
+     drawn by its fill alone (its inner edge is the pane's own line). */
+  :scope[data-look-backdrop]:not([data-look-panels]) .eva-sidebar-inner {
+    height: calc(100% - var(--eva-gap) * 2);
+    margin-top: var(--eva-gap);
+    border-radius: 0 var(--eva-card-radius) var(--eva-card-radius) 0;
+  }
+  /* Without a gap beside the sidebar its grip sits on the sidebar's edge, not over the pane's
+     controls (a glass pane is a stacking context, so the grip would cover them). */
+  :scope[data-look-surface]:not([data-look-panels='floating']) .eva-grip-sidebar {
+    left: calc(var(--eva-sidebar-w) - var(--eva-gap));
+  }
 
-/*
- * Floating panels: every panel an inset rounded card with the window (and its art) around it.
- * The sidebar moves in by a gap on every side and the panes start a gap after it.
- */
-[data-look-panels='floating'] .eva-sidebar {
-  background: transparent;
-}
-[data-look-panels='floating'] .eva-sidebar-inner {
-  width: calc(100% - var(--eva-gap));
-  height: calc(100% - var(--eva-gap) * 2);
-  margin-top: var(--eva-gap);
-  margin-left: var(--eva-gap);
-  background: var(--relay-sidebar, var(--eva-c-background));
-  border: 1px solid var(--relay-panel-border, var(--eva-c-border));
-  border-radius: var(--eva-card-radius);
-}
-[data-look-panels='floating'][data-sidebar-state='open'] .eva-tiling {
-  margin-left: var(--eva-gap);
-}
-[data-look-panels='floating'] .eva-grip-sidebar {
-  left: var(--eva-sidebar-w);
-}
-[data-look-panels='floating'] .eva-pins-rail {
-  bottom: auto;
-  max-height: calc(100% - var(--eva-space-md) * 2);
-  padding: var(--mantine-spacing-sm);
-  box-sizing: border-box;
-  background: var(--relay-pane, var(--eva-c-background));
-  backdrop-filter: var(--relay-filter, none);
-  border: 1px solid var(--relay-panel-border, var(--eva-c-border));
-  border-radius: var(--eva-card-radius);
-}
+  /*
+   * Floating panels: every panel an inset rounded card with the window (and its art) around it.
+   * The sidebar moves in by a gap on every side and the panes start a gap after it.
+   */
+  :scope[data-look-panels='floating'] .eva-sidebar {
+    background: transparent;
+  }
+  :scope[data-look-panels='floating'] .eva-sidebar-inner {
+    width: calc(100% - var(--eva-gap));
+    height: calc(100% - var(--eva-gap) * 2);
+    margin-top: var(--eva-gap);
+    margin-left: var(--eva-gap);
+    background: var(--relay-sidebar, var(--eva-c-background));
+    border: 1px solid var(--relay-panel-border, var(--eva-c-border));
+    border-radius: var(--eva-card-radius);
+  }
+  :scope[data-look-panels='floating'][data-sidebar-state='open'] .eva-tiling {
+    margin-left: var(--eva-gap);
+  }
+  :scope[data-look-panels='floating'] .eva-grip-sidebar {
+    left: var(--eva-sidebar-w);
+  }
+  :scope[data-look-panels='floating'] .eva-pins-rail {
+    bottom: auto;
+    max-height: calc(100% - var(--eva-space-md) * 2);
+    padding: var(--mantine-spacing-sm);
+    box-sizing: border-box;
+    background: var(--relay-pane, var(--eva-c-background));
+    backdrop-filter: var(--relay-filter, none);
+    border: 1px solid var(--relay-panel-border, var(--eva-c-border));
+    border-radius: var(--eva-card-radius);
+  }
 
-/*
- * Docked panels: edge to edge. One sheet (the theme's panel fill, and its blur under glass) covers
- * the panes' area and the footer, so the panes draw only their hairlines on it, square cornered;
- * the sidebar runs the window's full height with one hairline on its inner edge.
- */
-[data-look-panels='docked'] .eva-sidebar-inner {
-  height: 100%;
-  margin: 0;
-  border: 0;
-  border-right: 1px solid var(--relay-panel-border, var(--eva-c-border));
-  border-radius: 0;
-}
-[data-look-panels='docked'] .eva-tiling,
-[data-look-panels='docked'] > .eva-footer {
-  background: var(--relay-pane, var(--eva-c-background));
-  backdrop-filter: var(--relay-filter, none);
-}
-[data-look-panels='docked'] .eva-tiling {
-  margin-right: 0;
-  margin-left: 0;
-}
-[data-look-panels='docked'][data-look-panels]
-  .dockview-theme-relay
-  .dv-groupview
-  > :is(.dv-content-container, .dv-tabs-and-actions-container) {
-  border-radius: 0;
-  background: transparent;
-  backdrop-filter: none;
-}
+  /*
+   * Docked panels: edge to edge. One sheet (the theme's panel fill, and its blur under glass)
+   * covers the panes' area and the footer, so the panes draw only their hairlines on it, square
+   * cornered; the sidebar runs the window's full height, its inner edge the pane's own line. With
+   * the chat as text the sheet stays off: the words sit on the art and only the tool panes keep
+   * their own fill.
+   */
+  :scope[data-look-panels='docked'] .eva-sidebar-inner {
+    height: 100%;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+  }
+  :scope[data-look-panels='docked']:not([data-look-chat='text']) .eva-tiling,
+  :scope[data-look-panels='docked']:not([data-look-chat='text']) > .eva-footer {
+    background: var(--relay-pane, var(--eva-c-background));
+    backdrop-filter: var(--relay-filter, none);
+  }
+  :scope[data-look-panels='docked'] .eva-tiling {
+    margin-right: 0;
+    margin-left: 0;
+  }
+  :scope[data-look-panels='docked'][data-look-panels]
+    .dockview-theme-relay
+    .dv-groupview
+    > :is(.dv-content-container, .dv-tabs-and-actions-container) {
+    border-radius: 0;
+  }
+  :scope[data-look-panels='docked']:not([data-look-chat='text'])
+    .dockview-theme-relay
+    .dv-groupview
+    > :is(.dv-content-container, .dv-tabs-and-actions-container) {
+    background: transparent;
+    backdrop-filter: none;
+  }
 
-/* Tool calls get a row of their own (--relay-tool-row) under a look; it needs room inside. */
-:is([data-look-backdrop], [data-look-surface]) :is(.eva-tool, .eva-tool-group) {
-  padding: calc(var(--mantine-spacing-xs) / 2) var(--mantine-spacing-xs);
-}
+  /* Tool calls get a row of their own (--relay-tool-row) under a look; it needs room inside. */
+  :scope:is([data-look-backdrop], [data-look-surface]) :is(.eva-tool, .eva-tool-group) {
+    padding: calc(var(--mantine-spacing-xs) / 2) var(--mantine-spacing-xs);
+  }
 
-/*
- * Text backdrop: a feathered blur column behind the chat's messages and composer, so the words
- * never sit straight on busy art. A soft edge (mask), never a hard panel.
- */
-[data-look-chat-backdrop] .eva-chat {
-  position: relative;
-  isolation: isolate;
-}
-[data-look-chat-backdrop] .eva-chat::before {
-  content: '';
-  position: absolute;
-  z-index: -1;
-  top: 0;
-  bottom: 0;
-  left: 50%;
-  width: min(100%, calc(var(--eva-chat-column-w) + 320px));
-  transform: translateX(-50%);
-  background: var(--relay-chat-tint);
-  backdrop-filter: var(--relay-chat-blur);
-  /* The feather stays beside the words: the room beside the column, at least a soft 48px edge. */
-  --relay-feather: clamp(48px, calc((100% - var(--eva-chat-column-w)) / 2), 160px);
-  mask-image:
-    linear-gradient(
-      to right,
-      transparent,
-      #000 var(--relay-feather),
-      #000 calc(100% - var(--relay-feather)),
-      transparent
-    ),
-    linear-gradient(to bottom, transparent, #000 48px, #000 calc(100% - 24px), transparent);
-  mask-composite: intersect;
-  pointer-events: none;
-}
+  /*
+   * Text backdrop: a feathered blur column behind the chat's messages and composer, so the words
+   * never sit straight on busy art. A soft edge (mask), never a hard panel.
+   */
+  :scope[data-look-chat-backdrop] .eva-chat {
+    position: relative;
+    isolation: isolate;
+  }
+  :scope[data-look-chat-backdrop] .eva-chat::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    top: 0;
+    bottom: 0;
+    left: 50%;
+    width: min(100%, calc(var(--eva-chat-column-w) + 320px));
+    transform: translateX(-50%);
+    background: var(--relay-chat-tint);
+    backdrop-filter: var(--relay-chat-blur);
+    /* The feather stays beside the words: the room beside the column, at least a soft 48px edge.
+       Eased stops, so the ramp has no visible start or end line (a straight ramp shows both). */
+    --relay-feather: clamp(48px, calc((100% - var(--eva-chat-column-w)) / 2), 160px);
+    mask-image:
+      linear-gradient(
+        to right,
+        transparent,
+        rgb(0 0 0 / 0.1) calc(var(--relay-feather) * 0.25),
+        rgb(0 0 0 / 0.4) calc(var(--relay-feather) * 0.5),
+        rgb(0 0 0 / 0.8) calc(var(--relay-feather) * 0.75),
+        #000 var(--relay-feather),
+        #000 calc(100% - var(--relay-feather)),
+        rgb(0 0 0 / 0.8) calc(100% - var(--relay-feather) * 0.75),
+        rgb(0 0 0 / 0.4) calc(100% - var(--relay-feather) * 0.5),
+        rgb(0 0 0 / 0.1) calc(100% - var(--relay-feather) * 0.25),
+        transparent
+      ),
+      linear-gradient(to bottom, transparent, #000 48px, #000 calc(100% - 24px), transparent);
+    mask-composite: intersect;
+    pointer-events: none;
+  }
 
-/* Section labels: uppercase mono, tracked (group labels in lists and the sidebar, .eva-label). */
-[data-look-labels='mono'] :is(.eva-list-glabel, .eva-label, .eva-ctx-head) {
-  font-family: var(--eva-font-mono);
-  font-size: calc(var(--eva-fz-label) * 0.9);
-  font-weight: var(--eva-fw-semibold);
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-}
-[data-look-labels='mono'] :is(.eva-chat-title, .eva-main-header-title) {
-  font-family: var(--eva-font-mono);
-  font-size: 13px;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-}
+  /* Section labels: uppercase mono, tracked (group labels in lists and the sidebar, .eva-label). */
+  :scope[data-look-labels='mono'] :is(.eva-list-glabel, .eva-label, .eva-ctx-head) {
+    font-family: var(--eva-font-mono);
+    font-size: calc(var(--eva-fz-label) * 0.9);
+    font-weight: var(--eva-fw-semibold);
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+  }
+  :scope[data-look-labels='mono'] :is(.eva-chat-title, .eva-main-header-title) {
+    font-family: var(--eva-font-mono);
+    font-size: 13px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
 
-/* Hazard stripes: a band along the window's top and bottom edges. */
-[data-look-hazard] {
-  position: relative;
-}
-[data-look-hazard]::before,
-[data-look-hazard]::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  z-index: 5;
-  height: 6px;
-  background: var(--relay-hazard);
-  pointer-events: none;
-}
-[data-look-hazard]::before {
-  top: 0;
-}
-[data-look-hazard]::after {
-  bottom: 0;
-}
+  /* Hazard stripes: a band along the window's top and bottom edges, clear of the tab row. */
+  :scope[data-look-hazard] {
+    position: relative;
+  }
+  :scope[data-look-hazard]::before,
+  :scope[data-look-hazard]::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    z-index: 5;
+    height: 4px;
+    background: var(--relay-hazard);
+    pointer-events: none;
+  }
+  :scope[data-look-hazard]::before {
+    top: 0;
+  }
+  :scope[data-look-hazard]::after {
+    bottom: 0;
+  }
 
-/* Corner brackets on the composer, in the accent. */
-[data-look-brackets] .eva-composer-frame::after {
-  --b: var(--mantine-primary-color-filled);
-  content: '';
-  position: absolute;
-  inset: -7px;
-  pointer-events: none;
-  background:
-    linear-gradient(var(--b), var(--b)) top left / 16px 2.5px,
-    linear-gradient(var(--b), var(--b)) top left / 2.5px 16px,
-    linear-gradient(var(--b), var(--b)) top right / 16px 2.5px,
-    linear-gradient(var(--b), var(--b)) top right / 2.5px 16px,
-    linear-gradient(var(--b), var(--b)) bottom left / 16px 2.5px,
-    linear-gradient(var(--b), var(--b)) bottom left / 2.5px 16px,
-    linear-gradient(var(--b), var(--b)) bottom right / 16px 2.5px,
-    linear-gradient(var(--b), var(--b)) bottom right / 2.5px 16px;
-  background-repeat: no-repeat;
+  /* Corner brackets on the composer, in the accent. With a card on the composer the top arms stay
+     short, beside the card instead of across it. */
+  :scope[data-look-brackets] .eva-composer-frame::after {
+    --b: var(--mantine-primary-color-filled);
+    --arm: 16px;
+    --arm-top: var(--arm);
+    content: '';
+    position: absolute;
+    inset: -7px;
+    pointer-events: none;
+    background:
+      linear-gradient(var(--b), var(--b)) top left / var(--arm-top) 2.5px,
+      linear-gradient(var(--b), var(--b)) top left / 2.5px var(--arm),
+      linear-gradient(var(--b), var(--b)) top right / var(--arm-top) 2.5px,
+      linear-gradient(var(--b), var(--b)) top right / 2.5px var(--arm),
+      linear-gradient(var(--b), var(--b)) bottom left / var(--arm) 2.5px,
+      linear-gradient(var(--b), var(--b)) bottom left / 2.5px var(--arm),
+      linear-gradient(var(--b), var(--b)) bottom right / var(--arm) 2.5px,
+      linear-gradient(var(--b), var(--b)) bottom right / 2.5px var(--arm);
+    background-repeat: no-repeat;
+  }
+  :scope[data-look-brackets] .eva-stack + .eva-composer .eva-composer-frame::after {
+    --arm-top: 9px;
+  }
 }
