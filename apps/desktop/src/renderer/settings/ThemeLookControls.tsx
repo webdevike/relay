@@ -1,7 +1,7 @@
-import { WALLPAPERS } from '../theme/wallpapers'
 import { useState, type ChangeEvent, type ReactNode } from 'react'
 import {
   ActionIcon,
+  Anchor,
   Button,
   ColorInput,
   Group,
@@ -22,6 +22,7 @@ import {
   THEME_SCENES,
 } from '@evaos/contract'
 import { invoke } from '../ipc'
+import { openLink } from '../navigation/open-link'
 import { ANIM_SCENES, withScene } from '../theme/anim'
 import { ANIM_PALETTE_LABELS } from '../theme/anim/palette'
 import {
@@ -35,6 +36,7 @@ import {
   type InputStyle,
   type ShellLook,
 } from '../theme/look'
+import { WALLPAPERS } from '../theme/wallpapers'
 import {
   commitLookPreview,
   previewLook,
@@ -269,18 +271,51 @@ for (const preset of LOOK_PRESETS) {
   if (key) USED_BY.set(key, [...(USED_BY.get(key) ?? []), preset.label])
 }
 
+/** The packaged Looks that use a picker item, as a hint line under its name. */
+function UsedByHint({ value }: { value: string }) {
+  const looks = USED_BY.get(value)
+  return looks ? (
+    <Text size="xs" c="dimmed">
+      Used by {looks.join(', ')}
+    </Text>
+  ) : null
+}
+
 /** A picker option with the packaged Looks that use it under its name. */
 function UsedByOption({ option }: { option: { value: string; label: string } }) {
-  const looks = USED_BY.get(option.value)
   return (
     <Stack gap={0}>
       <Text size="sm">{option.label}</Text>
-      {looks ? (
-        <Text size="xs" c="dimmed">
-          Used by {looks.join(', ')}
-        </Text>
-      ) : null}
+      <UsedByHint value={option.value} />
     </Stack>
+  )
+}
+
+const WALLPAPER_BY_VALUE = new Map(WALLPAPERS.map((w) => [w.value as string, w]))
+
+/** A Picture option: the wallpaper's thumb, its name, and which Looks use it. */
+function PictureOption({ option }: { option: { value: string; label: string } }) {
+  const thumb = WALLPAPER_BY_VALUE.get(option.value)?.thumb
+  return (
+    <Group gap="sm" wrap="nowrap" style={{ minWidth: 0 }}>
+      {thumb ? (
+        <img
+          src={thumb}
+          alt=""
+          loading="lazy"
+          width={48}
+          height={27}
+          style={{
+            width: 48,
+            height: 27,
+            flex: '0 0 auto',
+            objectFit: 'cover',
+            borderRadius: 'var(--mantine-radius-sm)',
+          }}
+        />
+      ) : null}
+      <UsedByOption option={option} />
+    </Group>
   )
 }
 
@@ -290,9 +325,16 @@ function BackgroundControls({ look }: { look: Look }) {
     updateLook((l) => ({ ...l, background: { ...l.background, ...patch } }))
   const own = !bg.image.startsWith('still:')
   const pictures = [
-    ...WALLPAPERS.map((s) => ({ value: s.value, label: s.label })),
-    ...(own ? [{ value: bg.image, label: 'Your picture' }] : []),
+    ...(['Illustrated', 'Photos & paintings'] as const).map((group) => ({
+      group,
+      items: WALLPAPERS.filter((w) => w.group === group).map((w) => ({
+        value: w.value as string,
+        label: w.label,
+      })),
+    })),
+    ...(own ? [{ group: 'Yours', items: [{ value: bg.image, label: 'Your picture' }] }] : []),
   ]
+  const credit = WALLPAPER_BY_VALUE.get(bg.image)?.credit
   const choose = async (): Promise<void> => {
     const res = await invoke('theme.pickBackground', {})
     if (!res.ok) {
@@ -325,9 +367,29 @@ function BackgroundControls({ look }: { look: Look }) {
             data={pictures}
             value={bg.image}
             allowDeselect={false}
-            renderOption={({ option }) => <UsedByOption option={option} />}
+            maxDropdownHeight={320}
+            comboboxProps={{ width: 280, position: 'bottom-end' }}
+            renderOption={({ option }) => <PictureOption option={option} />}
             onChange={(image) => image && set({ image })}
           />
+          {credit ? (
+            <Text size="xs" className="eva-theme-credit" data-testid="theme-look-credit">
+              Credit:{' '}
+              <Anchor
+                inherit
+                href={credit.href}
+                title={credit.href}
+                target="_blank"
+                rel="noreferrer"
+                onClick={(e) => {
+                  e.preventDefault()
+                  openLink(credit.href)
+                }}
+              >
+                {credit.text}
+              </Anchor>
+            </Text>
+          ) : null}
           <Button
             size="xs"
             variant="default"

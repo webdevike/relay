@@ -155,6 +155,10 @@
 .eva-theme-apply-state {
   color: color-mix(in srgb, var(--mantine-color-dimmed) 60%, var(--mantine-color-text));
 }
+/* Picture credit: quieter than text, yet 4.5:1 where plain dimmed is not. */
+.eva-theme-credit {
+  color: color-mix(in srgb, var(--mantine-color-dimmed) 60%, var(--mantine-color-text));
+}
 .eva-theme-save-form {
   display: flex;
   flex-direction: column;
