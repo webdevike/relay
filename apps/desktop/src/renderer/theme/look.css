@@ -135,6 +135,19 @@ html[data-eva-motion='off'] :is(.relay-backdrop-art, .relay-backdrop-dim) {
   :scope[data-look-surface='glass'] .eva-stack-card {
     clip-path: inset(0 0 18px 0);
   }
+  /* The composer's @ and / menus open over the ask card: they keep the popover's opaque fill, so
+     no text behind them shows through (glass clears --mantine-color-body, the Paper's fill). */
+  :scope[data-look-surface='glass'] .eva-slash-menu {
+    background: var(--eva-c-popover-background);
+  }
+  /* Inside a glass chat its hairlines clear: an attached image's chip takes the row fill instead,
+     and the context ring keeps its track (input-styles.css draws it for the other input styles). */
+  :scope[data-look-surface='glass'] .eva-composer-chip {
+    background: var(--relay-row);
+  }
+  :scope[data-look-surface='glass'] .eva-context-ring circle:first-child {
+    stroke: var(--relay-panel-border);
+  }
   /*
    * The chat on a glass card: the header keeps one line, the notch's outline continuing it. The
    * notch is clear glass, so the header's line runs only beside it (two segments ending where the
