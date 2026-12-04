@@ -1,6 +1,10 @@
 import { createContext, useContext, useEffect, useMemo, useRef, type ReactNode } from 'react'
 import { createStore, useStore } from 'zustand'
-import { MantineProvider, type CSSVariablesResolver } from '@mantine/core'
+import {
+  MantineProvider,
+  type CSSVariablesResolver,
+  type MantineThemeOverride,
+} from '@mantine/core'
 import {
   THEME_PRESETS as RELAY_THEME_PRESETS,
   cssVariablesFor,
@@ -157,16 +161,21 @@ export function parseSavedTheme(value: unknown): SavedTheme | undefined {
 export function seedTheme(initial: SavedTheme | undefined): void {
   const config = initial?.config ?? THEME_PRESETS[0]!.config
   const preset = initial?.preset ?? THEME_PRESETS[0]!.value
-  themeStore.setState({
-    future: [],
-    past: [],
-    present: config,
-    preset,
-    applied: config,
-    appliedPreset: preset,
-    themes: initial?.themes ?? [],
-    colorScheme: initial?.colorScheme ?? 'light',
-  })
+  seeding = true
+  try {
+    themeStore.setState({
+      future: [],
+      past: [],
+      present: config,
+      preset,
+      applied: config,
+      appliedPreset: preset,
+      themes: initial?.themes ?? [],
+      colorScheme: initial?.colorScheme ?? 'light',
+    })
+  } finally {
+    seeding = false
+  }
 }
 
 /** Built-in presets (with Isaac's saved versions in their place) followed by his own themes. */
@@ -337,16 +346,19 @@ export function setColorScheme(colorScheme: ColorScheme): void {
 }
 
 let unsubscribePersist: (() => void) | null = null
+/** True while seedTheme writes the store: a seed is what theme.json already holds. */
+let seeding = false
 
 /** Saves the applied theme, his saved themes and the scheme to theme.json; a draft never saves. */
 export function persistTheme(): void {
   unsubscribePersist?.()
   unsubscribePersist = themeStore.subscribe((state, previous) => {
     if (
-      state.applied === previous.applied &&
-      state.appliedPreset === previous.appliedPreset &&
-      state.themes === previous.themes &&
-      state.colorScheme === previous.colorScheme
+      seeding ||
+      (state.applied === previous.applied &&
+        state.appliedPreset === previous.appliedPreset &&
+        state.themes === previous.themes &&
+        state.colorScheme === previous.colorScheme)
     )
       return
     void invoke('theme.save', {
@@ -453,9 +465,26 @@ export function commitLookPreview(): void {
   themeStore.setState((c) => ({ past: [...c.past, base], future: [], present: { ...c.present } }))
 }
 
+/**
+ * Mantine's theme for the shell: the shared override plus class hooks for parts Mantine has no
+ * variable for, which look.css styles only under a look (glass) and the default never touches.
+ */
+function shellTheme(config: RelayThemeConfig): MantineThemeOverride {
+  const theme = themeOverrideFor(config)
+  return {
+    ...theme,
+    components: {
+      ...theme.components,
+      SegmentedControl: {
+        classNames: { root: 'relay-segmented', indicator: 'relay-segmented-indicator' },
+      },
+    },
+  }
+}
+
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const config = useStore(themeStore, (s) => s.applied)
-  const mantineTheme = useMemo(() => themeOverrideFor(config), [config])
+  const mantineTheme = useMemo(() => shellTheme(config), [config])
   const resolver = useMemo<CSSVariablesResolver>(() => () => cssVariablesFor(config), [config])
   const scheme = useStore(themeStore, (s) => s.colorScheme)
   const body = config.semantic[scheme].body
@@ -483,7 +512,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 export function DraftThemeScope({ children }: { children: ReactNode }) {
   const config = useStore(themeStore, (s) => s.present)
   const scheme = useStore(themeStore, (s) => s.colorScheme)
-  const mantineTheme = useMemo(() => themeOverrideFor(config), [config])
+  const mantineTheme = useMemo(() => shellTheme(config), [config])
   const resolver = useMemo<CSSVariablesResolver>(() => () => cssVariablesFor(config), [config])
   const root = useRef<HTMLDivElement>(null)
   return (
