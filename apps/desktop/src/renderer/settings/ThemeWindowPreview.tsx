@@ -45,6 +45,7 @@ import { useSettings } from './settings-store'
 import { clearedLookVars, lookAttributes, lookStyle } from '../theme/look'
 import { LookBackdrop } from '../theme/LookBackdrop'
 import { DraftThemeScope, useLook } from '../theme/theme-config'
+import { UsageMeter } from '../usage/UsageMeter'
 
 /**
  * A miniature of the whole Relay window drawn with the theme being edited, out of the shell's own
@@ -361,7 +362,10 @@ function MiniWindow({ zoom, width, height }: { zoom: number; width: number; heig
           </div>
         </div>
       </div>
-      <div className="eva-footer" />
+      {/* The live footer's usage rings and labels (inert here), on the look's footer scrim. */}
+      <div className="eva-footer">
+        <UsageMeter />
+      </div>
     </div>
   )
 }
