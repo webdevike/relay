@@ -63,7 +63,8 @@ test('a running subagent is a chip under the header: Cmd+click opens its transcr
   await openChat(shell, 'p4-subagents')
   // Only b runs; a finished, so it has no chip. Nothing waits on Isaac, so there is no card stack.
   const b = chips(shell).getByRole('button', { name: /^b, running/ })
-  await expect(chips(shell).getByRole('button')).toHaveCount(1)
+  // The chips themselves, not the strip's scroll controls.
+  await expect(chips(shell).locator('.eva-chips-content').getByRole('button')).toHaveCount(1)
   await expect(b).toHaveAttribute('data-state', 'running')
   await expect(shell.locator(sel('card-stack'))).toHaveCount(0)
 

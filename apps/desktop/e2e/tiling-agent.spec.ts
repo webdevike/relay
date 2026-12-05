@@ -174,9 +174,9 @@ test("Nova's thread tab, dragged onto its pane's edge, splits into a pane that i
     title: 'Nova',
   })
   host.stream('nova-1', 'm2', 'The vet is', true)
-  await expect(view.locator(sel('msg-relay-stream'))).toContainText('The vet is')
+  await expect(view.locator(sel('msg-relay-stream-m2'))).toContainText('The vet is')
   host.stream('nova-1', 'm2', 'The vet is open until six.', true)
-  await expect(view.locator(sel('msg-relay-stream'))).toContainText('open until six.')
+  await expect(view.locator(sel('msg-relay-stream-m2'))).toContainText('open until six.')
   host.stream('nova-1', 'm2', 'The vet is open until six.', false)
   host.upsert({ id: 'nova-1', status: 'idle', kind: 'assistant', assistant: 'nova', title: 'Nova' })
   await expect(view.locator(sel('chat-log'))).toContainText('The vet is open until six.')

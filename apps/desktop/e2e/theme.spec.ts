@@ -92,7 +92,9 @@ test('a preset applies live, is saved by name, and survives relaunch', async ({
 }) => {
   await openTheme(shell)
   await shell.getByTestId('theme-preset-picker').click()
-  await shell.getByRole('option', { name: 'Forest' }).click()
+  await shell.getByRole('option', { name: 'Forest', exact: true }).click()
+  // The editor holds a draft until Apply shows it in the window.
+  await shell.getByTestId('theme-apply').click()
   await expect.poll(() => cssVar(shell, '--mantine-color-body')).toBe('#fbfdfb')
   const file = path.join(configDir, 'theme.json')
   await expect.poll(() => readTheme(file).preset).toBe('forest')

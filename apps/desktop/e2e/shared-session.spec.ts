@@ -139,7 +139,7 @@ test('an outside session streams live and takes replies, stop, answers, model an
   // 1. The reply streams in live, from Relay.
   host.upsert({ id: 'p4-ecard', status: 'working' })
   host.stream('p4-ecard', 'm1', 'Foxes hunt', true)
-  const stream = shell.locator(sel('msg-relay-stream'))
+  const stream = shell.locator(sel('msg-relay-stream-m1'))
   await expect(stream).toContainText('Foxes hunt')
   host.stream('p4-ecard', 'm1', 'Foxes hunt mostly at night.', true)
   await expect(stream).toContainText('Foxes hunt mostly at night.')
@@ -322,7 +322,7 @@ test('a new chat starts omp in herdr and sends its first prompt once the session
   // From here it is an outside chat: its reply streams, then the file has it.
   host.upsert({ id, status: 'working' })
   host.stream(id, 'm1', 'ok', true)
-  await expect(shell.locator(sel('msg-relay-stream'))).toHaveText('ok')
+  await expect(shell.locator(sel('msg-relay-stream-m1'))).toHaveText('ok')
   fs.writeFileSync(
     file,
     [
@@ -334,7 +334,7 @@ test('a new chat starts omp in herdr and sends its first prompt once the session
   host.stream(id, 'm1', 'ok', false)
   host.upsert({ id, status: 'idle' })
   await expect(shell.locator(sel('msg-a1'))).toHaveText('ok')
-  await expect(shell.locator(sel('msg-relay-stream'))).toHaveCount(0)
+  await expect(shell.locator('[data-testid^="msg-relay-stream-"]')).toHaveCount(0)
   await expect(shell.locator('[data-testid^="msg-sent-relay-"]')).toHaveCount(0)
   await expect(log.getByText('reply with the word ok')).toHaveCount(1)
 

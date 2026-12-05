@@ -97,7 +97,7 @@ test('theme, sidebar order, sidebar and panel widths survive reload, quit and a 
       ).__evaosShell.openPlace('settings', false, { settingsSection: 'Theme' }),
     )
     await shell.getByTestId('theme-preset-picker').click()
-    await shell.getByRole('option', { name: 'Forest' }).click()
+    await shell.getByRole('option', { name: 'Forest', exact: true }).click()
     await pickScheme(shell, 'dark')
     await expect
       .poll(() =>

@@ -283,6 +283,8 @@ async function setFocusRing(shell: Page, value: 'auto' | 'never'): Promise<void>
   if (!(await ring.isVisible())) await editor.getByRole('button', { name: 'BEHAVIOR' }).click()
   await ring.click()
   await shell.getByRole('option', { name: value, exact: true }).click()
+  // The editor holds a draft until Apply shows it in the window.
+  await shell.getByTestId('theme-apply').click()
   await expect(shell.locator('html')).toHaveAttribute('data-focus-ring', value)
 }
 

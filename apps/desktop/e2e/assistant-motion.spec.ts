@@ -180,7 +180,7 @@ test("an assistant's portrait thinks, researches and works with its thread; its 
   await expect.poll(() => host.subscribed('nova-1')).toBe(true)
   const answer = 'Hi Isaac! The dentist is open until 5 today.'
   host.stream('nova-1', 'm1', 'Hi Isaac!', true)
-  await expect(shell.locator(sel('msg-relay-stream'))).toContainText('Hi Isaac!')
+  await expect(shell.locator(sel('msg-relay-stream-m1'))).toContainText('Hi Isaac!')
   await expect(crumb).toHaveAttribute('data-state', 'thinking')
 
   // 7. The turn ends: Idle, and the notch says so.

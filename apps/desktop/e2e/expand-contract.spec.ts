@@ -55,6 +55,8 @@ function targets(shell: Page, scope: string): Promise<Target[]> {
           continue
         const cs = getComputedStyle(el)
         if (el.getClientRects().length === 0 || cs.visibility === 'hidden') continue
+        // A picture of the app (Settings > Theme's window preview) is inert: nothing in it clicks.
+        if (el.closest('[inert]')) continue
         const testId = el.getAttribute('data-testid')
         let key = `[${mark}="${out.length}"]`
         if (testId && document.querySelectorAll(`[data-testid="${testId}"]`).length === 1) {
