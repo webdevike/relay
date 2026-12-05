@@ -68,24 +68,28 @@ describe('ChatWatch', () => {
     expect(got.times[0]! - t0).toBeLessThan(500)
   })
 
-  it('reports an append through a descriptor held open', async () => {
+  it('reports an append through a descriptor held open to a session idle for hours', async () => {
     const file = path.join(dir, 'held.jsonl')
     fs.writeFileSync(file, '{}\n')
     const old = new Date(Date.now() - 3 * 3600_000)
     fs.utimesSync(file, old, old)
-    // FSEvents may stay silent for an append through an open descriptor; the sweep is the guarantee
-    // for a file that is not recently active, so the budget holds against a sweep shorter than it.
-    watch = new ChatWatch({ dirs: [dir], sweepMs: 200 })
+    // omp holds its session file open and FSEvents stays silent for those appends until close: the
+    // poll of sessions active within hours reports it, long before the 30 s sweep.
+    watch = new ChatWatch({ dirs: [dir] })
     const got = collect(watch)
     watch.start()
     await ready()
+    // FSEvents may report the file's creation late: only the append counts.
+    await ready()
+    got.batches.length = 0
+    got.times.length = 0
     const fd = fs.openSync(file, 'a')
     try {
       const t0 = Date.now()
       fs.writeSync(fd, '{"type":"title","title":"x"}\n')
-      await until(() => got.batches.length > 0, 1000)
+      await until(() => got.batches.length > 0, 2000)
       expect(got.batches.flat()).toContain(file)
-      expect(got.times[0]! - t0).toBeLessThan(500)
+      expect(got.times[0]! - t0).toBeLessThan(1500)
     } finally {
       fs.closeSync(fd)
     }

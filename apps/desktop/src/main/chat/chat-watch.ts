@@ -11,9 +11,12 @@ export interface ChatWatchOptions {
   pollMs?: number
   /** A file written within this window is polled. */
   recentMs?: number
-  /** Stat poll period for the subagent folders of sessions active within `folderHotMs`. */
-  folderPollMs?: number
-  folderHotMs?: number
+  /**
+   * Stat poll period for sessions active within `warmMs`: their files (an idle one resuming) and
+   * their subagent folders.
+   */
+  warmPollMs?: number
+  warmMs?: number
   /** Whole-directory sweep period: a rare safety net for anything fs events and polls missed. */
   sweepMs?: number
   /** Session files this app runs an omp for (polled whatever their age). */
@@ -64,17 +67,18 @@ async function dirMtime(dir: string): Promise<number | null> {
 /**
  * Debounced batches of changed session paths, and the index of every session file (path to mtime
  * and size) the chat list reads instead of the disk. Fs events (one FSEvents stream per dir) are
- * the first line. FSEvents can miss appends to a file its writer holds open, so a cheap poll stats
- * only live or recently written files (and the subagent folders of sessions active lately), and a
- * rare sweep re-reads the dirs for anything missed. All fs work is async: none of it blocks the
- * main thread, which every keypress passes through.
+ * the first line. omp holds its session file open for writing and FSEvents stays silent for those
+ * appends until close, so a cheap poll stats live or recently written files often, sessions active
+ * within the last hours (and their subagent folders) each second, and a rare sweep re-reads the
+ * dirs for anything older. All fs work is async: none of it blocks the main thread, which every
+ * keypress passes through.
  */
 export class ChatWatch {
   private readonly debounceMs: number
   private readonly pollMs: number
   private readonly recentMs: number
-  private readonly folderPollMs: number
-  private readonly folderHotMs: number
+  private readonly warmPollMs: number
+  private readonly warmMs: number
   private readonly sweepMs: number
   private readonly now: () => number
   private readonly cbs = new Set<(files: string[]) => void>()
@@ -88,9 +92,9 @@ export class ChatWatch {
   private indexed: Promise<void> | null = null
   private dirsReadable = false
   /** One poll of each kind at a time: a slow disk never stacks them. */
-  private readonly busy: Record<'poll' | 'folders' | 'sweep', boolean> = {
+  private readonly busy: Record<'poll' | 'warm' | 'sweep', boolean> = {
     poll: false,
-    folders: false,
+    warm: false,
     sweep: false,
   }
 
@@ -98,8 +102,8 @@ export class ChatWatch {
     this.debounceMs = o.debounceMs ?? 100
     this.pollMs = o.pollMs ?? 250
     this.recentMs = o.recentMs ?? RECENTLY_ACTIVE_MS
-    this.folderPollMs = o.folderPollMs ?? 1000
-    this.folderHotMs = o.folderHotMs ?? 6 * 3600_000
+    this.warmPollMs = o.warmPollMs ?? 1000
+    this.warmMs = o.warmMs ?? 6 * 3600_000
     this.sweepMs = o.sweepMs ?? 30_000
     this.now = o.now ?? Date.now
   }
@@ -143,11 +147,7 @@ export class ChatWatch {
       { depth: 1, label: 'chat-watch' },
     )
     this.indexed = this.sweep(false)
-    const every = (
-      ms: number,
-      fn: () => Promise<void>,
-      key: 'poll' | 'folders' | 'sweep',
-    ): void => {
+    const every = (ms: number, fn: () => Promise<void>, key: 'poll' | 'warm' | 'sweep'): void => {
       const t = setInterval(() => {
         if (this.busy[key] || this.closed) return
         this.busy[key] = true
@@ -157,7 +157,7 @@ export class ChatWatch {
       this.timers.push(t)
     }
     every(this.pollMs, () => this.pollHot(), 'poll')
-    every(this.folderPollMs, () => this.pollFolders(), 'folders')
+    every(this.warmPollMs, () => this.pollWarm(), 'warm')
     every(this.sweepMs, () => this.sweep(true), 'sweep')
   }
 
@@ -241,20 +241,24 @@ export class ChatWatch {
     await Promise.all(hot.map((f) => this.check(f)))
   }
 
-  /** Subagent folders of sessions active within `folderHotMs` (their subagents may still run). */
-  private async pollFolders(): Promise<void> {
+  /**
+   * Sessions active within `warmMs`: the file of one past `recentMs` (an idle session resuming is
+   * news within a second, not at the next sweep) and its subagent folder (subagents may still run).
+   */
+  private async pollWarm(): Promise<void> {
     const t = this.now()
-    const hot: string[] = []
+    const work: Promise<void>[] = []
     for (const [f, st] of this.stamps) {
       const dir = f.slice(0, -'.jsonl'.length)
       const folder = this.folders.get(dir)
-      if (
-        t - st.mtimeMs < this.folderHotMs ||
-        (folder !== undefined && t - folder < this.folderHotMs)
-      )
-        hot.push(f)
+      const age = t - st.mtimeMs
+      if (age < this.warmMs || (folder !== undefined && t - folder < this.warmMs)) {
+        work.push(this.checkFolder(f))
+        // A recent file is pollHot's.
+        if (age >= this.recentMs) work.push(this.check(f))
+      }
     }
-    await Promise.all(hot.map((f) => this.checkFolder(f)))
+    await Promise.all(work)
   }
 
   /**
