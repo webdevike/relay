@@ -1,19 +1,17 @@
 /**
- * The cards of an assistant thread's card stack (`agents/CardStack`), in order: what the thread's
- * session is blocked on (its tool approval, else its omp ask form), then the open asks oldest first,
- * then what runs for the thread (`lib/activity.ts` `runningCards`, waiting ones first). Each card's
- * id is the one Relay desktop's stack uses where both have it (`ask:<open ask id>`, `run:<item id>`).
- * No React Native imports.
+ * The cards of an assistant thread's card stack (`agents/CardStack`), in order: only what waits on
+ * Isaac (2026-12-04): what the thread's session is blocked on (its tool approval, else its omp ask
+ * form), then the open asks oldest first. What runs for the thread is the header's chip row
+ * (`agents/RunningChips`), never a card. Each card's id is the one Relay desktop's stack uses where
+ * both have it (`ask:<open ask id>`). No React Native imports.
  */
 import type { AgentApproval, AgentAsk, OpenAsk } from "@relay/protocol";
 import { defaultNote } from "./openAsks";
-import type { RunningCard } from "./activity";
 
 export type StackCard =
   | { kind: "approval"; id: string; title: string; sessionId: string; approval: AgentApproval }
   | { kind: "form"; id: string; title: string; ask: AgentAsk }
-  | { kind: "question"; id: string; title: string; detail: string | null; ask: OpenAsk }
-  | { kind: "running"; id: string; title: string; run: RunningCard };
+  | { kind: "question"; id: string; title: string; detail: string | null; ask: OpenAsk };
 
 export interface StackSources {
   /** The thread's omp session, with the tool call it waits on Isaac to approve. */
@@ -22,7 +20,6 @@ export interface StackSources {
   form: AgentAsk | null;
   /** The open asks to show (`visibleAsks`: already without the form's own ask and the ones closed here). */
   asks: readonly OpenAsk[];
-  running: readonly RunningCard[];
 }
 
 /** An omp ask form's title: its one question's header (else the question), or how many it asks. */
@@ -38,7 +35,7 @@ function questionDetail(ask: OpenAsk): string | null {
   return lines.length === 0 ? null : lines.join("\n");
 }
 
-export function stackCards({ approval, form, asks, running }: StackSources): StackCard[] {
+export function stackCards({ approval, form, asks }: StackSources): StackCard[] {
   const blocking: StackCard[] =
     approval !== null
       ? [{ kind: "approval", id: `approval:${approval.sessionId}`, title: `Allow ${approval.approval.toolName}?`, ...approval }]
@@ -48,6 +45,5 @@ export function stackCards({ approval, form, asks, running }: StackSources): Sta
   const questions: StackCard[] = [...asks]
     .sort((a, b) => a.at - b.at)
     .map((ask) => ({ kind: "question", id: `ask:${ask.id}`, title: ask.label, detail: questionDetail(ask), ask }));
-  const runs: StackCard[] = running.map((run) => ({ kind: "running", id: `run:${run.id}`, title: run.title, run }));
-  return [...blocking, ...questions, ...runs];
+  return [...blocking, ...questions];
 }

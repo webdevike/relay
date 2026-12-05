@@ -13,10 +13,11 @@ import { useLookPart } from '../../theme/theme-config'
 import { Spinner } from '../Spinner'
 
 /*
- * Run chips, presentational only (strips.css styles them). Worker sessions show as `WorkerChip`s in
- * a sideways row under the chat header (chat/strips/WorkerChips); the rest of what runs is the card stack
- * (chat/stack). The `relay` design system's kit still draws these components, and the tool panel's
- * subagent tab uses the state icon.
+ * Run chips, presentational only (strips.css styles them). Everything a chat runs (worker sessions,
+ * helpers, canvas rooms) shows as `WorkerChip`s in a sideways row under the chat header
+ * (chat/strips/WorkerChips); the card stack (chat/stack) holds only what waits on Isaac. The
+ * `relay` design system's kit still draws these components, and the tool panel's subagent tab uses
+ * the state icon.
  */
 
 export type SubagentState = 'running' | 'done' | 'failed'

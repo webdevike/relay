@@ -87,12 +87,8 @@
 .eva-stack-row:hover {
   background: var(--eva-hover);
 }
-.eva-stack-row[data-run='true'] {
-  padding-right: calc(var(--mantine-spacing-xl) * 3.4375);
-}
 .eva-stack-row:focus-visible,
 .eva-stack-dismiss:focus-visible,
-.eva-stack-open-link:focus-visible,
 .eva-stack-opt:focus-visible,
 .eva-stack-dot:focus-visible {
   outline: 2px solid var(--eva-c-ring);
@@ -141,25 +137,6 @@
   .eva-stack-dismiss {
     opacity: 1;
   }
-}
-.eva-stack-open-link {
-  position: absolute;
-  right: 14px;
-  top: 0;
-  display: flex;
-  align-items: center;
-  height: 50px;
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  font-size: 12px;
-  color: var(--eva-text-dim);
-  cursor: pointer;
-}
-.eva-stack-open-link:hover {
-  color: var(--eva-text);
-  text-decoration: underline;
 }
 
 /* The open card. */
@@ -255,45 +232,6 @@
 .eva-stack-yn {
   display: flex;
   gap: calc(var(--mantine-spacing-md) * 0.5);
-}
-
-/* A running card: clock and model, the recent work, Open session. */
-.eva-stack-run-head {
-  display: flex;
-  align-items: center;
-  gap: calc(var(--mantine-spacing-md) * 0.5);
-}
-.eva-stack-run-timer,
-.eva-stack-run-model {
-  font-size: 12px;
-  color: var(--eva-text-dim);
-  font-variant-numeric: tabular-nums;
-}
-.eva-stack-run-model {
-  display: inline-flex;
-  align-items: center;
-  gap: calc(var(--mantine-spacing-md) * 0.25);
-}
-.eva-stack-run-logo {
-  flex: none;
-  width: 13px;
-  height: 13px;
-}
-[data-mantine-color-scheme='light'] .eva-stack-run-logo[data-mono='true'] {
-  filter: invert(1) brightness(0.55);
-}
-.eva-stack-run-log {
-  margin-top: var(--mantine-spacing-xs);
-  padding: calc(var(--mantine-spacing-md) * 0.5) var(--mantine-spacing-sm);
-  border: 1px solid var(--eva-border);
-  border-radius: var(--eva-radius);
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--eva-text-dim);
-  overflow-wrap: anywhere;
-}
-.eva-stack-run-log > div:last-child {
-  color: var(--eva-text);
 }
 
 /* The session's own question or approval, drawn by QuestionCard / ExtensionUiCard without their frame. */

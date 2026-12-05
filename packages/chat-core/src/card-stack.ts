@@ -1,7 +1,7 @@
 /**
  * The card stack on the composer (Relay desktop and the phone): which card is in front as cards come
- * and go, stepping through them, and how a running card reads (its clock, model and recent work).
- * Pure; each app's `card-stack.machine.ts` keeps the stack's state with these.
+ * and go, stepping through them, and a run chip's clock. Pure; each app's `card-stack.machine.ts`
+ * keeps the stack's state with these.
  */
 
 /**
@@ -42,41 +42,4 @@ export function runClock(ms: number): string {
   return minutes >= 60
     ? `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, '0')}m`
     : `${minutes}m ${String(seconds).padStart(2, '0')}s`
-}
-
-export type CardVendor = 'anthropic' | 'openai'
-
-/**
- * Whose logo a running card shows: the vendor the source names, else the one the model's name
- * gives away; null when neither says (the card then shows the name alone).
- */
-export function cardVendor(model?: string, vendor?: string): CardVendor | null {
-  const named = vendor?.toLowerCase() ?? ''
-  if (named.startsWith('anthropic')) return 'anthropic'
-  if (named.startsWith('openai')) return 'openai'
-  if (model === undefined) return null
-  if (/claude|opus|sonnet|haiku|fable/i.test(model)) return 'anthropic'
-  if (/gpt|codex|(^|\/)o\d/i.test(model)) return 'openai'
-  return null
-}
-
-/**
- * The model as a running card names it beside the logo: no provider path or "Claude" brand word,
- * the thinking level after it ("Opus 5.5 high"); null when the source names no model.
- */
-export function cardModel(model?: string, thinking?: string): string | null {
-  if (model === undefined || model.trim() === '') return null
-  const name = model
-    .slice(model.lastIndexOf('/') + 1)
-    .replace(/^claude[\s-]+/i, '')
-    .trim()
-  return thinking === undefined || thinking === '' || thinking === 'off'
-    ? name
-    : `${name} ${thinking}`
-}
-
-/** A running card's recent work, oldest first: the host's log, else the latest line alone (an older host). */
-export function recentWork(run: { log?: readonly string[]; intent: string }): string[] {
-  if (run.log !== undefined && run.log.length > 0) return run.log.slice(-4)
-  return run.intent === '' ? [] : [run.intent]
 }

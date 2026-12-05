@@ -1,27 +1,24 @@
 import { describe, expect, it } from "vitest";
 import type { AgentApproval, AgentAsk, OpenAsk } from "@relay/protocol";
-import type { RunningCard } from "./activity";
 import { stackCards, type StackSources } from "./stackCards";
 
 const ask = (id: string, at: number, over: Partial<OpenAsk> = {}): OpenAsk => ({ id, source: "replies", label: `Label ${id}`, question: `Question ${id}?`, replies: ["Yes", "No"], at, ...over });
-const run = (id: string, over: Partial<RunningCard> = {}): RunningCard => ({ id, title: id, waiting: false, model: null, vendor: null, work: [], ...over });
 const approval: AgentApproval = { id: "ap1", toolName: "bash", command: "rm -rf build", requiresBiometric: false };
 const form = (questions: AgentAsk["questions"]): AgentAsk => ({ id: "f1", questions });
-const NONE: StackSources = { approval: null, form: null, asks: [], running: [] };
+const NONE: StackSources = { approval: null, form: null, asks: [] };
 
 describe("stackCards", () => {
-  it("has no cards when nothing needs Isaac and nothing runs", () => {
+  it("has no cards when nothing waits on Isaac", () => {
     expect(stackCards(NONE)).toEqual([]);
   });
 
-  it("orders the session's blocking card, then open asks oldest first, then running work", () => {
+  it("orders the session's blocking card, then open asks oldest first", () => {
     const cards = stackCards({
       approval: { sessionId: "S", approval },
       form: null,
       asks: [ask("bbbbbbbb", 20), ask("aaaaaaaa", 10)],
-      running: [run("wait", { waiting: true }), run("busy")],
     });
-    expect(cards.map((card) => card.id)).toEqual(["approval:S", "ask:aaaaaaaa", "ask:bbbbbbbb", "run:wait", "run:busy"]);
+    expect(cards.map((card) => card.id)).toEqual(["approval:S", "ask:aaaaaaaa", "ask:bbbbbbbb"]);
     expect(cards[0]).toMatchObject({ kind: "approval", title: "Allow bash?", sessionId: "S" });
   });
 
@@ -47,10 +44,5 @@ describe("stackCards", () => {
     expect(labelled).toMatchObject({ kind: "question", title: "Drone design", detail: "Which drone design should we build?" });
     expect(plain).toMatchObject({ title: "Ship it?", detail: null });
     expect(session).toMatchObject({ detail: "Which tee time?\nGoing with 9:00 unless you say otherwise." });
-  });
-
-  it("keeps each running card's own data for the card to draw", () => {
-    const busy = run("helper:/s/T/A.jsonl", { title: "Guardian look", startedAt: 5, model: "Opus 5.5 high", vendor: "anthropic", work: ["a", "b"], sessionId: "T:A" });
-    expect(stackCards({ ...NONE, running: [busy] })).toEqual([{ kind: "running", id: "run:helper:/s/T/A.jsonl", title: "Guardian look", run: busy }]);
   });
 });

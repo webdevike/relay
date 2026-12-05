@@ -12,8 +12,8 @@ import { settleFront } from '@evaos/chat-core/card-stack'
 import { DISMISS_PRIORITY, useDismissable } from '../../hotkeys/dismiss'
 import { motionOff, onMotionGate } from '../../assistants/motion-gate'
 import { cardStackMachine } from './card-stack.machine'
-import { AskBody, DialogBody, RunningBody } from './CardBodies'
-import type { RunCard, StackCard } from './stack-cards'
+import { AskBody, DialogBody } from './CardBodies'
+import type { StackCard } from './stack-cards'
 
 const SPRING = { type: 'spring', stiffness: 380, damping: 38 } as const
 /** The closed tab's height. */
@@ -61,17 +61,16 @@ export interface CardStackProps {
   cards: readonly StackCard[]
   onAnswerAsk: (ask: OpenAsk, reply: string) => void
   onDismissAsk: (ask: OpenAsk) => void
-  /** `split`: Cmd (or Ctrl) was held, so open it beside the pane instead of in place. */
-  onOpenRun: (card: RunCard, split: boolean) => void
 }
 
 /**
- * The card stack on the composer: what needs Isaac, then what runs for the chat. Closed, an inset
- * tab names the front card, with a sliver above it while more wait; open, the tab grows up into the
- * card, its bottom tucked behind the composer, with dots to step between cards. A click outside or
- * Esc folds it back; a new question from the session opens it on that question. No cards, no tab.
+ * The card stack on the composer: only what waits on Isaac (the session's question, the thread's
+ * open asks). Closed, an inset tab names the front card, with a sliver above it while more wait;
+ * open, the tab grows up into the card, its bottom tucked behind the composer, with dots to step
+ * between cards. A click outside or Esc folds it back; a new question from the session opens it on
+ * that question. No cards, no tab.
  */
-export function CardStack({ paneId, cards, onAnswerAsk, onDismissAsk, onOpenRun }: CardStackProps) {
+export function CardStack({ paneId, cards, onAnswerAsk, onDismissAsk }: CardStackProps) {
   const ids = useMemo(() => cards.map((c) => c.id), [cards])
   const key = ids.join(SEP)
   const actor = useActorRef(cardStackMachine, { input: { loop: false, ids } })
@@ -168,7 +167,7 @@ export function CardStack({ paneId, cards, onAnswerAsk, onDismissAsk, onOpenRun 
   const body = (card: StackCard) =>
     card.kind === 'dialog' ? (
       <DialogBody paneId={paneId} card={card} onAnswering={() => markAnswered(card.id)} />
-    ) : card.kind === 'ask' ? (
+    ) : (
       <AskBody
         card={card}
         onAnswer={(reply) => {
@@ -176,8 +175,6 @@ export function CardStack({ paneId, cards, onAnswerAsk, onDismissAsk, onOpenRun 
           onAnswerAsk(card.ask, reply)
         }}
       />
-    ) : (
-      <RunningBody card={card} onOpen={(split) => onOpenRun(card, split)} />
     )
 
   return (
@@ -294,25 +291,13 @@ export function CardStack({ paneId, cards, onAnswerAsk, onDismissAsk, onOpenRun 
                     type="button"
                     className="eva-stack-row"
                     data-testid="card-stack-tab"
-                    data-run={shown.kind === 'run' ? 'true' : undefined}
                     aria-expanded={false}
                     onClick={() => actor.send({ type: 'stack.open' })}
                   >
                     <span className="eva-stack-t1">{shown.title}</span>
-                    {shown.kind === 'run' ? null : (
-                      <IconChevronUp size={16} className="eva-stack-chev" aria-hidden />
-                    )}
+                    <IconChevronUp size={16} className="eva-stack-chev" aria-hidden />
                   </button>
-                  {shown.kind === 'run' ? (
-                    <button
-                      type="button"
-                      className="eva-stack-open-link"
-                      data-testid="card-stack-open-link"
-                      onClick={(e) => onOpenRun(shown, e.metaKey || e.ctrlKey)}
-                    >
-                      Open session
-                    </button>
-                  ) : shown.kind === 'ask' ? (
+                  {shown.kind === 'ask' ? (
                     <button
                       type="button"
                       className="eva-stack-dismiss"

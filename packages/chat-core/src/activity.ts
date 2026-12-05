@@ -87,11 +87,6 @@ export const isActive = (item: ActivityItem): boolean =>
 export const sameOwner = (item: ActivityItem, thread: string | null): boolean =>
   thread !== null && item.owner === thread
 
-/** What the Working tab and the composer chips draw: the items `thread` owns that are in progress. */
-export function ownedActive(items: readonly ActivityItem[], thread: string | null): ActivityItem[] {
-  return items.filter((i) => isActive(i) && sameOwner(i, thread) && !isSelf(i, thread))
-}
-
 /** An item that is the thread's own chat (an assistant listing itself). */
 export const isSelf = (item: ActivityItem, thread: string | null): boolean =>
   item.open.to === 'chat' && item.open.thread === thread && item.owner === thread
@@ -154,22 +149,24 @@ export function activitySections(
   return { waiting, mine, others, earlier }
 }
 
-/** How long a worker's chip stays once its run ended: a check, or red when it failed. */
+/** How long a chip stays once its run ended: a check, or red when it failed. */
 export const WORKER_LINGER_MS = 30 * 60_000
 
-/** A worker session's chip state: `waiting` is blocked on Isaac; `failed` once the host reports it. */
+/** A run's chip state: `waiting` is blocked on Isaac; `failed` once the host reports it. */
 export type WorkerState = 'running' | 'waiting' | 'done' | 'failed'
 
 export const workerState = (item: ActivityItem): WorkerState =>
   item.status === 'working' ? 'running' : item.status
 
 /**
- * The worker sessions `thread` shows as its sideways chip row (Isaac, 2026-12-03: not running
- * cards): the omp sessions it started for its own work (agent-session runs, auto-work; the host's
- * `session` items it owns, never the thread's own chat) while they run, and for `WORKER_LINGER_MS`
- * after they ended. Oldest first, so a chip keeps its place as others come and go.
+ * Everything `thread` runs, as its sideways chip row under the header (Isaac, 2026-12-03 and
+ * 2026-12-04: no running cards; the stack on the composer holds only what waits on Isaac): the
+ * sessions it started for its own work (agent-session runs, auto-work), its helpers and theirs
+ * (the host lists a helper of a session the assistant owns under the assistant), its canvas rooms
+ * and terminals, never the thread's own chat; while they run, and for `WORKER_LINGER_MS` after
+ * they ended. Oldest first, so a chip keeps its place as others come and go.
  */
-export function workerRuns(
+export function chipRuns(
   items: readonly ActivityItem[],
   thread: string | null,
   now: number,
@@ -177,7 +174,6 @@ export function workerRuns(
   return items
     .filter(
       (i) =>
-        i.kind === 'session' &&
         sameOwner(i, thread) &&
         !isSelf(i, thread) &&
         (isActive(i) || now - i.updatedAt < WORKER_LINGER_MS),

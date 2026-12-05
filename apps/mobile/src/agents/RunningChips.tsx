@@ -4,7 +4,7 @@ import { SymbolView } from "expo-symbols";
 import { runClock } from "@evaos/chat-core/card-stack";
 import { Chip } from "@/ui/Chip";
 import { Text } from "@/ui/Text";
-import { workerChips, type WorkerChip as Worker } from "@/lib/activity";
+import { runChips, type RunChip } from "@/lib/activity";
 import { useActivityStore } from "@/state/activity";
 import { ownedBy, useAgentsStore } from "@/state/agents";
 import { spacing, useColors } from "@/theme";
@@ -12,22 +12,22 @@ import { spacing, useColors } from "@/theme";
 const SAID = { running: "running", waiting: "waiting on you", done: "done", failed: "failed" } as const;
 
 /**
- * An assistant thread's worker sessions (agent-session runs, auto-work; `lib/activity.ts`
- * `workerChips`) as one sideways row of chips in the thread's header, under the header row
- * (restored from 0eb2ccb7; Isaac, 2026-12-03: the old horizontal chips, not the squared badges):
- * a spinner and a ticking clock while it runs, a hand while it waits on Isaac, a check and how long
- * it took once done, red when it failed. A finished one stays a while (chat-core
- * `WORKER_LINGER_MS`), its result already in the chat. A tap opens the session's transcript
- * (`onOpenSession`), else the Artifacts sheet's Working group once the host no longer lists the
- * session (`onOpenWorking`). Reads the host's activity and sessions itself, so their frames and its
- * clock redraw only the chips. Nothing renders when there are none.
+ * Everything an assistant thread runs (worker sessions, helpers and theirs, canvas rooms;
+ * `lib/activity.ts` `runChips`) as one sideways row of chips in the thread's header, under the
+ * header row (Isaac, 2026-12-03 and 2026-12-04: chips, not cards above the composer): a spinner
+ * and a ticking clock while it runs, a hand while it waits on Isaac, a check and how long it took
+ * once done, red when it failed. A finished one stays a while (chat-core `WORKER_LINGER_MS`), its
+ * result already in the chat. A tap opens its transcript (`onOpenSession`: a session's own, a
+ * helper's mirrored one, else the session it runs under), else the Artifacts sheet's Working group
+ * (`onOpenWorking`). Reads the host's activity and sessions itself, so their frames and its clock
+ * redraw only the chips. Nothing renders when there are none.
  */
-export function RunningChips({ agent, thread, onOpenSession, onOpenWorking }: { agent: string; thread: string; onOpenSession: (sessionId: string) => void; onOpenWorking: () => void }) {
+export function RunningChips({ agent, thread, sessionId, onOpenSession, onOpenWorking }: { agent: string; thread: string; sessionId: string | null; onOpenSession: (sessionId: string) => void; onOpenWorking: () => void }) {
   const items = useActivityStore((state) => state.items);
   const sessions = useAgentsStore((state) => state.sessions);
   const owned = useMemo(() => ownedBy(sessions, agent), [sessions, agent]);
   const [now, setNow] = useState(Date.now);
-  const chips = useMemo(() => workerChips(items, thread, owned, now), [items, thread, owned, now]);
+  const chips = useMemo(() => runChips(items, thread, { threadSession: sessionId, sessions }, owned, now), [items, thread, sessionId, sessions, owned, now]);
   // Each second while one runs (its clock), else each minute while a finished one lingers.
   const tick = chips.some((chip) => chip.endedAt === undefined) ? 1000 : chips.length > 0 ? 60_000 : null;
   useEffect(() => {
@@ -49,10 +49,10 @@ export function RunningChips({ agent, thread, onOpenSession, onOpenWorking }: { 
       style={styles.scroll}
       contentContainerStyle={styles.row}
       accessibilityRole="toolbar"
-      accessibilityLabel="Workers"
+      accessibilityLabel="Running"
     >
       {chips.map((chip) => (
-        <WorkerChip
+        <RunChipView
           key={chip.id}
           chip={chip}
           now={now}
@@ -66,12 +66,12 @@ export function RunningChips({ agent, thread, onOpenSession, onOpenWorking }: { 
   );
 }
 
-function WorkerChip({ chip, now, onPress }: { chip: Worker; now: number; onPress: () => void }) {
+function RunChipView({ chip, now, onPress }: { chip: RunChip; now: number; onPress: () => void }) {
   const colors = useColors();
   const { state } = chip;
   const clock = chip.startedAt === undefined ? null : runClock((chip.endedAt ?? now) - chip.startedAt);
   return (
-    <View testID={`worker-chip-${chip.id}`}>
+    <View testID={`run-chip-${chip.id}`}>
       <Chip
         label={chip.title}
         tone={state === "failed" ? "danger" : state === "done" ? "muted" : undefined}

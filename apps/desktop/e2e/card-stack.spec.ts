@@ -1,8 +1,8 @@
-// The card stack on the composer of an assistant's thread, against the fake host: its open asks
-// (questions first, oldest in front) then what else it runs (a clock, the provider's logo and the
-// model, the recent work, Open session). Collapsed it is an inset tab with a sliver behind it;
-// open it grows up into the front card with dots under it. Its worker sessions are no cards but
-// badges above the stack. CARD_STACK_PROOF=<dir> writes light and dark screenshots of each state there.
+// The card stack on the composer of an assistant's thread, against the fake host: only what waits
+// on Isaac, its open asks (oldest in front). Collapsed it is an inset tab with a sliver behind it;
+// open it grows up into the front card with dots under it. What the thread runs (its worker
+// sessions, helpers, terminals) is no card but a chip under the header. CARD_STACK_PROOF=<dir>
+// writes light and dark screenshots of each state there.
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { ElectronApplication, Page } from '@playwright/test'
@@ -59,15 +59,17 @@ const ASKS = [
     at: T0 + 60_000,
   },
 ]
-const run = (id: string, over: Record<string, unknown>) => ({
-  id: `harness:${id}`,
+const TERMINAL = {
+  id: 'harness:guardian',
   kind: 'harness',
   owner: `assistant:${AGENT}`,
   status: 'working',
+  title: 'Workshop look on rigged Guardian',
+  intent: 'Comparing shot 4 against the reference frame',
+  startedAt: Date.now() - 35 * 60_000 - 12_000,
   updatedAt: Date.now(),
-  open: { to: 'terminal', pane: id },
-  ...over,
-})
+  open: { to: 'terminal', pane: 'guardian' },
+}
 const WORKER = {
   id: 'session:w1',
   kind: 'session',
@@ -79,35 +81,18 @@ const WORKER = {
   updatedAt: Date.now(),
   open: { to: 'chat', thread: 'session:w1', session: 'w1' },
 }
-const RUNS = [
-  run('guardian', {
-    title: 'Workshop look on rigged Guardian',
-    intent: 'Comparing shot 4 against the reference frame',
-    startedAt: Date.now() - 35 * 60_000 - 12_000,
-    model: 'Claude Opus 5.5',
-    vendor: 'anthropic',
-    thinking: 'high',
-    log: [
-      'Imported the rigged Guardian into the workshop scene',
-      'Matched the key light to the Tiny Glade reference',
-      'Rim light pass done, 4 of 6 shots rendered',
-      'Comparing shot 4 against the reference frame',
-    ],
-  }),
-  run('waterfall', {
-    title: 'Solstice waterfall options',
-    intent: 'Variant 2 rendered, starting the lighting pass',
-    startedAt: Date.now() - 12 * 60_000 - 30_000,
-    model: 'GPT-5',
-    vendor: 'openai',
-    thinking: 'high',
-    log: [
-      'Blocked out three waterfall silhouettes',
-      'Variant 1 rendered with mist and spray',
-      'Variant 2 rendered, starting the lighting pass',
-    ],
-  }),
-]
+// A helper a worker session started: the host lists it under the assistant that owns the session.
+const HELPER = {
+  id: 'helper:/s/w1/TripoClubs.jsonl',
+  kind: 'helper',
+  owner: `assistant:${AGENT}`,
+  status: 'working',
+  title: 'TripoClubs',
+  intent: 'Rendering the club heads',
+  startedAt: Date.now() - 5 * 60_000,
+  updatedAt: Date.now(),
+  open: { to: 'subagent', file: '/s/w1/TripoClubs.jsonl', name: 'TripoClubs' },
+}
 
 async function openThread(app: ElectronApplication, shell: Page): Promise<void> {
   await app.evaluate(
@@ -138,7 +123,7 @@ async function shots(shell: Page, name: string): Promise<void> {
   }
 }
 
-test('the card stack: questions then running sessions, a tab that opens into the front card', async ({
+test('the card stack holds only questions; what runs is a chip under the header', async ({
   app,
   shell,
 }) => {
@@ -152,20 +137,23 @@ test('the card stack: questions then running sessions, a tab that opens into the
   await expect(shell.locator(sel('card-stack-peek'))).toBeVisible()
   await expect(stack).not.toContainText(/\d+ of \d+/)
 
-  // What else runs joins after the questions; the worker session is a badge, not a card.
-  host.setActivity([...RUNS, WORKER])
+  // What runs is a chip each under the header, never a card: the worker session, the helper it
+  // started, a terminal.
+  host.setActivity([TERMINAL, WORKER, HELPER])
   const badge = shell.locator(sel('worker-badge-session:w1'))
   await expect(badge).toHaveAttribute('data-state', 'running')
   await expect(badge).toContainText(/Rename foo in work\/bar\s*3m \d\ds/)
+  const helper = shell.locator(sel(`worker-badge-${HELPER.id}`))
+  await expect(helper).toHaveAttribute('data-state', 'running')
+  await expect(helper).toContainText(/TripoClubs\s*5m \d\ds/)
+  await expect(shell.locator(sel('worker-badge-harness:guardian'))).toContainText(/35m \d\ds/)
   await tab.click()
   await expect(stack).toHaveAttribute('data-state', 'expanded')
   const dots = shell.locator(sel('card-stack-dot'))
-  await expect(dots).toHaveCount(4)
+  await expect(dots).toHaveCount(2)
   expect(await dots.evaluateAll((els) => els.map((e) => e.dataset['cardId']))).toEqual([
     'ask:a1b2c3d4',
     'ask:e5f6a7b8',
-    'run:harness:guardian',
-    'run:harness:waterfall',
   ])
   // Open: title and collapse only in the header; the detail, the options and a typed answer.
   const head = shell.locator('.eva-stack-head')
@@ -177,7 +165,7 @@ test('the card stack: questions then running sessions, a tab that opens into the
   await expect(card.getByRole('textbox', { name: 'Or type an answer' })).toBeVisible()
   // The active dot is the wider pill.
   const widths = await dots.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().width))
-  expect(widths).toEqual([16, 6, 6, 6])
+  expect(widths).toEqual([16, 6])
   await shell.mouse.move(5, 5)
   await shots(shell, '01-question-open')
 
@@ -193,38 +181,10 @@ test('the card stack: questions then running sessions, a tab that opens into the
   await expect(tab).toHaveText('Publish the OTA?')
   await shots(shell, '03-question-tab-collapsed')
 
-  // A running card: its clock, the provider's logo and the model, the recent work, Open session.
+  // Esc folds it.
   await tab.click()
-  await dots.nth(2).click()
-  await expect(shell.locator(sel('card-stack-title'))).toHaveText(
-    'Workshop look on rigged Guardian',
-  )
-  await expect(shell.locator(sel('card-stack-timer'))).toHaveText(/^35m \d\ds$/)
-  await expect(shell.locator(sel('card-stack-model'))).toHaveText('Opus 5.5 high')
-  await expect(
-    shell.locator(sel('card-stack-model')).locator('img[data-vendor="anthropic"]'),
-  ).toBeVisible()
-  await expect(shell.locator(sel('card-stack-log')).locator('div')).toHaveCount(4)
-  await expect(shell.locator(sel('card-stack-open-session'))).toBeVisible()
-  await expect(shell.locator('[role=progressbar]')).toHaveCount(0)
-  await shell.mouse.move(5, 5)
-  await shots(shell, '04-running-open')
-
-  // The OpenAI one: its mark beside the model.
-  await shell.keyboard.press('ArrowRight')
-  await expect(shell.locator(sel('card-stack-title'))).toHaveText('Solstice waterfall options')
-  await expect(
-    shell.locator(sel('card-stack-model')).locator('img[data-vendor="openai"]'),
-  ).toBeVisible()
-  await expect(shell.locator(sel('card-stack-model'))).toHaveText('GPT-5 high')
-  await shots(shell, '05-running-openai-open')
-
-  // Esc folds it: the running tab is its title and a quiet Open session link.
   await shell.keyboard.press('Escape')
   await expect(stack).toHaveAttribute('data-state', 'collapsed')
-  await expect(tab).toHaveText('Solstice waterfall options')
-  await expect(shell.locator(sel('card-stack-open-link'))).toHaveText('Open session')
-  await shots(shell, '06-running-tab-collapsed')
 
   // A click outside folds the open card too.
   await tab.click()
@@ -236,11 +196,16 @@ test('the card stack: questions then running sessions, a tab that opens into the
   await dots.first().click()
   await card.getByRole('button', { name: 'Hex frame' }).click()
   await expect.poll(() => host.openAsks(AGENT).map((a) => a.id)).toEqual(['e5f6a7b8'])
-  await expect(dots).toHaveCount(3)
+  await expect(stack).toHaveAttribute('data-front', 'ask:e5f6a7b8')
+  await expect(dots).toHaveCount(0)
 
-  // Nothing waiting or running: no tab at all; the ended worker stays a done badge.
+  // Nothing waiting: no tab at all; the ended helper stays a done chip, the failed worker a red one.
   host.setAsks(AGENT, [])
-  host.setActivity([{ ...WORKER, status: 'done', updatedAt: Date.now() }])
+  host.setActivity([
+    { ...WORKER, status: 'failed', updatedAt: Date.now() },
+    { ...HELPER, status: 'done', updatedAt: Date.now() },
+  ])
   await expect(stack).toHaveCount(0)
-  await expect(badge).toHaveAttribute('data-state', 'done')
+  await expect(badge).toHaveAttribute('data-state', 'failed')
+  await expect(helper).toHaveAttribute('data-state', 'done')
 })

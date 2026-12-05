@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ActivityItem, activitySections, ownedActive } from './activity'
+import { ActivityItem, WORKER_LINGER_MS, activitySections, chipRuns } from './activity'
 
 const NOW = new Date(2026, 10, 4, 14, 0).getTime()
 
@@ -95,16 +95,35 @@ describe('activitySections', () => {
   })
 })
 
-describe('ownedActive', () => {
-  it('is the in-progress items the thread owns, itself left out', () => {
+describe('chipRuns', () => {
+  it('is every run the thread owns (helpers included), oldest first, ended ones only while they linger, never itself', () => {
+    const helper = (id: string, over: Partial<ActivityItem>): ActivityItem =>
+      item({
+        id,
+        kind: 'helper',
+        open: { to: 'subagent', file: `/s/${id}.jsonl`, name: id },
+        ...over,
+      })
     const list = [
-      item({ id: 'a' }),
-      item({ id: 'b', status: 'waiting' }),
-      item({ id: 'c', status: 'done' }),
-      item({ id: 'd', owner: 'assistant:astra' }),
+      item({ id: 'worker', startedAt: NOW - 50_000 }),
+      helper('helper', { startedAt: NOW - 90_000 }),
+      helper('nested-done', { status: 'done', updatedAt: NOW - WORKER_LINGER_MS + 1000 }),
+      helper('stale-failed', { status: 'failed', updatedAt: NOW - WORKER_LINGER_MS - 1000 }),
+      item({
+        id: 'room',
+        kind: 'canvas',
+        open: { to: 'canvas', slug: 'plan' },
+        startedAt: NOW - 10_000,
+      }),
+      item({ id: 'astra', owner: 'assistant:astra' }),
       item({ id: 'self', open: { to: 'chat', thread: 'assistant:nova' } }),
     ]
-    expect(ownedActive(list, 'assistant:nova').map((i) => i.id)).toEqual(['a', 'b'])
-    expect(ownedActive(list, null)).toEqual([])
+    expect(chipRuns(list, 'assistant:nova', NOW).map((i) => i.id)).toEqual([
+      'helper',
+      'nested-done',
+      'worker',
+      'room',
+    ])
+    expect(chipRuns(list, null, NOW)).toEqual([])
   })
 })

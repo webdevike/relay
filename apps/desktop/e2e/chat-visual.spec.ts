@@ -509,27 +509,15 @@ for (const s of SCHEMES) {
     )
     await pane.locator('[data-testid=pill-new-reply]').click()
 
-    // The jobs strip shows while this app's omp runs; the running cards come from the session folder.
+    // The jobs strip shows while this app's omp runs; the run chips come from the session folder.
     await pane.locator('[data-testid=jobs-strip] button').first().click()
     await expect(pane.locator('[data-testid=jobs-row]')).toHaveCount(1)
     await shot(app, shell, `live-${s}-jobs-strip-open`, `Jobs strip expanded while omp runs, ${s}`)
-    // A running subagent is a running card; its Open session (Cmd) opens the transcript beside.
-    const runTab = pane.locator('[data-testid=card-stack-tab]')
-    if ((await runTab.count()) > 0) {
-      await runTab.click()
-      const subDot = pane.locator('[data-testid=card-stack-dot][data-card-id^="sub:"]').first()
-      if ((await subDot.count()) > 0) await subDot.click()
-      await expect(pane.locator('[data-testid=card-stack-card]')).toHaveAttribute(
-        'data-card-id',
-        /^sub:/,
-      )
-      await shot(
-        app,
-        shell,
-        `live-${s}-running-card`,
-        `Running subagent card open on the composer, ${s}`,
-      )
-      await pane.locator('[data-testid=card-stack-open-session]').click({ modifiers: ['Meta'] })
+    // A running subagent is a chip under the header; Cmd+click opens the transcript beside.
+    const subChip = pane.locator('[data-testid=worker-badges] button').first()
+    if ((await subChip.count()) > 0) {
+      await shot(app, shell, `live-${s}-run-chip`, `Running subagent chip under the header, ${s}`)
+      await subChip.click({ modifiers: ['Meta'] })
       await expect(shell.locator('[data-testid=subagent-transcript]')).toBeVisible()
       await shot(
         app,

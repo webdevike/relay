@@ -8,16 +8,15 @@
  * opens a sheet for the camera or library photos, and the field's own Paste attaches a copied image; queued images show as
  * thumbnails above the field. Bubbles stack their images above the text, tap to open. The newest
  * settled reply may carry tap-to-answer reply chips (`lib/replyChips.ts`); a tap sends that label as
- * a turn, as the composer does, and leaves the draft alone. What needs Isaac (the thread's omp
- * session blocked on an `ask` or a tool approval, the session being subscribed while the thread
+ * a turn, as the composer does, and leaves the draft alone. Only what waits on Isaac (the thread's
+ * omp session blocked on an `ask` or a tool approval, the session being subscribed while the thread
  * shows as the Agent Inbox does, and the questions the assistant asked that he has not answered,
- * `snapshot.asks`) and what runs for the thread now are one card stack (`agents/CardStack`): a tab
- * on the composer that opens into a looping carousel of cards in the middle of the screen, where
- * each is answered, dismissed or opened.
+ * `snapshot.asks`) is the card stack (`agents/CardStack`): a tab on the composer that opens into a
+ * looping carousel of cards in the middle of the screen, where each is answered or dismissed.
  *
  * Look: one compact frosted header row (`ui/FrostedBar`: back, the agent's small animated portrait
- * with name and status, which opens a menu, then artifacts and call; under it the thread's worker
- * sessions as one sideways row of chips, `agents/RunningChips`) that the conversation scrolls under; the user's
+ * with name and status, which opens a menu, then artifacts and call; under it what the thread runs,
+ * worker sessions, helpers and canvas rooms, as one sideways row of chips, `agents/RunningChips`) that the conversation scrolls under; the user's
  * words are blue bubbles on the right with a delivery receipt, the agent's replies are dark grey bubbles
  * on the left with three typing dots while she works before her reply text streams. The rounded composer keeps multiline text
  * above a persistent row of attachment, hold-to-talk mic and send controls. The mic is the Agent Inbox's: hold to talk, release to send.
@@ -1088,10 +1087,11 @@ function Thread({ agent }: { agent: string }) {
               accessibilityLabel={`Call ${title}`}
             />
           </View>
-          {/* The thread's worker sessions: one sideways row of chips under the header row (spinner and clock, then a check or red); a tap opens it. */}
+          {/* What the thread runs (worker sessions, helpers, canvas rooms): one sideways row of chips under the header row (spinner and clock, then a check or red); a tap opens it. */}
           <RunningChips
             agent={agent}
             thread={artifactsThread}
+            sessionId={sessionId}
             onOpenSession={(id) => {
               router.push({ pathname: "/agents/[sessionId]", params: { sessionId: id } });
             }}
@@ -1116,7 +1116,7 @@ function Thread({ agent }: { agent: string }) {
                 <Banner tone="danger" message={banner} />
               </View>
             )}
-            {/* The card stack's tab, on the pill: what needs Isaac, then what runs. Sending a message instead of answering an ask form cancels it (the host's bridge does). */}
+            {/* The card stack's tab, on the pill: only what waits on Isaac (approval, ask form, open asks). Sending a message instead of answering an ask form cancels it (the host's bridge does). */}
             <View style={styles.tabRow}>
               <CardStackTab />
             </View>
@@ -1164,8 +1164,6 @@ function Thread({ agent }: { agent: string }) {
   return (
     <BubbleMenuProvider thread={assistantReactionThread(agent)} onReply={replyWith}>
       <CardStackProvider
-        agent={agent}
-        thread={artifactsThread}
         sessionId={sessionId}
         connected={connected}
         approval={pendingApproval}
@@ -1176,14 +1174,6 @@ function Thread({ agent }: { agent: string }) {
         onAnswer={answerOpenAsk}
         onDismiss={(ask) => {
           resolveAsk(ask, "dismissed");
-        }}
-        onOpenSession={(id) => {
-          router.push({ pathname: "/agents/[sessionId]", params: { sessionId: id } });
-        }}
-        onOpenWorking={() => {
-          Keyboard.dismiss();
-          setArtifactsTab("subagents");
-          setArtifactsOpen(true);
         }}
       >
       <View style={styles.fill}>

@@ -44,7 +44,7 @@ const MACHINES: readonly { file: string; title: string; machine: AnyStateMachine
   { file: "card-undo", title: "Undo toast after dismissing a status card", machine: cardUndoMachine },
   { file: "model-view", title: "3D model view (live slot, poster snapshot)", machine: modelViewMachine },
   { file: "turn-work", title: "Work sheet (peek behind the curtain)", machine: turnWorkMachine },
-  { file: "card-stack", title: "Card stack on the composer: asks and running sessions (phone)", machine: cardStackMachine },
+  { file: "card-stack", title: "Card stack on the composer: what waits on Isaac (phone)", machine: cardStackMachine },
 ];
 
 const DOCS = fileURLToPath(new URL("../../../docs/state-machines/", import.meta.url));

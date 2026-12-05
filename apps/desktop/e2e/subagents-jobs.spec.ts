@@ -53,29 +53,31 @@ async function openChat(shell: Page, id: string): Promise<void> {
 const subFolder = (): string =>
   path.join(path.dirname(fx.file('p4-subagents')), path.basename(fx.file('p4-subagents'), '.jsonl'))
 
-const stack = (shell: Page) => shell.locator(sel('card-stack'))
+const chips = (shell: Page) => shell.locator(sel('worker-badges'))
 const strip = (shell: Page) => shell.locator(sel('jobs-strip'))
 
-test('a running subagent is a running card: Open session opens its transcript, and it leaves once done', async ({
+test('a running subagent is a chip under the header: Cmd+click opens its transcript, and it leaves once done', async ({
   app,
   shell,
 }) => {
   await openChat(shell, 'p4-subagents')
-  // Only b runs; a finished, so it has no card (and one card shows no sliver behind it).
-  await expect(stack(shell)).toHaveAttribute('data-front', 'sub:b')
-  await expect(shell.locator(sel('card-stack-tab'))).toHaveText('b')
-  await expect(shell.locator(sel('card-stack-peek'))).toHaveCount(0)
+  // Only b runs; a finished, so it has no chip. Nothing waits on Isaac, so there is no card stack.
+  const b = chips(shell).getByRole('button', { name: /^b, running/ })
+  await expect(chips(shell).getByRole('button')).toHaveCount(1)
+  await expect(b).toHaveAttribute('data-state', 'running')
+  await expect(shell.locator(sel('card-stack'))).toHaveCount(0)
 
-  // The log stays pinned to the bottom when the stack appears.
+  // The log stays pinned to the bottom when the chip row appears.
   const gap = await shell.evaluate(() => {
     const el = document.querySelector('[data-testid=chat-log]') as HTMLElement
     const scroller = (el.querySelector('[style*="overflow"]') as HTMLElement | null) ?? el
     return Math.abs(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop)
   })
   expect(gap).toBeLessThanOrEqual(2)
+  await proofShot(app, shell, 'subagent-run-chip', { phase: 'phase-4' })
 
-  // Cmd+click on the tab's Open session opens its transcript in a tool pane tab, read only.
-  await shell.locator(sel('card-stack-open-link')).click({ modifiers: ['Meta'] })
+  // Cmd+click on the chip opens its transcript in a tool pane tab, read only.
+  await b.click({ modifiers: ['Meta'] })
   const tab = shell.locator('[data-testid^="pane-tab-subagent:"]')
   await expect(tab).toHaveCount(1)
   await expect(tab).toContainText('b')
@@ -84,18 +86,9 @@ test('a running subagent is a running card: Open session opens its transcript, a
   await shell.locator('[data-testid^="pane-tab-close-subagent:"]').click()
   await expect(tab).toHaveCount(0)
 
-  // Open, its recent work is its last line; without its helper run there is no clock or model.
-  await shell.locator(sel('card-stack-tab')).click()
-  await expect(stack(shell)).toHaveAttribute('data-state', 'expanded')
-  await expect(shell.locator(sel('card-stack-title'))).toHaveText('b')
-  await expect(shell.locator(sel('card-stack-log'))).toContainText(/Reading the\s+fixtures now\./)
-  await expect(shell.locator(sel('card-stack-timer'))).toHaveCount(0)
-  await expect(shell.locator(sel('card-stack-open-session'))).toBeVisible()
-  await proofShot(app, shell, 'subagent-running-card', { phase: 'phase-4' })
-
-  // omp writes b.md: b is finished within 500 ms of the file change, and its card leaves.
+  // omp writes b.md: b is finished within 500 ms of the file change, and its chip leaves.
   fs.writeFileSync(path.join(subFolder(), 'b.md'), 'Subagent b finished.\n')
-  await expect(stack(shell)).toHaveCount(0, { timeout: 1500 })
+  await expect(chips(shell)).toHaveCount(0, { timeout: 1500 })
 })
 
 test('jobs strip: only while omp runs and a job is unfinished', async ({ app, shell }) => {

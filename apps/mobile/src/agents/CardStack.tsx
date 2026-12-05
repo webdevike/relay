@@ -1,43 +1,35 @@
 /**
- * An assistant thread's card stack (Relay ask cards, Isaac 2026-11-24): what needs Isaac (the
- * session's tool approval or ask form, the thread's open asks) and what runs for the thread, as one
- * stack of cards. Collapsed, it is a tab on the composer (`CardStackTab`, `ui/StackTab`) showing the
- * front card's title; tapped, the cards rise to the middle of the screen as a looping carousel
+ * An assistant thread's card stack (Relay ask cards, Isaac 2026-11-24): only what waits on Isaac
+ * (the session's tool approval or ask form, the thread's open asks), as one stack of cards.
+ * Collapsed, it is a tab on the composer (`CardStackTab`, `ui/StackTab`) showing the front card's
+ * title; tapped, the cards rise to the middle of the screen as a looping carousel
  * (`CardStackCarousel`, `ui/CardCarousel`). Cards come from the thread's data (`lib/stackCards.ts`);
- * the stack's lifecycle and front card are `cardStackMachine`, which holds ids only. The thread's
- * worker sessions are no cards: they are the chip row in the thread's header (`RunningChips`;
- * Isaac, 2026-12-03).
+ * the stack's lifecycle and front card are `cardStackMachine`, which holds ids only. What runs for
+ * the thread (worker sessions, helpers, canvas rooms) is no card: it is the chip row in the
+ * thread's header (`RunningChips`; Isaac, 2026-12-03 and 2026-12-04).
  *
- * `CardStackProvider` reads the host's activity and sessions itself, so their frequent frames
- * redraw the stack, never the thread around it. It wraps the thread; the tab sits in the composer
- * stack and the carousel over the screen.
+ * `CardStackProvider` wraps the thread; the tab sits in the composer stack and the carousel over
+ * the screen.
  */
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Keyboard, StyleSheet, View } from "react-native";
 import { useActorRef, useSelector } from "@xstate/react";
 import type { ActorRefFrom, SnapshotFrom } from "xstate";
 import { MAX_ASK_ANSWER, type AgentApproval, type AgentAsk, type OpenAsk } from "@relay/protocol";
-import { runClock } from "@evaos/chat-core/card-stack";
 import { cardStackMachine } from "./cardStack.machine";
 import { AskCard, type AskAnswer } from "./AskCard";
 import { ApprovalCard } from "./ApprovalCard";
-import { VendorLogo } from "./VendorLogo";
 import { Button } from "@/ui/Button";
 import { CardCarousel, type CarouselCard } from "@/ui/CardCarousel";
 import { useComposerFill } from "@/ui/ComposerPill";
 import { IconButton } from "@/ui/IconButton";
 import { OptionRow } from "@/ui/OptionRow";
-import { RunLog, RunMeta } from "@/ui/RunLog";
 import { StackCard } from "@/ui/StackCard";
 import { StackTab, type StackTabAction } from "@/ui/StackTab";
 import { Text } from "@/ui/Text";
 import { TextField } from "@/ui/TextField";
-import { isWorkerCard, runningCards, type RunningCard } from "@/lib/activity";
 import { stackCards, type StackCard as Card } from "@/lib/stackCards";
-import { useSecondClock } from "@/lib/useSecondClock";
 import { useApprovalDecision } from "@/inbox/useApprovalDecision";
-import { useActivityStore } from "@/state/activity";
-import { ownedBy, useAgentsStore } from "@/state/agents";
 import { spacing, useColors } from "@/theme";
 
 /** A card's head row and the room around it, taken from the card's height cap for its body. */
@@ -52,9 +44,6 @@ const selectFront = (state: Stack): string | null => state.context.front;
 const selectAnswered = (state: Stack): string | null => state.context.answered;
 
 export interface CardStackProps {
-  agent: string;
-  /** The thread key activity items are owned by (`assistant:<id>`). */
-  thread: string;
   /** The thread's omp session; null while it is not running. */
   sessionId: string | null;
   /** False while offline: nothing could reach the host, so questions take no answers. */
@@ -70,9 +59,6 @@ export interface CardStackProps {
   /** Answers an open ask (a thread ask also goes out as Isaac's turn). */
   onAnswer: (ask: OpenAsk, reply: string) => void;
   onDismiss: (ask: OpenAsk) => void;
-  onOpenSession: (sessionId: string) => void;
-  /** A running card with no session: the Artifacts sheet's Working group. */
-  onOpenWorking: () => void;
   children: ReactNode;
 }
 
@@ -91,17 +77,10 @@ function useStack(): StackValue {
 }
 
 export function CardStackProvider({ children, ...props }: CardStackProps) {
-  const { agent, thread, sessionId, approval, form, asks } = props;
-  const items = useActivityStore((state) => state.items);
-  const sessions = useAgentsStore((state) => state.sessions);
-  const owned = useMemo(() => ownedBy(sessions, agent), [sessions, agent]);
-  const running = useMemo(
-    () => runningCards(items, thread, { threadSession: sessionId, sessions }, owned).filter((card) => !isWorkerCard(card)),
-    [items, thread, sessionId, sessions, owned],
-  );
+  const { sessionId, approval, form, asks } = props;
   const cards = useMemo(
-    () => stackCards({ approval: sessionId === null || approval === undefined ? null : { sessionId, approval }, form: form ?? null, asks, running }),
-    [sessionId, approval, form, asks, running],
+    () => stackCards({ approval: sessionId === null || approval === undefined ? null : { sessionId, approval }, form: form ?? null, asks }),
+    [sessionId, approval, form, asks],
   );
   const actor = useActorRef(cardStackMachine, { input: { loop: true } });
   const ids = cards.map((card) => card.id).join("\n");
@@ -109,13 +88,6 @@ export function CardStackProvider({ children, ...props }: CardStackProps) {
     actor.send({ type: "cards.changed", ids: ids === "" ? [] : ids.split("\n") });
   }, [actor, ids]);
   return <StackContext.Provider value={{ props, cards, actor }}>{children}</StackContext.Provider>;
-}
-
-/** Open session on a running card: the stack closes, then its transcript (or the Working group) opens. */
-function openRun(value: StackValue, run: RunningCard): void {
-  value.actor.send({ type: "stack.collapse" });
-  if (run.sessionId === undefined) value.props.onOpenWorking();
-  else value.props.onOpenSession(run.sessionId);
 }
 
 /**
@@ -135,7 +107,7 @@ function dismissAsk(value: StackValue, card: Extract<Card, { kind: "question" }>
   });
 }
 
-/** The tab on the composer: the front card's title; nothing when no card needs Isaac or runs. */
+/** The tab on the composer: the front card's title; nothing when no card waits on Isaac. */
 export function CardStackTab() {
   const value = useStack();
   const { cards, actor, props } = value;
@@ -144,11 +116,7 @@ export function CardStackTab() {
   const card = cards.find((entry) => entry.id === front) ?? cards[0];
   if (card === undefined) return null;
   const action: StackTabAction =
-    card.kind === "running"
-      ? { kind: "link", label: "Open session", onPress: () => { openRun(value, card.run); } }
-      : card.kind === "question" && props.connected
-        ? { kind: "open", onDismiss: () => { dismissAsk(value, card); }, dismissLabel: `Dismiss: ${card.title}` }
-        : { kind: "open" };
+    card.kind === "question" && props.connected ? { onDismiss: () => { dismissAsk(value, card); }, dismissLabel: `Dismiss: ${card.title}` } : {};
   return (
     <StackTab
       faceKey={card.id}
@@ -212,7 +180,6 @@ const CAROUSEL_ACTIONS = [
 const CLOSE_ONLY = [{ name: "close", label: "Close cards" }] as const;
 
 function CardView({ value, card, maxHeight, actions, onAction }: { value: StackValue; card: Card; maxHeight: number; actions: readonly { name: string; label: string }[]; onAction: (name: string) => void }) {
-  const colors = useColors();
   const { props } = value;
   const answer = (act: () => void): void => {
     answerThen(value, card.id, act);
@@ -260,17 +227,6 @@ function CardView({ value, card, maxHeight, actions, onAction }: { value: StackV
               answer(() => {
                 props.onAnswer(card.ask, reply);
               });
-            }}
-          />
-        </StackCard>
-      );
-    case "running":
-      return (
-        <StackCard symbol={card.run.waiting ? "hand.raised" : "waveform.path.ecg"} symbolTint={card.run.waiting ? colors.warn : undefined} {...head}>
-          <RunningBody
-            run={card.run}
-            onOpen={() => {
-              openRun(value, card.run);
             }}
           />
         </StackCard>
@@ -368,28 +324,10 @@ function QuestionBody({ detail, ask, connected, onAnswer }: { detail: string | n
   );
 }
 
-/** A running session: its clock, model and recent work, and Open session. No dismiss: it goes when it stops. */
-function RunningBody({ run, onOpen }: { run: RunningCard; onOpen: () => void }) {
-  const now = useSecondClock(run.startedAt !== undefined);
-  return (
-    <View style={styles.body}>
-      <View style={styles.runHead}>
-        <RunMeta clock={run.startedAt === undefined ? null : runClock(now - run.startedAt)} logo={run.vendor === null ? null : <VendorLogo vendor={run.vendor} size={13} />} model={run.model} />
-      </View>
-      <RunLog lines={run.work} />
-      <View style={styles.open}>
-        <Button label="Open session" variant="secondary" height={TARGET} accessibilityLabel={`Open session: ${run.title}`} onPress={onOpen} />
-      </View>
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   body: { paddingHorizontal: spacing.lg, paddingBottom: spacing.lg },
   detail: { marginTop: spacing.xs },
   options: { marginTop: spacing.md, gap: 6 },
   other: { marginTop: 10 },
   typed: { marginTop: spacing.md, gap: spacing.sm },
-  runHead: { marginTop: spacing.xs },
-  open: { marginTop: spacing.md },
 });

@@ -315,7 +315,12 @@ function MiniWindow({ zoom, width, height }: { zoom: number; width: number; heig
                     </ActionIcon>
                   </div>
                   {agent ? <div className="eva-chat-notch-room" aria-hidden /> : null}
-                  <WorkerChips workers={WORKERS} onOpen={noop} />
+                  <WorkerChips
+                    workers={WORKERS}
+                    subagents={[]}
+                    onOpen={noop}
+                    onOpenSubagent={noop}
+                  />
                   <div className="eva-chat-body" ref={body}>
                     <div className="eva-log">
                       <PreviewLog agent={agent?.id} height={height} />
@@ -327,7 +332,6 @@ function MiniWindow({ zoom, width, height }: { zoom: number; width: number; heig
                     cards={ASK_CARDS}
                     onAnswerAsk={noop}
                     onDismissAsk={noop}
-                    onOpenRun={noop}
                   />
                   <Composer paneId="theme-window-preview" disabled={false} />
                 </section>

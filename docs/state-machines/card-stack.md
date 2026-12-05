@@ -1,6 +1,6 @@
-# Card stack on the composer: asks and running sessions (phone)
+# Card stack on the composer: what waits on Isaac (phone)
 
-One stack of cards on the assistant thread's composer: what needs Isaac (open asks, the session's ask card or approval) first, then what runs for the thread. The machine keeps only the cards' ids in order and which one is in front; the cards come from the thread's data.
+One stack of cards on the assistant thread's composer: only what waits on Isaac (the session's approval or ask card, then open asks). What runs for the thread is the header's chip row, never a card. The machine keeps only the cards' ids in order and which one is in front; the cards come from the thread's data.
 
 - `empty`: no card, so no tab on the composer.
 - `collapsed`: the tab on the composer shows the front card's title. Tapping it opens the stack; nothing can step while closed.

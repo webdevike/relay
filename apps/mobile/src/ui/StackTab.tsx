@@ -1,8 +1,8 @@
 /**
  * The card stack's tab on the composer (Relay ask cards, Isaac 2026-11-24): an inset tab whose
  * bottom tucks behind the composer pill, showing the front card's title. Behind it, one sliver for
- * any further cards. A question's tab ends in a chevron (and an X when it can be dismissed); a
- * running card's in a subtle link (Open session). A tap anywhere else opens the stack.
+ * any further cards. The tab ends in a chevron, and an X when the card can be dismissed. A tap
+ * anywhere else opens the stack.
  *
  * Values from the ask-cards prototype (`collapsed.tsx`, `styles.css` `.dockCard`, `.row`, `.peek`).
  */
@@ -21,7 +21,7 @@ export const TAB_TUCK = 18;
 /** Inset of the tab from the pill's sides. */
 const INSET = 16;
 const RADIUS = 16;
-/** Room each way so the X and the link make 44 pt targets. */
+/** Room each way so the X makes a 44 pt target. */
 const SLOP = { top: 12, bottom: 12, left: 10, right: 10 };
 
 const RISE = new Keyframe({
@@ -40,11 +40,11 @@ const SINK = new Keyframe({
 const FACE_IN = FadeIn.duration(150).reduceMotion(ReduceMotion.System);
 const FACE_OUT = FadeOut.duration(100).reduceMotion(ReduceMotion.System);
 
-export type StackTabAction =
-  /** A question: the chevron, and an X when `onDismiss` is given. */
-  | { kind: "open"; onDismiss?: (() => void) | undefined; dismissLabel?: string }
-  /** A running card: a subtle link instead of the chevron. */
-  | { kind: "link"; label: string; onPress: () => void };
+/** The chevron, and an X when `onDismiss` is given. */
+export interface StackTabAction {
+  onDismiss?: (() => void) | undefined;
+  dismissLabel?: string;
+}
 
 export interface StackTabProps {
   /** Keys the face, so a new front card fades in over the old one. */
@@ -78,12 +78,12 @@ export function StackTab({ faceKey, title, behind, open, action, onPress, access
             }}
             style={({ pressed }) => [styles.row, pressed && { backgroundColor: colors.surfaceRaised }]}
           >
-            <Text numberOfLines={1} style={[styles.title, action.kind === "link" && styles.titleBeforeLink]}>
+            <Text numberOfLines={1} style={styles.title}>
               {title}
             </Text>
-            {action.kind === "open" && <SymbolView name="chevron.up" size={14} weight="semibold" tintColor={colors.textMuted} style={styles.chevron} />}
+            <SymbolView name="chevron.up" size={14} weight="semibold" tintColor={colors.textMuted} style={styles.chevron} />
           </Pressable>
-          {action.kind === "open" && action.onDismiss !== undefined && (
+          {action.onDismiss !== undefined && (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={action.dismissLabel ?? "Dismiss"}
@@ -92,15 +92,6 @@ export function StackTab({ faceKey, title, behind, open, action, onPress, access
               style={({ pressed }) => [styles.dismiss, pressed && { backgroundColor: colors.surfaceRaised }]}
             >
               <SymbolView name="xmark" size={12} weight="semibold" tintColor={colors.textMuted} />
-            </Pressable>
-          )}
-          {action.kind === "link" && (
-            <Pressable accessibilityRole="link" accessibilityLabel={`${action.label}: ${title}`} hitSlop={SLOP} onPress={action.onPress} style={styles.link}>
-              {({ pressed }) => (
-                <Text variant="caption" color={pressed ? "text" : "textMuted"}>
-                  {action.label}
-                </Text>
-              )}
             </Pressable>
           )}
         </Animated.View>
@@ -133,9 +124,6 @@ const styles = StyleSheet.create({
   face: { position: "absolute", top: 0, left: 0, right: 0, height: FACE },
   row: { height: FACE, flexDirection: "row", alignItems: "center", gap: 10, paddingLeft: 14, paddingRight: 14 },
   title: { flex: 1, minWidth: 0, fontWeight: "600" },
-  /** Clear of the link, which sits over the row's right end. */
-  titleBeforeLink: { marginRight: 96 },
   chevron: { width: 16, height: 16, marginLeft: 30 },
   dismiss: { position: "absolute", right: 36, top: 13, width: 24, height: 24, borderRadius: 6, alignItems: "center", justifyContent: "center" },
-  link: { position: "absolute", right: 14, top: 0, height: FACE, justifyContent: "center" },
 });

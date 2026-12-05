@@ -1,15 +1,13 @@
 /**
- * The cards of a chat's stack on the composer, in order, from the chat's own data: the question the
- * session is blocked on (its live dialog), the assistant thread's open asks oldest first, then what
- * runs for the chat (its running subagents, then the assistant's other work in progress). Pure; the
- * stack's machine holds only the ids and which card is in front (`card-stack.machine.ts`).
+ * The cards of a chat's stack on the composer, in order, from the chat's own data: only what waits
+ * on Isaac (2026-12-04): the question the session is blocked on (its live dialog), then the
+ * assistant thread's open asks oldest first. What runs for the chat (worker sessions, subagents,
+ * terminals, canvas rooms) is the chip row under the header (chat/strips/WorkerChips), never a
+ * card. Pure; the stack's machine holds only the ids and which card is in front
+ * (`card-stack.machine.ts`).
  */
 import type { OpenAsk } from '@evaos/contract'
-import type { ActivityItem } from '@evaos/chat-core/activity'
-import type { Dialog, Subagent } from '@evaos/chat-core/message'
-import { cardModel, cardVendor, recentWork, type CardVendor } from '@evaos/chat-core/card-stack'
-import { helperActivityId, subagentTranscriptFile } from '../../activity/eta'
-import { subagentState } from '../strips/subagent-state'
+import type { Dialog } from '@evaos/chat-core/message'
 
 /** The session's question or approval, answered through `chat.answerUi`. */
 export interface DialogCard {
@@ -29,36 +27,13 @@ export interface AskCard {
   ask: OpenAsk
 }
 
-/** Something in progress for the chat: a subagent, a harness or a canvas agent (worker sessions are the chip row under the header, chat/strips/WorkerChips). */
-export interface RunCard {
-  kind: 'run'
-  id: string
-  title: string
-  /** When it started (epoch ms); null when nothing says (a subagent without its helper run). */
-  startedAt: number | null
-  /** "Opus 5.5 high"; null when the source names no model. */
-  model: string | null
-  vendor: CardVendor | null
-  /** Its recent work, oldest first. */
-  log: string[]
-  target: { to: 'subagent'; subagent: Subagent } | { to: 'activity'; item: ActivityItem }
-}
-
-export type StackCard = DialogCard | AskCard | RunCard
+export type StackCard = DialogCard | AskCard
 
 export interface StackSources {
   /** The session's live dialog (a dead one gets no card). */
   dialog: Dialog | null
   /** The thread's open asks. */
   asks: readonly OpenAsk[]
-  subagents: readonly Subagent[]
-  /** The chat's session file, which names where its subagents' transcripts live. */
-  sessionFile: string
-  /** The host's whole activity list: a subagent finds its helper run here. */
-  activity: readonly ActivityItem[]
-  /** The assistant's other work in progress (no helpers, no worker sessions). */
-  spunOff: readonly ActivityItem[]
-  now: number
 }
 
 /** The id a session dialog's card gets. */
@@ -96,18 +71,6 @@ export function askDetail(ask: OpenAsk): string | null {
   return parts.length === 0 ? null : parts.join(' ')
 }
 
-function activityRun(id: string, title: string, item: ActivityItem): Omit<RunCard, 'target'> {
-  return {
-    kind: 'run',
-    id,
-    title,
-    startedAt: item.startedAt,
-    model: cardModel(item.model, item.thinking),
-    vendor: cardVendor(item.model, item.vendor),
-    log: recentWork(item),
-  }
-}
-
 export function stackCards(src: StackSources): StackCard[] {
   const cards: StackCard[] = []
   if (src.dialog !== null) {
@@ -121,33 +84,6 @@ export function stackCards(src: StackSources): StackCard[] {
   for (const ask of [...src.asks].sort((a, b) => a.at - b.at)) {
     if (mirrorsDialog(ask, src.dialog)) continue
     cards.push({ kind: 'ask', id: `ask:${ask.id}`, title: ask.label, detail: askDetail(ask), ask })
-  }
-  for (const s of src.subagents) {
-    if (subagentState(s, src.now) !== 'running') continue
-    const id = `sub:${s.name}`
-    const target = { to: 'subagent' as const, subagent: s }
-    const runId = helperActivityId(subagentTranscriptFile(src.sessionFile, s.file))
-    const item = src.activity.find((i) => i.id === runId)
-    cards.push(
-      item === undefined
-        ? {
-            kind: 'run',
-            id,
-            title: s.name,
-            startedAt: null,
-            model: null,
-            vendor: null,
-            log: s.lastLine === '' ? [] : [s.lastLine],
-            target,
-          }
-        : { ...activityRun(id, s.name, item), target },
-    )
-  }
-  for (const item of src.spunOff) {
-    cards.push({
-      ...activityRun(`run:${item.id}`, item.title, item),
-      target: { to: 'activity', item },
-    })
   }
   return cards
 }

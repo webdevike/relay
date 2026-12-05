@@ -1,16 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { ActionIcon, Button, Textarea, TextInput } from '@mantine/core'
 import { IconArrowRight, IconArrowUp } from '@tabler/icons-react'
 import type { DialogResponse } from '@evaos/contract'
-import { runClock } from '@evaos/chat-core/card-stack'
-import anthropicLogo from '../../assets/vendors/anthropic.png'
-import openaiLogo from '../../assets/vendors/openai.png'
 import { invoke } from '../../ipc'
 import { ExtensionUiCard } from '../cards/ExtensionUiCard'
 import { QuestionCard } from '../cards/QuestionCard'
-import type { AskCard, DialogCard, RunCard } from './stack-cards'
-
-const LOGO = { anthropic: anthropicLogo, openai: openaiLogo } as const
+import type { AskCard, DialogCard } from './stack-cards'
 
 /**
  * An open ask: what it asks, then its answers (two side by side, more as a list, or a typed answer
@@ -88,74 +83,6 @@ export function AskBody({ card, onAnswer }: { card: AskCard; onAnswer: (reply: s
           }
         />
       )}
-    </div>
-  )
-}
-
-/** The time, every second while `on`. */
-function useSecond(on: boolean): number {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    if (!on) return
-    setNow(Date.now())
-    const t = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => window.clearInterval(t)
-  }, [on])
-  return now
-}
-
-/** Work in progress: how long it has run and on what model, its recent work, and the way to it. */
-export function RunningBody({
-  card,
-  onOpen,
-}: {
-  card: RunCard
-  /** `split`: Cmd (or Ctrl) was held, so open it beside the pane instead of in place. */
-  onOpen: (split: boolean) => void
-}) {
-  const now = useSecond(card.startedAt !== null)
-  const named = card.model !== null || card.vendor !== null
-  return (
-    <div className="eva-stack-ask" data-kind="run">
-      {card.startedAt !== null || named ? (
-        <div className="eva-stack-run-head">
-          {card.startedAt === null ? null : (
-            <span className="eva-stack-run-timer" data-testid="card-stack-timer">
-              {runClock(now - card.startedAt)}
-            </span>
-          )}
-          {named ? (
-            <span className="eva-stack-run-model" data-testid="card-stack-model">
-              {card.vendor === null ? null : (
-                <img
-                  className="eva-stack-run-logo"
-                  data-mono={card.vendor === 'openai' ? 'true' : undefined}
-                  data-vendor={card.vendor}
-                  src={LOGO[card.vendor]}
-                  alt=""
-                />
-              )}
-              {card.model}
-            </span>
-          ) : null}
-        </div>
-      ) : null}
-      {card.log.length === 0 ? null : (
-        <div className="eva-stack-run-log" data-testid="card-stack-log">
-          {card.log.map((line, i) => (
-            <div key={i}>{line}</div>
-          ))}
-        </div>
-      )}
-      <Button
-        mt={12}
-        fullWidth
-        variant="default"
-        data-testid="card-stack-open-session"
-        onClick={(e) => onOpen(e.metaKey || e.ctrlKey)}
-      >
-        Open session
-      </Button>
     </div>
   )
 }

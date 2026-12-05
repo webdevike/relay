@@ -11,18 +11,19 @@ import { useProfile } from '../pages/profile'
 import { Composer, type ComposerHandle } from './Composer'
 import { WidgetActions, type WidgetActionsValue } from './widgets/actions'
 import { CardStack } from './stack/CardStack'
-import { stackCards, type RunCard } from './stack/stack-cards'
+import { stackCards } from './stack/stack-cards'
 import { JobsStrip } from './strips/JobsStrip'
 import { StatusStrip } from './strips/StatusStrip'
-import { useMinute } from './strips/subagent-state'
+import { subagentState, useMinute } from './strips/subagent-state'
 import { WorkerChips } from './strips/WorkerChips'
 import { AgentWorkCards } from './strips/AgentWorkCards'
 import { MeetingCards } from './strips/MeetingCards'
 import { useFrontChatPane } from './front-chat'
 import { openActivity } from '../activity/open-activity'
-import { subagentTranscriptFile } from '../activity/eta'
+import { helperActivityId, subagentTranscriptFile } from '../activity/eta'
 import { useActivityItems } from '../activity/activity-store'
-import { ownedActive, workerRuns, type ActivityItem } from '@evaos/chat-core/activity'
+import { chipRuns, type ActivityItem } from '@evaos/chat-core/activity'
+import type { Subagent } from '@evaos/chat-core/message'
 import { listStore, useListStore } from './list/list-store'
 import { sessionId } from '@evaos/chat-core/session-id'
 import { NO_EXTRAS, chatStore, useChatStore } from './chat-store'
@@ -235,42 +236,33 @@ function ChatView({
     replaceTabPlace(chat, tab)
   }, [boundTo, placeChat, tab])
 
-  // What else this chat's assistant has in progress, from the host's activity list: its worker
-  // sessions are a sideways chip row under the header (lingering a while once they end); harnesses
-  // and canvas agents are a running card each after the subagents'.
+  // What this chat runs, from the host's activity list: its worker sessions, helpers and theirs,
+  // and canvas rooms are one sideways chip row under the header (lingering a while once they end).
+  // The chat's own running subagents join it too: their helper run when the host lists it under
+  // another thread, else a chip of their own. The stack on the composer holds only what waits on
+  // Isaac: the session's question and the thread's open asks.
   const activityItems = useActivityItems()
   const minute = useMinute()
   const ownThread =
     agent !== null ? `assistant:${agent}` : pane?.file ? `session:${sessionId(pane.file)}` : null
-  const workers = useMemo(
-    () => workerRuns(activityItems, ownThread, minute),
-    [activityItems, ownThread, minute],
-  )
-  const spunOff = useMemo(
-    () =>
-      ownedActive(activityItems, ownThread).filter(
-        (i) => i.kind !== 'helper' && i.kind !== 'session',
-      ),
-    [activityItems, ownThread],
-  )
+  const subagents = pane?.extras.subagents ?? NO_EXTRAS.subagents
+  const [workers, unlisted] = useMemo(() => {
+    const runs = chipRuns(activityItems, ownThread, minute)
+    const own: Subagent[] = []
+    for (const s of subagents) {
+      if (subagentState(s, minute) !== 'running') continue
+      const id = helperActivityId(subagentTranscriptFile(paneFile, s.file))
+      if (runs.some((i) => i.id === id)) continue
+      const item = activityItems.find((i) => i.id === id)
+      if (item === undefined) own.push(s)
+      else runs.push(item)
+    }
+    return [runs, own] as const
+  }, [activityItems, ownThread, minute, subagents, paneFile])
 
-  // The stack on the composer: the session's question, the thread's open asks, then what runs.
   const asks = useOpenAsks(askAgent)
   const dialog = pane?.dialog ?? null
-  const subagents = pane?.extras.subagents ?? NO_EXTRAS.subagents
-  const cards = useMemo(
-    () =>
-      stackCards({
-        dialog,
-        asks,
-        subagents,
-        sessionFile: paneFile,
-        activity: activityItems,
-        spunOff,
-        now: minute,
-      }),
-    [dialog, asks, subagents, paneFile, activityItems, spunOff, minute],
-  )
+  const cards = useMemo(() => stackCards({ dialog, asks }), [dialog, asks])
   const answerOpenAsk = (ask: OpenAsk, reply: string): void => {
     if (askAgent === null) return
     void answerAsk(askAgent, ask, reply, (text) => composer.current?.sendReply(text))
@@ -279,15 +271,10 @@ function ChatView({
   const openItem = (item: ActivityItem, split: boolean): void => {
     void openActivity(item, 'here', split ? undefined : (e) => drillStore.push(paneId, e))
   }
-  const openRun = (card: RunCard, split: boolean): void => {
-    const to = card.target
-    if (to.to === 'activity') {
-      openItem(to.item, split)
-      return
-    }
-    const file = subagentTranscriptFile(paneFile, to.subagent.file)
-    if (split) openSubagentTab({ session: paneFile, file, name: to.subagent.name })
-    else drillStore.push(paneId, { file, title: to.subagent.name })
+  const openSubagent = (s: Subagent, split: boolean): void => {
+    const file = subagentTranscriptFile(paneFile, s.file)
+    if (split) openSubagentTab({ session: paneFile, file, name: s.name })
+    else drillStore.push(paneId, { file, title: s.name })
   }
   // A tab on this chat names it as the header does, and follows a rename or omp's auto title.
   const shownFile = pane?.file ?? ''
@@ -396,8 +383,15 @@ function ChatView({
       </div>
       {/* The notch hangs below the header: the banner, log or empty state start below it. */}
       {pane && agent !== null ? <div className="eva-chat-notch-room" aria-hidden /> : null}
-      {/* The worker sessions: one sideways row of chips under the header, as on the phone. */}
-      {current === undefined ? <WorkerChips workers={workers} onOpen={openItem} /> : null}
+      {/* What the chat runs: one sideways row of chips under the header, as on the phone. */}
+      {current === undefined ? (
+        <WorkerChips
+          workers={workers}
+          subagents={unlisted}
+          onOpen={openItem}
+          onOpenSubagent={openSubagent}
+        />
+      ) : null}
       {pane?.error ? (
         <div className="eva-error-banner" role="alert" data-testid="chat-error">
           {pane.error}
@@ -454,7 +448,6 @@ function ChatView({
           onDismissAsk={(ask) => {
             if (askAgent !== null) void resolveAsk(askAgent, ask, 'dismissed')
           }}
-          onOpenRun={openRun}
         />
       ) : null}
       <StatusStrip paneId={paneId} />

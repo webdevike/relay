@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { ActivityItem } from "@evaos/chat-core/activity";
+import { WORKER_LINGER_MS, type ActivityItem } from "@evaos/chat-core/activity";
 import type { AgentSession } from "@relay/protocol";
-import { runningCards, type SessionLinks } from "./activity";
+import { runChips, type SessionLinks } from "./activity";
+
+const NOW = 10 * 60 * 60_000;
 
 const item = (id: string, over: Partial<ActivityItem> = {}): ActivityItem => ({
   id,
@@ -19,40 +21,33 @@ const item = (id: string, over: Partial<ActivityItem> = {}): ActivityItem => ({
 const owned = (id: string, status: AgentSession["status"], title = `${id} auto-work`): AgentSession => ({ id, status, title, lastActivity: "" }) as AgentSession;
 
 const NO_LINKS: SessionLinks = { threadSession: null, sessions: {} };
-const chips = (items: ActivityItem[], links: SessionLinks = NO_LINKS, sessions: AgentSession[] = []) => runningCards(items, "assistant:nova", links, sessions);
+const chips = (items: ActivityItem[], links: SessionLinks = NO_LINKS, sessions: AgentSession[] = []) => runChips(items, "assistant:nova", links, sessions, NOW);
 
-describe("runningCards", () => {
-  it("lists the thread's own in-progress work, waiting first, then newest", () => {
-    const shown = chips([item("old", { startedAt: 1 }), item("new", { startedAt: 5 }), item("ask", { status: "waiting", startedAt: 2 })]);
-    expect(shown.map((chip) => [chip.title, chip.waiting])).toEqual([["ask", true], ["new", false], ["old", false]]);
-  });
-
-  it("leaves out finished work, other owners and the thread's own chat, keeps helpers", () => {
+describe("runChips", () => {
+  it("is every run the thread owns, helpers too, oldest first, never another owner's or its own chat", () => {
     const shown = chips([
-      item("helper", { kind: "helper", open: { to: "subagent", file: "/x", name: "h" } }),
-      item("done", { status: "done" }),
-      item("failed", { status: "failed" }),
+      item("session:w", { startedAt: 5 }),
+      item("helper:/s/T/Scout.jsonl", { kind: "helper", startedAt: 2, open: { to: "subagent", file: "/s/T/Scout.jsonl", name: "Scout" } }),
+      item("canvas:plan", { kind: "canvas", startedAt: 9, open: { to: "canvas", slug: "plan" } }),
       item("other", { owner: "assistant:astra" }),
       item("self", { open: { to: "chat", thread: "assistant:nova" } }),
-      item("harness", { kind: "harness", open: { to: "terminal", pane: "p1" } }),
     ]);
-    expect(shown.map((chip) => chip.id).sort()).toEqual(["harness", "helper"]);
+    expect(shown.map((chip) => chip.id)).toEqual(["helper:/s/T/Scout.jsonl", "session:w", "canvas:plan"]);
   });
 
-  it("shows every running item once, with no cap", () => {
-    const items = [1, 2, 3, 4, 5].map((n) => item(`s${String(n)}`, { startedAt: n }));
-    expect(chips([...items, item("dup", { open: { to: "chat", thread: "session:s5", session: "s5" } })])).toHaveLength(5);
-    expect(chips(items).map((chip) => chip.id)).toEqual(["s5", "s4", "s3", "s2", "s1"]);
+  it("keeps an ended run a while with how long it took, red when it failed", () => {
+    const shown = chips([
+      item("done", { status: "done", startedAt: NOW - 120_000, updatedAt: NOW - 60_000 }),
+      item("failed", { status: "failed", startedAt: NOW - 90_000, updatedAt: NOW - 30_000 }),
+      item("gone", { status: "done", updatedAt: NOW - WORKER_LINGER_MS - 1 }),
+    ]);
+    expect(shown.map((chip) => [chip.id, chip.state, chip.endedAt])).toEqual([
+      ["done", "done", NOW - 60_000],
+      ["failed", "failed", NOW - 30_000],
+    ]);
   });
 
-  it("lists every running helper, however long it has run (no age cutoff)", () => {
-    const now = Date.now();
-    const helper = (name: string, startedAt: number) => item(`helper:/s/T/${name}.jsonl`, { kind: "helper", title: name, startedAt, open: { to: "subagent", file: `/s/T/${name}.jsonl`, name } });
-    const shown = chips([helper("Solstice", now - 33 * 60_000), helper("Diagram", now - 23 * 60_000), helper("Usage", now - 20 * 60_000)]);
-    expect(shown.map((chip) => chip.title)).toEqual(["Usage", "Diagram", "Solstice"]);
-  });
-
-  describe("helper cards", () => {
+  describe("what a helper's chip opens", () => {
     const helper = (name: string, dir = "/s/T") => item(`helper:${dir}/${name}.jsonl`, { kind: "helper", open: { to: "subagent", file: `${dir}/${name}.jsonl`, name } });
     const sub = (parent: string, name: string) => ({ id: `${parent}:${name}`, parentId: parent }) as AgentSession;
     const top = (id: string) => ({ id }) as AgentSession;
@@ -80,53 +75,24 @@ describe("runningCards", () => {
     it("has no session only with no thread session and no parent at all", () => {
       expect(chips([helper("Lane")], links(null))[0]?.sessionId).toBeUndefined();
     });
-
-    it("keeps each helper its own card when they share a parent fallback, and one card per mirrored session", () => {
-      const shared = chips([helper("A"), helper("B")], links("T", top("T")));
-      expect(shared.map((chip) => [chip.id, chip.sessionId])).toEqual([
-        ["helper:/s/T/A.jsonl", "T"],
-        ["helper:/s/T/B.jsonl", "T"],
-      ]);
-      expect(chips([helper("A"), item("T:A", { open: { to: "chat", thread: "session:T:A", session: "T:A" } })], links("T", sub("T", "A")))).toHaveLength(1);
-    });
   });
 
-  it("shows the host's model, vendor and log on a running card", () => {
-    const card = chips([item("s1", { startedAt: 7, model: "claude-opus-5-5", vendor: "anthropic", thinking: "high", intent: "d", log: ["a", "b", "c", "d"] })])[0];
-    expect(card).toMatchObject({ startedAt: 7, model: "opus-5-5 high", vendor: "anthropic", work: ["a", "b", "c", "d"] });
-  });
-
-  it("falls back on an older host: no model, no logo, the latest intent alone as the work", () => {
-    expect(chips([item("s1", { intent: "Rendering shot 4" })])[0]).toMatchObject({ model: null, vendor: null, work: ["Rendering shot 4"] });
-    expect(chips([item("s1")])[0]?.work).toEqual([]);
-    // A model name alone still gives the logo away.
-    expect(chips([item("s1", { model: "GPT-5" })])[0]).toMatchObject({ model: "GPT-5", vendor: "openai" });
-  });
-
-  it("reads an owned session the thread's items lack from its session item under another owner, else from the session itself", () => {
-    const listed = chips([item("session:o1", { owner: "assistant:astra", startedAt: 3, model: "Claude Sonnet 5", log: ["x"] })], NO_LINKS, [owned("o1", "working")])[0];
-    expect(listed).toMatchObject({ id: "owned:o1", startedAt: 3, model: "Sonnet 5", vendor: "anthropic", work: ["x"] });
-    const bare = { ...owned("o2", "working"), model: "gpt-5.1-codex", modelVendor: "openai", thinkingLevel: "medium", lastActivity: "Ran the tests" } as AgentSession;
-    const own = chips([], NO_LINKS, [bare])[0];
-    expect(own).toMatchObject({ model: "gpt-5.1-codex medium", vendor: "openai", work: ["Ran the tests"] });
-    expect(own).not.toHaveProperty("startedAt");
-  });
-
-  it("carries the session id a session card opens", () => {
+  it("carries the session id a session's chip opens, and none for a canvas room", () => {
     expect(chips([item("s1")])[0]?.sessionId).toBe("s1");
+    expect(chips([item("canvas:plan", { kind: "canvas", open: { to: "canvas", slug: "plan" } })])[0]).not.toHaveProperty("sessionId");
   });
 
-  it("adds owned sessions only while they run, waiting ones as waiting, without the auto-work suffix", () => {
+  it("adds owned sessions the list lacks only while they run, waiting ones as waiting, without the auto-work suffix", () => {
     const shown = chips([], NO_LINKS, [owned("a", "working"), owned("b", "waiting"), owned("c", "needs_permission"), owned("d", "idle", "Overnight: tidy"), owned("e", "ended")]);
-    expect(shown.map((chip) => [chip.title, chip.waiting, chip.sessionId])).toEqual([
-      ["b", true, "b"],
-      ["c", true, "c"],
-      ["a", false, "a"],
+    expect(shown.map((chip) => [chip.title, chip.state, chip.sessionId])).toEqual([
+      ["a", "running", "a"],
+      ["b", "waiting", "b"],
+      ["c", "waiting", "c"],
     ]);
   });
 
-  it("shows an owned session the activity list already has once", () => {
-    const shown = chips([item("s1")], NO_LINKS, [owned("s1", "working")]);
-    expect(shown.map((chip) => chip.id)).toEqual(["s1"]);
+  it("shows an owned session the activity list already has once, and takes its start from an item under another owner", () => {
+    expect(chips([item("session:s1")], NO_LINKS, [owned("s1", "working")]).map((chip) => chip.id)).toEqual(["session:s1"]);
+    expect(chips([item("session:o1", { owner: "assistant:astra", startedAt: 3 })], NO_LINKS, [owned("o1", "working")])[0]).toMatchObject({ id: "session:o1", startedAt: 3 });
   });
 });
