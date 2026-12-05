@@ -81,11 +81,12 @@ test('toolbar: model, context ring, images flag', async ({ app, shell }) => {
     .toEqual({ provider: 'anthropic', modelId: 'claude-opus-5-5' })
   await expect(model).toContainText('Opus 5.5')
 
-  // 2. Context ring: 42000 of 200000 from get_state.
+  // 2. Context ring (the row under the bar): 42000 of 200000 from get_state.
   const ring = shell.locator(sel('composer-context'))
   await expect(ring).toHaveAttribute('aria-label', 'Context 21% used')
+  await expect(ring).toHaveText('21%')
   await ring.hover()
-  await expect(shell.getByRole('tooltip')).toHaveText('Context 21% used')
+  await expect(shell.getByRole('tooltip')).toHaveText('42,000 of 200,000 tokens')
   await shell.mouse.move(0, 0)
 
   await proofShot(app, shell, 'composer-toolbar', { phase: 'phase-4' })

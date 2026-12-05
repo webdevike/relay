@@ -1,14 +1,16 @@
 /*
  * The composer's input styles (ShellLook.input, theme/look.ts): how the chat's message box draws.
  * Only presentation changes: every style keeps the same contents (chips, the Computer chip, the
- * field, attach, Modes, account, context ring, model, stop and send) in the same order for the
- * keyboard. Each rule is gated by data-look-input, which the default `relay` style never sets, and
- * scoped like look.css so the editor's preview window draws its own style.
+ * field, attach, model, stop and send in the bar; Modes, account and the context ring in the row
+ * under it) in the same order for the keyboard. Each rule is gated by data-look-input, which the
+ * default `relay` style never sets, and scoped like look.css so the editor's preview window draws
+ * its own style.
  *
- * The composer's markup (chat/Composer.tsx, chat/composer/Toolbar.tsx): .eva-composer-frame holds
- * the chips rows, .eva-composer-line (the field) and .eva-composer-toolbar, whose two groups are
- * .eva-composer-tools (attach, Modes, account) and .eva-composer-actions (context ring, model,
- * stop, send). How many lines the empty field shows per style is Composer.tsx's INPUT_ROWS.
+ * The composer's markup (chat/Composer.tsx, chat/composer/Toolbar.tsx, ComposerRow.tsx):
+ * .eva-composer-frame holds the chips rows, .eva-composer-line (the field) and
+ * .eva-composer-toolbar, whose two groups are .eva-composer-tools (attach) and
+ * .eva-composer-actions (model, stop, send). .eva-composer-row follows the frame. How many lines
+ * the empty field shows per style is Composer.tsx's INPUT_ROWS.
  */
 
 @scope ([data-look-scope]) to (:scope [data-look-scope]) {
@@ -24,12 +26,12 @@
   }
 
   /*
-   * Pill: one rounded bar floating over the chat. Attach and Modes on the left, the field in the
-   * middle, model and a round accent send on the right; the context ring sits under the bar's
-   * right end. The toolbar's groups join the frame's grid (display: contents), chips span it.
+   * Pill: one rounded bar floating over the chat. Attach on the left, the field in the middle,
+   * model and a round accent send on the right. The toolbar's groups join the frame's grid
+   * (display: contents), chips span it; the row under the bar starts inside its rounded ends.
    */
-  :scope[data-look-input='pill'] .eva-composer {
-    padding-bottom: calc(var(--mantine-spacing-xl) * 1.5);
+  :scope[data-look-input='pill'] .eva-composer-row {
+    padding-inline: var(--mantine-spacing-sm);
   }
   :scope[data-look-input='pill'] .eva-composer-frame {
     display: grid;
@@ -105,12 +107,6 @@
     height: calc(var(--eva-font-size) * 2.25);
     margin-left: 0;
   }
-  /* The context ring under the bar's right end, below the send button. */
-  :scope[data-look-input='pill'] .eva-context-ring {
-    position: absolute;
-    top: calc(100% + var(--eva-font-size) * 0.4);
-    right: calc(var(--eva-tile-md) * 0.5);
-  }
   /* The ask card tucks behind the bar: its sides start clear of the bar's rounder corners. */
   :scope[data-look-input='pill'] .eva-stack {
     width: calc(100% - var(--eva-space-native-lg) * 2 - var(--eva-tile-md) * 2.5);
@@ -119,8 +115,9 @@
 
   /*
    * Minimal: no box, the field on a hairline underline that takes the accent while it is focused.
-   * The controls sit at the line's right end and show on hover, focus, while there is text, a
-   * chip, a reply running or an open menu; otherwise only the words and the line show.
+   * The controls sit at the line's right end, the row under the line, and both show on hover,
+   * focus, while there is text, a chip, a reply running or an open menu; otherwise only the words
+   * and the line show.
    */
   :scope[data-look-input='minimal'] .eva-composer-frame {
     display: grid;
@@ -152,6 +149,11 @@
   :scope[data-look-input='minimal'] .eva-composer-computer {
     margin: calc(var(--mantine-spacing-xs) * 0.6) calc(var(--mantine-spacing-xs) / 2) 0 0;
   }
+  :scope[data-look-input='minimal'] .eva-composer-row {
+    padding-inline: 0;
+    opacity: 0;
+    transition: opacity var(--relay-motion-fast, 120ms) ease-out;
+  }
   :scope[data-look-input='minimal'] .eva-composer-toolbar {
     flex: none;
     flex-wrap: nowrap;
@@ -172,6 +174,17 @@
       :has([data-testid='composer-stop'])
     )
     .eva-composer-toolbar {
+    opacity: 1;
+  }
+  :scope[data-look-input='minimal']
+    .eva-composer:is(
+      :hover,
+      :focus-within,
+      :has(.eva-composer-input:not(:placeholder-shown)),
+      :has(.eva-composer-chips, .eva-composer-computer, [aria-expanded='true']),
+      :has([data-testid='composer-stop'])
+    )
+    > .eva-composer-row {
     opacity: 1;
   }
   /* No frame for the ask card to tuck behind: it stops at the composer's top, its own card. (The
@@ -241,6 +254,10 @@
   :scope[data-look-input='bracketed'] .eva-composer-frame:focus-within {
     border-color: color-mix(in srgb, var(--mantine-primary-color-filled) 45%, transparent);
   }
+  /* The row clears the corner brackets, which reach past the frame. */
+  :scope[data-look-input='bracketed'] .eva-composer:has(> .eva-composer-row) {
+    gap: var(--mantine-spacing-xs);
+  }
   :scope[data-look-input='bracketed'] :is(.eva-composer-round, .eva-composer-chip) {
     border-radius: 2px;
   }
@@ -249,11 +266,13 @@
   }
 }
 
-html[data-eva-motion='off'] [data-look-input] :is(.eva-composer-frame, .eva-composer-toolbar) {
+html[data-eva-motion='off']
+  [data-look-input]
+  :is(.eva-composer-frame, .eva-composer-toolbar, .eva-composer-row) {
   transition: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  [data-look-input] :is(.eva-composer-frame, .eva-composer-toolbar) {
+  [data-look-input] :is(.eva-composer-frame, .eva-composer-toolbar, .eva-composer-row) {
     transition: none;
   }
 }

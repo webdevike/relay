@@ -60,7 +60,7 @@ vi.mock('../../ipc', () => ({
 }))
 
 import { Composer } from '../Composer'
-import { ContextRing, contextLabel } from './ContextRing'
+import { ContextRing, contextLabel, contextNumbers } from './ContextRing'
 import { chatStore } from '../chat-store'
 import { resetSettingsForTest } from '../../settings/settings-store'
 import { dispatchChord } from '../../hotkeys/router'
@@ -101,10 +101,16 @@ describe('ContextRing', () => {
       </MantineProvider>,
     )
 
-  it('42000 of 200000 reads 21% with the accent arc', () => {
+  it('42000 of 200000 reads 21% with the accent arc, and a click shows the numbers', async () => {
     const { container } = ring(42000, 200000)
-    expect(screen.getByTestId('composer-context')).toHaveAttribute('aria-label', 'Context 21% used')
+    const button = screen.getByTestId('composer-context')
+    expect(button).toHaveAttribute('aria-label', 'Context 21% used')
+    expect(button).toHaveTextContent('21%')
     expect(arc(container)).toBe('var(--eva-c-primary-background)')
+    await userEvent.setup().click(button)
+    expect(await screen.findByTestId('composer-context-details')).toHaveTextContent(
+      '42,000 of 200,000 tokens, 158,000 left',
+    )
   })
   it('85% is warning and 96% is danger', () => {
     const w = ring(85, 100)
@@ -115,6 +121,7 @@ describe('ContextRing', () => {
   })
   it('an unknown window shows the token count, no reading says Unavailable and never 0%', () => {
     expect(contextLabel(5000, null)).toBe('Context 5,000 tokens used')
+    expect(contextNumbers(5000, null)).toBe('5,000 tokens used')
     expect(contextLabel(null, null)).toBe('Unavailable')
     expect(contextLabel(null, 200000)).toBe('Unavailable')
     expect(contextLabel(0, 200000)).toBe('Context 0% used')
@@ -128,6 +135,19 @@ describe('Composer toolbar', () => {
     wrap()
     await screen.findByTestId('composer-model')
     expect(screen.queryByTestId('composer-account')).toBeNull()
+  })
+
+  it('the bar holds attach, model and send; Modes, account and context sit in the row below', async () => {
+    open(1, 100)
+    wrap()
+    await screen.findByTestId('composer-account')
+    const bar = document.querySelector('.eva-composer-frame') as HTMLElement
+    const row = screen.getByTestId('composer-row')
+    for (const id of ['composer-model', 'composer-send'])
+      expect(bar).toContainElement(screen.getByTestId(id))
+    expect(bar).toContainElement(screen.getByRole('button', { name: 'Attach image' }))
+    for (const id of ['composer-modes', 'composer-account', 'composer-context'])
+      expect(row).toContainElement(screen.getByTestId(id))
   })
 
   it("an assistant's thread has no model or thinking picker (its avatar menu holds them)", async () => {

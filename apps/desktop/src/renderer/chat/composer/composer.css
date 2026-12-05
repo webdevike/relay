@@ -134,13 +134,51 @@
   line-height: var(--eva-lh-label);
   color: var(--eva-danger);
 }
+/*
+ * The quiet row under the bar (ComposerRow): Modes and the account at the left, the context ring
+ * at the right. No surface of its own; it sits closer to the bar than the composer's other gaps
+ * and lines its controls up with the bar's attach and send.
+ */
+.eva-composer:has(> .eva-composer-row) {
+  gap: calc(var(--mantine-spacing-xs) / 2);
+  padding-bottom: var(--mantine-spacing-xs);
+}
+.eva-composer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--mantine-spacing-xs);
+  min-height: var(--eva-kit-control-sm);
+  padding-inline: var(--mantine-spacing-xs);
+  color: var(--eva-text-dim);
+}
+.eva-composer-row-group {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--mantine-spacing-xs) / 2);
+  min-width: 0;
+}
 .eva-context-ring {
+  flex: none;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
+  gap: calc(var(--mantine-spacing-xs) / 2);
+  height: var(--eva-kit-control-sm);
+  padding-inline: calc(var(--mantine-spacing-xs) / 2);
+  border-radius: var(--eva-radius);
+  color: var(--eva-text-dim);
+  font-size: var(--eva-fz-label);
+  line-height: 1;
   font-variant-numeric: tabular-nums;
+}
+.eva-context-ring:hover,
+.eva-context-ring[aria-expanded='true'] {
+  background: var(--eva-hover);
+  color: var(--eva-text);
+}
+.eva-context-ring svg {
+  display: block;
+  flex: none;
 }
 /* The `/` menu floats just above the composer frame. */
 .eva-slash-menu {

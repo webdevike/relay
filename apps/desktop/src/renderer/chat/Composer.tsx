@@ -35,7 +35,7 @@ import { useLaunchState } from './composer/useLaunchState'
 import { SlashMenu, type MenuRow } from './composer/SlashMenu'
 import { ComputerChip } from './composer/ComputerChip'
 import { MentionBackdrop } from './composer/MentionBackdrop'
-import { ModesButton } from './composer/ModesButton'
+import { ComposerRow } from './composer/ComposerRow'
 import { setChatModes, useChatModes } from './composer/modes-store'
 import {
   atQueryAt,
@@ -579,10 +579,9 @@ export function Composer({
         >
           <IconPlus size="calc(var(--eva-font-size) * .875)" />
         </ActionIcon>
-        <ModesButton modes={modes} onChange={onModes} />
       </>
     ),
-    [disabled, imagesBlocked, modes, onModes],
+    [disabled, imagesBlocked],
   )
   const actions = useMemo(
     () => (
@@ -836,6 +835,13 @@ export function Composer({
           {actions}
         </Toolbar>
       </div>
+      <ComposerRow
+        paneId={paneId}
+        disabled={disabled}
+        launch={launch}
+        modes={modes}
+        onModes={onModes}
+      />
       {writer}
       {notice ? (
         <div className="eva-composer-notice" role="status">

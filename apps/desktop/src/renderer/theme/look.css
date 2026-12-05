@@ -178,6 +178,14 @@ html[data-eva-motion='off'] :is(.relay-backdrop-art, .relay-backdrop-dim) {
   :scope[data-look-surface='glass'] .eva-context-ring circle:first-child {
     stroke: var(--relay-panel-border);
   }
+  /* The row under the composer sits on the art itself, past the chat's backdrop and the bar's
+     tint: full ink with a soft halo of the scheme's body keeps it legible without a surface. */
+  :scope[data-look-backdrop] .eva-composer-row {
+    --eva-text-dim: var(--eva-text);
+    filter: drop-shadow(0 0 1px var(--relay-footer, var(--eva-bg)))
+      drop-shadow(0 0 2px var(--relay-footer, var(--eva-bg)))
+      drop-shadow(0 0 6px var(--relay-footer, var(--eva-bg)));
+  }
   /*
    * The chat on a glass card: the header keeps one line, the notch's outline continuing it. The
    * notch is clear glass, so the header's line runs only beside it (two segments ending where the
