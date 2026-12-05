@@ -171,10 +171,12 @@
 /* The look's motion level, scoped like look.css: a preview window drawn with another look (its
    own [data-look-scope]) moves by its own level, not the window's. */
 @scope ([data-look-scope]) to (:scope [data-look-scope]) {
-  /* Entrances under a motion level: a step joining a live run, and a fresh row in the chat. */
+  /* Entrances under a motion level: a step joining a live run, and a fresh row in the chat. Filled
+     only before they play: a row left holding its finished opacity animation is a backdrop root,
+     and the glass bubbles and tool rows in it would stop blurring. */
   :scope[data-look-motion] .relay-activity-step[data-fresh],
   :scope[data-look-motion] .eva-row[data-fresh] > .eva-row-inner {
-    animation: relay-enter var(--relay-motion-base) var(--relay-motion-ease) both;
+    animation: relay-enter var(--relay-motion-base) var(--relay-motion-ease) backwards;
   }
   /* Streaming: the header's live dot breathes. */
   :scope[data-look-motion]:not([data-look-motion='off']) .eva-streaming-dot {
