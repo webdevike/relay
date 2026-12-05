@@ -52,9 +52,12 @@
   }
 }
 
+/* `backwards`, not `both`: once played nothing holds on. A finished opacity animation left filling
+   keeps the sidebar a backdrop root, so the glass panel inside it blurs nothing and the art shows
+   through it sharp (theme/look.css). It ends at opacity 1, as without it. */
 .eva-cue-sidebar {
   animation: eva-fade var(--eva-cue-sidebar-duration) var(--eva-ease-out-cubic)
-    calc(var(--eva-cue-sidebar-delay)) both;
+    calc(var(--eva-cue-sidebar-delay)) backwards;
 }
 
 .eva-cue-hero {
