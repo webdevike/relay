@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { ActionIcon, Textarea } from '@mantine/core'
 import { IconArrowUp } from '@tabler/icons-react'
 import { roomIsLive } from '@evaos/contract'
@@ -41,6 +41,14 @@ export function RoomComposer({ room }: { room: Room }) {
   const [hidden, setHidden] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const field = useRef<HTMLTextAreaElement>(null)
+  // Set with the new text and applied as soon as it commits: a caret placed on the next frame
+  // instead lands after the first keys typed past a chip and sends the rest of them before those.
+  const pendingCaret = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    if (pendingCaret.current === null) return
+    field.current?.setSelectionRange(pendingCaret.current, pendingCaret.current)
+    pendingCaret.current = null
+  })
   // A paused room takes posts too: they are answered once it resumes.
   const open = room.kind === 'chat' || roomIsLive(room.phase) || room.phase === 'paused'
   const registry = useAssistants((s) => s.data?.agents)
@@ -85,11 +93,8 @@ export function RoomComposer({ room }: { room: Room }) {
     if (!query || item?.kind !== 'agent') return
     const next = insertAgent(text, caret, query, item.name)
     edit(next.text, next.caret)
-    const el = field.current
-    if (el) {
-      el.focus()
-      requestAnimationFrame(() => el.setSelectionRange(next.caret, next.caret))
-    }
+    pendingCaret.current = next.caret
+    field.current?.focus()
   }
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>): void => {
     if (rows.length > 0) {
