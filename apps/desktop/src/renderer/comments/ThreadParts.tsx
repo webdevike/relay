@@ -3,7 +3,7 @@
  * comments: faces, the message list and the reply field with its `@` agent menu.
  */
 import { Button, Textarea } from '@mantine/core'
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import type { ThreadMsg } from '@relay/canvas-live/threads'
 import {
   activeMention,
@@ -97,6 +97,14 @@ export function Composer({
   const [picked, setPicked] = useState(0)
   const [dismissed, setDismissed] = useState<string | null>(null)
   const field = useRef<HTMLTextAreaElement>(null)
+  // Set with the new text and applied as soon as it commits: a caret placed on the next frame
+  // instead lands after the first keys typed past a mention and sends the rest of them before those.
+  const pendingCaret = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    if (pendingCaret.current === null) return
+    field.current?.setSelectionRange(pendingCaret.current, pendingCaret.current)
+    pendingCaret.current = null
+  })
   const active = activeMention(text, Math.min(caret, text.length))
   const options = active === null ? [] : suggest(active.query, mentionables)
   const open =
@@ -108,10 +116,8 @@ export function Composer({
     const next = insertMention(text, active, candidate)
     setText(next.text)
     setCaret(next.caret)
-    requestAnimationFrame(() => {
-      field.current?.focus()
-      field.current?.setSelectionRange(next.caret, next.caret)
-    })
+    pendingCaret.current = next.caret
+    field.current?.focus()
   }
   const submit = async (): Promise<void> => {
     const body = text.trim()
