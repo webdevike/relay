@@ -76,6 +76,19 @@ describe('watchTrees', () => {
     expect(seen).toContain(path.join(later, 'x.jsonl'))
   })
 
+  it('reports a change to the root folder itself as the root, not a child named after it', async () => {
+    // FSEvents names the watched folder's own events by its basename, like a child's; the
+    // experiments watch read that as an experiment called after the folder.
+    const seen: string[] = []
+    watch = watchTrees([dir], (p) => seen.push(p), { depth: 1, label: 'test' })
+    await settle()
+    fs.chmodSync(dir, 0o700)
+    await until(() => seen.length > 0, 1500)
+    await settle()
+    expect(seen).toContain(dir)
+    expect(seen).not.toContain(path.join(dir, path.basename(dir)))
+  })
+
   it('reports a single file replaced by an atomic rename', async () => {
     const file = path.join(dir, 'todos.md')
     fs.writeFileSync(file, 'a')

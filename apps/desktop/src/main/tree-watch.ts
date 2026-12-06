@@ -83,10 +83,12 @@ function watchRoot(root: string, onPath: (p: string) => void, opts: TreeWatchOpt
     }
     try {
       if (st.isDirectory()) {
+        const self = path.basename(root)
         watcher = fs.watch(root, { recursive: opts.depth > 0 }, (event, name) => {
           const rel = name?.toString() ?? ''
-          if (rel === '' || rel.split(path.sep).length <= opts.depth + 1)
-            emit(rel === '' ? root : path.join(root, rel))
+          // FSEvents names the root's own events by its basename, as if a child had that name.
+          if (rel === '' || (rel === self && !fs.existsSync(path.join(root, rel)))) emit(root)
+          else if (rel.split(path.sep).length <= opts.depth + 1) emit(path.join(root, rel))
           // The root itself renamed or deleted: wait for it to come back.
           if (event === 'rename' && !fs.existsSync(root)) waitForRoot()
         })
