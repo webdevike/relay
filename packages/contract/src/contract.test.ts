@@ -323,6 +323,7 @@ describe('contract', () => {
   it('includes every Phase 3 channel', () => {
     for (const ch of [
       'eva.dashboard',
+      'eva.blockers',
       'eva.workspace',
       'eva.workspace.openFile',
       'eva.todo.preview',

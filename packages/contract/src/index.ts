@@ -241,6 +241,8 @@ export {
   type WorkspaceSummary,
   type OpenTodoDto,
   type DashboardPayload,
+  BlockersFileSchema,
+  type BlockersFile,
   type WorkspaceDetail,
 } from './eva'
 export { type JobSummaryDto, type JobSettingsDto } from './jobs'

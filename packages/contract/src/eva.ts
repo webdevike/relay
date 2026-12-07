@@ -42,6 +42,39 @@ export const OpenTodoSchema = z.object({
   added: Day.nullable(),
 })
 
+/** work/eva/agents/astra/blockers.json, written by jobs/astra-auto-work/scripts/blockers.ts. */
+export const BlockersFileSchema = z.object({
+  generatedAt: z.string().max(40),
+  rows: z
+    .array(
+      z.object({
+        key: z.string().max(40),
+        title: z.string().max(500),
+        url: z.string().max(1000),
+        flag: z.string().max(500).nullable(),
+        pr: z.string().max(1000).nullable(),
+        shippedAt: z.string().max(40).nullable(),
+        blockers: z
+          .array(
+            z.object({
+              key: z.string().max(40),
+              title: z.string().max(500),
+              state: z.string().max(100),
+              owner: z.string().max(200).nullable(),
+            }),
+          )
+          .max(50),
+        move: z.object({
+          kind: z.enum(['do', 'standup', 'dm']),
+          text: z.string().max(1000),
+          who: z.string().max(200).nullable(),
+        }),
+      }),
+    )
+    .max(100),
+})
+export type BlockersFile = z.infer<typeof BlockersFileSchema>
+
 export const DashboardSchema = z.object({
   today: Day,
   generatedAt: z.number().int(),
@@ -85,6 +118,11 @@ export const evaInvoke = {
   'eva.dashboard': {
     input: z.object({}).strict(),
     output: DashboardSchema,
+  },
+  // Astra's blockers card data; null when the file is missing or does not parse.
+  'eva.blockers': {
+    input: z.object({}).strict(),
+    output: BlockersFileSchema.nullable(),
   },
   'eva.workspace': {
     input: z.object({ id: WsId }).strict(),

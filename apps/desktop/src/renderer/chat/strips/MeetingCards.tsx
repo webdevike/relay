@@ -1,8 +1,8 @@
 import './meeting-cards.css'
-import { useMemo } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import { MEETING_STAGE_LABEL, meetingCardsFor, meetingClock } from '@relay/protocol'
 import { placeOf } from '@evaos/shell-core'
-import type { Recording } from '@evaos/contract'
+import type { BlockersFile, Recording } from '@evaos/contract'
 import { AgentFace } from '../../browser/AgentCaption'
 import { agentOf, useAssistants } from '../../assistants/assistants-store'
 import { clockLabel } from '../../context/format'
@@ -12,10 +12,87 @@ import {
   useMeetingsSurface,
   useTicker,
 } from '../../meetings/meetings-store'
+import { invoke } from '../../ipc'
 import { navigateTo } from '../../tabs/tabs-store'
 import { openMeetingTab } from '../../tiling/tiling-store'
 import { useDismissedIds } from '../status-card/dismissed-cards'
 import { StatusCard } from '../status-card/StatusCard'
+import {
+  blockerRows,
+  blockersCardId,
+  blockersLine,
+  isStandupTitle,
+  type BlockerRowView,
+} from './blockers-card'
+
+const BLOCKERS_POLL_MS = 30_000
+
+/** Astra's blockers file, read once the SCRUM is live and again every 30 s (the scan rewrites it). */
+function useBlockers(active: boolean): BlockersFile | null {
+  const [file, setFile] = useState<BlockersFile | null>(null)
+  useEffect(() => {
+    if (!active) return
+    let gone = false
+    const load = (): void => {
+      void invoke('eva.blockers', {}).then((r) => {
+        if (!gone) setFile(r.ok ? r.value : null)
+      })
+    }
+    load()
+    const timer = setInterval(load, BLOCKERS_POLL_MS)
+    return () => {
+      gone = true
+      clearInterval(timer)
+    }
+  }, [active])
+  return file
+}
+
+function BlockersCard({ id, rows }: { id: string; rows: BlockerRowView[] }) {
+  const [open, setOpen] = useState(true)
+  const line = blockersLine(rows.length)
+  return (
+    <StatusCard
+      id={id}
+      testId="blockers-card"
+      label={open ? 'Hide the blockers' : 'Show the blockers'}
+      line={line}
+      lineTitle={line}
+      open={open}
+      onOpenChange={setOpen}
+      details={
+        <div className="eva-blockers-rows">
+          {rows.map((row) => (
+            <div key={row.key} className="eva-blockers-row" data-testid="blockers-row">
+              {row.url ? (
+                <a
+                  className="eva-blockers-head"
+                  href={row.url}
+                  onClick={(e) => {
+                    e.preventDefault()
+                    void invoke('artifacts.openExternal', { url: row.url! })
+                  }}
+                >
+                  {row.head}
+                </a>
+              ) : (
+                <span className="eva-blockers-head">{row.head}</span>
+              )}
+              {row.blockers.map((b) => (
+                <div key={b} className="eva-blockers-blocker" data-testid="blockers-blocker">
+                  {b}
+                </div>
+              ))}
+              <div className="eva-blockers-move" data-testid="blockers-move">
+                <span className="eva-blockers-kind">{row.label}</span> {row.move}
+              </div>
+            </div>
+          ))}
+        </div>
+      }
+    />
+  )
+}
 
 /** A meeting card's id: the live card and the ended one are different cards. */
 export const meetingCardId = (r: Pick<Recording, 'id'>, live: boolean): string =>
@@ -53,6 +130,10 @@ export function MeetingCards({ agent }: { agent: string }) {
       ),
     [recordings, agent, now, dismissed],
   )
+  const standup =
+    agent === 'astra' && cards.some((c) => c.live && isStandupTitle(recordingTitle(c.recording)))
+  const blockers = useBlockers(standup)
+  const rows = useMemo(() => (standup ? blockerRows(blockers) : null), [standup, blockers])
   if (cards.length === 0) return null
   const face = <AgentFace agent={{ id: agent, name }} size="s" />
   return (
@@ -62,23 +143,27 @@ export function MeetingCards({ agent }: { agent: string }) {
         if (live) {
           const line = `Meeting in progress · ${title}`
           return (
-            <StatusCard
-              key={r.id}
-              id={meetingCardId(r, true)}
-              testId="meeting-card"
-              label="Open the meeting"
-              lead={face}
-              line={
-                <>
-                  <span className="eva-meeting-dot" role="img" aria-label="Live" />
-                  Meeting in progress <span className="eva-meeting-title">· {title}</span>
-                </>
-              }
-              lineTitle={line}
-              meta={<span data-testid="meeting-elapsed">{meetingClock(now - r.startedAt)}</span>}
-              dismissible={false}
-              onOpen={() => openMeetingTab(r.id)}
-            />
+            <Fragment key={r.id}>
+              <StatusCard
+                id={meetingCardId(r, true)}
+                testId="meeting-card"
+                label="Open the meeting"
+                lead={face}
+                line={
+                  <>
+                    <span className="eva-meeting-dot" role="img" aria-label="Live" />
+                    Meeting in progress <span className="eva-meeting-title">· {title}</span>
+                  </>
+                }
+                lineTitle={line}
+                meta={<span data-testid="meeting-elapsed">{meetingClock(now - r.startedAt)}</span>}
+                dismissible={false}
+                onOpen={() => openMeetingTab(r.id)}
+              />
+              {rows && agent === 'astra' && isStandupTitle(title) ? (
+                <BlockersCard id={blockersCardId(r.id)} rows={rows} />
+              ) : null}
+            </Fragment>
           )
         }
         const line = endedLine(r)
