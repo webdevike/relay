@@ -1612,6 +1612,20 @@ export default function relayBridge(pi: ExtensionAPI): void {
     }
   };
 
+  // The object that owns omp's dialog method `key`: the Proxy over omp's real UI. Its own method
+  // reads the real one late and assigning through it replaces the real one. Up to omp 19.4.7 ctx.ui
+  // is that Proxy; since 19.4.8 each extension gets its own ui object with the Proxy as prototype,
+  // where an assignment only shadows the method for this extension and the tools never see it.
+  const dialogHost = (
+    ui: ExtensionContext["ui"],
+    key: "formDialog" | "select",
+  ): ExtensionContext["ui"] | null => {
+    let host: object | null = ui;
+    while (host !== null && Object.getOwnPropertyDescriptor(host, key) === undefined)
+      host = Object.getPrototypeOf(host) as object | null;
+    return host as ExtensionContext["ui"] | null;
+  };
+
   // Wrap ctx.ui.askDialog so omp's `ask` tool reaches both surfaces: the questions go out to the
   // phone as an ask.request while the ORIGINAL dialog still opens in the TUI. Whichever answers
   // first wins the race; if the phone won, ESC is fed to stdin to dismiss the still-open terminal
@@ -1675,7 +1689,8 @@ export default function relayBridge(pi: ExtensionAPI): void {
   // his message instead of being cancelled. Read off the target like select (see wrapApprovalDialog).
   type FormDialog = NonNullable<ExtensionContext["ui"]["formDialog"]>;
   const wrapFormDialog = (context: ExtensionContext): void => {
-    const ui = context.ui;
+    const ui = dialogHost(context.ui, "formDialog");
+    if (ui === null) return;
     const original = Object.getOwnPropertyDescriptor(ui, "formDialog")?.value as
       FormDialog | undefined;
     if (typeof original !== "function" || original === installedFormDialog) return;
@@ -1743,11 +1758,11 @@ export default function relayBridge(pi: ExtensionAPI): void {
   // wins; if a device won, the terminal selector is closed through its abort signal and omp is
   // handed "Approve" or "Deny" exactly as if it had been picked there. Every other select passes through.
   //
-  // ctx.ui is a Proxy over omp's real UI whose own `select` reads the real one late; assigning
-  // through it replaces the real one. So the function to wrap is read off the target (the
-  // descriptor), not through the proxy, or the proxy's select would call the wrapper again forever.
+  // The function to wrap is read off the Proxy's target (the descriptor, see dialogHost), not
+  // through the Proxy, or the Proxy's select would call the wrapper again forever.
   const wrapApprovalDialog = (context: ExtensionContext): void => {
-    const ui = context.ui;
+    const ui = dialogHost(context.ui, "select");
+    if (ui === null) return;
     const original = Object.getOwnPropertyDescriptor(ui, "select")?.value as
       ExtensionContext["ui"]["select"] | undefined;
     if (typeof original !== "function" || original === installedSelect) return;
