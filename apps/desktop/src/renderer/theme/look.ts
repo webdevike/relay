@@ -16,7 +16,7 @@ import {
 import type { ColorScheme, SemanticColors } from '@relay/widget-runtime/theme'
 import { ANIM_SCENES } from './anim'
 import { mixHex, readableToward, worstBacking } from './readable'
-import { WALLPAPERS } from './wallpapers'
+import { WALLPAPERS, wallpaperFor } from './wallpapers'
 
 /**
  * The shell look: what sits behind the window (background art and its effect), how the shell's
@@ -723,10 +723,12 @@ export function applyLook(
 }
 
 /**
- * The picture the look shows, as a URL an <img> loads: a bundled picture from the app, his own
- * copies through relay-media. Null for a bundled id that no longer ships.
+ * The picture the look shows under a scheme, as a URL an <img> loads: a bundled picture from the
+ * app (its day under a light scheme when it ships one), his own copies through relay-media. Null
+ * for a bundled id that no longer ships.
  */
-export function imageUrl(image: string): string | null {
-  if (image.startsWith('still:')) return WALLPAPERS.find((s) => s.value === image)?.url ?? null
-  return `relay-media://media/?src=${encodeURIComponent(image)}`
+export function imageUrl(image: string, scheme: ColorScheme): string | null {
+  if (!image.startsWith('still:')) return `relay-media://media/?src=${encodeURIComponent(image)}`
+  const wallpaper = WALLPAPERS.find((s) => s.value === image)
+  return wallpaper ? wallpaperFor(wallpaper, scheme).url : null
 }

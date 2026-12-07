@@ -36,7 +36,7 @@ import {
   type InputStyle,
   type ShellLook,
 } from '../theme/look'
-import { WALLPAPERS } from '../theme/wallpapers'
+import { WALLPAPERS, wallpaperFor } from '../theme/wallpapers'
 import {
   commitLookPreview,
   previewLook,
@@ -293,9 +293,12 @@ function UsedByOption({ option }: { option: { value: string; label: string } }) 
 
 const WALLPAPER_BY_VALUE = new Map(WALLPAPERS.map((w) => [w.value as string, w]))
 
-/** A Picture option: the wallpaper's thumb, its name, and which Looks use it. */
+/** A Picture option: the wallpaper's thumb (by day under a light scheme), its name, and which
+ * Looks use it. */
 function PictureOption({ option }: { option: { value: string; label: string } }) {
-  const thumb = WALLPAPER_BY_VALUE.get(option.value)?.thumb
+  const scheme = useColorScheme()
+  const wallpaper = WALLPAPER_BY_VALUE.get(option.value)
+  const thumb = wallpaper ? wallpaperFor(wallpaper, scheme).thumb : undefined
   return (
     <Group gap="sm" wrap="nowrap" style={{ minWidth: 0 }}>
       {thumb ? (
@@ -335,6 +338,7 @@ function BackgroundControls({ look }: { look: Look }) {
     ...(own ? [{ group: 'Yours', items: [{ value: bg.image, label: 'Your picture' }] }] : []),
   ]
   const credit = WALLPAPER_BY_VALUE.get(bg.image)?.credit
+  const hasDay = WALLPAPER_BY_VALUE.get(bg.image)?.light !== undefined
   const choose = async (): Promise<void> => {
     const res = await invoke('theme.pickBackground', {})
     if (!res.ok) {
@@ -388,6 +392,11 @@ function BackgroundControls({ look }: { look: Look }) {
               >
                 {credit.text}
               </Anchor>
+            </Text>
+          ) : null}
+          {hasDay ? (
+            <Text size="xs" c="dimmed" data-testid="theme-look-picture-day">
+              Light mode shows it by day.
             </Text>
           ) : null}
           <Button

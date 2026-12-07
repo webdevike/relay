@@ -87,11 +87,11 @@ function loadImage(url: string): Promise<HTMLImageElement | null> {
   return p
 }
 
-/** The picture for an image background (bundled or his own), once loaded. */
-function usePicture(look: ShellLook): HTMLImageElement | null {
+/** The picture for an image background (bundled, by day under a light scheme, or his own). */
+function usePicture(look: ShellLook, scheme: ColorScheme): HTMLImageElement | null {
   const { kind, image } = look.background
   const [loaded, setLoaded] = useState<{ url: string; img: HTMLImageElement | null } | null>(null)
-  const url = kind === 'image' ? imageUrl(image) : null
+  const url = kind === 'image' ? imageUrl(image, scheme) : null
   useEffect(() => {
     if (!url) return
     let live = true
@@ -173,7 +173,7 @@ export function LookBackdrop({
   const host = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const size = useSettledSize(host)
-  const picture = usePicture(look)
+  const picture = usePicture(look, scheme)
   const withEffect = look.effect.kind !== 'none'
   // The app's motion setting and the system's reduced motion (assistants/motion-gate).
   const motionAllowed = useSyncExternalStore(onMotionGate, () => !motionOff())
@@ -199,7 +199,7 @@ export function LookBackdrop({
   const surface = look.surface.style === 'glass' ? look.surface.tint[scheme] : colors.body
   // The quietest words the look draws over its art (look.ts quietText).
   const quiet = quietText(look, scheme, colors)
-  const artKey = [lookKey, bg.image, colors.body, quiet, surface].join('|')
+  const artKey = [lookKey, bg.image, scheme, colors.body, colors.border, quiet, surface].join('|')
   const washKey = `${artKey}|${size ? `${Math.round(size.w / 200)}x${Math.round(size.h / 200)}` : ''}`
   const [measured, setMeasured] = useState<{ key: string; art: string; wash: Wash } | null>(null)
   const [drawn, setDrawn] = useState(false)
@@ -273,7 +273,7 @@ export function LookBackdrop({
           }
         }
       }
-      const fxColors = { accent, text: colors.text, body: colors.body }
+      const fxColors = { accent, text: colors.text, body: colors.body, border: colors.border }
       // Settings > Theme > Respect reduced motion, the system setting and the look's own Motion off.
       const motion = motionAllowed && look.motion.level !== 'off'
       const animLive = anim !== null && motion && bg.motion && anim.speed > 0
@@ -392,6 +392,7 @@ export function LookBackdrop({
     accent,
     colors.body,
     colors.text,
+    colors.border,
     quiet,
     surface,
     washKey,

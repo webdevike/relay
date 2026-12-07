@@ -3,10 +3,12 @@ import type { AnimPalette } from '../look'
 /**
  * An animated scene's palette: 2 to 8 colors from the quiet end (index 0, what most of the art
  * is) to the bright end (highlights, glyph heads, the moon).
- *
  * - `theme`: the theme's own colors, the page (body) color, through the accent, to the text
  *   color. The quiet end is always the page, in a light scheme too (a light picture with darker
- *   marks), so the art reads as that theme and its text stays readable over it.
+ *   marks), so the art reads as that theme and its text stays readable over it. A light scheme
+ *   steps from the page through its own border hue before the accent: a pale page soaked in the
+ *   accent reads as that accent's pastel (an orange theme's pond turns to sand), while the
+ *   border is the page's own deeper tone (the Koi Pond's jade), so the accent stays for the marks.
  * - `accent`: near black, through the accent, to near white (the effect pass's dither ramp).
  * - The rest: Clonk's colourway ramps, darkest first.
  */
@@ -55,6 +57,13 @@ export interface AnimColors {
   body: string
   text: string
   accent: string
+  border: string
+}
+
+/** WCAG relative luminance of a 0..1 sRGB color. */
+function luminance(c: Rgb): number {
+  const lin = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+  return 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2])
 }
 
 /** The palette as the shader's u_pal[8] (unused slots zero). */
@@ -67,9 +76,13 @@ export function animPalette(
   const accent = rgb(colors.accent) ?? [0.5, 0.5, 0.5]
   const body = rgb(colors.body)
   const text = rgb(colors.text)
+  const border = rgb(colors.border)
+  const light = body !== null && text !== null && luminance(body) > luminance(text)
   const stops: Rgb[] =
     palette === 'theme' && body && text
-      ? [body, accent, text]
+      ? light && border
+        ? [body, border, accent, text]
+        : [body, accent, text]
       : palette === 'theme' || palette === 'accent'
         ? [[0.04, 0.04, 0.04], accent, [0.97, 0.97, 0.97]]
         : COLOURWAYS[palette].map((c) => rgb(c)!)

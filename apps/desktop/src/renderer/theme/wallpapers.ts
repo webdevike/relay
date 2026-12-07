@@ -1,9 +1,16 @@
+import type { ColorScheme } from '@relay/widget-runtime/theme'
+
 /**
  * The pictures that ship with Relay (from work/relay-theme-art): 16 illustrations made for Relay
  * and 8 photos and paintings from Wikimedia Commons, each 2560x1440 JPEG plus a 384 px thumb.
  * Every file is its own asset: a thumb loads when the picker shows it, a full picture only when a
  * look shows it. `credit` is the attribution shown with the picture (the CC BY licences require
  * it; the public-domain and CC0 ones name their author too).
+ *
+ * A night picture can ship its day: `<slug>-day.jpg` beside it is the same painting repainted in
+ * daylight, and a light scheme shows that instead (`light`), as a dynamic desktop wallpaper does.
+ * Dark art under a light scheme could only be washed toward the page into fog; its day keeps the
+ * colour and asks the glass over it for little.
  */
 
 export interface Wallpaper {
@@ -13,6 +20,8 @@ export interface Wallpaper {
   group: 'Illustrated' | 'Photos & paintings'
   url: string
   thumb: string
+  /** The same picture by day, shown under a light scheme. */
+  light?: { url: string; thumb: string }
   credit?: { text: string; href: string }
 }
 
@@ -104,6 +113,12 @@ function asset(map: Record<string, string>, dir: string, slug: string): string {
   return url
 }
 
+/** The day picture of `slug`, when one ships. */
+function day(slug: string): Wallpaper['light'] {
+  const url = FULL[`../assets/looks/${slug}-day.jpg`]
+  return url ? { url, thumb: asset(THUMBS, 'thumbs/', `${slug}-day`) } : undefined
+}
+
 export const WALLPAPERS: Wallpaper[] = [
   ...ILLUSTRATED.map(([slug, label]) => ({
     value: `still:${slug}` as const,
@@ -111,6 +126,7 @@ export const WALLPAPERS: Wallpaper[] = [
     group: 'Illustrated' as const,
     url: asset(FULL, '', slug),
     thumb: asset(THUMBS, 'thumbs/', slug),
+    light: day(slug),
   })),
   ...CURATED.map(([slug, label, text, file]) => ({
     value: `still:${slug}` as const,
@@ -118,6 +134,15 @@ export const WALLPAPERS: Wallpaper[] = [
     group: 'Photos & paintings' as const,
     url: asset(FULL, '', slug),
     thumb: asset(THUMBS, 'thumbs/', slug),
+    light: day(slug),
     credit: { text, href: `${COMMONS}${file}` },
   })),
 ]
+
+/** The picture and thumb a scheme shows: its day under a light scheme when it has one. */
+export function wallpaperFor(
+  wallpaper: Wallpaper,
+  scheme: ColorScheme,
+): { url: string; thumb: string } {
+  return (scheme === 'light' && wallpaper.light) || wallpaper
+}

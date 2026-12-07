@@ -4,7 +4,10 @@
   width: 100%;
   height: 100%;
   box-sizing: border-box;
-  overflow: hidden;
+  /* Clip, not hidden: a hidden overflow still scrolls when focus or scrollIntoView reaches past
+     its edge (the track is two slots wide), and a floating card was left scrolled 12px sideways,
+     its rows against the card's left edge. */
+  overflow: clip;
   background: var(--relay-sidebar, var(--eva-chrome));
   backdrop-filter: var(--relay-sidebar-filter, none);
   color: var(--eva-chrome-text);
