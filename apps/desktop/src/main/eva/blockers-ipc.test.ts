@@ -15,7 +15,7 @@ const GOOD = {
       pr: 'https://github.com/eCardSystems/react-client-reports-app/pull/259',
       shippedAt: '2026-12-04T10:00:00.000Z',
       blockers: [{ key: 'ENG-7171', title: 'API', state: 'In Progress', owner: 'Todd' }],
-      move: { kind: 'standup', text: 'Ask when ENG-7171 lands', who: null },
+      move: { kind: 'standup', text: 'ENG-7171 has no owner', who: null },
     },
   ],
 }

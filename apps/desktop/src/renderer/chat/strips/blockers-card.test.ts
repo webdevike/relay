@@ -23,7 +23,7 @@ const FILE = BlockersFileSchema.parse({
         { key: 'ENG-7171', title: 'API', state: 'In Progress', owner: 'Todd' },
         { key: 'ENG-6910', title: 'Auth', state: 'Backlog', owner: null },
       ],
-      move: { kind: 'dm', text: 'Ask when it lands', who: 'Todd' },
+      move: { kind: 'dm', text: 'about ENG-7171 (In Progress)', who: 'Todd' },
     },
   ],
 })
@@ -48,7 +48,7 @@ describe('blockers card', () => {
       url: 'https://linear.app/ecard/issue/ENG-7479',
       blockers: ['ENG-7171 In Progress · Todd', 'ENG-6910 Backlog'],
       label: 'DM Todd',
-      move: 'Ask when it lands',
+      move: 'about ENG-7171 (In Progress)',
     })
   })
 

@@ -28,7 +28,7 @@ const FALLBACK = {
         { key: 'ENG-7171', title: 'Device revocation', state: 'In Review', owner: null },
         { key: 'ENG-6910', title: 'Device API', state: 'In Progress', owner: null },
       ],
-      move: { kind: 'standup', text: 'Ask who unblocks ENG-7171', who: null },
+      move: { kind: 'standup', text: 'ENG-7171 has no owner', who: null },
     },
   ],
 }
