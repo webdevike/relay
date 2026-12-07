@@ -14,6 +14,7 @@ const GOOD = {
       flag: 'ecs-platform-client.devices (dev on, stage/prod off)',
       pr: 'https://github.com/eCardSystems/react-client-reports-app/pull/259',
       shippedAt: '2026-12-04T10:00:00.000Z',
+      why: "Needs Bill's device revocation to land",
       blockers: [{ key: 'ENG-7171', title: 'API', state: 'In Progress', owner: 'Todd' }],
       move: { kind: 'standup', text: 'ENG-7171 has no owner', who: null },
     },

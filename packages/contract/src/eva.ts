@@ -54,6 +54,7 @@ export const BlockersFileSchema = z.object({
         flag: z.string().max(500).nullable(),
         pr: z.string().max(1000).nullable(),
         shippedAt: z.string().max(40).nullable(),
+        why: z.string().max(300),
         blockers: z
           .array(
             z.object({

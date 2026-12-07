@@ -12,6 +12,7 @@ const FILE = BlockersFileSchema.parse({
       flag: 'ecs-platform-client.devices (dev on, stage/prod off)',
       pr: null,
       shippedAt: null,
+      why: "Needs Todd's API to land",
       blockers: [
         { key: 'ENG-7171', title: 'API', state: 'In Progress', owner: 'Todd' },
         { key: 'ENG-6910', title: 'Auth', state: 'Backlog', owner: null },
@@ -34,11 +35,12 @@ describe('blockers card', () => {
     expect(blockersLine(3)).toBe('Blockers · 3')
   })
 
-  it('formats a row: ticket key and one plain "waiting on" line', () => {
+  it('formats a row: ticket key, the why phrase, and the first blocker as a link', () => {
     expect(rowView(FILE.rows[0]!)).toEqual({
       key: 'ENG-7479',
       url: 'https://linear.app/ecard/issue/ENG-7479',
-      why: 'waiting on ENG-7171 (Todd, In Progress), ENG-6910 (Backlog)',
+      why: "Needs Todd's API to land",
+      blocker: { key: 'ENG-7171', url: 'https://linear.app/ecard/issue/ENG-7171' },
     })
   })
 

@@ -25,6 +25,7 @@ const FALLBACK = {
       flag: 'ecs-platform-client.devices (dev on, stage/prod off)',
       pr: 'https://github.com/eCardSystems/react-client-reports-app/pull/259',
       shippedAt: null,
+      why: "Needs Bill's device revocation to land",
       blockers: [
         { key: 'ENG-7171', title: 'Device revocation', state: 'In Review', owner: null },
         { key: 'ENG-6910', title: 'Device API', state: 'In Progress', owner: null },
@@ -152,9 +153,7 @@ test('a live SCRUM shows the blockers card under the meeting card; it dismisses 
   await expect(rows).toHaveCount(file.rows.length)
   const first = file.rows[0]!
   await expect(rows.first()).toContainText(first.key)
-  await expect(rows.first().locator(sel('blockers-why'))).toContainText(
-    `waiting on ${first.blockers[0]!.key}`,
-  )
+  await expect(rows.first().locator(sel('blockers-why'))).toContainText(first.why)
   await proofShot(app, shell, 'blockers-card-light', { phase: 'final-2026-12-07' })
   await pickScheme(shell, 'dark')
   await proofShot(app, shell, 'blockers-card-dark', { phase: 'final-2026-12-07' })

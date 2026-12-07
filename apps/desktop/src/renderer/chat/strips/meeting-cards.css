@@ -81,3 +81,13 @@ a.eva-blockers-head:hover {
   color: var(--eva-text-dim);
   font-size: var(--eva-fz-label);
 }
+.eva-blockers-ref {
+  color: var(--eva-text-dim);
+  font-size: var(--eva-fz-label);
+  opacity: 0.7;
+  text-decoration: none;
+}
+a.eva-blockers-ref:hover {
+  color: var(--eva-accent);
+  opacity: 1;
+}

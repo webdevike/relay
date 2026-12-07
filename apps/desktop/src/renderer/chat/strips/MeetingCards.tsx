@@ -81,6 +81,21 @@ function BlockersCard({ id, rows }: { id: string; rows: BlockerRowView[] }) {
               <span className="eva-blockers-why" data-testid="blockers-why">
                 {row.why}
               </span>
+              {row.blocker &&
+                (row.blocker.url ? (
+                  <a
+                    className="eva-blockers-ref"
+                    href={row.blocker.url}
+                    onClick={(e) => {
+                      e.preventDefault()
+                      void invoke('artifacts.openExternal', { url: row.blocker!.url! })
+                    }}
+                  >
+                    {row.blocker.key}
+                  </a>
+                ) : (
+                  <span className="eva-blockers-ref">{row.blocker.key}</span>
+                ))}
             </div>
           ))}
         </div>
