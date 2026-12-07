@@ -7,7 +7,7 @@
 
 import type { AgentAskAnswer, AgentAskOption, AgentAskQuestion } from "@relay/protocol";
 
-/** The parts of omp's parsed form (`@oh-my-pi/pi-tui/html-form/parse` parseHtmlForm) the card reads. */
+/** The parts of omp's parsed form (`@oh-my-pi/pi-coding-agent/tools/html-form/parse` parseHtmlForm) the card reads. */
 export interface FormSpan {
   readonly text: string;
 }
@@ -37,7 +37,7 @@ export interface ParsedForm {
   readonly fields: readonly FormField[];
 }
 
-/** omp's form semantics (`@oh-my-pi/pi-tui/html-form/data`), so a card answer means what the same answer means in the terminal. */
+/** omp's form semantics (`@oh-my-pi/pi-coding-agent/tools/html-form/data`), so a card answer means what the same answer means in the terminal. */
 export interface FormHelpers {
   /** The question each field asks: its label, else the text or legend before it, else its name. */
   fieldQuestions(form: ParsedForm): ReadonlyMap<FormField, string>;

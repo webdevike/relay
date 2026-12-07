@@ -47,7 +47,7 @@ import type {
 import type { AgentAskAnswer, AgentAskQuestion } from "@relay/protocol";
 // Since omp 18.18.3 the ask tool opens one HTML <form> (ui.formDialog). omp's own parser and data
 // rules shape it into card questions and the card's answers back into form data (ask-form.ts).
-import { parseHtmlForm } from "@oh-my-pi/pi-tui/html-form/parse";
+import { parseHtmlForm } from "@oh-my-pi/pi-coding-agent/tools/html-form/parse";
 import {
   choiceValue,
   defaultFormData,
@@ -55,7 +55,7 @@ import {
   fieldQuestions,
   isArrayChoice,
   textValue,
-} from "@oh-my-pi/pi-tui/html-form/data";
+} from "@oh-my-pi/pi-coding-agent/tools/html-form/data";
 import { formAsk, type FormHelpers } from "../src/agents/ask-form";
 // Shared with the host's assistant service: omp's session transcript read into inbox rows. Imported
 // by relative path (this file is symlinked into omp's extensions dir, and bun resolves the real path).
