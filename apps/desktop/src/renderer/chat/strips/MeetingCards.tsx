@@ -24,6 +24,7 @@ import {
   isStandupTitle,
   type BlockerRowView,
 } from './blockers-card'
+import { BLOCKERS_VARIANTS, BlockersBody, type BlockersVariant } from './BlockersVariants'
 
 const BLOCKERS_POLL_MS = 30_000
 
@@ -50,6 +51,8 @@ function useBlockers(active: boolean): BlockersFile | null {
 
 function BlockersCard({ id, rows }: { id: string; rows: BlockerRowView[] }) {
   const [open, setOpen] = useState(true)
+  // Dev toggle for the 2026-12-07 layout options; the default stays the current rows.
+  const [variant, setVariant] = useState<BlockersVariant>('rows')
   const line = blockersLine(rows.length)
   return (
     <StatusCard
@@ -61,34 +64,22 @@ function BlockersCard({ id, rows }: { id: string; rows: BlockerRowView[] }) {
       open={open}
       onOpenChange={setOpen}
       details={
-        <div className="eva-blockers-rows">
-          {rows.map((row) => (
-            <div key={row.key} className="eva-blockers-row" data-testid="blockers-row">
-              {row.url ? (
-                <a
-                  className="eva-blockers-head"
-                  href={row.url}
-                  onClick={(e) => {
-                    e.preventDefault()
-                    void invoke('artifacts.openExternal', { url: row.url! })
-                  }}
-                >
-                  {row.head}
-                </a>
-              ) : (
-                <span className="eva-blockers-head">{row.head}</span>
-              )}
-              {row.blockers.map((b) => (
-                <div key={b} className="eva-blockers-blocker" data-testid="blockers-blocker">
-                  {b}
-                </div>
-              ))}
-              <div className="eva-blockers-move" data-testid="blockers-move">
-                <span className="eva-blockers-kind">{row.label}</span> {row.move}
-              </div>
-            </div>
-          ))}
-        </div>
+        <>
+          <div className="eva-blockers-variants" data-testid="blockers-variants">
+            {BLOCKERS_VARIANTS.map((v) => (
+              <button
+                key={v.id}
+                type="button"
+                data-active={v.id === variant}
+                data-testid={`blockers-variant-${v.id}`}
+                onClick={() => setVariant(v.id)}
+              >
+                {v.label}
+              </button>
+            ))}
+          </div>
+          <BlockersBody variant={variant} rows={rows} />
+        </>
       }
     />
   )
