@@ -1,12 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { BlockersFileSchema } from '@evaos/contract'
-import {
-  blockerRows,
-  blockersCardId,
-  blockersLine,
-  isStandupTitle,
-  rowView,
-} from './blockers-card'
+import { blockerRows, blockersCardId, blockersLine, isStandupTitle, rowView } from './blockers-card'
 
 const FILE = BlockersFileSchema.parse({
   generatedAt: '2026-12-07T14:00:00.000Z',
