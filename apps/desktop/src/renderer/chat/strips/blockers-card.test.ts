@@ -5,7 +5,6 @@ import {
   blockersCardId,
   blockersLine,
   isStandupTitle,
-  moveLabel,
   rowView,
 } from './blockers-card'
 
@@ -41,21 +40,15 @@ describe('blockers card', () => {
     expect(blockersLine(3)).toBe('Blockers · 3')
   })
 
-  it('formats a row: ticket, blockers as "KEY state · owner", move label and text', () => {
+  it('formats a row: ticket key and one plain "waiting on" line', () => {
     expect(rowView(FILE.rows[0]!)).toEqual({
       key: 'ENG-7479',
-      head: 'ENG-7479 [FE] [devices] Device flags',
       url: 'https://linear.app/ecard/issue/ENG-7479',
-      blockers: ['ENG-7171 In Progress · Todd', 'ENG-6910 Backlog'],
-      label: 'DM Todd',
-      move: 'about ENG-7171 (In Progress)',
+      why: 'waiting on ENG-7171 (Todd, In Progress), ENG-6910 (Backlog)',
     })
   })
 
-  it('labels the three moves and refuses a non-http url', () => {
-    expect(moveLabel({ kind: 'do', text: '', who: null })).toBe('Do it')
-    expect(moveLabel({ kind: 'standup', text: '', who: null })).toBe('Standup')
-    expect(moveLabel({ kind: 'dm', text: '', who: null })).toBe('DM')
+  it('refuses a non-http url', () => {
     expect(rowView({ ...FILE.rows[0]!, url: 'javascript:alert(1)' }).url).toBeNull()
   })
 

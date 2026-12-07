@@ -6,6 +6,7 @@ import { makeChatFixture, type ChatFixture } from './helpers/chat-fixture'
 import { FakeRelayHost, type HostSession } from './helpers/fake-relay-host'
 import { EVA_FIXTURE_ROOT } from './helpers/paths'
 import { proofShot } from './helpers/proofShot'
+import { pickScheme } from './helpers/appearance'
 
 // Astra's Blockers card sits right under her live meeting card when the call is a SCRUM or standup:
 // one quiet row per flagged ticket (what blocks it, the one move), read from the fixed path
@@ -150,12 +151,13 @@ test('a live SCRUM shows the blockers card under the meeting card; it dismisses 
   const rows = card.locator(sel('blockers-row'))
   await expect(rows).toHaveCount(file.rows.length)
   const first = file.rows[0]!
-  await expect(rows.first()).toContainText(`${first.key} ${first.title}`)
-  await expect(rows.first().locator(sel('blockers-blocker')).first()).toContainText(
-    `${first.blockers[0]!.key} ${first.blockers[0]!.state}`,
+  await expect(rows.first()).toContainText(first.key)
+  await expect(rows.first().locator(sel('blockers-why'))).toContainText(
+    `waiting on ${first.blockers[0]!.key}`,
   )
-  await expect(rows.first().locator(sel('blockers-move'))).toContainText(first.move.text)
-  await proofShot(app, shell, 'blockers-card', { phase: 'blockers-card' })
+  await proofShot(app, shell, 'blockers-card-light', { phase: 'final-2026-12-07' })
+  await pickScheme(shell, 'dark')
+  await proofShot(app, shell, 'blockers-card-dark', { phase: 'final-2026-12-07' })
 
   // Dismissing the blockers leaves the meeting card.
   await card.hover()

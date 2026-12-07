@@ -51,7 +51,7 @@
   }
 }
 
-/* Astra's blockers under a live SCRUM: flat rows split by hairlines, the move's label quiet. */
+/* Astra's blockers under a live SCRUM: flat rows split by hairlines, the key and why on one line. */
 .eva-meeting-cards [data-testid='blockers-card'] .eva-status-details {
   gap: 0;
   padding: 0;
@@ -62,8 +62,8 @@
 }
 .eva-blockers-row {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: baseline;
+  gap: var(--mantine-spacing-xs);
   padding: var(--mantine-spacing-xs);
 }
 .eva-blockers-row + .eva-blockers-row {
@@ -72,124 +72,12 @@
 .eva-blockers-head {
   color: var(--eva-text);
   text-decoration: none;
+  font-variant-numeric: tabular-nums;
 }
 a.eva-blockers-head:hover {
   color: var(--eva-accent);
 }
-.eva-blockers-blocker {
+.eva-blockers-why {
   color: var(--eva-text-dim);
   font-size: var(--eva-fz-label);
-  font-variant-numeric: tabular-nums;
-}
-.eva-blockers-move {
-  font-size: var(--eva-fz-label);
-}
-.eva-blockers-kind {
-  margin-right: calc(var(--mantine-spacing-xs) / 2);
-  color: var(--eva-accent);
-}
-
-/* Prototype variants (2026-12-07 options). */
-.eva-blockers-variants {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  padding: 4px var(--mantine-spacing-xs);
-  border-bottom: 1px solid var(--eva-border);
-}
-.eva-blockers-variants button {
-  padding: 0 6px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--eva-text-dim);
-  font: inherit;
-  font-size: var(--eva-fz-label);
-  cursor: pointer;
-}
-.eva-blockers-variants button[data-active='true'] {
-  background: var(--eva-hover, rgba(128, 128, 128, 0.15));
-  color: var(--eva-text);
-}
-.eva-blockers-flat {
-  display: flex;
-  align-items: baseline;
-  gap: var(--mantine-spacing-xs);
-  padding: 4px var(--mantine-spacing-xs);
-}
-.eva-blockers-flat + .eva-blockers-flat {
-  border-top: 1px solid var(--eva-border);
-}
-.eva-blockers-grow {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.eva-blockers-action {
-  padding: 0 6px;
-  border: 1px solid var(--eva-border);
-  border-radius: 4px;
-  background: transparent;
-  color: var(--eva-accent);
-  font: inherit;
-  font-size: var(--eva-fz-label);
-  cursor: pointer;
-  white-space: nowrap;
-}
-.eva-blockers-person {
-  color: var(--eva-text-dim);
-  font-size: var(--eva-fz-label);
-  font-weight: 600;
-}
-.eva-blockers-indent {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.eva-blockers-focus-move {
-  margin-top: 4px;
-  color: var(--eva-text);
-}
-.eva-blockers-pager {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 6px;
-  color: var(--eva-text-dim);
-  font-size: var(--eva-fz-label);
-}
-.eva-blockers-pager button {
-  display: inline-flex;
-  padding: 2px;
-  border: 0;
-  background: transparent;
-  color: var(--eva-text-dim);
-  cursor: pointer;
-}
-.eva-blockers-pager button:disabled {
-  opacity: 0.35;
-  cursor: default;
-}
-.eva-blockers-table {
-  display: grid;
-  grid-template-columns: 1.4fr 1fr 1.4fr;
-  column-gap: var(--mantine-spacing-sm);
-  padding: 0 var(--mantine-spacing-xs);
-}
-.eva-blockers-th {
-  padding: 4px 0;
-  color: var(--eva-text-dim);
-  font-size: var(--eva-fz-label);
-  border-bottom: 1px solid var(--eva-border);
-}
-.eva-blockers-tr {
-  display: grid;
-  grid-column: 1 / -1;
-  grid-template-columns: subgrid;
-  padding: 6px 0;
-}
-.eva-blockers-tr + .eva-blockers-tr {
-  border-top: 1px solid var(--eva-border);
 }

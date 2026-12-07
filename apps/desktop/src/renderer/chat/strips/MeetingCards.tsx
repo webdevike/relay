@@ -24,7 +24,6 @@ import {
   isStandupTitle,
   type BlockerRowView,
 } from './blockers-card'
-import { BLOCKERS_VARIANTS, BlockersBody, type BlockersVariant } from './BlockersVariants'
 
 const BLOCKERS_POLL_MS = 30_000
 
@@ -51,8 +50,6 @@ function useBlockers(active: boolean): BlockersFile | null {
 
 function BlockersCard({ id, rows }: { id: string; rows: BlockerRowView[] }) {
   const [open, setOpen] = useState(true)
-  // Dev toggle for the 2026-12-07 layout options; the default stays the current rows.
-  const [variant, setVariant] = useState<BlockersVariant>('rows')
   const line = blockersLine(rows.length)
   return (
     <StatusCard
@@ -64,22 +61,29 @@ function BlockersCard({ id, rows }: { id: string; rows: BlockerRowView[] }) {
       open={open}
       onOpenChange={setOpen}
       details={
-        <>
-          <div className="eva-blockers-variants" data-testid="blockers-variants">
-            {BLOCKERS_VARIANTS.map((v) => (
-              <button
-                key={v.id}
-                type="button"
-                data-active={v.id === variant}
-                data-testid={`blockers-variant-${v.id}`}
-                onClick={() => setVariant(v.id)}
-              >
-                {v.label}
-              </button>
-            ))}
-          </div>
-          <BlockersBody variant={variant} rows={rows} />
-        </>
+        <div className="eva-blockers-rows">
+          {rows.map((row) => (
+            <div key={row.key} className="eva-blockers-row" data-testid="blockers-row">
+              {row.url ? (
+                <a
+                  className="eva-blockers-head"
+                  href={row.url}
+                  onClick={(e) => {
+                    e.preventDefault()
+                    void invoke('artifacts.openExternal', { url: row.url! })
+                  }}
+                >
+                  {row.key}
+                </a>
+              ) : (
+                <span className="eva-blockers-head">{row.key}</span>
+              )}
+              <span className="eva-blockers-why" data-testid="blockers-why">
+                {row.why}
+              </span>
+            </div>
+          ))}
+        </div>
       }
     />
   )

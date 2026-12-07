@@ -12,31 +12,22 @@ export const blockersCardId = (recordingId: string): string => `blockers:${recor
 /** "Blockers · 2": the card's one line. */
 export const blockersLine = (n: number): string => `Blockers · ${n}`
 
-/** The label in front of a row's move: Do it, Standup, DM <who>. */
-export function moveLabel(move: Row['move']): string {
-  if (move.kind === 'do') return 'Do it'
-  if (move.kind === 'standup') return 'Standup'
-  return move.who ? `DM ${move.who}` : 'DM'
-}
-
 export interface BlockerRowView {
   key: string
-  head: string
   url: string | null
-  /** "ENG-7171 In Progress · Todd" per blocker; the owner is left out when nobody has it. */
-  blockers: string[]
-  label: string
-  move: string
+  /** "waiting on ENG-7171 (Bill, In Review), ENG-6910 (Backlog)": the owner's first name when someone has it. */
+  why: string
 }
 
 export function rowView(row: Row): BlockerRowView {
+  const waits = row.blockers.map((b) => {
+    const first = b.owner?.split(' ')[0]
+    return `${b.key} (${first ? `${first}, ` : ''}${b.state})`
+  })
   return {
     key: row.key,
-    head: `${row.key} ${row.title}`,
     url: /^https?:\/\//.test(row.url) ? row.url : null,
-    blockers: row.blockers.map((b) => `${b.key} ${b.state}${b.owner ? ` · ${b.owner}` : ''}`),
-    label: moveLabel(row.move),
-    move: row.move.text,
+    why: `waiting on ${waits.join(', ')}`,
   }
 }
 
