@@ -159,24 +159,60 @@ export const workerState = (item: ActivityItem): WorkerState =>
   item.status === 'working' ? 'running' : item.status
 
 /**
+ * The id a finished chip is cleared under in the host's dismissed-card set (`card.dismiss`,
+ * `cards.dismissed`, at most 200 characters), so Clear done on desktop and on the phone hide the
+ * same chips. A helper's id carries its transcript path, often too long: those are hashed.
+ */
+export function chipCardId(runId: string): string {
+  const id = `chip:${runId}`
+  return id.length <= 200 ? id : `chip:#${hash53(runId)}`
+}
+
+/** cyrb53: a 53-bit string hash, base 36. */
+function hash53(s: string): string {
+  let h1 = 0xdeadbeef
+  let h2 = 0x41c6ce57
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i)
+    h1 = Math.imul(h1 ^ c, 2654435761)
+    h2 = Math.imul(h2 ^ c, 1597334677)
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909)
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909)
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36)
+}
+
+/**
+ * `chips` with the ones still in progress (running, or waiting on Isaac) first, then the finished
+ * ones (Isaac, 2026-12-09); each group keeps its order, so a chip moves back when its run ends.
+ */
+export function inProgressFirst<T>(chips: readonly T[], inProgress: (chip: T) => boolean): T[] {
+  return [...chips.filter(inProgress), ...chips.filter((c) => !inProgress(c))]
+}
+
+/**
  * Everything `thread` runs, as its sideways chip row under the header (Isaac, 2026-12-03 and
  * 2026-12-04: no running cards; the stack on the composer holds only what waits on Isaac): the
  * sessions it started for its own work (agent-session runs, auto-work), its helpers and theirs
  * (the host lists a helper of a session the assistant owns under the assistant), its canvas rooms
  * and terminals, never the thread's own chat; while they run, and for `WORKER_LINGER_MS` after
- * they ended. Oldest first, so a chip keeps its place as others come and go.
+ * they ended unless Clear done cleared them (`cleared`: the dismissed-card set, `chipCardId`).
+ * Oldest first, so a chip keeps its place as others come and go; the row puts the ones in
+ * progress first (`inProgressFirst`).
  */
 export function chipRuns(
   items: readonly ActivityItem[],
   thread: string | null,
   now: number,
+  cleared: readonly string[] = [],
 ): ActivityItem[] {
   return items
     .filter(
       (i) =>
         sameOwner(i, thread) &&
         !isSelf(i, thread) &&
-        (isActive(i) || now - i.updatedAt < WORKER_LINGER_MS),
+        (isActive(i) ||
+          (now - i.updatedAt < WORKER_LINGER_MS && !cleared.includes(chipCardId(i.id)))),
     )
     .sort((a, b) => a.startedAt - b.startedAt)
 }

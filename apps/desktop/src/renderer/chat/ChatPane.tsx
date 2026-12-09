@@ -22,7 +22,8 @@ import { useFrontChatPane } from './front-chat'
 import { openActivity } from '../activity/open-activity'
 import { helperActivityId, subagentTranscriptFile } from '../activity/eta'
 import { useActivityItems } from '../activity/activity-store'
-import { chipRuns, type ActivityItem } from '@evaos/chat-core/activity'
+import { chipCardId, chipRuns, isActive, type ActivityItem } from '@evaos/chat-core/activity'
+import { dismissCard, useDismissedIds } from './status-card/dismissed-cards'
 import type { Subagent } from '@evaos/chat-core/message'
 import { listStore, useListStore } from './list/list-store'
 import { sessionId } from '@evaos/chat-core/session-id'
@@ -243,11 +244,12 @@ function ChatView({
   // Isaac: the session's question and the thread's open asks.
   const activityItems = useActivityItems()
   const minute = useMinute()
+  const cleared = useDismissedIds()
   const ownThread =
     agent !== null ? `assistant:${agent}` : pane?.file ? `session:${sessionId(pane.file)}` : null
   const subagents = pane?.extras.subagents ?? NO_EXTRAS.subagents
   const [workers, unlisted] = useMemo(() => {
-    const runs = chipRuns(activityItems, ownThread, minute)
+    const runs = chipRuns(activityItems, ownThread, minute, cleared)
     const own: Subagent[] = []
     for (const s of subagents) {
       if (subagentState(s, minute) !== 'running') continue
@@ -258,7 +260,7 @@ function ChatView({
       else runs.push(item)
     }
     return [runs, own] as const
-  }, [activityItems, ownThread, minute, subagents, paneFile])
+  }, [activityItems, ownThread, minute, cleared, subagents, paneFile])
 
   const asks = useOpenAsks(askAgent)
   const dialog = pane?.dialog ?? null
@@ -390,6 +392,9 @@ function ChatView({
           subagents={unlisted}
           onOpen={openItem}
           onOpenSubagent={openSubagent}
+          onClearDone={() => {
+            for (const item of workers) if (!isActive(item)) dismissCard(chipCardId(item.id))
+          }}
         />
       ) : null}
       {pane?.error ? (

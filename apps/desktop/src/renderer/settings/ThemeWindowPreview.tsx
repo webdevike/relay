@@ -320,6 +320,7 @@ function MiniWindow({ zoom, width, height }: { zoom: number; width: number; heig
                     subagents={[]}
                     onOpen={noop}
                     onOpenSubagent={noop}
+                    onClearDone={noop}
                   />
                   <div className="eva-chat-body" ref={body}>
                     <div className="eva-log">

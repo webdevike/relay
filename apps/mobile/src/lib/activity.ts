@@ -6,7 +6,7 @@
  * assistant started for its own work that the list lacks, each once, and the transcript a tap
  * opens. The detail lives in the Artifacts sheet's Working group (`artifacts/format.ts` `taskGroups`).
  */
-import { chipRuns, isActive, workerState, type ActivityItem, type WorkerState } from "@evaos/chat-core/activity";
+import { chipRuns, inProgressFirst, isActive, workerState, type ActivityItem, type WorkerState } from "@evaos/chat-core/activity";
 import type { AgentSession } from "@relay/protocol";
 
 /** One run of the thread (a worker session, a helper, a canvas room) as its chip shows it. */
@@ -71,11 +71,12 @@ function sessionOf(item: ActivityItem, links: SessionLinks): string | undefined 
 
 /**
  * The chips of `thread` at `now`: its activity items while they run and for a while once they
- * ended (chat-core `chipRuns`), oldest first, then the `owned` sessions working or waiting that the
- * activity list has no item for.
+ * ended unless Clear done cleared them (chat-core `chipRuns`; `cleared` is the host's dismissed set),
+ * oldest first, then the `owned` sessions working or waiting that the activity list has no item for;
+ * the ones in progress before the finished ones (Isaac, 2026-12-09).
  */
-export function runChips(items: readonly ActivityItem[], thread: string, links: SessionLinks, owned: readonly AgentSession[], now: number): RunChip[] {
-  const out: RunChip[] = chipRuns(items, thread, now).map((item) => {
+export function runChips(items: readonly ActivityItem[], thread: string, links: SessionLinks, owned: readonly AgentSession[], now: number, cleared: readonly string[] = []): RunChip[] {
+  const out: RunChip[] = chipRuns(items, thread, now, cleared).map((item) => {
     const sessionId = sessionOf(item, links);
     return {
       id: item.id,
@@ -100,5 +101,5 @@ export function runChips(items: readonly ActivityItem[], thread: string, links: 
       ...(listed === undefined ? {} : { startedAt: listed.startedAt }),
     });
   }
-  return out;
+  return inProgressFirst(out, (chip) => chip.endedAt === undefined);
 }
