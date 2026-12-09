@@ -78,9 +78,11 @@ describe('watchTrees', () => {
 
   it('reports a change to the root folder itself as the root, not a child named after it', async () => {
     // FSEvents names the watched folder's own events by its basename, like a child's; the
-    // experiments watch read that as an experiment called after the folder.
+    // experiments watch read that as an experiment called after the folder. Depth 0 (a plain watch):
+    // Linux inotify names them the same way there, while Node's recursive watch on Linux reports no
+    // event for the root's own attributes at all, so depth 1 would only check this on macOS.
     const seen: string[] = []
-    watch = watchTrees([dir], (p) => seen.push(p), { depth: 1, label: 'test' })
+    watch = watchTrees([dir], (p) => seen.push(p), { depth: 0, label: 'test' })
     await settle()
     fs.chmodSync(dir, 0o700)
     await until(() => seen.length > 0, 1500)
