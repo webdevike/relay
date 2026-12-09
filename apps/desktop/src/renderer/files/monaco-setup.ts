@@ -7,6 +7,7 @@ import JsonWorker from 'monaco-editor/language/json/json.worker.js?worker'
 import CssWorker from 'monaco-editor/language/css/css.worker.js?worker'
 import HtmlWorker from 'monaco-editor/language/html/html.worker.js?worker'
 import TsWorker from 'monaco-editor/language/typescript/ts.worker.js?worker'
+import { registerGodotLanguages } from './godot-languages'
 
 declare global {
   interface Window {
@@ -23,6 +24,8 @@ self.MonacoEnvironment = {
     return new EditorWorker()
   },
 }
+
+registerGodotLanguages()
 
 // A file is edited alone, without its project: type errors about imports would all be noise.
 // Syntax errors stay.
