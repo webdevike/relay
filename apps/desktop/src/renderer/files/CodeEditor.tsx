@@ -17,9 +17,16 @@ import {
 import { nameOf, parentOf } from './tree-model'
 import { applyEvaTheme, languageFor, monaco } from './monaco-setup'
 import { focusHeld } from '../agent/focus-safety'
-import { drawAgentMarks } from './agent-cursors'
+import { drawAgentHighlights, drawAgentMarks } from './agent-cursors'
 import { lineEdits, rebase } from './buffer-edits'
-import { setLocalFocus, useMarks, type AgentMark } from './presence-store'
+import {
+  dismissHighlight,
+  editHighlights,
+  setLocalFocus,
+  useHighlights,
+  useMarks,
+  type AgentMark,
+} from './presence-store'
 import { CodeComment, draftOf, type CodeDraft } from './CodeComment'
 import {
   attachLivePreview,
@@ -41,8 +48,20 @@ const viewStates = new Map<string, monaco.editor.ICodeEditorViewState | null>()
 const loadedId = new Map<string, number>()
 /** The last quick-open or search jump applied, so switching tabs never repeats one. */
 let appliedReveal = 0
+/** Set while the app itself rewrites a buffer (an agent's write, a disk reload), not Isaac. */
+let syncing = false
 
 const keyOf = (root: string, path: string): string => `${root}\0${path}`
+
+/** Runs a buffer rewrite that is not Isaac's typing (see `syncing`). */
+function rewrite(run: () => void): void {
+  syncing = true
+  try {
+    run()
+  } finally {
+    syncing = false
+  }
+}
 
 function modelFor(root: string, path: string, text: string): Model {
   const key = keyOf(root, path)
@@ -53,6 +72,19 @@ function modelFor(root: string, path: string, text: string): Model {
     model = monaco.editor.createModel(text, languageFor(nameOf(path)), uri)
     models.set(key, model)
     cleanVersion.set(key, model.getAlternativeVersionId())
+    // Lines an agent points at follow the code they name; Isaac editing them clears them.
+    model.onDidChangeContent((e) => {
+      if (e.isFlush) return
+      editHighlights(
+        key,
+        e.changes.map((c) => ({
+          startLine: c.range.startLineNumber,
+          endLine: c.range.endLineNumber,
+          delta: c.text.split('\n').length - 1 - (c.range.endLineNumber - c.range.startLineNumber),
+        })),
+        !syncing,
+      )
+    })
   }
   return model
 }
@@ -87,16 +119,18 @@ setEditorBridge({
     if (!r.ok) return r
     if (r.text !== ours) {
       // Line by line, so carets and selections outside the change stay put; undo takes it back.
-      model.pushEditOperations(
-        [],
-        lineEdits(ours, r.text).map((e) => ({
-          range: monaco.Range.fromPositions(
-            model.getPositionAt(e.start),
-            model.getPositionAt(e.end),
-          ),
-          text: e.text,
-        })),
-        () => null,
+      rewrite(() =>
+        model.pushEditOperations(
+          [],
+          lineEdits(ours, r.text).map((e) => ({
+            range: monaco.Range.fromPositions(
+              model.getPositionAt(e.start),
+              model.getPositionAt(e.end),
+            ),
+            text: e.text,
+          })),
+          () => null,
+        ),
       )
     }
     if (!r.dirty) cleanVersion.set(key, model.getAlternativeVersionId())
@@ -193,9 +227,10 @@ export function CodeEditor({ root, tab, rendered }: CodeEditorProps) {
   const scheme = useColorScheme()
   const config = useAppliedConfig()
   const reveal = useSpace(root, (w) => w.reveal, null)
-  const openPaths = useSpace(root, (w) => w.tabs.map((t) => t.path).join('\0'), '')
   const quickOpen = useFiles((s) => s.quickOpen)
+  const openPaths = useSpace(root, (w) => w.tabs.map((t) => t.path).join('\0'), '')
   const marks = useMarks(root, tab.path)
+  const highlights = useHighlights(root, tab.path)
 
   // Create once per mode.
   useEffect(() => {
@@ -318,10 +353,12 @@ export function CodeEditor({ root, tab, rendered }: CodeEditorProps) {
     else if (loadedId.get(key) !== tab.loadId) {
       loadedId.set(key, tab.loadId)
       if (model.getValue() !== tab.content.text) {
-        model.pushEditOperations(
-          [],
-          [{ range: model.getFullModelRange(), text: tab.content.text }],
-          () => null,
+        rewrite(() =>
+          model.pushEditOperations(
+            [],
+            [{ range: model.getFullModelRange(), text: tab.content.text }],
+            () => null,
+          ),
         )
       }
       cleanVersion.set(key, model.getAlternativeVersionId())
@@ -357,6 +394,13 @@ export function CodeEditor({ root, tab, rendered }: CodeEditorProps) {
     preview.current?.setAgents(marks ?? NO_MARKS)
     return marks ? drawAgentMarks(editor, marks) : undefined
   }, [marks, root, tab.path])
+
+  // Lines agents point at (files.highlight), until replaced, cleared, edited or dismissed.
+  useEffect(() => {
+    const editor = editorRef.current
+    if (!editor || !highlights || current.current !== keyOf(root, tab.path)) return
+    return drawAgentHighlights(editor, highlights, (id) => dismissHighlight(root, tab.path, id))
+  }, [highlights, root, tab.path])
 
   useEffect(() => {
     pruneModels(root, new Set(openPaths.split('\0')))

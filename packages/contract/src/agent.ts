@@ -37,6 +37,7 @@ import {
 } from './agent-access'
 import { parseAppLink } from '@evaos/chat-core/widget'
 import { ASSISTANT_ROOM_LIMITS, RoomsCreateFields, RoomsUpdateFields } from './rooms-agent'
+import { HighlightRangeSchema } from './files-presence'
 
 /**
  * Agent control: every user-reachable action an agent (Eva, Nova, any omp session) may run in the
@@ -514,6 +515,31 @@ export const agentActions = {
       .strict(),
     side: 'renderer',
     focus: 'panel',
+    destructive: false,
+  },
+  'files.highlight': {
+    title: 'Point at lines in Files',
+    description:
+      'Opens a file like files.open, scrolled to the first range, and marks line ranges in your color, each with its `note` as a small label above it ("the base rock shape"). Lines are 1-based and inclusive. The marks stay until you highlight that file again (which replaces yours), files.clear, or Isaac edits those lines or dismisses them.',
+    params: z
+      .object({
+        path: z.string().min(1).max(4096),
+        ranges: z.array(HighlightRangeSchema).min(1).max(20),
+        scope,
+      })
+      .strict(),
+    side: 'renderer',
+    focus: 'panel',
+    destructive: false,
+  },
+  'files.clear': {
+    title: 'Clear your Files highlights',
+    description:
+      'Removes the line highlights you made with files.highlight: on `path`, else on every file. Answers how many files it cleared.',
+    params: z.object({ path: z.string().min(1).max(4096).optional(), scope }).strict(),
+    side: 'renderer',
+    focus: 'none',
+    scoped: true,
     destructive: false,
   },
   'browser.open': {

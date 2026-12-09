@@ -60,6 +60,7 @@ import { chatStore } from '../chat/chat-store'
 import { frontChatPaneOf } from '../chat/front-chat'
 import { listStore, rowsMatching } from '../chat/list/list-store'
 import { currentSpace, filesStore, locatePath, showPath } from '../files/files-store'
+import { clearHighlights, setHighlights } from '../files/presence-store'
 import { requestExperiment } from '../test-bench/bench-request'
 import { requestStudioOpen, studioStore } from '../studio/studio-store'
 import { openReviewItem, reviewItemOf } from '../reviews/reviews-store'
@@ -72,7 +73,7 @@ import {
 } from '../context/context-store'
 import { snapshotFocus } from './focus-safety'
 import { announce, inFront, targetOf, whenShown, type ScopeTarget } from './scope'
-import { agentIdentity } from './identity'
+import { agentFace, agentIdentity } from './identity'
 import { accessActions } from './access'
 
 /** A failure with a stable code; main reports it as `{ ok: false, code, message }`. */
@@ -704,6 +705,44 @@ export const rendererActions: AgentRunners<'renderer'> = {
         return shown
       },
     ),
+  'files.highlight': async ({ path, ranges, scope }) => {
+    const t = scope === undefined ? null : await targetOf(scope)
+    const front = t === null || inFront(t)
+    const chatFile = front ? shownChatFile() : t.chatFile
+    const shown = await locatePath(path, chatFile)
+    if (shown.kind === 'dir') fail('not-a-file', `${path} is a folder; highlight lines in a file`)
+    const who = await agentIdentity(scope)
+    setHighlights(
+      shown.root,
+      shown.path,
+      { name: who.name, color: who.color, avatarUrl: agentFace(who.id) },
+      ranges,
+    )
+    const at = { line: ranges[0]!.startLine }
+    if (front) {
+      revealTool('files')
+      await showPath(path, chatFile, at)
+      return {
+        ...shown,
+        ranges: ranges.length,
+        ...(t ? { scope: t.scope, background: false } : {}),
+      }
+    }
+    showAway(
+      t,
+      `pointed at lines in ${shown.path.split('/').pop()}`,
+      () => revealTool('files'),
+      () => showPath(path, t.chatFile, at),
+    )
+    return { ...shown, ranges: ranges.length, scope: t.scope, background: true }
+  },
+  'files.clear': async ({ path, scope }) => {
+    const who = await agentIdentity(scope)
+    if (path === undefined) return { cleared: clearHighlights(who.name) }
+    const chatFile = scope === undefined ? shownChatFile() : (await targetOf(scope)).chatFile
+    const shown = await locatePath(path, chatFile)
+    return { cleared: clearHighlights(who.name, `${shown.root}/${shown.path}`) }
+  },
   'browser.open': ({ url, scope, background }) =>
     openPage(url, scope, undefined, background ? { background } : undefined),
   'browser.focusTab': async ({ tabId, scope }) => {

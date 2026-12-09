@@ -1,6 +1,6 @@
 import { useStore } from 'zustand'
 import { createStore } from 'zustand/vanilla'
-import type { PresenceAgent, PresenceFocus, PresenceRange } from '@evaos/contract'
+import type { HighlightRange, PresenceAgent, PresenceFocus, PresenceRange } from '@evaos/contract'
 import { invoke, on } from '../ipc'
 
 // Who else is in the Files editor: agents whose writes just landed in an open file (a labeled
@@ -27,6 +27,13 @@ export interface AgentMark {
   seq: number
 }
 
+/** Lines an agent points Isaac at (files.highlight): they stay until replaced, cleared or edited away. */
+export interface AgentHighlight {
+  agent: PresenceAgent
+  /** Buffer lines, kept in step with edits above them; `id` names one for dismissing. */
+  ranges: Array<HighlightRange & { id: number }>
+}
+
 export interface EditorFocus {
   root: string
   path: string
@@ -42,18 +49,122 @@ interface PresenceState {
   local: (EditorFocus & { at: number }) | null
   /** Isaac's caret on his other devices, newest first, as the host relays it. */
   remote: PresenceFocus[]
+  /** By tab key (`root\0path`), one set per agent name. */
+  highlights: Record<string, AgentHighlight[]>
 }
 
 export const presenceStore = createStore<PresenceState>(() => ({
   marks: {},
   local: null,
   remote: [],
+  highlights: {},
 }))
 
 export const markKey = (root: string, path: string): string => `${root}\0${path}`
 
 export function useMarks(root: string, path: string): AgentMark[] | undefined {
   return useStore(presenceStore, (s) => s.marks[markKey(root, path)])
+}
+
+export function useHighlights(root: string, path: string): AgentHighlight[] | undefined {
+  return useStore(presenceStore, (s) => s.highlights[markKey(root, path)])
+}
+
+/** Changes the highlights of tab `key`; an empty list drops the key. */
+function putHighlights(key: string, fn: (hs: AgentHighlight[]) => AgentHighlight[]): void {
+  presenceStore.setState((s) => {
+    const before = s.highlights[key] ?? []
+    const next = fn(before)
+    if (next.length === before.length && next.every((h, i) => h === before[i])) return s
+    const rest = { ...s.highlights }
+    if (next.length === 0) delete rest[key]
+    else rest[key] = next
+    return { highlights: rest }
+  })
+}
+
+let rangeSeq = 0
+
+/** `agent` points at `ranges` in a file, replacing what it pointed at there before. */
+export function setHighlights(
+  root: string,
+  path: string,
+  agent: PresenceAgent,
+  ranges: readonly HighlightRange[],
+): void {
+  const mine: AgentHighlight = { agent, ranges: ranges.map((r) => ({ ...r, id: ++rangeSeq })) }
+  putHighlights(markKey(root, path), (hs) => [
+    ...hs.filter((h) => h.agent.name !== agent.name),
+    mine,
+  ])
+}
+
+/** Drops `agent`'s highlights on the file at absolute path `abs`, else everywhere; answers how many files lost some. */
+export function clearHighlights(agent: string, abs?: string): number {
+  let files = 0
+  for (const [key, hs] of Object.entries(presenceStore.getState().highlights)) {
+    const [root, path] = key.split('\0') as [string, string]
+    if (abs !== undefined && `${root}/${path}` !== abs) continue
+    if (!hs.some((h) => h.agent.name === agent)) continue
+    files++
+    putHighlights(key, (now) => now.filter((h) => h.agent.name !== agent))
+  }
+  return files
+}
+
+/** Isaac dismissed one highlighted range. */
+export function dismissHighlight(root: string, path: string, id: number): void {
+  putHighlights(markKey(root, path), (hs) =>
+    hs
+      .map((h) => ({ ...h, ranges: h.ranges.filter((r) => r.id !== id) }))
+      .filter((h) => h.ranges.length > 0),
+  )
+}
+
+/** One buffer change in the lines it replaced (before the edit), as Monaco reports it. */
+export interface LineChange {
+  startLine: number
+  endLine: number
+  /** Lines added minus lines removed. */
+  delta: number
+}
+
+/**
+ * Keeps the highlighted lines of tab `key` on the code they point at after a buffer edit: lines
+ * below a change move with it. A change touching a range drops it when Isaac made it (`byIsaac`);
+ * one the app made (an agent's write, a disk reload, which replaces every line) leaves it be.
+ * `changes` are in the buffer's lines before the edit.
+ */
+export function editHighlights(
+  key: string,
+  changes: readonly LineChange[],
+  byIsaac: boolean,
+): void {
+  if (!presenceStore.getState().highlights[key]) return
+  // Bottom up, so each change's lines are still the ones it names.
+  const order = [...changes].sort((a, b) => b.startLine - a.startLine)
+  putHighlights(key, (hs) =>
+    hs
+      .map((h) => {
+        let moved = false
+        const ranges = h.ranges.flatMap((r) => {
+          let { startLine, endLine } = r
+          for (const c of order) {
+            if (c.endLine < startLine) {
+              startLine += c.delta
+              endLine += c.delta
+            } else if (c.startLine <= endLine && byIsaac) {
+              return []
+            }
+          }
+          if (startLine === r.startLine && endLine === r.endLine) return [r]
+          moved = true
+          return [{ ...r, startLine: Math.max(1, startLine), endLine: Math.max(1, endLine) }]
+        })
+        return moved || ranges.length !== h.ranges.length ? { ...h, ranges } : h
+      })
+      .filter((h) => h.ranges.length > 0),
+  )
 }
 
 let seq = 0
@@ -157,5 +268,5 @@ export function resetPresenceForTests(): void {
   window.clearTimeout(caretTimer)
   caretTimer = undefined
   pendingFocus = null
-  presenceStore.setState({ marks: {}, local: null, remote: [] })
+  presenceStore.setState({ marks: {}, local: null, remote: [], highlights: {} })
 }

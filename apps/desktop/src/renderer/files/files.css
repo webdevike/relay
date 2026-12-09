@@ -652,6 +652,73 @@
   opacity: 0.85;
 }
 
+/* Lines an agent points at (files.highlight, agent-cursors.ts drawAgentHighlights): the same tint
+   and gutter bar as an edit, kept until cleared, with its note in a quiet row above the range. */
+.eva-agent-note {
+  display: flex;
+  align-items: flex-end;
+  height: 100%;
+  padding-bottom: calc(var(--mantine-spacing-xs) * 0.2);
+  box-sizing: border-box;
+}
+.eva-agent-note-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--mantine-spacing-xs) * 0.4);
+  max-width: min(100%, 520px);
+  padding: 0 calc(var(--mantine-spacing-xs) * 0.2) 0 calc(var(--mantine-spacing-xs) * 0.4);
+  border-radius: var(--mantine-radius-sm);
+  background: color-mix(in srgb, var(--who) 14%, var(--eva-c-background));
+  box-shadow: inset 2px 0 0 var(--who);
+  color: var(--eva-c-foreground);
+  font-family: var(--mantine-font-family);
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+  animation: eva-agent-in 0.25s ease-out;
+}
+.eva-agent-note-pill b {
+  font-weight: 600;
+  color: var(--who);
+}
+.eva-agent-note-pill .eva-agent-avatar {
+  width: 14px;
+  height: 14px;
+}
+.eva-agent-note-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.eva-agent-note-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--mantine-radius-xs);
+  background: none;
+  color: var(--eva-c-muted-foreground);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+}
+.eva-agent-note-pill:hover .eva-agent-note-close,
+.eva-agent-note-close:focus-visible {
+  opacity: 1;
+}
+.eva-agent-note-close:hover {
+  background: color-mix(in srgb, var(--eva-c-foreground) 10%, transparent);
+  color: var(--eva-c-foreground);
+}
+@media (prefers-reduced-motion: reduce) {
+  .eva-agent-note-pill {
+    animation: none;
+  }
+}
+
 /* Markdown drawn rendered on the editor's buffer (markdown/live-preview.ts): prose type, the
    Markdown syntax hidden off the caret, code and quotes as blocks, bullets and task boxes drawn
    over their characters (same width, so the caret still lands where it should). */

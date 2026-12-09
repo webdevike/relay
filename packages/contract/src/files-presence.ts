@@ -17,6 +17,17 @@ export const PresenceRangeSchema = z
   .strict()
 export type PresenceRange = z.infer<typeof PresenceRangeSchema>
 
+/** A line range an agent points at with files.highlight, with an optional short note. */
+export const HighlightRangeSchema = z
+  .object({
+    startLine: z.number().int().positive(),
+    endLine: z.number().int().positive(),
+    note: z.string().min(1).max(120).optional(),
+  })
+  .strict()
+  .refine((r) => r.startLine <= r.endLine, { message: 'endLine is before startLine' })
+export type HighlightRange = z.infer<typeof HighlightRangeSchema>
+
 /** Who wrote an edit: the agent's name, color and portrait (a full URL on the host). */
 export const PresenceAgentSchema = z
   .object({
