@@ -46,17 +46,9 @@ import type {
 } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
 import type { AgentAskAnswer, AgentAskQuestion } from "@relay/protocol";
 // Since omp 18.18.3 the ask tool opens one HTML <form> (ui.formDialog). omp's own parser and data
-// rules shape it into card questions and the card's answers back into form data (ask-form.ts).
-import { parseHtmlForm } from "@oh-my-pi/pi-coding-agent/tools/html-form/parse";
-import {
-  choiceValue,
-  defaultFormData,
-  fieldContexts,
-  fieldQuestions,
-  isArrayChoice,
-  textValue,
-} from "@oh-my-pi/pi-coding-agent/tools/html-form/data";
-import { formAsk, type FormHelpers } from "../src/agents/ask-form";
+// rules shape it into card questions and the card's answers back into form data (ask-form.ts);
+// they are loaded at startup (loadHtmlForm), not imported.
+import { formAsk } from "../src/agents/ask-form";
 // Shared with the host's assistant service: omp's session transcript read into inbox rows. Imported
 // by relative path (this file is symlinked into omp's extensions dir, and bun resolves the real path).
 import {
@@ -536,15 +528,34 @@ const SETTINGS_SETTLE_MS = 2000;
 const SUBMIT_SETTLE_MS = 150;
 /** Time for a cancelled ask's terminal dialog to close (the Escape fed to askDialog's, formDialog's abort) before a reply goes in. */
 const ASK_DISMISS_SETTLE_MS = 80;
-/** omp's own form rules, so a card answer submits what the same answer submits in the terminal form. */
-const FORM_HELPERS: FormHelpers = {
-  fieldQuestions,
-  fieldContexts,
-  defaultFormData,
-  choiceValue,
-  textValue,
-  isArrayChoice,
-};
+/**
+ * omp's own form parser and rules, so a card answer submits what the same answer submits in the
+ * terminal form. Loaded, not imported: omp keeps them here since 19.2 (pi-tui/html-form before), and
+ * a Relay install runs whatever omp its user has. A static import this omp cannot resolve fails the
+ * whole extension, so no session registers and every assistant turn times out; this way an older omp
+ * only keeps its forms in the terminal. The old path cannot be tried too: omp's loader resolves only
+ * literal specifiers, and from 19.2 a literal one it lacks fails the load even in a dynamic import.
+ */
+async function loadHtmlForm() {
+  try {
+    const [parse, data] = await Promise.all([
+      import("@oh-my-pi/pi-coding-agent/tools/html-form/parse"),
+      import("@oh-my-pi/pi-coding-agent/tools/html-form/data"),
+    ]);
+    return {
+      parseHtmlForm: parse.parseHtmlForm,
+      fieldQuestions: data.fieldQuestions,
+      fieldContexts: data.fieldContexts,
+      defaultFormData: data.defaultFormData,
+      choiceValue: data.choiceValue,
+      textValue: data.textValue,
+      isArrayChoice: data.isArrayChoice,
+    };
+  } catch {
+    return null;
+  }
+}
+const HTML_FORM = await loadHtmlForm();
 /**
  * A handoff that never compacts (refused, failed, cancelled; omp only says so in the TUI) stops
  * showing as in progress after this, the bound EvaOS uses too.
@@ -1690,13 +1701,13 @@ export default function relayBridge(pi: ExtensionAPI): void {
   type FormDialog = NonNullable<ExtensionContext["ui"]["formDialog"]>;
   const wrapFormDialog = (context: ExtensionContext): void => {
     const ui = dialogHost(context.ui, "formDialog");
-    if (ui === null) return;
+    if (ui === null || HTML_FORM === null) return;
     const original = Object.getOwnPropertyDescriptor(ui, "formDialog")?.value as
       FormDialog | undefined;
     if (typeof original !== "function" || original === installedFormDialog) return;
     const mirrored: FormDialog = async (html, dialogOptions) => {
-      const form = parseHtmlForm(html);
-      const ask = formAsk(form, FORM_HELPERS);
+      const form = HTML_FORM.parseHtmlForm(html);
+      const ask = formAsk(form, HTML_FORM);
       if (ask.questions.length === 0) return original(html, dialogOptions);
       const askId = nextId();
       // A blocking ask is the one moment a session truly waits on Isaac; it drives the push.
