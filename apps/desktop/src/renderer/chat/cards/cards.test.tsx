@@ -16,6 +16,7 @@ import { chatStore } from '../chat-store'
 import { ExtensionUiCard } from './ExtensionUiCard'
 import { QuestionCard } from './QuestionCard'
 import { dialogAnswerOf, dialogQuestions } from '@evaos/chat-core/question-card'
+import { cardAnswerOf } from '../reply/reply-store'
 
 const render = (ui: ReactElement) => rtlRender(ui, { wrapper: MantineProvider })
 
@@ -113,9 +114,10 @@ describe('QuestionCard', () => {
     })
   })
 
-  it('a typed answer replaces the options for that question', async () => {
+  it("the composer's send is the typed answer: it replaces the options for that question", () => {
     const onAnswer = card(ask)
-    await userEvent.type(screen.getByRole('textbox', { name: 'Or type an answer' }), 'Turso{Enter}')
+    expect(screen.queryByRole('textbox')).toBeNull()
+    act(() => cardAnswerOf('pane-q')!('Turso'))
     expect(onAnswer).toHaveBeenCalledWith({ kind: 'ask', answers: [{ id: 'q1', typed: 'Turso' }] })
   })
 

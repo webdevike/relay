@@ -34,9 +34,11 @@ export interface TypedReplyProps {
   onPasteImage: (image: PendingImage) => void;
   /** Above the field: the reply target's preview (`ui/ReplyPreview`). */
   reply?: ReactNode;
+  /** The field's placeholder instead of "Type a reply" (a question card open: the reply answers it). */
+  placeholder?: string | undefined;
 }
 
-export function TypedReply({ draft, onDraft, canSend, onSend, onPasteImage, skills, reply }: TypedReplyProps) {
+export function TypedReply({ draft, onDraft, canSend, onSend, onPasteImage, skills, reply, placeholder = "Type a reply" }: TypedReplyProps) {
   const colors = useColors();
   const scheme = useScheme();
   const field = useRef<TextInput>(null);
@@ -75,7 +77,7 @@ export function TypedReply({ draft, onDraft, canSend, onSend, onPasteImage, skil
         onFocus={() => { setFocused(true); }}
         onBlur={() => { setFocused(false); }}
         multiline
-        placeholder="Type a reply"
+        placeholder={placeholder}
         placeholderTextColor={colors.textFaint}
         keyboardAppearance={scheme}
         selectionColor={colors.accent}

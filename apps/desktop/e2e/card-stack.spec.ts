@@ -1,7 +1,7 @@
-// The card stack on the composer of an assistant's thread, against the fake host: only what waits
-// on Isaac, its open asks (oldest in front). Collapsed it is an inset tab with a sliver behind it;
-// open it grows up into the front card with dots under it. What the thread runs (its worker
-// sessions, helpers, terminals) is no card but a chip under the header. CARD_STACK_PROOF=<dir>
+// What waits on Isaac over the composer of an assistant's thread, against the fake host: its open
+// asks only (oldest first), one badge each. A badge opens its question card (the composer's reply
+// target); the badge again, the card's collapse or Esc closes it. What the thread runs (its worker
+// sessions, helpers, terminals) is no badge but a chip under the header. CARD_STACK_PROOF=<dir>
 // writes light and dark screenshots of each state there.
 import * as fs from 'node:fs'
 import * as path from 'node:path'
@@ -123,21 +123,24 @@ async function shots(shell: Page, name: string): Promise<void> {
   }
 }
 
-test('the card stack holds only questions; what runs is a chip under the header', async ({
+test('every open question is a badge over the composer; what runs is a chip under the header', async ({
   app,
   shell,
 }) => {
   await openThread(app, shell)
+  const badges = shell.locator(sel('ask-badge'))
   const stack = shell.locator(sel('card-stack'))
-  const tab = shell.locator(sel('card-stack-tab'))
+  const title = shell.locator(sel('card-stack-title'))
 
-  // Questions only: the oldest in front, its label on the tab, a sliver for the next, no count.
-  await expect(stack).toHaveAttribute('data-front', 'ask:a1b2c3d4')
-  await expect(tab).toHaveText('Which drone design?')
-  await expect(shell.locator(sel('card-stack-peek'))).toBeVisible()
-  await expect(stack).not.toContainText(/\d+ of \d+/)
+  // Questions only, oldest first, a badge each with its label; no card until one is opened.
+  await expect(badges).toHaveText(['Which drone design?', 'Publish the OTA?'])
+  expect(await badges.evaluateAll((els) => els.map((e) => e.dataset['cardId']))).toEqual([
+    'ask:a1b2c3d4',
+    'ask:e5f6a7b8',
+  ])
+  await expect(stack).toHaveCount(0)
 
-  // What runs is a chip each under the header, never a card: the worker session, the helper it
+  // What runs is a chip each under the header, never a badge: the worker session, the helper it
   // started, a terminal.
   host.setActivity([TERMINAL, WORKER, HELPER])
   const badge = shell.locator(sel('worker-badge-session:w1'))
@@ -147,65 +150,67 @@ test('the card stack holds only questions; what runs is a chip under the header'
   await expect(helper).toHaveAttribute('data-state', 'running')
   await expect(helper).toContainText(/TripoClubs\s*5m \d\ds/)
   await expect(shell.locator(sel('worker-badge-harness:guardian'))).toContainText(/35m \d\ds/)
-  await tab.click()
-  await expect(stack).toHaveAttribute('data-state', 'expanded')
-  const dots = shell.locator(sel('card-stack-dot'))
-  await expect(dots).toHaveCount(2)
-  expect(await dots.evaluateAll((els) => els.map((e) => e.dataset['cardId']))).toEqual([
-    'ask:a1b2c3d4',
-    'ask:e5f6a7b8',
-  ])
-  // Open: title and collapse only in the header; the detail, the options and a typed answer.
-  const head = shell.locator('.eva-stack-head')
-  await expect(head.getByRole('button')).toHaveCount(1)
-  await expect(head.getByRole('button')).toHaveAccessibleName('Collapse')
-  const card = shell.locator(sel('card-stack-card'))
-  await expect(card).toContainText('I compared three airframes for the Bug Bux spray run.')
-  await expect(card.getByRole('button', { name: 'Hex frame' })).toBeVisible()
-  await expect(card.getByRole('textbox', { name: 'Or type an answer' })).toBeVisible()
-  // The active dot is the wider pill.
-  const widths = await dots.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().width))
-  expect(widths).toEqual([16, 6])
+  await expect(badges).toHaveCount(2)
+
+  // A badge opens its card: the label, dismiss and collapse in the header (one question, no page
+  // arrows), the question as the lead, its answers as rows. No field of its own: the composer
+  // under it is the typed answer.
+  await badges.first().click()
+  await expect(stack).toHaveAttribute('data-front', 'ask:a1b2c3d4')
+  await expect(badges.first()).toHaveAttribute('aria-pressed', 'true')
+  await expect(title).toHaveText('Which drone design?')
+  const head = stack.locator('.eva-stack-head')
+  await expect(head.getByRole('button', { name: 'Dismiss this question' })).toBeVisible()
+  await expect(head.getByRole('button', { name: 'Collapse' })).toBeVisible()
+  await expect(head.getByRole('button', { name: 'Next question' })).toHaveCount(0)
+  await expect(stack).toContainText('I compared three airframes for the Bug Bux spray run.')
+  await expect(stack.getByRole('radio', { name: 'Hex frame' })).toBeVisible()
+  await expect(stack.getByRole('textbox')).toHaveCount(0)
+  await expect(shell.locator(sel('composer-input'))).toHaveAttribute(
+    'placeholder',
+    'Or type your own answer',
+  )
   await shell.mouse.move(5, 5)
   await shots(shell, '01-question-open')
 
-  // Two answers sit side by side.
-  await dots.nth(1).click()
-  await expect(shell.locator(sel('card-stack-title'))).toHaveText('Publish the OTA?')
-  await expect(card.getByRole('button', { name: 'Publish now' })).toBeVisible()
+  // The other badge swaps the card.
+  await badges.nth(1).click()
+  await expect(stack).toHaveAttribute('data-front', 'ask:e5f6a7b8')
+  await expect(title).toHaveText('Publish the OTA?')
+  await expect(stack.getByRole('radio', { name: 'Publish now' })).toBeVisible()
   await shots(shell, '02-question-two-answers-open')
 
-  // Collapsed on a question: the tab and its sliver.
+  // The badge again closes it; the question stays open.
+  await badges.nth(1).click()
+  await expect(stack).toHaveCount(0)
+  await expect(badges).toHaveCount(2)
+  await shots(shell, '03-question-badges')
+
+  // Collapse closes it.
+  await badges.nth(1).click()
   await shell.locator(sel('card-stack-collapse')).click()
-  await expect(stack).toHaveAttribute('data-state', 'collapsed')
-  await expect(tab).toHaveText('Publish the OTA?')
-  await shots(shell, '03-question-tab-collapsed')
+  await expect(stack).toHaveCount(0)
 
-  // Esc folds it.
-  await tab.click()
+  // Esc closes it.
+  await badges.nth(1).click()
+  await expect(stack).toBeVisible()
   await shell.keyboard.press('Escape')
-  await expect(stack).toHaveAttribute('data-state', 'collapsed')
+  await expect(stack).toHaveCount(0)
 
-  // A click outside folds the open card too.
-  await tab.click()
-  await shell.locator(sel('chat-log')).click({ position: { x: 20, y: 20 } })
-  await expect(stack).toHaveAttribute('data-state', 'collapsed')
-
-  // Answering the front question resolves it on the host; the stack moves on.
-  await tab.click()
-  await dots.first().click()
-  await card.getByRole('button', { name: 'Hex frame' }).click()
+  // Answering a question resolves it on the host; its badge and card go.
+  await badges.first().click()
+  await stack.getByRole('radio', { name: 'Hex frame' }).click()
   await expect.poll(() => host.openAsks(AGENT).map((a) => a.id)).toEqual(['e5f6a7b8'])
-  await expect(stack).toHaveAttribute('data-front', 'ask:e5f6a7b8')
-  await expect(dots).toHaveCount(0)
+  await expect(stack).toHaveCount(0)
+  await expect(badges).toHaveText(['Publish the OTA?'])
 
-  // Nothing waiting: no tab at all; the ended helper stays a done chip, the failed worker a red one.
+  // Nothing waiting: no badges at all; the ended helper stays a done chip, the failed worker a red one.
   host.setAsks(AGENT, [])
   host.setActivity([
     { ...WORKER, status: 'failed', updatedAt: Date.now() },
     { ...HELPER, status: 'done', updatedAt: Date.now() },
   ])
-  await expect(stack).toHaveCount(0)
+  await expect(badges).toHaveCount(0)
   await expect(badge).toHaveAttribute('data-state', 'failed')
   await expect(helper).toHaveAttribute('data-state', 'done')
 })

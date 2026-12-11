@@ -1,8 +1,10 @@
 // Tap-to-answer reply chips: opens a session (fixtures/agent-replies) whose newest reply ends on
 // `[[replies: Yes, push it | Not yet | Show me the diff]]` and an older one that also carried a
 // token. Checks the token never shows, only the newest reply gets chips, and a tap sends the label
-// as Isaac's next turn through the composer path (fake omp receives it) without touching the
-// draft, after which the chips are gone. Saves light and dark screenshots to proof/reply-chips/.
+// as Isaac's reply to that message through the composer path (fake omp receives it tagged
+// `[answer to: "<its question>"] <label>`) without touching the draft; his bubble shows only the
+// label under a one-line quote, and the chips are gone. Saves light and dark screenshots to
+// proof/reply-chips/.
 //
 //   source scripts/env.sh
 //   pnpm -C apps/desktop exec electron-vite build
@@ -117,7 +119,7 @@ async function shot(app: ElectronApplication, shell: Page, name: string) {
   fs.rmSync(tmp, { force: true })
 }
 
-test('the newest reply offers its answers as chips; a tap sends one as the next turn', async ({
+test('the newest reply offers its answers as chips; a tap sends one as a reply to it', async ({
   app,
   shell,
 }) => {
@@ -157,19 +159,28 @@ test('the newest reply offers its answers as chips; a tap sends one as the next 
   await shot(app, shell, 'desktop-after-dark')
   await scheme(shell, 'light')
 
-  // A tap sends the label through the composer's send; the draft stays as typed.
+  // A tap sends the label through the composer's send as a reply to the message, naming its
+  // question; the draft stays as typed.
   const input = shell.locator('[data-testid=chat-pane] [data-testid=composer-input]')
   await input.fill('half a thought')
   expect(prompts()).toEqual([])
   await group.getByRole('button', { name: 'Not yet' }).click()
-  await expect.poll(prompts, { timeout: 20_000 }).toEqual(['Not yet'])
+  await expect
+    .poll(prompts, { timeout: 20_000 })
+    .toEqual(['[answer to: "Ready to push it and open the PR?"] Not yet'])
   await expect(input).toHaveValue('half a thought')
-  // Isaac's turn follows the reply, so the chips are gone.
+  // Isaac's turn follows the reply, so the chips are gone. His bubble shows only the label, the
+  // message it answers quoted on one line above it.
+  const mine = log.locator('.eva-bubble', { hasText: 'Not yet' })
   await expect
     .poll(async () => {
       await toEnd(shell)
-      return log.locator('.eva-bubble', { hasText: 'Not yet' }).count()
+      return mine.count()
     })
     .toBeGreaterThan(0)
+  await expect(mine.last()).not.toContainText('[answer to')
+  await expect(log.getByTestId('reply-quote').last()).toContainText(
+    'Ready to push it and open the PR?',
+  )
   await expect(log.getByRole('group', { name: 'Suggested replies' })).toHaveCount(0)
 })

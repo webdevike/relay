@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MantineProvider } from '@mantine/core'
 import type { OpenAsk } from '@evaos/contract'
@@ -14,7 +14,7 @@ vi.mock('../../ipc', () => ({
 import { answerAsk } from '../asks/asks-store'
 import { CardStack, type CardStackProps } from './CardStack'
 import { stackCards, type StackSources } from './stack-cards'
-import { replyTargetOf, setReplyTarget } from '../reply/reply-store'
+import { cardAnswerOf, replyTargetOf, setReplyTarget } from '../reply/reply-store'
 
 const ask = (id: string, over: Partial<OpenAsk> = {}): OpenAsk => ({
   id,
@@ -93,10 +93,12 @@ describe('CardStack', () => {
       how: 'answered',
       answer: 'Right',
     })
-    // A session's ask only resolves: the host hands the answer to the asking session.
+    // A session's ask only resolves: the host hands the answer to the asking session. The composer's
+    // send is its typed answer (the card has no field of its own).
     send.mockClear()
     await user.click(screen.getAllByTestId('ask-badge')[1]!)
-    await user.type(screen.getByRole('textbox', { name: 'Or type an answer' }), 'Neither{Enter}')
+    expect(screen.queryByRole('textbox')).toBeNull()
+    act(() => cardAnswerOf('pane-1')!('Neither'))
     expect(send).not.toHaveBeenCalled()
     expect(invoke).toHaveBeenCalledWith('asks.resolve', {
       agent: 'nova',
@@ -115,9 +117,11 @@ describe('CardStack', () => {
       options: [{ label: 'A' }, { label: 'B' }],
     }
     show(props({ cards: cardsOf({ dialog: select, asks: [ask('aaaaaaaa')] }) }))
-    expect(screen.getByTestId('card-stack')).toHaveAttribute('data-front', 'dialog:u2')
-    expect(screen.getByText('Pick one')).toBeInTheDocument()
-    await user.click(screen.getByRole('radio', { name: /B/ }))
+    const card = screen.getByTestId('card-stack')
+    expect(card).toHaveAttribute('data-front', 'dialog:u2')
+    // The badge names the question too; the card leads with it.
+    expect(within(card).getByText('Pick one')).toBeInTheDocument()
+    await user.click(within(card).getByRole('radio', { name: /B/ }))
     expect(invoke).toHaveBeenCalledWith('chat.answerUi', {
       paneId: 'pane-1',
       id: 'u2',

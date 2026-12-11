@@ -4,8 +4,9 @@
 // jumps to the bubble (it flashes, then keeps a thin accent edge and a "Waiting on you" tag with a
 // dismiss x), the filter's Open asks keeps only those turns, asks with no bubble sit in one entry
 // at the end of the rail, and answering or dismissing (or the host resolving it) clears it live.
-// No badge line above the composer: the open asks are the question cards on the composer (the
-// card stack), which stay when a chat too narrow for the rail beside its text hides the rail.
+// Over the composer every open ask is also a badge that opens its question card (no field of its
+// own: the composer is the typed answer); the badges stay when a chat too narrow for the rail
+// beside its text hides the rail.
 // Saves screenshots to proof/asks-rail/ (EVAOS_PROOF=1).
 //
 //   source scripts/env.sh
@@ -148,11 +149,9 @@ test('open asks live in the rail: ring, filter, tick click jumps, dismiss from c
   test.setTimeout(180_000)
   await openChat(app, shell)
   const total = await ticks(shell).count()
-  // The badge line above the composer is gone; the asks are the stack's cards, oldest in front.
-  await expect(shell.locator(sel('ask-badges'))).toHaveCount(0)
-  await expect(shell.locator(sel('ask-badge'))).toHaveCount(0)
-  await expect(shell.locator(sel('card-stack'))).toHaveAttribute('data-front', 'ask:a1b2c3d4')
-  await expect(shell.locator(sel('card-stack-tab'))).toHaveText('Push to prod?')
+  // Over the composer each open ask is a badge, oldest first; no card until one is opened.
+  await expect(shell.locator(sel('ask-badge'))).toHaveText(['Push to prod?', 'Exporter next?'])
+  await expect(shell.locator(sel('card-stack'))).toHaveCount(0)
 
   // 1. Each turn holding an open ask wears a ring on its tick; the card tells the question.
   await expect(waitingTicks(shell)).toHaveCount(2)
@@ -276,14 +275,14 @@ const railAndText = (shell: Page) =>
     return { rail: Math.max(...drawn.map((el) => el.getBoundingClientRect().right)), text: left }
   }, LOG)
 
-test('the rail never sits on the text: a narrow chat hides it, and the asks stay cards on the composer', async ({
+test('the rail never sits on the text: a narrow chat hides it, and the asks stay badges on the composer', async ({
   app,
   shell,
 }) => {
   test.setTimeout(180_000)
   await openChat(app, shell)
   const stack = shell.locator(sel('card-stack'))
-  const tab = shell.locator(sel('card-stack-tab'))
+  const badges = shell.locator(sel('ask-badge'))
 
   // Wide: the rail is beside the text.
   await expect(waitingTicks(shell)).toHaveCount(2)
@@ -300,25 +299,20 @@ test('the rail never sits on the text: a narrow chat hides it, and the asks stay
   }
   await expect(shell.locator(sel('turn-minimap'))).toHaveCount(0)
 
-  // The asks are still the cards on the composer: the oldest in front, a sliver for the next one,
-  // no count.
-  await expect(stack).toHaveAttribute('data-front', 'ask:a1b2c3d4')
-  await expect(tab).toHaveText('Push to prod?')
-  await expect(shell.locator(sel('card-stack-peek'))).toBeVisible()
-  await shot(app, shell, 'narrow-ask-tab')
+  // The asks are still on the composer: a badge each, oldest first.
+  await expect(badges).toHaveText(['Push to prod?', 'Exporter next?'])
+  await shot(app, shell, 'narrow-ask-badges')
 
-  // Open: the question under its label, its two answers side by side, a typed answer, two dots.
-  await tab.click()
-  await expect(stack).toHaveAttribute('data-state', 'expanded')
-  const card = shell.locator(sel('card-stack-card'))
-  await expect(card).toContainText(FIRST_Q)
-  await expect(card.getByRole('button', { name: 'Yes, push it' })).toBeVisible()
-  await expect(card.getByRole('textbox', { name: 'Or type an answer' })).toBeVisible()
-  await expect(shell.locator(sel('card-stack-dot'))).toHaveCount(2)
+  // A badge opens its card: the question as the lead and its two answers, no field of its own.
+  await badges.first().click()
+  await expect(stack).toHaveAttribute('data-front', 'ask:a1b2c3d4')
+  await expect(stack).toContainText(FIRST_Q)
+  await expect(stack.getByRole('radio', { name: 'Yes, push it' })).toBeVisible()
+  await expect(stack.getByRole('textbox')).toHaveCount(0)
   await shot(app, shell, 'narrow-ask-card-open')
 
-  // Answering sends Isaac's turn naming the question and resolves the ask; the next card shows.
-  await card.getByRole('button', { name: 'Not yet' }).click()
+  // Answering sends Isaac's turn naming the question and resolves the ask; the card closes.
+  await stack.getByRole('radio', { name: 'Not yet' }).click()
   await expect.poll(() => host.openAsks(AGENT).map((a) => a.id)).toEqual(['e5f6a7b8'])
   expect(
     host.commands.find((c) => c.cmd.kind === 'assistant.ask.resolve' && c.cmd.id === 'a1b2c3d4')
@@ -335,19 +329,19 @@ test('the rail never sits on the text: a narrow chat hides it, and the asks stay
       ),
     )
     .toBe(true)
-  await expect(stack).toHaveAttribute('data-front', 'ask:e5f6a7b8')
+  await expect(stack).toHaveCount(0)
+  await expect(badges).toHaveText(['Exporter next?'])
 
-  // Collapsed, the tab's x dismisses the last one: no answer, the host's resolve, no tab.
-  await shell.locator(sel('card-stack-collapse')).click()
-  await expect(stack).toHaveAttribute('data-state', 'collapsed')
-  await tab.hover()
-  await shell.locator(sel('card-stack-dismiss')).click()
+  // The card's dismiss closes the last one: no answer, the host's resolve, no badge.
+  await badges.first().click()
+  await stack.locator(sel('card-stack-dismiss')).click()
   await expect.poll(() => host.openAsks(AGENT)).toEqual([])
   expect(host.commands.at(-1)?.cmd).toMatchObject({
     kind: 'assistant.ask.resolve',
     id: 'e5f6a7b8',
     how: 'dismissed',
   })
+  await expect(badges).toHaveCount(0)
   await expect(stack).toHaveCount(0)
 
   // Wide again: the rail is back, with no ring left.

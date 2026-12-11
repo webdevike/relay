@@ -538,12 +538,12 @@ for (const s of SCHEMES) {
       `Reply finished, omp still running (no Saved session pill), ${s}`,
     )
 
-    // Cards on the composer: the stack opens on each question the session asks.
-    const card = pane.locator('[data-testid=card-stack-card] [data-testid=pending-dialog]')
+    // Cards on the composer: each question the session asks opens its card.
+    const card = pane.locator('[data-testid=card-stack]')
     const cards: Array<{ kw: string; what: string; answer: () => Promise<void> }> = [
       {
         kw: '[ask]',
-        what: 'Ask card, one question with four numbered options',
+        what: 'Ask card, one question with four options',
         answer: () => card.getByRole('radio', { name: /SQLite/ }).click(),
       },
       {
@@ -552,7 +552,7 @@ for (const s of SCHEMES) {
         answer: async () => {
           await card.getByRole('radio', { name: /Postgres/ }).click()
           await card.getByRole('checkbox', { name: /Search/ }).click()
-          await card.getByRole('button', { name: 'Send answer' }).click()
+          await card.getByRole('button', { name: 'Send 2 answers' }).click()
         },
       },
       {

@@ -191,10 +191,10 @@ test('an outside session streams live and takes replies, stop, answers, model an
       { id: 'q1', question: 'Which animal next?', options: [{ label: 'Owls' }, { label: 'Bats' }] },
     ],
   })
-  // The session is blocked on it: the stack on the composer opens on the question, its title the
+  // The session is blocked on it: its question card opens on the composer, its title the
   // question.
-  const card = shell.locator(`${sel('card-stack-card')} ${sel('pending-dialog')}`)
-  await expect(shell.locator(sel('card-stack'))).toHaveAttribute('data-state', 'expanded')
+  const card = shell.locator(sel('card-stack'))
+  await expect(card).toHaveAttribute('data-state', 'expanded')
   await expect(shell.locator(sel('card-stack-title'))).toHaveText('Which animal next?')
   await card.getByRole('radio', { name: /Bats/ }).click()
   await expect

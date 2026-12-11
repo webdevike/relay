@@ -38,11 +38,14 @@ const uiResponses = (): Array<Record<string, unknown>> =>
     .filter((e) => e.event === 'ui-response')
     .map((e) => e.detail ?? {})
 
-const card = (shell: Page) => shell.locator('[data-testid=pending-dialog]')
+// The open card over the composer: a question card (ask, select) or an extension card.
+const card = (shell: Page) => shell.locator('[data-testid=card-stack]')
+const badges = (shell: Page) => shell.locator('[data-testid=ask-badge]')
+const composer = (shell: Page) => shell.locator('[data-testid=composer-input]')
 const logOf = (shell: Page) => shell.locator('[data-testid=chat-log]')
 
 async function ask(shell: Page, text: string): Promise<void> {
-  const box = shell.locator('[data-testid=composer-input]')
+  const box = composer(shell)
   await box.fill(text)
   await box.press('Enter')
 }
@@ -59,21 +62,40 @@ test.describe('question cards and extension UI', () => {
     await expect(logOf(shell)).toContainText('Please sketch a tiny greeter.')
   })
 
-  test('[ask] answers with key 2 once the composer is blurred', async ({ app, shell }) => {
+  test('[ask] opens its card with no field of its own; a click answers at once', async ({
+    app,
+    shell,
+  }) => {
     await ask(shell, '[ask] q')
     const group = card(shell).getByRole('radiogroup', { name: 'Which database?' })
-    await expect(group).toBeVisible()
     await expect(group.getByRole('radio')).toHaveCount(4)
-    await expect(group.locator('kbd')).toHaveText(['1', '2', '3', '4'])
-    await shell.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+    await expect(group.getByRole('radio', { name: /SQLite/ })).toContainText('Recommended')
+    await expect(badges(shell)).toHaveText(['Which database?'])
+    // One text input: the composer under the card is its typed answer.
+    await expect(card(shell).getByRole('textbox')).toHaveCount(0)
+    await expect(composer(shell)).toHaveAttribute('placeholder', 'Or type your own answer')
     await proofShot(app, shell, 'question-card', { phase: 'phase-4' })
-    await shell.keyboard.press('2')
+    await group.getByRole('radio', { name: /SQLite/ }).click()
     await expect.poll(() => uiResponses().length).toBe(1)
     expect(uiResponses()[0]).toMatchObject({
       answers: [{ id: 'q1', selectedOptions: ['SQLite'] }],
     })
     await expect(logOf(shell)).toContainText('Answered: SQLite')
     await expect(logOf(shell)).toContainText('Answer received')
+    await expect(card(shell)).toHaveCount(0)
+    await expect(badges(shell)).toHaveCount(0)
+  })
+
+  test('[ask] the composer sends the typed answer ("Other")', async ({ shell }) => {
+    await ask(shell, '[ask] q')
+    await expect(card(shell)).toBeVisible()
+    await ask(shell, 'Turso')
+    await expect.poll(() => uiResponses().length).toBe(1)
+    expect(uiResponses()[0]).toMatchObject({
+      answers: [{ id: 'q1', selectedOptions: [], customInput: 'Turso' }],
+    })
+    await expect(composer(shell)).toHaveValue('')
+    await expect(logOf(shell)).toContainText('Answered: Turso')
     await expect(card(shell)).toHaveCount(0)
   })
 
@@ -83,7 +105,7 @@ test.describe('question cards and extension UI', () => {
   }) => {
     await ask(shell, '[ask] q')
     await expect(card(shell)).toBeVisible()
-    await card(shell).getByRole('button', { name: 'Skip' }).click()
+    await card(shell).getByRole('button', { name: 'Skip this question' }).click()
     await expect.poll(() => uiResponses().length).toBe(1)
     expect(uiResponses()[0]).toMatchObject({ cancelled: true })
     await expect(logOf(shell)).toContainText('Answer received: cancelled')
@@ -92,33 +114,24 @@ test.describe('question cards and extension UI', () => {
     await proofShot(app, shell, 'question-skipped', { phase: 'phase-4' })
   })
 
-  test('[ask] Escape inside the card skips it', async ({ shell }) => {
-    await ask(shell, '[ask] q')
-    await expect(card(shell)).toBeVisible()
-    await card(shell).getByRole('radio').first().focus()
-    await shell.keyboard.press('Escape')
-    await expect.poll(() => uiResponses().length).toBe(1)
-    expect(uiResponses()[0]).toMatchObject({ cancelled: true })
-    await expect(card(shell)).toHaveCount(0)
-  })
-
-  test('[ask] a single Escape in the composer blurs it and leaves the question open', async ({
+  test('[ask] Escape closes the card, the question stays open and its badge brings it back', async ({
     shell,
   }) => {
     await ask(shell, '[ask] q')
     await expect(card(shell)).toBeVisible()
-    const box = shell.locator('[data-testid=composer-input]')
-    await box.focus()
+    await composer(shell).focus()
     await shell.keyboard.press('Escape')
-    await expect(box).not.toBeFocused()
+    await expect(card(shell)).toHaveCount(0)
     expect(uiResponses()).toHaveLength(0)
-    await expect(card(shell)).toBeVisible()
+    await badges(shell).first().click()
+    await expect(card(shell).getByRole('radiogroup', { name: 'Which database?' })).toBeVisible()
+    expect(uiResponses()).toHaveLength(0)
   })
 
   test('digits type into the composer while it is focused', async ({ shell }) => {
     await ask(shell, '[ask] q')
     await expect(card(shell)).toBeVisible()
-    const box = shell.locator('[data-testid=composer-input]')
+    const box = composer(shell)
     await box.focus()
     await box.press('1')
     await expect(box).toHaveValue('1')
@@ -134,20 +147,24 @@ test.describe('question cards and extension UI', () => {
   test('[ask-multi] sends one frame once every question is answered', async ({ shell }) => {
     await ask(shell, '[ask-multi] q')
     await expect(card(shell)).toBeVisible()
-    // One page per question: a single choice moves on, Send answer waits for the last page.
-    await expect(card(shell).getByRole('button', { name: 'Next' })).toBeDisabled()
+    // One badge for the session's question, its page count beside the label.
+    await expect(badges(shell)).toHaveCount(1)
+    await expect(badges(shell)).toContainText('· 2')
+    // One page per question: a single choice moves on, Send waits for every page.
+    await expect(card(shell).getByText('1 of 2')).toBeVisible()
     await card(shell)
       .getByRole('radio', { name: /SQLite/ })
       .click()
     expect(uiResponses()).toHaveLength(0)
-    const send = card(shell).getByRole('button', { name: 'Send answer' })
+    await expect(card(shell).getByText('2 of 2')).toBeVisible()
+    const send = card(shell).getByRole('button', { name: 'Send 2 answers' })
     await expect(send).toBeDisabled()
-    await card(shell).getByRole('button', { name: 'Back' }).click()
+    await card(shell).getByRole('button', { name: 'Previous question' }).click()
     await expect(card(shell).getByRole('radio', { name: /SQLite/ })).toHaveAttribute(
       'aria-checked',
       'true',
     )
-    await card(shell).getByRole('button', { name: 'Next' }).click()
+    await card(shell).getByRole('button', { name: 'Next question' }).click()
     await card(shell).getByRole('checkbox', { name: /Auth/ }).click()
     await card(shell)
       .getByRole('checkbox', { name: /Export/ })
@@ -163,17 +180,12 @@ test.describe('question cards and extension UI', () => {
     await expect(logOf(shell)).toContainText('Answered: SQLite, Auth, Export')
   })
 
-  test('[select] option 5 has no key chip and is reached by arrows and Enter', async ({
-    shell,
-  }) => {
+  test('[select] lists every option with its description; a click answers', async ({ shell }) => {
     await ask(shell, '[select] q')
     const group = card(shell).getByRole('radiogroup', { name: 'Pick one' })
     await expect(group.getByRole('radio')).toHaveCount(5)
-    await expect(group.locator('kbd')).toHaveCount(4)
-    await group.getByRole('radio').first().focus()
-    for (let i = 0; i < 4; i++) await shell.keyboard.press('ArrowDown')
-    await expect(group.getByRole('radio').nth(4)).toBeFocused()
-    await shell.keyboard.press('Enter')
+    await expect(group.getByRole('radio', { name: /Beta/ })).toContainText('second option')
+    await group.getByRole('radio', { name: /Epsilon/ }).click()
     await expect.poll(() => uiResponses().length).toBe(1)
     expect(uiResponses()[0]).toMatchObject({ value: 'Epsilon' })
     await expect(logOf(shell)).toContainText('Answered: Epsilon')

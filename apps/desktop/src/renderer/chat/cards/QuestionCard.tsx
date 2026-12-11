@@ -1,7 +1,6 @@
 import { useCallback, useRef, useState } from 'react'
-import { ActionIcon, Button, TextInput } from '@mantine/core'
+import { ActionIcon, Button } from '@mantine/core'
 import {
-  IconArrowUp,
   IconCheck,
   IconChevronDown,
   IconChevronLeft,
@@ -27,8 +26,8 @@ import { useCardAnswer } from '../reply/reply-store'
  * session's blocked `ask` or `select`) in one look. A header line (a short label, the page count and
  * arrows when there are several questions, dismiss and collapse), the question as the lead, its
  * answers as full-width rows (the recommended one marked, multi-choice where the question says so),
- * and a typed answer under them. The composer's send answers the shown page too while the card is
- * open (`useCardAnswer`). Page rules: `@evaos/chat-core/question-card`.
+ * and nothing else: the composer under it is the one text input, its send the shown page's typed
+ * answer ("Other", `useCardAnswer`). Page rules: `@evaos/chat-core/question-card`.
  */
 export function QuestionCard({
   paneId,
@@ -46,7 +45,7 @@ export function QuestionCard({
   /** The header line when a question has no header of its own: never the question itself. */
   head: string
   questions: readonly CardQuestion[]
-  /** Typed answers are taken (the field, and the composer as "Other"). */
+  /** Typed answers are taken: the composer's send answers the shown page ("Other"). */
   free: boolean
   /** A quiet line under the question (what a session goes with unless Isaac says otherwise). */
   note?: string | null
@@ -60,7 +59,6 @@ export function QuestionCard({
   onSource?: (() => void) | null
 }) {
   const [state, setState] = useState(() => questionCardState(questions))
-  const [text, setText] = useState('')
   const sent = useRef(false)
   const n = questions.length
   const q = questions[state.page]!
@@ -83,7 +81,6 @@ export function QuestionCard({
   const typeIn = (value: string): void => {
     if (value.trim() === '') return
     apply(typeAnswer(questions, state, value))
-    setText('')
   }
   // The composer's send while this card is open: the shown page's typed answer.
   const latest = useRef(typeIn)
@@ -213,33 +210,6 @@ export function QuestionCard({
               </div>
             ) : null}
           </div>
-        ) : null}
-        {free ? (
-          <TextInput
-            mt={10}
-            size="sm"
-            aria-label="Or type an answer"
-            placeholder="Or type an answer"
-            value={text}
-            onChange={(e) => setText(e.currentTarget.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                e.preventDefault()
-                typeIn(text)
-              }
-            }}
-            rightSection={
-              <ActionIcon
-                size="sm"
-                radius="xl"
-                disabled={text.trim() === ''}
-                onClick={() => typeIn(text)}
-                aria-label="Send answer"
-              >
-                <IconArrowUp size={14} />
-              </ActionIcon>
-            }
-          />
         ) : null}
         {n > 1 || q.multi ? (
           <div className="eva-qcard-foot">

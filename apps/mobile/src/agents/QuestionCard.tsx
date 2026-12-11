@@ -7,26 +7,22 @@
  * A header line (the question's header or label, a quiet "1 of 3" with chevrons only when there are
  * several, a small Dismiss and a collapse chevron), the question as the lead, full-width bordered
  * option rows (description dim under the label, a dim "Recommended", a check on picked ones;
- * toggles on a multi-choice question), then "Or type an answer" with a round send arrow. A lone
- * single-choice question answers on tap; on several pages a pick moves on and "Send N answers" sends
- * them together once each has one.
+ * toggles on a multi-choice question), and no field of its own: the composer under the card is the
+ * one text input, its send the shown page's typed answer ("Other", the caller's `typeAnswer` step).
+ * A lone single-choice question answers on tap; on several pages a pick moves on and "Send N
+ * answers" sends them together once each has one.
  *
  * `frame="tab"` grows up out of a composer as an inset tab tucked behind its pill (the assistant
- * thread); `frame="card"` is a floating `ui/Card` (the Agent Inbox). `FormQuestionCard` is the card
- * wired to an ask form with its own state.
+ * thread); `frame="card"` is a floating `ui/Card` (the Agent Inbox, over its typed reply).
  */
-import { useState, type ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import Animated, { Keyframe, ReduceMotion } from "react-native-reanimated";
 import { SymbolView } from "expo-symbols";
-import { MAX_ASK_ANSWER, type AgentAsk } from "@relay/protocol";
 import {
   cardComplete,
   pickOption,
-  questionCardState,
   recommendedLabel,
   stepPage,
-  typeAnswer,
   type CardQuestion,
   type QuestionCardState,
   type QuestionCardStep,
@@ -37,9 +33,7 @@ import { useComposerFill } from "@/ui/ComposerPill";
 import { IconButton } from "@/ui/IconButton";
 import { OptionRow } from "@/ui/OptionRow";
 import { Text } from "@/ui/Text";
-import { TextField } from "@/ui/TextField";
 import { spacing, tabularNumbers, useColors } from "@/theme";
-import { formAnswers, formQuestions, formTitle, type AskAnswer } from "./askForm";
 
 /** How far the tab runs on under the composer pill, and its inset from the pill's sides. */
 export const CARD_TUCK = 18;
@@ -66,7 +60,7 @@ export interface QuestionCardProps {
   detail?: string | null | undefined;
   /** False while offline: nothing could reach the host, so it takes no answers. */
   connected: boolean;
-  /** A step of the model (a pick, a typed answer, a page turn); `send` says the answers go out now. */
+  /** A step of the model (a pick, a page turn; the caller's typed answer); `send` says the answers go out now. */
   onStep: (step: QuestionCardStep) => void;
   /** "Send N answers" (or Send on a lone multi-choice question). */
   onSend: () => void;
@@ -90,6 +84,8 @@ export function QuestionCard({ questions, state, title, detail, connected, onSte
   if (question === undefined) return null;
   const several = questions.length > 1;
   const picks = state.picks[page] ?? [];
+  // The composer's answer to this page ("Other"), shown as its picked row.
+  const typed = state.typed[page] ?? "";
   const recommended = recommendedLabel(question);
   const label = question.header ?? title;
   const glyph = { size: 24, glyphSize: 12, backgroundColor: "transparent", tintColor: colors.textMuted, hitSlop: SLOP } as const;
@@ -136,7 +132,7 @@ export function QuestionCard({ questions, state, title, detail, connected, onSte
           {detail}
         </Text>
       )}
-      {question.options.length > 0 && (
+      {(question.options.length > 0 || typed !== "") && (
         <View style={styles.options}>
           {question.options.map((option) => {
             const picked = picks.includes(option.label);
@@ -165,19 +161,18 @@ export function QuestionCard({ questions, state, title, detail, connected, onSte
               />
             );
           })}
+          {typed !== "" && (
+            <OptionRow
+              label={typed}
+              selected
+              minHeight={TARGET}
+              fill={fill}
+              trailing={<SymbolView name="checkmark" size={13} weight="semibold" tintColor={colors.accent} />}
+              onPress={() => undefined}
+            />
+          )}
         </View>
       )}
-      <AnswerField
-        key={`${question.id}:${String(page)}`}
-        initial={state.typed[page] ?? ""}
-        placeholder={question.options.length > 0 ? "Or type an answer" : "Type an answer"}
-        label={question.question}
-        connected={connected}
-        fill={fill}
-        onAnswer={(text) => {
-          onStep(typeAnswer(questions, state, text));
-        }}
-      />
       {(several || question.multi) && (
         <View style={styles.foot}>
           <Button
@@ -207,80 +202,6 @@ export function QuestionCard({ questions, state, title, detail, connected, onSte
         {body}
       </View>
     </Animated.View>
-  );
-}
-
-/** "Or type an answer": its own draft until sent, which answers the shown page ("Other"). */
-function AnswerField({ initial, placeholder, label, connected, fill, onAnswer }: { initial: string; placeholder: string; label: string; connected: boolean; fill: string; onAnswer: (text: string) => void }) {
-  const colors = useColors();
-  const [draft, setDraft] = useState(initial);
-  const typed = draft.trim();
-  const ready = connected && typed !== "";
-  const send = (): void => {
-    if (ready) onAnswer(typed.slice(0, MAX_ASK_ANSWER));
-  };
-  const arrow: ReactNode = (
-    <IconButton
-      symbol="arrow.up"
-      size={28}
-      glyphSize={13}
-      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-      disabled={!ready}
-      backgroundColor={typed === "" ? "transparent" : colors.accent}
-      tintColor={typed === "" ? colors.textMuted : "#FFFFFF"}
-      accessibilityLabel="Send answer"
-      onPress={send}
-    />
-  );
-  return (
-    <TextField
-      value={draft}
-      onChangeText={setDraft}
-      placeholder={placeholder}
-      editable={connected}
-      onSubmit={send}
-      maxLength={MAX_ASK_ANSWER}
-      minHeight={TARGET}
-      fill={fill}
-      accessibilityLabel={`Answer: ${label}`}
-      trailing={arrow}
-    />
-  );
-}
-
-export interface FormQuestionCardProps {
-  ask: AgentAsk;
-  connected: boolean;
-  onSubmit: (results: AskAnswer[]) => void;
-  /** Dismisses the ask unanswered (omp's dialog resolves as cancelled). */
-  onCancel: () => void;
-  maxBodyHeight: number;
-}
-
-/** A session's ask form as a floating question card that keeps its own answers. Key it by the ask's id. */
-export function FormQuestionCard({ ask, connected, onSubmit, onCancel, maxBodyHeight }: FormQuestionCardProps) {
-  const [questions] = useState(() => formQuestions(ask));
-  const [state, setState] = useState(() => questionCardState(questions));
-  const submit = (s: QuestionCardState): void => {
-    onSubmit(formAnswers(ask, s));
-  };
-  return (
-    <QuestionCard
-      questions={questions}
-      state={state}
-      title={formTitle(ask)}
-      connected={connected}
-      frame="card"
-      maxBodyHeight={maxBodyHeight}
-      onDismiss={onCancel}
-      onStep={(step) => {
-        setState(step.state);
-        if (step.send) submit(step.state);
-      }}
-      onSend={() => {
-        submit(state);
-      }}
-    />
   );
 }
 

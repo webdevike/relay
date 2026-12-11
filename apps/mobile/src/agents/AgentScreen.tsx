@@ -11,7 +11,8 @@ import Animated, {
   withTiming,
   type EntryExitAnimationFunction,
 } from "react-native-reanimated";
-import { answerText, messageGist, sessionReactionThread, type AgentSession } from "@relay/protocol";
+import { MAX_ASK_ANSWER, answerText, messageGist, sessionReactionThread, type AgentSession } from "@relay/protocol";
+import { questionCardState, typeAnswer, type QuestionCardState, type QuestionCardStep } from "@evaos/chat-core/question-card";
 import { Text } from "@/ui/Text";
 import { Banner } from "@/ui/Banner";
 import { EmptyState } from "@/ui/EmptyState";
@@ -45,7 +46,8 @@ import { AgentScrubber, TRACK_HEIGHT } from "@/agents/AgentScrubber";
 import { AgentSettingsSheet } from "@/agents/AgentSettingsSheet";
 import { TypedReply } from "@/agents/TypedReply";
 import { SessionWidgetActions } from "@/agents/WidgetActions";
-import { FormQuestionCard } from "@/agents/QuestionCard";
+import { QuestionCard } from "@/agents/QuestionCard";
+import { formAnswers, formQuestions, formTitle } from "@/agents/askForm";
 import { usePendingAsk } from "@/agents/usePendingAsk";
 import { SessionApprovalCard } from "@/agents/SessionApprovalCard";
 import { HabitGate } from "@/gate/HabitGate";
@@ -257,6 +259,16 @@ export function AgentScreen({ linkedId, pinnedId }: AgentScreenProps) {
       gateLocked,
   );
   const pendingAskId = pendingAsk?.id;
+  // The ask form's card keeps its page state here: the typed reply under it is its "Other" answer.
+  const formQs = useMemo(() => (pendingAsk === undefined ? [] : formQuestions(pendingAsk)), [pendingAsk]);
+  const [form, setForm] = useState<{ id: string; state: QuestionCardState } | null>(null);
+  const formState = pendingAsk === undefined ? null : form?.id === pendingAsk.id ? form.state : questionCardState(formQs);
+  const formShown = session !== undefined && pendingAsk !== undefined && !(selectedId !== undefined && pendingApproval !== undefined);
+  const stepForm = (step: QuestionCardStep): void => {
+    if (pendingAsk === undefined) return;
+    setForm({ id: pendingAsk.id, state: step.state });
+    if (step.send) answerAsk(formAnswers(pendingAsk, step.state));
+  };
 
   // Subscriptions live on the socket: re-subscribe whenever focus or the connection changes.
   useFocusEffect(
@@ -441,6 +453,14 @@ export function AgentScreen({ linkedId, pinnedId }: AgentScreenProps) {
   const [replyTo, setReplyTo] = useState<{ session: string; quote: string } | null>(null);
   const replyQuote = replyTo !== null && replyTo.session === selectedId ? replyTo.quote : null;
   const sendTyped = (): void => {
+    // The ask form's card is open: the words answer its shown page, nothing goes to the chat.
+    if (formShown && formState !== null) {
+      const words = draft.trim().slice(0, MAX_ASK_ANSWER);
+      if (words === "") return;
+      stepForm(typeAnswer(formQs, formState, words));
+      setDraft("");
+      return;
+    }
     const text = replyQuote === null ? draft : answerText(draft, replyQuote, true);
     dictationActor.send({ type: "typed", text });
     setDraft("");
@@ -806,15 +826,21 @@ export function AgentScreen({ linkedId, pinnedId }: AgentScreenProps) {
             <View style={styles.askOverlay}>
               <SessionApprovalCard sessionId={selectedId} approval={pendingApproval} />
             </View>
-          ) : session !== undefined && pendingAsk !== undefined ? (
+          ) : session !== undefined && pendingAsk !== undefined && formState !== null ? (
             <View style={styles.askOverlay}>
-              <FormQuestionCard
+              <QuestionCard
                 key={pendingAsk.id}
-                ask={pendingAsk}
+                frame="card"
+                questions={formQs}
+                state={formState}
+                title={formTitle(pendingAsk)}
                 connected={connected}
                 maxBodyHeight={ASK_BODY_MAX}
-                onSubmit={answerAsk}
-                onCancel={cancelAsk}
+                onDismiss={cancelAsk}
+                onStep={stepForm}
+                onSend={() => {
+                  answerAsk(formAnswers(pendingAsk, formState));
+                }}
               />
             </View>
           ) : (
@@ -840,6 +866,7 @@ export function AgentScreen({ linkedId, pinnedId }: AgentScreenProps) {
               canSend={phase === "idle"}
               onSend={sendTyped}
               skills={commands}
+              {...(formShown ? { placeholder: "Or type your own answer" } : {})}
               reply={
                 replyQuote === null ? undefined : (
                   <ReplyPreview
