@@ -19,7 +19,7 @@ export function Suggestions({
   useOccludeBrowser(open)
   if (!open) return null
   return (
-    <div className="eva-suggestions" data-testid="suggestions" role="listbox">
+    <div className="eva-suggestions" data-testid="suggestions" role="listbox" data-occludes-browser>
       {items.map((it, i) => (
         <div
           key={it.url}

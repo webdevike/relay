@@ -115,7 +115,8 @@ export class BrowserHost {
   private recent: string[] = []
   /** The tabs on screen, each at its rect, in stacking order (Map insertion order). */
   private slots = new Map<string, SlotRect>()
-  private occluded = false
+  /** Tabs a shell overlay covers: their views leave the screen while the shell draws a still of each. */
+  private occluded = new Set<string>()
   /** The renderer is in HTML fullscreen (a video): every native view sits under it, so all hide. */
   private fullscreen = false
   private holes: SlotRect[] = []
@@ -919,10 +920,22 @@ export class BrowserHost {
     else this.applyBounds()
   }
 
-  setOccluded(occluded: boolean): boolean {
-    this.occluded = occluded
+  /** Exactly these tabs' views leave the screen (a shell overlay covers them); [] brings all back. */
+  setOccluded(tabIds: readonly string[]): void {
+    this.occluded = new Set(tabIds)
     this.applyBounds()
-    return this.visible()
+  }
+
+  /**
+   * A still of tab `id`'s page as it shows now (JPEG data URL, at device pixels), which the shell
+   * draws in the view's place while an overlay covers it; null when its view is not on screen.
+   */
+  async still(id: string): Promise<string | null> {
+    const view = this.tabs.get(id)?.view
+    if (!view || !view.getVisible() || view.webContents.isDestroyed()) return null
+    const img = await view.webContents.capturePage().catch(() => null)
+    if (!img || img.isEmpty()) return null
+    return `data:image/jpeg;base64,${img.toJPEG(90).toString('base64')}`
   }
 
   /** Hides every view while the renderer shows an HTML fullscreen element; leaving restores them. */
@@ -945,22 +958,13 @@ export class BrowserHost {
   private shows(t: Tab, rect: SlotRect): boolean {
     return (
       !!t.view &&
-      !this.occluded &&
+      !this.occluded.has(t.state.id) &&
       !this.fullscreen &&
       !t.state.blank &&
       !t.state.error &&
       rect.width > 0 &&
       rect.height > 0
     )
-  }
-
-  /** Whether any browser view is on screen. */
-  private visible(): boolean {
-    for (const [id, rect] of this.slots) {
-      const t = this.tabs.get(id)
-      if (t && this.shows(t, rect)) return true
-    }
-    return false
   }
 
   private applyBounds(): void {

@@ -26,7 +26,6 @@ describe('overlay wrappers', () => {
       ),
     )
     expect(overlayStore.getState().ids.size).toBe(1)
-    expect(invoke).toHaveBeenCalledWith('browser.setOccluded', { occluded: true })
     r.rerender(
       wrap(
         <EvaModal opened={false} onClose={() => {}} title="T">
@@ -35,7 +34,6 @@ describe('overlay wrappers', () => {
       ),
     )
     expect(overlayStore.getState().ids.size).toBe(0)
-    expect(invoke).toHaveBeenLastCalledWith('browser.setOccluded', { occluded: false })
   })
 
   it('EvaMenu closes through the dismiss stack', () => {

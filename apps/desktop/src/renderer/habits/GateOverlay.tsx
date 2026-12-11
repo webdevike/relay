@@ -31,7 +31,7 @@ function Gate() {
   const [reason, setReason] = useState('')
   const [failure, setFailure] = useState<string | null>(null)
 
-  useOccludeBrowser(true)
+  useOccludeBrowser(true, 'all')
   useEffect(() => {
     setChordLock(allowQuitOnly)
     return () => setChordLock(null)

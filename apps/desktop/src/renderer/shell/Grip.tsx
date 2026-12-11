@@ -18,7 +18,7 @@ export function Grip() {
   widthRef.current = width
   const [dragging, setDragging] = useState(false)
   const finishDrag = useRef<((updateState?: boolean) => void) | null>(null)
-  useOccludeBrowser(dragging)
+  useOccludeBrowser(dragging, 'all')
 
   useEffect(() => () => finishDrag.current?.(false), [])
 

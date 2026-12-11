@@ -123,7 +123,7 @@ export const browserInvoke = {
    * Exactly these tabs' views are on screen, each at its rect, in list order (later on top);
    * every other view leaves the screen. Any tab of any scope may be listed; a dormant one revives
    * and a listed tab is never sent dormant. An empty list shows no browser view.
-   * `browser.setOccluded(true)` hides them all until it is cleared.
+   * `browser.setOccluded` takes listed views off screen while a shell overlay covers them.
    */
   'browser.setSlots': {
     input: z.object({ slots: z.array(BrowserSlotSchema).max(MAX_BROWSER_SLOTS) }).strict(),
@@ -137,9 +137,19 @@ export const browserInvoke = {
     input: z.object({ ids: z.array(TabIdSchema).max(64) }).strict(),
     output: z.object({ tabs: z.array(TabStateSchema) }),
   },
+  /**
+   * Exactly these tabs' views leave the screen because a shell overlay (menu, popover, modal, a
+   * drag) covers them; the shell draws a `browser.still` in each one's place. An empty
+   * list brings them all back.
+   */
   'browser.setOccluded': {
-    input: z.object({ occluded: z.boolean() }).strict(),
-    output: z.object({ visible: z.boolean() }),
+    input: z.object({ tabIds: z.array(TabIdSchema).max(MAX_BROWSER_SLOTS) }).strict(),
+    output: okOut,
+  },
+  /** A still of the page as it shows now (JPEG data URL); null when its view is not on screen. */
+  'browser.still': {
+    input: tabOnly,
+    output: z.object({ image: z.string().nullable() }),
   },
   /**
    * Rects of shell-drawn overlays that float over the browser views (toasts), in window content

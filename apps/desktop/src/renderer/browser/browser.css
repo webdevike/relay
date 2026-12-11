@@ -199,6 +199,17 @@
   align-items: center;
   justify-content: center;
 }
+/* The page's still while a shell overlay covers it: pinned top left, as the page lays out. */
+.eva-browser-still {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top left;
+  pointer-events: none;
+  user-select: none;
+}
 /* An agent's background page tab: grouped at the end of the strip, quietly tinted and dim. */
 .eva-pane-tab[data-agent-bg]:not([data-active]) {
   background: color-mix(in srgb, var(--eva-text) 4%, transparent);

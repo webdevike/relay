@@ -723,11 +723,12 @@ describe('BrowserHost slots', () => {
     expect(viewOf(host, a.id)).toMatchObject({ visible: true, bounds: R1 })
     expect(viewOf(host, b.id)).toMatchObject({ visible: true, bounds: R2 })
     expect(viewOf(host, c.id)!.visible).toBe(false)
-    expect(host.setOccluded(true)).toBe(false)
+    // Only the tab an overlay covers leaves the screen.
+    host.setOccluded([a.id])
     expect(viewOf(host, a.id)!.visible).toBe(false)
-    expect(viewOf(host, b.id)!.visible).toBe(false)
-    expect(host.setOccluded(false)).toBe(true)
     expect(viewOf(host, b.id)!.visible).toBe(true)
+    host.setOccluded([])
+    expect(viewOf(host, a.id)!.visible).toBe(true)
   })
 
   it('a tab dropped from the slots leaves the screen; an empty list shows nothing', () => {

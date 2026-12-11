@@ -124,7 +124,7 @@ export function DockRoot() {
     const off = attachDock(e.api, el)
     // The browser's native view hides while a tab drags, so the drop overlay over it shows.
     const drag = e.api.onWillDragPanel(() => {
-      addOverlay(DRAG_OVERLAY)
+      addOverlay(DRAG_OVERLAY, 'all')
       document.body.classList.add('eva-tab-dragging')
       const end = (): void => {
         removeOverlay(DRAG_OVERLAY)
@@ -147,7 +147,7 @@ export function DockRoot() {
       const sash = sashAt(ev.target)
       if (!sash || ev.button !== 0) return
       const row = sash.closest('.dv-split-view-container')?.classList.contains('dv-horizontal')
-      addOverlay(SASH_OVERLAY)
+      addOverlay(SASH_OVERLAY, 'all')
       document.body.classList.add(row ? 'eva-resizing' : 'eva-resizing-rows')
       const end = (): void => {
         removeOverlay(SASH_OVERLAY)

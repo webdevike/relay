@@ -9,6 +9,7 @@ import { PageStateCard } from './PageStateCard'
 import { PasskeyBar } from './PasskeyBar'
 import { readPages, useWebPage } from './browser-store'
 import { useWebSlot } from './useSlotSync'
+import { useBrowserStill } from '../overlay/overlay-store'
 import { DesignInspector } from './design/DesignInspector'
 import { designActorOf } from './design/design-runtime'
 import { useDock, useDragState } from './design/design-dock'
@@ -32,6 +33,8 @@ export function WebPanel({ tabId, visible }: { tabId: string; visible: boolean }
   }, [visible, tab, tabId])
 
   const showCard = tab === undefined || tab.blank || tab.error !== null
+  // While a shell overlay covers the page, its native view is off screen and a still stands in.
+  const still = useBrowserStill(tabId)
   const agent = tab?.agent && tab.agent.status !== 'idle' ? tab.agent : null
   const designing = useSelector(designActorOf(tabId), (s) => s.matches('on'))
   return (
@@ -49,6 +52,16 @@ export function WebPanel({ tabId, visible }: { tabId: string; visible: boolean }
         >
           <div className="eva-browser-slot" data-testid="browser-slot" ref={slot}>
             {showCard ? <PageStateCard tabId={tabId} tab={tab} /> : null}
+            {still !== undefined && !showCard ? (
+              <img
+                className="eva-browser-still"
+                data-testid="browser-still"
+                src={still}
+                alt=""
+                aria-hidden
+                draggable={false}
+              />
+            ) : null}
           </div>
           {agent ? (
             <AgentCaption agent={agent} subject="tab" onOp={(op) => agentOp(tabId, op)} />

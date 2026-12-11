@@ -96,7 +96,11 @@ export function registerBrowserIpc(ctx: MainContext, host: BrowserHost): void {
     host.setSlots(slots)
     return { ok: true as const }
   })
-  handle(ctx, 'browser.setOccluded', ({ occluded }) => ({ visible: host.setOccluded(occluded) }))
+  handle(ctx, 'browser.setOccluded', ({ tabIds }) => {
+    host.setOccluded(tabIds)
+    return { ok: true as const }
+  })
+  handle(ctx, 'browser.still', async ({ tabId }) => ({ image: await host.still(tabId) }))
   handle(ctx, 'browser.setHoles', ({ holes }) => {
     host.setHoles(holes)
     return { ok: true as const }

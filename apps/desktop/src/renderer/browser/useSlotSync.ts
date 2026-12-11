@@ -106,6 +106,13 @@ export function createSlots(send: (slots: PageSlot[]) => void): Slots {
 }
 
 let shared: Slots | null = null
+/** The page slots last sent to the host. */
+let current: readonly PageSlot[] = []
+
+/** Every page view on screen at its rect, as the host last heard it. */
+export function pageSlots(): readonly PageSlot[] {
+  return current
+}
 
 /** While `visible`, page `tabId`'s view sits over the element `ref` holds; else it parks. */
 export function useWebSlot(
@@ -116,7 +123,10 @@ export function useWebSlot(
   useEffect(() => {
     const el = ref.current
     if (!el || !visible) return
-    shared ??= createSlots((slots) => void invoke('browser.setSlots', { slots }))
+    shared ??= createSlots((slots) => {
+      current = slots
+      void invoke('browser.setSlots', { slots })
+    })
     return shared.add(tabId, el)
   }, [ref, tabId, visible])
 }
