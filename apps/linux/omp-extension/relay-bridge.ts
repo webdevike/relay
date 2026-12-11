@@ -516,6 +516,42 @@ type Inbound =
   // Another assistant in this chat (joined, said, left, works on something): `content` is the line the model reads.
   | { t: "guest"; id: string; content: string; details: GuestRow };
 
+/**
+ * omp's approval prompt detail (its lines after "Allow tool: <name>") as devices show it: the
+ * Reason line left out, bash's "Command: " label cut so the command itself is verbatim.
+ */
+function approvalCommand(toolName: string, lines: string[]): string {
+  const detail = lines.filter((line) => !line.startsWith("Reason: "));
+  if (toolName === "bash" && detail[0]?.startsWith("Command: "))
+    detail[0] = detail[0].slice("Command: ".length);
+  return detail.join("\n");
+}
+
+/** What omp 19.5+ adds to tool_approval_requested so an extension can answer it; null on older omp. */
+interface AnswerableApproval {
+  approvalId: string;
+  prompt: string;
+  answerable: boolean;
+}
+function answerableApproval(event: object): AnswerableApproval | null {
+  if (!("approvalId" in event) || typeof event.approvalId !== "string") return null;
+  if (!("prompt" in event) || typeof event.prompt !== "object" || event.prompt === null)
+    return null;
+  if (!("full" in event.prompt) || typeof event.prompt.full !== "string") return null;
+  const answerable = "answerable" in event && event.answerable === true;
+  return { approvalId: event.approvalId, prompt: event.prompt.full, answerable };
+}
+
+/** omp 19.5+'s ctx.resolveToolApproval, bound to its context; null on older omp. */
+type ResolveToolApproval = (approvalId: string, answer: "once" | "deny") => boolean;
+function approvalResolver(context: object): ResolveToolApproval | null {
+  if (!("resolveToolApproval" in context) || typeof context.resolveToolApproval !== "function")
+    return null;
+  // The extension types this bridge builds against predate the method; omp documents its signature.
+  const resolve = context.resolveToolApproval as ResolveToolApproval;
+  return resolve.bind(context);
+}
+
 /** Thinking selectors a model accepts; "off" applies to any model, the rest come from its catalog entry. */
 function thinkingLevelsFor(model: Model): ThinkingLevel[] {
   return model.reasoning ? ["off", ...(model.thinking?.efforts ?? [])] : ["off"];
@@ -1183,12 +1219,20 @@ export default function relayBridge(pi: ExtensionAPI): void {
       interrupt: () => void;
     }
   >();
-  // omp asks for a tool approval with ctx.ui.select("Allow tool: <name>\n<detail lines>", ["Approve", "Deny"]).
-  // The requested events (tool name, call id, reason) wait here for that prompt to arrive; each
-  // in-flight prompt keeps the host's answer callback keyed by the call id.
+  // Up to omp 19.4, omp asks for a tool approval with ctx.ui.select("Allow tool: <name>\n<detail lines>",
+  // ["Approve", "Deny"]). The requested events (tool name, call id, reason) wait here for that prompt
+  // to arrive; each in-flight prompt keeps the host's answer callback keyed by the call id. omp 19.5+
+  // docks the prompt above the composer instead and takes an extension's answer by approvalId
+  // (tool_approval_requested, ctx.resolveToolApproval): those go straight to pendingApprovals.
   const requestedApprovals: { id: string; toolName: string; reason?: string }[] = [];
   /** In-flight approvals by call id: the request frame (resent when the host reconnects) and the callback that answers it. */
-  const pendingApprovals = new Map<string, { frame: Outbound; decide: (allow: boolean) => void }>();
+  const pendingApprovals = new Map<
+    string,
+    { frame: Outbound; decide: (allow: boolean) => boolean | void }
+  >();
+  // omp 19.5+ answers approvals by approvalId (ctx.resolveToolApproval): the ids mirrored to the
+  // host, until omp's tool_approval_resolved, whoever answered.
+  const answerableApprovals = new Set<string>();
   /** The select wrapper installed on omp's UI, so a session_switch does not wrap it a second time. */
   let installedSelect: unknown = null;
   /** The formDialog wrapper installed on omp's UI, for the same reason. */
@@ -1608,11 +1652,13 @@ export default function relayBridge(pi: ExtensionAPI): void {
         return undefined;
       }
       case "approval": {
-        // A device decided the pending tool approval. A missing entry means it already settled elsewhere.
+        // A device decided the pending tool approval. A missing entry, or omp refusing the answer
+        // (omp 19.5+: answered in the terminal or aborted meanwhile), means it already settled elsewhere.
         const pending = pendingApprovals.get(frame.approvalId);
         if (pending === undefined) throw new Error(`approval ${frame.approvalId} already settled`);
         pendingApprovals.delete(frame.approvalId);
-        pending.decide(frame.allow);
+        if (pending.decide(frame.allow) === false)
+          throw new Error(`approval ${frame.approvalId} already settled`);
         return undefined;
       }
       case "gate": {
@@ -1798,15 +1844,11 @@ export default function relayBridge(pi: ExtensionAPI): void {
       if (index < 0) return original(title, options, dialogOptions);
       const [requested] = requestedApprovals.splice(index, 1);
       if (requested === undefined) return original(title, options, dialogOptions);
-      const detail = lines.filter((line) => !line.startsWith("Reason: "));
-      // bash shows its command as "Command: <cmd>": the command itself is what is verbatim.
-      if (toolName === "bash" && detail[0]?.startsWith("Command: "))
-        detail[0] = detail[0].slice("Command: ".length);
       const frame: Outbound = {
         t: "approval.request",
         id: requested.id,
         toolName,
-        command: detail.join("\n"),
+        command: approvalCommand(toolName, lines),
       };
       if (requested.reason !== undefined) frame.reason = requested.reason;
       send(frame);
@@ -1836,6 +1878,7 @@ export default function relayBridge(pi: ExtensionAPI): void {
     for (const pending of pendingApprovals.values()) pending.decide(false);
     pendingApprovals.clear();
     requestedApprovals.length = 0;
+    answerableApprovals.clear();
   };
   // This session's subagents, each mirrored to the host as its own session (insertion-ordered, so
   // the oldest finished one is the first dropped once more than MAX_FINISHED_SUBAGENTS are done).
@@ -2107,8 +2150,32 @@ export default function relayBridge(pi: ExtensionAPI): void {
     setStatus("working", undefined, event.toolName);
   });
 
-  pi.on("tool_approval_requested", (event) => {
+  pi.on("tool_approval_requested", (event, context) => {
     if (ctx === null) return;
+    const answerable = answerableApproval(event);
+    if (answerable !== null) {
+      // omp 19.5+: the prompt docks above the composer (no ui.select) and an extension answers it
+      // by approvalId. Only a prompt omp lets an extension answer goes to devices.
+      setStatus("needs_permission", undefined, event.toolName);
+      const resolve = approvalResolver(context);
+      if (!answerable.answerable || resolve === null) return;
+      const id = answerable.approvalId;
+      const [, ...lines] = answerable.prompt.split("\n");
+      const frame: Outbound = {
+        t: "approval.request",
+        id,
+        toolName: event.toolName,
+        command: approvalCommand(event.toolName, lines),
+      };
+      if (event.reason !== undefined) frame.reason = event.reason;
+      answerableApprovals.add(id);
+      pendingApprovals.set(id, {
+        frame,
+        decide: (allow) => resolve(id, allow ? "once" : "deny"),
+      });
+      send(frame);
+      return;
+    }
     requestedApprovals.push({
       id: event.toolCallId,
       toolName: event.toolName,
@@ -2119,6 +2186,13 @@ export default function relayBridge(pi: ExtensionAPI): void {
 
   pi.on("tool_approval_resolved", (event) => {
     if (ctx === null) return;
+    const approvalId = "approvalId" in event ? event.approvalId : undefined;
+    if (typeof approvalId === "string" && answerableApprovals.delete(approvalId)) {
+      pendingApprovals.delete(approvalId);
+      send({ t: "approval.resolved", id: approvalId });
+      setStatus("working");
+      return;
+    }
     const index = requestedApprovals.findIndex((requested) => requested.id === event.toolCallId);
     if (index >= 0) requestedApprovals.splice(index, 1);
     setStatus("working");
