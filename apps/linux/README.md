@@ -179,7 +179,10 @@ A session in an approval mode (`--approval-mode always-ask`, or `write` for a wr
 on omp's prompt `ctx.ui.select("Allow tool: <name>\n<details>", ["Approve", "Deny"])`. The extension wraps
 that select: the prompt still opens in the terminal, and the host also gets `approval.request` (tool call
 id, tool name, the detail lines verbatim, omp's reason) and sends subscribed devices `agent.approval`.
-`agent.approve` / `agent.deny` (`sessionId`, `approvalId` = the tool call id) answer it; whichever answers
+On omp 19.5+ the prompt docks above the composer (no select): the extension mirrors omp's
+`tool_approval_requested` (id = omp's `approvalId`, details from its rendered prompt) and answers it with
+`ctx.resolveToolApproval` (`once` or `deny`), only for prompts omp marks `answerable`.
+`agent.approve` / `agent.deny` (`sessionId`, `approvalId` = the request's id) answer it; whichever answers
 first wins, a device's answer closes the terminal selector through its abort signal and omp carries on as if
 it had been picked there, and every device gets `agent.approval.resolved`. A late answer nacks
 `agent_cannot_respond`. The host replays a pending approval to a device that subscribes after it was raised,
