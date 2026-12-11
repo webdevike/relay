@@ -6,7 +6,8 @@
  *
  * The scroll-to-bottom button animates home (`returning`). Its end is normally a momentum-end
  * event, but an animated scroll that does not move (already at 0) sends none, so `returning`
- * also gives up waiting after a deadline and follows anyway.
+ * also gives up waiting after a deadline and follows anyway. A jump to an older row (a reply's
+ * quote, an ask badge) is the screen scrolling for the reader: it stops following there.
  *
  * Effects are named actions `useInvertedChatScroll` provides: `followNewest` (pin to 0 on the
  * next frame, if still following) and `scrollHome` (to 0, animated or not).
@@ -31,7 +32,9 @@ export type ChatFollowEvent =
   | { type: "follow.scroll"; offset: number }
   /** Rows arrived or grew. */
   | { type: "follow.contentChanged" }
-  | { type: "follow.toBottom"; animated: boolean };
+  | { type: "follow.toBottom"; animated: boolean }
+  /** The screen scrolls to an older row for the reader (`useInvertedChatScroll` `jumpTo`). */
+  | { type: "follow.jump" };
 
 export const chatFollowMachine = setup({
   types: {
@@ -44,6 +47,7 @@ export const chatFollowMachine = setup({
     followNewest: () => undefined,
     scrollHome: () => undefined,
     atBottom: assign({ near: true }),
+    leftBottom: assign({ near: false }),
     trackOffset: assign({
       near: ({ context, event }) => ("offset" in event ? event.offset <= BOTTOM_THRESHOLD : context.near),
     }),
@@ -64,6 +68,7 @@ export const chatFollowMachine = setup({
       { guard: "animated", target: ".returning", actions: "scrollHome" },
       { target: ".following", actions: "scrollHome" },
     ],
+    "follow.jump": { target: ".reading.still", actions: "leftBottom" },
   },
   initial: "restoring",
   states: {

@@ -1,281 +1,260 @@
-import { useRef, useState } from 'react'
-import { DISMISS_PRIORITY, useDismissable } from '../../hotkeys/dismiss'
+import { useCallback, useRef, useState } from 'react'
+import { ActionIcon, Button, TextInput } from '@mantine/core'
 import {
-  Box,
-  Button,
-  Group,
-  Kbd,
-  Paper,
-  Stack,
-  Text,
-  TextInput,
-  UnstyledButton,
-} from '@mantine/core'
-import { IconArrowLeft, IconArrowRight, IconCheck } from '@tabler/icons-react'
-import type { AskQuestion, Dialog } from '@evaos/chat-core/message'
-import type { DialogResponse } from '@evaos/contract'
-import { useQuestionHotkeys } from './useQuestionHotkeys'
-
-type Choice = Extract<Dialog, { kind: 'select' | 'ask' }>
-
-const HOTKEYS = 4
-
-function questionsOf(d: Choice): AskQuestion[] {
-  if (d.kind === 'ask') return d.questions
-  return [{ id: d.id, question: d.title, options: d.options, multi: false }]
-}
-
-/** A typed answer wins over picked options for that question. */
-function respond(d: Choice, qs: AskQuestion[], picks: string[][], typed: string[]): DialogResponse {
-  if (d.kind === 'select') return { kind: 'select', value: picks[0]![0]! }
-  return {
-    kind: 'ask',
-    answers: qs.map((q, i) => {
-      const text = typed[i]!.trim()
-      return text ? { id: q.id, typed: text } : { id: q.id, picked: picks[i]! }
-    }),
-  }
-}
+  IconArrowUp,
+  IconCheck,
+  IconChevronDown,
+  IconChevronLeft,
+  IconChevronRight,
+  IconX,
+} from '@tabler/icons-react'
+import {
+  cardComplete,
+  pickOption,
+  questionCardState,
+  recommendedLabel,
+  stepPage,
+  typeAnswer,
+  type CardQuestion,
+  type QuestionCardState,
+  type QuestionCardStep,
+} from '@evaos/chat-core/question-card'
+import { Tooltip } from '../../ui/Tooltip'
+import { useCardAnswer } from '../reply/reply-store'
 
 /**
- * Blocked `ask` and extension `select` requests: one page per question, numbered single or multi
- * choice options, and (for `ask`) a free-form answer that replaces the options. `titled`: the card
- * stack's header already shows a lone question, so the body leaves it out.
+ * The question card: every question waiting on Isaac (an open ask of an assistant's thread, a
+ * session's blocked `ask` or `select`) in one look. A header line (a short label, the page count and
+ * arrows when there are several questions, dismiss and collapse), the question as the lead, its
+ * answers as full-width rows (the recommended one marked, multi-choice where the question says so),
+ * and a typed answer under them. The composer's send answers the shown page too while the card is
+ * open (`useCardAnswer`). Page rules: `@evaos/chat-core/question-card`.
  */
 export function QuestionCard({
-  dialog,
-  titled = false,
-  onAnswer,
+  paneId,
+  head,
+  questions,
+  free,
+  note = null,
+  onSend,
+  dismissLabel,
+  onDismiss,
+  onClose,
+  onSource = null,
 }: {
-  dialog: Choice
-  titled?: boolean
-  onAnswer: (response: DialogResponse) => void | Promise<boolean>
+  paneId: string
+  /** The header line when a question has no header of its own: never the question itself. */
+  head: string
+  questions: readonly CardQuestion[]
+  /** Typed answers are taken (the field, and the composer as "Other"). */
+  free: boolean
+  /** A quiet line under the question (what a session goes with unless Isaac says otherwise). */
+  note?: string | null
+  /** Every page has its answer: send it. False (or a failed promise) re-arms the card. */
+  onSend: (state: QuestionCardState) => void | Promise<boolean>
+  dismissLabel: string
+  onDismiss: () => void
+  /** Collapse: the card closes, the question stays open. */
+  onClose: () => void
+  /** The header's label brings the asking message into view. */
+  onSource?: (() => void) | null
 }) {
-  const qs = questionsOf(dialog)
-  const freeForm = dialog.kind === 'ask'
-  const [picks, setPicks] = useState<string[][]>(() => qs.map(() => []))
-  const [typed, setTyped] = useState<string[]>(() => qs.map(() => ''))
-  const [page, setPage] = useState(0)
+  const [state, setState] = useState(() => questionCardState(questions))
+  const [text, setText] = useState('')
   const sent = useRef(false)
-  const [focusIn, setFocusIn] = useState(false)
-  // One lone single-choice question answers on click; anything else waits for Send answer.
-  const immediate = qs.length === 1 && !qs[0]!.multi
-  const answered = (i: number): boolean => picks[i]!.length > 0 || typed[i]!.trim() !== ''
-  const complete = qs.every((_, i) => answered(i))
-  const last = page === qs.length - 1
-  const q = qs[page]!
-  const text = typed[page]!
+  const n = questions.length
+  const q = questions[state.page]!
+  const picks = state.picks[state.page] ?? []
+  const typed = state.typed[state.page] ?? ''
+  const recommended = recommendedLabel(q)
 
-  const submit = (nextPicks: string[][], nextTyped = typed): void => {
+  const send = (s: QuestionCardState): void => {
     if (sent.current) return
     sent.current = true
-    // A failed or stale answer re-arms the card so the user can try again.
-    void Promise.resolve(onAnswer(respond(dialog, qs, nextPicks, nextTyped))).then((ok) => {
+    void Promise.resolve(onSend(s)).then((ok) => {
       if (ok === false) sent.current = false
     })
   }
+  const apply = (step: QuestionCardStep): void => {
+    if (sent.current) return
+    setState(step.state)
+    if (step.send) send(step.state)
+  }
+  const typeIn = (value: string): void => {
+    if (value.trim() === '') return
+    apply(typeAnswer(questions, state, value))
+    setText('')
+  }
+  // The composer's send while this card is open: the shown page's typed answer.
+  const latest = useRef(typeIn)
+  latest.current = typeIn
+  const fromComposer = useCallback((value: string) => latest.current(value), [])
+  useCardAnswer(paneId, free ? fromComposer : null)
 
-  // Skipping tells the agent the question was dismissed, so it carries on instead of waiting.
-  const skip = (): void => {
+  const dismiss = (): void => {
     if (sent.current) return
     sent.current = true
-    void Promise.resolve(onAnswer({ kind: 'cancel' })).then((ok) => {
-      if (ok === false) sent.current = false
-    })
+    onDismiss()
   }
-  // Escape cancels only while focus is inside the card; the composer's own Escape (blur, then a
-  // second press to stop) is unchanged because it is active only while the composer has focus.
-  useDismissable(DISMISS_PRIORITY.subPageBack + 1, skip, focusIn)
-
-  const choose = (qi: number, label: string): void => {
-    if (sent.current) return
-    const cur = picks[qi]!
-    const nextQ = qs[qi]!.multi
-      ? cur.includes(label)
-        ? cur.filter((l) => l !== label)
-        : [...cur, label]
-      : [label]
-    const next = picks.map((p, i) => (i === qi ? nextQ : p))
-    const nextTyped = typed.map((t, i) => (i === qi ? '' : t))
-    setPicks(next)
-    setTyped(nextTyped)
-    if (immediate) submit(next, nextTyped)
-    // A single choice on a middle page moves on to the next question.
-    else if (!qs[qi]!.multi && !last) setPage(qi + 1)
-  }
-
-  const type = (value: string): void => {
-    setTyped(typed.map((t, i) => (i === page ? value : t)))
-    if (value.trim()) setPicks(picks.map((p, i) => (i === page ? [] : p)))
-  }
-
-  const advance = (): void => {
-    if (!answered(page)) return
-    if (!last) setPage(page + 1)
-    else if (complete) submit(picks)
-  }
-
-  useQuestionHotkeys((index) => {
-    if (sent.current) return false
-    const label = q.options[index]?.label
-    if (label === undefined) return false
-    choose(page, label)
-    return true
-  })
-
-  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>): void => {
-    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
-    const items = Array.from(
-      e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'),
-    )
-    const at = items.indexOf(document.activeElement as HTMLButtonElement)
-    if (at < 0) return
-    e.preventDefault()
-    const to = e.key === 'ArrowDown' ? Math.min(at + 1, items.length - 1) : Math.max(at - 1, 0)
-    items[to]?.focus()
-  }
-
-  const showActions = !immediate || text.trim() !== ''
 
   return (
-    <Paper
-      withBorder
-      radius="lg"
-      p="md"
-      className="eva-question"
-      data-testid="pending-dialog"
-      onFocus={() => setFocusIn(true)}
-      onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocusIn(false)
-      }}
-    >
-      <Stack gap="sm">
-        {q.header || qs.length > 1 ? (
-          <Group justify="space-between" gap="xs">
-            <Text size="xs" fw={600} tt="uppercase" c="dimmed">
-              {q.header ?? ''}
-            </Text>
-            {qs.length > 1 ? (
-              <Text size="xs" c="dimmed">
-                {page + 1} of {qs.length}
-              </Text>
-            ) : null}
-          </Group>
-        ) : null}
-        {titled && qs.length === 1 ? null : (
-          <Text fw={500} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-            {q.question}
-          </Text>
+    <div className="eva-qcard" data-testid="question-card">
+      <div className="eva-stack-head">
+        {onSource ? (
+          <button
+            type="button"
+            className="eva-stack-title eva-qcard-src"
+            data-testid="card-stack-title"
+            title="Show message"
+            onClick={onSource}
+          >
+            {q.header ?? head}
+          </button>
+        ) : (
+          <span className="eva-stack-title" data-testid="card-stack-title">
+            {q.header ?? head}
+          </span>
         )}
-        <Stack
-          key={q.id}
-          gap="xs"
-          role={q.multi ? 'group' : 'radiogroup'}
-          aria-label={q.question}
-          onKeyDown={onKeyDown}
-        >
-          {q.options.map((o, oi) => {
-            const on = picks[page]!.includes(o.label)
-            return (
-              <UnstyledButton
-                key={`${oi}-${o.label}`}
-                role={q.multi ? 'checkbox' : 'radio'}
-                aria-checked={on}
-                className="eva-question-option"
-                data-selected={on ? 'true' : undefined}
-                onClick={() => choose(page, o.label)}
-              >
-                <Group gap="sm" wrap="nowrap" align="flex-start">
-                  {oi < HOTKEYS ? (
-                    <Kbd size="xs">{oi + 1}</Kbd>
-                  ) : (
-                    <Box w={20} style={{ flex: 'none' }} />
-                  )}
-                  <Stack gap={2} style={{ flex: 1, minWidth: 0 }}>
-                    <Text size="sm">{o.label}</Text>
-                    {o.description ? (
-                      <Text size="xs" c="dimmed">
-                        {o.description}
-                      </Text>
-                    ) : null}
-                  </Stack>
-                  {on ? (
-                    <IconCheck size={16} color="var(--mantine-primary-color-filled)" aria-hidden />
-                  ) : null}
-                </Group>
-              </UnstyledButton>
-            )
-          })}
-          {freeForm ? (
-            <TextInput
-              key={`typed-${q.id}`}
-              aria-label="Your own answer"
-              placeholder="Or type your own answer"
-              value={text}
-              onChange={(e) => type(e.currentTarget.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                  e.preventDefault()
-                  advance()
-                }
-              }}
-            />
-          ) : null}
-        </Stack>
-        <Group gap="xs" justify="flex-end">
-          <Button variant="subtle" color="gray" size="xs" onClick={skip}>
-            Skip
-          </Button>
-          {qs.length > 1 ? (
-            <Group gap={6} mr="auto" aria-hidden>
-              {qs.map((x, i) => (
-                <Box
-                  key={x.id}
-                  h={6}
-                  w={i === page ? 16 : 6}
-                  bg={
-                    i === page
-                      ? 'var(--mantine-primary-color-filled)'
-                      : answered(i)
-                        ? 'var(--mantine-color-dimmed)'
-                        : 'var(--mantine-color-default-border)'
-                  }
-                  style={{ borderRadius: 3 }}
-                />
-              ))}
-            </Group>
-          ) : (
-            <Box mr="auto" />
-          )}
-          {page > 0 ? (
-            <Button
+        {n > 1 ? (
+          <>
+            <span className="eva-qcard-count" data-testid="question-card-count">
+              {state.page + 1} of {n}
+            </span>
+            <ActionIcon
               variant="subtle"
               color="gray"
-              size="xs"
-              leftSection={<IconArrowLeft size={14} />}
-              onClick={() => setPage(page - 1)}
+              size="sm"
+              aria-label="Previous question"
+              disabled={state.page === 0}
+              onClick={() => setState(stepPage(questions, state, -1))}
             >
-              Back
-            </Button>
-          ) : null}
-          {showActions ? (
-            last ? (
-              <Button size="xs" disabled={!complete} onClick={() => submit(picks)}>
-                Send answer
-              </Button>
-            ) : (
-              <Button
-                size="xs"
-                disabled={!answered(page)}
-                rightSection={<IconArrowRight size={14} />}
-                onClick={() => setPage(page + 1)}
+              <IconChevronLeft size={14} />
+            </ActionIcon>
+            <ActionIcon
+              variant="subtle"
+              color="gray"
+              size="sm"
+              aria-label="Next question"
+              disabled={state.page === n - 1}
+              onClick={() => setState(stepPage(questions, state, 1))}
+            >
+              <IconChevronRight size={14} />
+            </ActionIcon>
+          </>
+        ) : null}
+        <Tooltip label={dismissLabel} position="top">
+          <ActionIcon
+            variant="subtle"
+            color="gray"
+            size="sm"
+            aria-label={dismissLabel}
+            data-testid="card-stack-dismiss"
+            onClick={dismiss}
+          >
+            <IconX size={14} />
+          </ActionIcon>
+        </Tooltip>
+        <Tooltip label="Collapse" position="top">
+          <ActionIcon
+            variant="subtle"
+            color="gray"
+            size="sm"
+            aria-label="Collapse"
+            data-testid="card-stack-collapse"
+            onClick={onClose}
+          >
+            <IconChevronDown size={16} />
+          </ActionIcon>
+        </Tooltip>
+      </div>
+      <div className="eva-stack-ask" data-kind="ask">
+        <div className="eva-qcard-q">{q.question}</div>
+        {note === null ? null : <div className="eva-stack-detail">{note}</div>}
+        {q.options.length > 0 || typed !== '' ? (
+          <div
+            key={q.id}
+            className="eva-stack-opts"
+            role={q.multi ? 'group' : 'radiogroup'}
+            aria-label={q.question}
+          >
+            {q.options.map((o) => {
+              const on = picks.includes(o.label)
+              return (
+                <button
+                  key={o.label}
+                  type="button"
+                  className="eva-stack-opt"
+                  role={q.multi ? 'checkbox' : 'radio'}
+                  aria-checked={on}
+                  data-selected={on || undefined}
+                  onClick={() => apply(pickOption(questions, state, o.label))}
+                >
+                  <span className="eva-stack-opt-line">
+                    <span className="eva-stack-opt-label">{o.label}</span>
+                    {o.label === recommended ? (
+                      <span className="eva-stack-opt-rec">Recommended</span>
+                    ) : null}
+                    {on ? (
+                      <IconCheck size={14} className="eva-stack-opt-check" aria-hidden />
+                    ) : null}
+                  </span>
+                  {o.description ? (
+                    <span className="eva-stack-opt-desc">{o.description}</span>
+                  ) : null}
+                </button>
+              )
+            })}
+            {typed !== '' ? (
+              <div className="eva-stack-opt" data-selected data-other>
+                <span className="eva-stack-opt-line">
+                  <span className="eva-stack-opt-label">{typed}</span>
+                  <IconCheck size={14} className="eva-stack-opt-check" aria-hidden />
+                </span>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+        {free ? (
+          <TextInput
+            mt={10}
+            size="sm"
+            aria-label="Or type an answer"
+            placeholder="Or type an answer"
+            value={text}
+            onChange={(e) => setText(e.currentTarget.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                e.preventDefault()
+                typeIn(text)
+              }
+            }}
+            rightSection={
+              <ActionIcon
+                size="sm"
+                radius="xl"
+                disabled={text.trim() === ''}
+                onClick={() => typeIn(text)}
+                aria-label="Send answer"
               >
-                Next
-              </Button>
-            )
-          ) : null}
-        </Group>
-      </Stack>
-    </Paper>
+                <IconArrowUp size={14} />
+              </ActionIcon>
+            }
+          />
+        ) : null}
+        {n > 1 || q.multi ? (
+          <div className="eva-qcard-foot">
+            <Button
+              size="xs"
+              radius="xl"
+              disabled={!cardComplete(state)}
+              data-testid="question-card-send"
+              onClick={() => send(state)}
+            >
+              {n > 1 ? `Send ${n} answers` : 'Send answer'}
+            </Button>
+          </div>
+        ) : null}
+      </div>
+    </div>
   )
 }

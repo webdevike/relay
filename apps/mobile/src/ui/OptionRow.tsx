@@ -16,9 +16,9 @@ export interface OptionRowProps {
   trailing?: ReactNode;
   /** Dimmed and not selectable (the description says why). */
   disabled?: boolean;
-  /** A taller row where it must be a 44 pt touch target (the card stack's answers). */
+  /** A taller row where it must be a 44 pt touch target (the question card's answers). */
   minHeight?: number;
-  /** Fill while not selected, when it sits on another surface than the default (a card stack card). */
+  /** Fill while not selected, when it sits on another surface than the default (a question card on the composer). */
   fill?: string;
   onPress: () => void;
 }

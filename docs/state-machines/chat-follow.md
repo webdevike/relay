@@ -4,6 +4,8 @@ Whether a chat transcript (inverted list) keeps the newest row in view (`apps/mo
 
 `returning` is the animated trip home after the scroll-to-bottom button; it ends on the scroll's end event, or after `RETURN_TIMEOUT` when no event comes (the list was already at the bottom).
 
+`follow.jump` is the screen scrolling to an older row for the reader (a sent reply's quote, the reply target's preview, an open-ask badge): it lands in `reading.still`, so new rows no longer pull the list back down and the scroll-to-bottom button shows.
+
 <!-- diagram:start (generated from the machine by `pnpm machines:docs`; do not edit) -->
 ```mermaid
 stateDiagram-v2
@@ -16,6 +18,7 @@ stateDiagram-v2
   }
   anyState --> returning : follow.toBottom [animated]
   anyState --> following : follow.toBottom
+  anyState --> reading_still : follow.jump
   restoring --> following : always [startsNear]
   restoring --> reading : always
   following --> reading_moving : follow.dragStart

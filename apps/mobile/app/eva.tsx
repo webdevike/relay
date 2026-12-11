@@ -8,11 +8,16 @@
  * opens a sheet for the camera or library photos, and the field's own Paste attaches a copied image; queued images show as
  * thumbnails above the field. Bubbles stack their images above the text, tap to open. The newest
  * settled reply may carry tap-to-answer reply chips (`lib/replyChips.ts`); a tap sends that label as
- * a turn, as the composer does, and leaves the draft alone. Only what waits on Isaac (the thread's
- * omp session blocked on an `ask` or a tool approval, the session being subscribed while the thread
- * shows as the Agent Inbox does, and the questions the assistant asked that he has not answered,
- * `snapshot.asks`) is the card stack (`agents/CardStack`): a tab on the composer that opens into a
- * looping carousel of cards in the middle of the screen, where each is answered or dismissed.
+ * a reply to its row, as the composer does, and leaves the draft alone. Any message becomes the
+ * reply target with a swipe left (`ui/SwipeToReply`) or the bubble menu's Reply: its row is
+ * highlighted (`ui/ReplyHighlight`), its preview sits in the composer above the field
+ * (`ui/ReplyPreview`), and the next send goes out as `[answer to: "<its question>"] <words>`, the
+ * bubble showing the quote above Isaac's words (`ui/ReplyQuote`, a tap jumps to the original). What
+ * waits on Isaac (the thread's omp session blocked on an `ask` or a tool approval, the session being
+ * subscribed while the thread shows as the Agent Inbox does, and the questions the assistant asked
+ * that he has not answered, `snapshot.asks`) sits above the composer: the approval card, and one
+ * row of badges (`ui/AskBadges`), each opening its question card (`agents/QuestionCard`) as the
+ * reply target, grown up out of the composer.
  *
  * Look: one compact frosted header row (`ui/FrostedBar`: back, the agent's small animated portrait
  * with name and status, which opens a menu, then artifacts and call; under it what the thread runs,
@@ -28,6 +33,7 @@ import {
   Keyboard,
   Pressable,
   StyleSheet,
+  useWindowDimensions,
   View,
   type LayoutChangeEvent,
   type TextInput,
@@ -49,6 +55,9 @@ import {
   MAX_ASK_ANSWER,
   MAX_REPLY_IMAGES,
   splitRoomCards,
+  messageGist,
+  quotedIndex,
+  replyOf,
   stripAnswerContext,
   type AssistantMessage,
   type OpenAsk,
@@ -66,6 +75,12 @@ import { RoomCardRow } from "@/rooms/RoomCardRow";
 import { Text } from "@/ui/Text";
 import { MessageAppearance } from "@/ui/MessageAppearance";
 import { ReplyChips } from "@/ui/ReplyChips";
+import { ReplyHighlight } from "@/ui/ReplyHighlight";
+import { ReplyPreview } from "@/ui/ReplyPreview";
+import { ReplyQuote } from "@/ui/ReplyQuote";
+import { SwipeToReply } from "@/ui/SwipeToReply";
+import { AskBadges, type AskBadge } from "@/ui/AskBadges";
+import { useCoversContent } from "@/ui/covering";
 import { TypingDots } from "@/ui/TypingDots";
 import { ScrollToBottom } from "@/ui/ScrollToBottom";
 import { useInvertedChatScroll } from "@/ui/useInvertedChatScroll";
@@ -87,7 +102,6 @@ import { backgroundOf } from "@/lib/background";
 import { guestRowKind } from "@/lib/guests";
 import { GuestBubble, GuestLine, WorkCardRow } from "@/agents/GuestRows";
 import { BubbleMenuProvider, ChatBubble } from "@/agents/BubbleMenu";
-import { quoteIntoDraft } from "@/lib/bubbleMenu";
 import { bubbleReactionKey } from "@/lib/reactions";
 import { radii, spacing, useColors, useScheme } from "@/theme";
 import {
@@ -137,12 +151,23 @@ import { ModesSheet } from "@/agents/ModesSheet";
 import { activeModes } from "@evaos/chat-core/modes";
 import { placeDraft, useThreadHandoff } from "@/state/threadHandoff";
 import { ArtifactsSheet } from "@/artifacts/ArtifactsSheet";
-import { CardStackCarousel, CardStackProvider, CardStackTab } from "@/agents/CardStack";
+import { QuestionCard } from "@/agents/QuestionCard";
+import { formAnswers, formQuestions, formTitle } from "@/agents/askForm";
+import { SessionApprovalCard } from "@/agents/SessionApprovalCard";
+import {
+  askQuestions,
+  pageAnswer,
+  questionCardState,
+  typeAnswer,
+  type QuestionCardState,
+  type QuestionCardStep,
+} from "@evaos/chat-core/question-card";
 import { RunningChips } from "@/agents/RunningChips";
 import { AskInlineCard } from "@/agents/AskInlineCard";
 import { WaitingMark } from "@/ui/WaitingMark";
 import {
   askCards,
+  defaultNote,
   askRowId,
   askRowTarget,
   hiddenAskIds,
@@ -218,6 +243,29 @@ const PAGE = 40;
 const WINDOW_SCREENS = 5;
 /** Rows of the thread the host sends at a time (`assistant.get` `rows`): the list's held rows rounded up a step, plus one. */
 const ASSISTANT_ROWS_STEP = 200;
+/** A row the screen scrolled to flashes once the scroll has about landed. */
+const FLASH_DELAY_MS = 300;
+/** The open question card's body grows to this share of the window before it scrolls. */
+const CARD_BODY_SHARE = 0.4;
+
+/**
+ * What the next send answers: a message (its preview in the composer), or an open question as its
+ * card above the composer, `id` a badge's (`form:<ask form id>` for the session's ask form,
+ * `ask:<open ask id>` for an open ask) with the card's picks and typed answers.
+ */
+type ReplyTarget = { kind: "row"; rowId: string } | { kind: "card"; id: string; state: QuestionCardState };
+
+/** Content that scrolls sideways itself (widgets, code, tables): its row keeps the menu's Reply, not the swipe. */
+const SIDEWAYS = /```|^\s*\|/m;
+
+/** Whether a row takes a swipe to reply: the host's own bubbles and the inline ask rows. */
+function swipesToReply(message: AssistantMessage): boolean {
+  if (isAskRow(message.id)) return true;
+  if (message.id.startsWith(PENDING_ID) || isLocalRow(message.id)) return false;
+  if (message.role !== "user" && message.role !== "assistant") return false;
+  if (message.guest !== undefined || backgroundOf(message) !== null) return false;
+  return !SIDEWAYS.test(message.text);
+}
 
 /** Keyed by agent, so moving to another agent's thread (a notification tap) starts with a fresh composer. */
 export default function Eva() {
@@ -229,6 +277,7 @@ function Thread({ agent }: { agent: string }) {
   const colors = useColors();
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
   const title = useAssistantStore((state) => agentTitle(state.agents, agent));
   const portrait = useAssistantStore((state) => agentPortrait(state.agents, agent));
   const snapshot = useAssistantStore((state) => threadOf(state, agent).snapshot);
@@ -239,8 +288,6 @@ function Thread({ agent }: { agent: string }) {
   const [modes, setModes] = useThreadModes(draftKey("assistant", agent));
   const [modesOpen, setModesOpen] = useState(false);
   const composer = useRef<TextInput>(null);
-  // Where the composer's cursor is, for Reply to quote above it.
-  const cursor = useRef(0);
   // The dictation pipeline, from pressing the mic to the words being sent: no image pastes meanwhile.
   const dictationPhase = useDictation().phase;
   const listening =
@@ -328,7 +375,7 @@ function Thread({ agent }: { agent: string }) {
   useEffect(() => {
     memory.current.drawn = drawn;
   }, [drawn]);
-  const { listRef, awayFromBottom, scrollToBottom, followContent, scrollHandlers } =
+  const { listRef, awayFromBottom, scrollToBottom, followContent, jumpTo, scrollHandlers } =
     useInvertedChatScroll<AssistantMessage>({
       initialOffset: initialOffset.current,
       onOffset: (offset) => {
@@ -400,13 +447,14 @@ function Thread({ agent }: { agent: string }) {
   /**
    * Sends a turn: the composer's words and photos, or a tapped reply chip's label. Either shows the
    * pending echo at once; a refusal clears it and says why. Only a composer send empties the draft
-   * and photos, and gets them back on a refusal; a chip leaves the draft alone and shows again.
+   * and photos, and gets them back on a refusal (`restore`: the words as typed, without a reply's
+   * tag); a chip leaves the draft alone and shows again.
    * The same turn tapped again while its echo shows sends nothing: while the JS thread is busy taps
    * queue up and each runs before the screen redraws, so this reads the store (`startTurn` adds the
    * echo there synchronously), not the rendered draft. Its echo Not confirmed, the same words again
    * are its Try again: the same `clientId`, which the host lands once.
    */
-  const sendTurn = (words: string, sent: Photo[], fromComposer: boolean): void => {
+  const sendTurn = (words: string, sent: Photo[], fromComposer: boolean, restore = words): void => {
     const same = threadOf(useAssistantStore.getState(), agent).pending.find(
       (echo) => echo.text === words && echo.images.length === sent.length,
     );
@@ -430,7 +478,7 @@ function Thread({ agent }: { agent: string }) {
     trackTurn(clientId, words, sent, sendCommand(command), command, (error) => {
       // Refused, or it never got out: the words and pictures come back to the composer, so a lost connection never eats a message.
       if (fromComposer) {
-        setDraft((current) => (current === "" ? words : current));
+        setDraft((current) => (current === "" ? restore : current));
         setPhotos((current) => (current.length === 0 ? sent : current));
       }
       setFailure(
@@ -642,7 +690,7 @@ function Thread({ agent }: { agent: string }) {
   const newestSettled = settled[settled.length - 1];
   // Tap-to-answer replies under the newest reply once it has settled; hidden while offline, where a tap could not send.
   const replies = connected ? liveReplies(snapshot, pending.length > 0) : null;
-  // Open questions, minus the one whose ask form already has its own card in the stack: the stack's question cards and the inline ask rows.
+  // Open questions, minus the one whose ask form already stands for it: the badges' open asks and the inline ask rows.
   const shownAsks = useMemo(
     () =>
       visibleAsks(
@@ -670,6 +718,137 @@ function Thread({ agent }: { agent: string }) {
   const loadOlder = useCallback(() => {
     setDrawn((count) => (count < total ? count + PAGE : count));
   }, [total]);
+
+  // The reply target (`ReplyTarget`) and the row the screen last scrolled to, flashing (`n` counts up, so each jump flashes again).
+  const [target, setTarget] = useState<ReplyTarget | null>(null);
+  const [flash, setFlash] = useState<{ id: string; n: number } | null>(null);
+  // Every open question as a badge above the composer: the session's ask form, then the open asks oldest first.
+  const badges = useMemo<AskBadge[]>(
+    () => [
+      ...(pendingAsk === undefined
+        ? []
+        : [{ id: `form:${pendingAsk.id}`, label: formTitle(pendingAsk), pages: pendingAsk.questions.length }]),
+      ...[...shownAsks]
+        .sort((a, b) => a.at - b.at)
+        .map((ask) => ({ id: `ask:${ask.id}`, label: ask.label, pages: 1 })),
+    ],
+    [pendingAsk, shownAsks],
+  );
+  const cardId = target?.kind === "card" ? target.id : null;
+  /** The question behind badge `id`: its card's pages, header, quiet line and the row that asks it; null once it is no longer open. */
+  const questionOf = useCallback(
+    (id: string) => {
+      if (pendingAsk !== undefined && id === `form:${pendingAsk.id}`) {
+        const asked = openAsks?.find(
+          (ask) => ask.askId === pendingAsk.id && ask.messageId !== undefined && messageIds.has(ask.messageId),
+        );
+        return {
+          kind: "form" as const,
+          form: pendingAsk,
+          questions: formQuestions(pendingAsk),
+          title: formTitle(pendingAsk),
+          detail: null,
+          rowId: asked?.messageId ?? null,
+        };
+      }
+      const ask = shownAsks.find((entry) => `ask:${entry.id}` === id);
+      if (ask === undefined) return null;
+      return {
+        kind: "open" as const,
+        ask,
+        questions: askQuestions(ask),
+        title: ask.label !== ask.question ? ask.label : `${ask.from ?? title} asks`,
+        detail: defaultNote(ask),
+        rowId: askRowTarget(ask, messageIds),
+      };
+    },
+    [pendingAsk, openAsks, shownAsks, messageIds, title],
+  );
+  const question = useMemo(() => (cardId === null ? null : questionOf(cardId)), [cardId, questionOf]);
+  const cardState = target?.kind === "card" && question !== null ? target.state : null;
+  // A message as the target: the open ask it carries (its bubble's, or an inline ask row's) and what the reply quotes.
+  const preview = useMemo(() => {
+    if (target?.kind !== "row") return null;
+    const row = rows.find((entry) => entry.id === target.rowId);
+    if (row === undefined) return null;
+    const ask =
+      cardByRow.get(row.id) ??
+      openAsks?.find((entry) => entry.messageId === row.id && !hiddenAsks.has(entry.id));
+    return { row, ask, quote: ask?.question ?? messageGist(row.text) };
+  }, [target, rows, cardByRow, openAsks, hiddenAsks]);
+  const highlightId = preview?.row.id ?? (cardState === null ? null : (question?.rowId ?? null));
+  const activeBadge =
+    cardState !== null ? cardId : preview?.ask === undefined ? null : `ask:${preview.ask.id}`;
+  // The question card and the approval card reach over the transcript.
+  useCoversContent(cardState !== null || (sessionId !== null && pendingApproval !== undefined));
+
+  /** Scrolls row `rowId` to the middle of the screen (holding more history first when it is older than the list holds), and flashes it. */
+  const showRow = (rowId: string, flashes: boolean): void => {
+    const index = newestFirst.findIndex((row) => row.id === rowId);
+    if (index < 0) return;
+    const go = (): void => {
+      jumpTo(index);
+      if (flashes)
+        setTimeout(() => {
+          setFlash((current) => ({ id: rowId, n: (current?.n ?? 0) + 1 }));
+        }, FLASH_DELAY_MS);
+    };
+    if (index < drawn) {
+      go();
+      return;
+    }
+    setDrawn(Math.ceil((index + 1) / PAGE) * PAGE);
+    requestAnimationFrame(() => {
+      requestAnimationFrame(go);
+    });
+  };
+  /** Makes row `rowId` the reply target and brings the keyboard up for the reply. */
+  const replyToRowId = (rowId: string): void => {
+    setTarget({ kind: "row", rowId });
+    requestAnimationFrame(() => {
+      expectKeyboard();
+      composer.current?.focus();
+    });
+  };
+  const replyToRowIdRef = useRef(replyToRowId);
+  replyToRowIdRef.current = replyToRowId;
+  const onSwipeReply = useCallback((rowId: string) => {
+    replyToRowIdRef.current(rowId);
+  }, []);
+  /** A sent reply's quote was tapped: the message it names among the rows before it, if loaded. */
+  const showQuoted = (message: AssistantMessage, quote: string): void => {
+    const at = rows.findIndex((row) => row.id === message.id);
+    if (at < 0) return;
+    const found = quotedIndex(
+      rows.slice(0, at).map((row) => row.text),
+      quote,
+    );
+    const quoted = rows[found];
+    if (found >= 0 && quoted !== undefined) showRow(quoted.id, true);
+  };
+  const showQuotedRef = useRef(showQuoted);
+  showQuotedRef.current = showQuoted;
+  const onQuote = useCallback((message: AssistantMessage, quote: string) => {
+    showQuotedRef.current(message, quote);
+  }, []);
+  /** The bubble menu's Reply: the row behind the bubble's reaction key becomes the target. */
+  const replyFromMenu = (key: string): void => {
+    const row = newestFirst.find(
+      (entry) => !entry.id.startsWith(PENDING_ID) && bubbleReactionKey(entry) === key,
+    );
+    if (row !== undefined) replyToRowId(row.id);
+  };
+  /** A badge: its question's card opens as the target (keeping its answers when it already is), and its row comes into view. */
+  const openBadge = (id: string): void => {
+    const opened = questionOf(id);
+    if (opened === null) return;
+    setTarget((current) =>
+      current?.kind === "card" && current.id === id
+        ? current
+        : { kind: "card", id, state: questionCardState(opened.questions) },
+    );
+    if (opened.rowId !== null) showRow(opened.rowId, false);
+  };
   // Turns of the host's rows, for bookmarks: flagged by an ask nobody answered and by reactions.
   const turnRows = useMemo(
     () => assistantTurnRows(rows, notHostRow, pendingAsk !== undefined),
@@ -833,20 +1012,12 @@ function Thread({ agent }: { agent: string }) {
   };
 
   /**
-   * An answer to an open ask, from an inline card or a question card in the stack: a thread ask goes out as
-   * Isaac's turn too (tagged with its question unless its row is the newest); a session ask's
+   * An answer to an open ask, from an inline ask row or its question card: a thread ask goes out as
+   * Isaac's turn too, always tagged with its question so his bubble quotes it; a session ask's
    * answer only to the host, which hands it to the asking session.
    */
   const answerOpenAsk = (ask: OpenAsk, reply: string): void => {
-    const target = askRowTarget(ask, messageIds);
-    const turn =
-      ask.source === "session"
-        ? undefined
-        : answerText(
-            reply,
-            ask.question,
-            target !== newestSettled?.id && target !== newestFirst[0]?.id,
-          );
+    const turn = ask.source === "session" ? undefined : answerText(reply, ask.question, true);
     resolveAsk(ask, "answered", reply.slice(0, MAX_ASK_ANSWER), turn);
   };
 
@@ -862,17 +1033,13 @@ function Thread({ agent }: { agent: string }) {
     [agent, router],
   );
 
-  /** A reply chip under a bubble: the chips' row is an open ask too, answered, so its badge goes with it. An older bubble's answer carries its question. */
+  /** A reply chip under a bubble: sent as a reply to that bubble (tagged with its question), and the chips' open ask is answered with it. */
   const replyToRow = (message: AssistantMessage, reply: string): void => {
     const ask = openAsks?.find((entry) => entry.messageId === message.id);
-    if (ask === undefined) sendTurn(reply, [], false);
-    else
-      resolveAsk(
-        ask,
-        "answered",
-        reply,
-        answerText(reply, ask.question, message !== newestSettled),
-      );
+    const turn = answerText(reply, ask?.question ?? messageGist(message.text), true);
+    if (target?.kind === "row" && target.rowId === message.id) setTarget(null);
+    if (ask === undefined) sendTurn(turn, [], false);
+    else resolveAsk(ask, "answered", reply, turn);
   };
   // The rows get callbacks that never change (each reads the screen's latest state), so a memoized row
   // redraws only when its own message or marks change, not on every snapshot or keystroke.
@@ -902,16 +1069,52 @@ function Thread({ agent }: { agent: string }) {
     [agent],
   );
 
-  /** Reply from a bubble's menu: its text quoted above the cursor's line, then the composer focused there. */
-  const replyWith = (quoted: string): void => {
-    const next = quoteIntoDraft(draft, cursor.current, quoted);
-    setDraft(next.draft);
-    cursor.current = next.cursor;
-    requestAnimationFrame(() => {
-      expectKeyboard();
-      composer.current?.focus();
-      composer.current?.setSelection(next.cursor, next.cursor);
-    });
+  /** The open question card takes a step of its model: its answers go out when the step says so. */
+  const stepCard = (step: QuestionCardStep): void => {
+    if (target?.kind !== "card") return;
+    if (step.send) sendCard(step.state);
+    else setTarget({ ...target, state: step.state });
+  };
+  /** Sends the open card's answers: an ask form's through `agent.ask.answer`, an open ask's as `answerOpenAsk`. */
+  const sendCard = (state: QuestionCardState): void => {
+    if (question === null) return;
+    if (question.kind === "form") answerCard(formAnswers(question.form, state));
+    else answerOpenAsk(question.ask, pageAnswer(state, 0));
+    setTarget(null);
+  };
+  /** The card's Dismiss: the question itself goes (an ask form cancelled, an open ask resolved as dismissed). */
+  const dismissCard = (): void => {
+    if (question === null) return;
+    if (question.kind === "form") cancelCard();
+    else resolveAsk(question.ask, "dismissed");
+    setTarget(null);
+  };
+  /**
+   * The composer's send. With a question card open the words answer its shown page ("Other"). With
+   * a message as the target they go out as a reply to it (`[answer to: "<its question>"] words`),
+   * answering the open ask it carries (unless a session's); the draft never holds the tag.
+   */
+  const sendFromComposer = (words: string, sent: Photo[]): void => {
+    if (target?.kind === "card" && question !== null) {
+      setDraft("");
+      stepCard(typeAnswer(question.questions, target.state, words));
+      return;
+    }
+    if (preview === null) {
+      sendTurn(words, sent, true);
+      return;
+    }
+    const turn = answerText(words, preview.quote, true);
+    const ask = preview.ask;
+    setTarget(null);
+    if (ask === undefined || ask.source === "session") sendTurn(turn, sent, true, words);
+    else if (sent.length > 0) {
+      sendTurn(turn, sent, true, words);
+      resolveAsk(ask, "answered", words.slice(0, MAX_ASK_ANSWER));
+    } else {
+      setDraft("");
+      resolveAsk(ask, "answered", words.slice(0, MAX_ASK_ANSWER), turn);
+    }
   };
 
   const screen = (
@@ -940,7 +1143,7 @@ function Thread({ agent }: { agent: string }) {
                 data={listed}
                 inverted
                 keyExtractor={(message) => message.id}
-                extraData={`${latestUserId ?? ""}|${receipt ?? ""}|${String(connected)}|${[...waitingIds].join(",")}`}
+                extraData={`${latestUserId ?? ""}|${receipt ?? ""}|${String(connected)}|${[...waitingIds].join(",")}|${highlightId ?? ""}|${flash === null ? "" : `${flash.id}:${String(flash.n)}`}`}
                 renderItem={({ item, index }) => {
                   const card = cardByRow.get(item.id);
                   const echo = item.id.startsWith(PENDING_ID)
@@ -953,56 +1156,69 @@ function Thread({ agent }: { agent: string }) {
                       user={senderOf(item) === "user"}
                       gap={gapAbove(item, newestFirst[index + 1])}
                     >
-                      {card !== undefined ? (
-                        <AskInlineCard
-                          ask={card}
-                          source={card.from ?? title}
-                          fill={dark ? BUBBLE_DARK : colors.surface}
-                          page={bg}
-                          onPick={
-                            connected
-                              ? (reply) => {
-                                  answerOpenAsk(card, reply);
+                      <ReplyHighlight
+                        active={item.id === highlightId}
+                        flash={flash?.id === item.id ? flash.n : 0}
+                      >
+                        <SwipeToReply
+                          enabled={connected && swipesToReply(item)}
+                          onReply={() => {
+                            onSwipeReply(item.id);
+                          }}
+                        >
+                          {card !== undefined ? (
+                            <AskInlineCard
+                              ask={card}
+                              source={card.from ?? title}
+                              fill={dark ? BUBBLE_DARK : colors.surface}
+                              page={bg}
+                              onPick={
+                                connected
+                                  ? (reply) => {
+                                      answerOpenAsk(card, reply);
+                                    }
+                                  : null
+                              }
+                            />
+                          ) : (
+                            <LocalRowFrame agent={agent} id={item.id}>
+                              <Row
+                                agent={agent}
+                                message={item}
+                                receipt={
+                                  echo?.state === "unconfirmed"
+                                    ? ECHO_RECEIPT.unconfirmed
+                                    : item.id === latestUserId
+                                      ? receipt
+                                      : null
                                 }
-                              : null
-                          }
-                        />
-                      ) : (
-                        <LocalRowFrame agent={agent} id={item.id}>
-                          <Row
-                            agent={agent}
-                            message={item}
-                            receipt={
-                              echo?.state === "unconfirmed"
-                                ? ECHO_RECEIPT.unconfirmed
-                                : item.id === latestUserId
-                                  ? receipt
-                                  : null
-                            }
-                            streaming={busy && item === newestSettled && item.role === "assistant"}
-                            sessionId={sessionId}
-                            local={echo?.images}
-                            replies={
-                              item === newestSettled
-                                ? replies
-                                : connected
-                                  ? (openAsks?.find(
-                                      (entry) =>
-                                        entry.messageId === item.id && waitingIds.has(item.id),
-                                    )?.replies ?? null)
-                                  : null
-                            }
-                            waiting={waitingIds.has(item.id)}
-                            onReply={onRowReply}
-                            onOpenImages={onOpenImages}
-                            onSignIn={openSignIn}
-                            onEcho={echo?.state === "unconfirmed" ? onEcho : null}
-                            title={title}
-                            work={brains.get(item.id) ?? null}
-                            onWork={onWork}
-                          />
-                        </LocalRowFrame>
-                      )}
+                                streaming={busy && item === newestSettled && item.role === "assistant"}
+                                sessionId={sessionId}
+                                local={echo?.images}
+                                replies={
+                                  item === newestSettled
+                                    ? replies
+                                    : connected
+                                      ? (openAsks?.find(
+                                          (entry) =>
+                                            entry.messageId === item.id && waitingIds.has(item.id),
+                                        )?.replies ?? null)
+                                      : null
+                                }
+                                waiting={waitingIds.has(item.id)}
+                                onReply={onRowReply}
+                                onOpenImages={onOpenImages}
+                                onSignIn={openSignIn}
+                                onEcho={echo?.state === "unconfirmed" ? onEcho : null}
+                                onQuote={onQuote}
+                                title={title}
+                                work={brains.get(item.id) ?? null}
+                                onWork={onWork}
+                              />
+                            </LocalRowFrame>
+                          )}
+                        </SwipeToReply>
+                      </ReplyHighlight>
                     </MessageAppearance>
                   );
                 }}
@@ -1116,10 +1332,44 @@ function Thread({ agent }: { agent: string }) {
                 <Banner tone="danger" message={banner} />
               </View>
             )}
-            {/* The card stack's tab, on the pill: only what waits on Isaac (approval, ask form, open asks). Sending a message instead of answering an ask form cancels it (the host's bridge does). */}
-            <View style={styles.tabRow}>
-              <CardStackTab />
-            </View>
+            {/* The tool call the session waits on Isaac to approve. */}
+            {sessionId !== null && pendingApproval !== undefined && (
+              <View style={styles.approval}>
+                <SessionApprovalCard sessionId={sessionId} approval={pendingApproval} />
+              </View>
+            )}
+            {/* Every open question, one badge each; a tap opens its card as the reply target. Sending a message instead of answering an ask form cancels it (the host's bridge does). */}
+            <AskBadges badges={badges} active={activeBadge} onPress={openBadge} />
+            {/* The open question card grows up out of the composer, tucked behind the pill. */}
+            {question !== null && cardState !== null && (
+              <View style={styles.tabRow}>
+                <QuestionCard
+                  key={cardId}
+                  frame="tab"
+                  questions={question.questions}
+                  state={cardState}
+                  title={question.title}
+                  detail={question.detail}
+                  connected={connected}
+                  maxBodyHeight={Math.round(windowHeight * CARD_BODY_SHARE)}
+                  onStep={stepCard}
+                  onSend={() => {
+                    sendCard(cardState);
+                  }}
+                  onClose={() => {
+                    setTarget(null);
+                  }}
+                  onDismiss={dismissCard}
+                  onShowSource={
+                    question.rowId === null
+                      ? undefined
+                      : () => {
+                          if (question.rowId !== null) showRow(question.rowId, true);
+                        }
+                  }
+                />
+              </View>
+            )}
           </View>
           <View style={styles.pillRow}>
             <AssistantComposer
@@ -1130,14 +1380,27 @@ function Thread({ agent }: { agent: string }) {
               photos={photos}
               setPhotos={setPhotos}
               inputRef={composer}
-              cursor={cursor}
+              reply={
+                preview === null ? undefined : (
+                  <ReplyPreview
+                    text={preview.quote === "" ? "Message" : preview.quote}
+                    onShow={() => {
+                      showRow(preview.row.id, true);
+                    }}
+                    onCancel={() => {
+                      setTarget(null);
+                    }}
+                  />
+                )
+              }
+              placeholder={cardState === null ? undefined : "Or type your own answer"}
               onComposing={(focused) => {
                 setComposing(focused);
                 if (focused) followContent();
               }}
               onAttach={openAttach}
               onSend={(words, sent) => {
-                if (connected) sendTurn(words, sent, true);
+                if (connected) sendFromComposer(words, sent);
               }}
               onWalkie={walkieOrb.start}
               height={pillHeight}
@@ -1162,24 +1425,9 @@ function Thread({ agent }: { agent: string }) {
     </SafeAreaView>
   );
   return (
-    <BubbleMenuProvider thread={assistantReactionThread(agent)} onReply={replyWith}>
-      <CardStackProvider
-        sessionId={sessionId}
-        connected={connected}
-        approval={pendingApproval}
-        form={pendingAsk}
-        onFormSubmit={answerCard}
-        onFormCancel={cancelCard}
-        asks={shownAsks}
-        onAnswer={answerOpenAsk}
-        onDismiss={(ask) => {
-          resolveAsk(ask, "dismissed");
-        }}
-      >
+    <BubbleMenuProvider thread={assistantReactionThread(agent)} onReply={replyFromMenu}>
       <View style={styles.fill}>
         {screen}
-        {/* The stack opened: its cards over the thread, under the sheets. */}
-        <CardStackCarousel />
         <ArtifactsSheet
           thread={artifactsThread}
           agent={agent}
@@ -1215,7 +1463,6 @@ function Thread({ agent }: { agent: string }) {
           items={menu.items}
         />
       </View>
-      </CardStackProvider>
     </BubbleMenuProvider>
   );
 }
@@ -1319,6 +1566,8 @@ interface RowProps {
   waiting: boolean;
   /** The echo's ack is overdue: Try again or take it away. Null for every other row. */
   onEcho: ((messageId: string, action: "retry" | "dismiss") => void) | null;
+  /** A sent reply's quote was tapped: jump to the message it quotes. */
+  onQuote: (message: AssistantMessage, quote: string) => void;
   /** The assistant's name, for the brain's VoiceOver label. */
   title: string;
   /** The brain under the last reply of a turn (Show work on); null for every other row. */
@@ -1340,6 +1589,7 @@ function RowView({
   onReply,
   waiting,
   onEcho,
+  onQuote,
   title,
   work,
   onWork,
@@ -1382,12 +1632,22 @@ function RowView({
     return <BackgroundRow message={background} at={message.at} fill={bubbleFill} />;
   switch (message.role) {
     case "user": {
+      // A reply shows the message it answers as a one-line quote above it, and only his words in the bubble.
+      const reply = replyOf(message.text);
       // A direct image link Isaac typed shows as a picture above the bubble, like an attached photo.
-      const linked = userImageUrls(stripAnswerContext(message.text));
+      const linked = userImageUrls(reply?.words ?? stripAnswerContext(message.text));
       const bubbleText = linked.rest;
       const showText = bubbleText !== "" || (imageCount === 0 && linked.urls.length === 0);
       return (
         <View style={styles.userRow}>
+          {reply !== null && (
+            <ReplyQuote
+              quote={reply.quote}
+              onPress={() => {
+                onQuote(message, reply.quote);
+              }}
+            />
+          )}
           {images("flex-end")}
           {linked.urls.length > 0 && (
             <View style={hasText ? styles.imagesAbove : undefined}>
@@ -1402,7 +1662,7 @@ function RowView({
               style={styles.userBubbleFrame}
               radius={USER_RADIUS}
               ring={page}
-              accessibilityLabel={message.text}
+              accessibilityLabel={bubbleText}
             >
               <View style={[styles.userBubble, { backgroundColor: colors.bubbleUser }]}>
                 <Text style={styles.userText}>{bubbleText}</Text>
@@ -1648,7 +1908,9 @@ const styles = StyleSheet.create({
   /** A zero-height line at the list's bottom, moved up to the composer's top edge: the scroll-to-bottom button sits on it. */
   overComposer: { position: "absolute", left: 0, right: 0, bottom: 0, height: 0 },
   banner: { paddingBottom: spacing.sm },
-  /** The card stack's tab, inset on the pill (`ui/StackTab` keeps its own inset from the pill's sides). */
+  /** The approval card over the composer. */
+  approval: { paddingHorizontal: spacing.lg, paddingBottom: spacing.sm },
+  /** The open question card, inset on the pill (`agents/QuestionCard` keeps its own inset from the pill's sides). */
   tabRow: { paddingHorizontal: spacing.lg },
   pillRow: { paddingHorizontal: spacing.lg },
   menuTitle: { textAlign: "center", paddingBottom: spacing.md },

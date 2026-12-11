@@ -3,6 +3,7 @@ import { FlatList, Image, Pressable, View } from "react-native";
 import { SymbolView } from "expo-symbols";
 import {
   accountLabel,
+  replyOf,
   untagged,
   type AgentImageRef,
   type AgentMessage,
@@ -10,6 +11,7 @@ import {
   type AgentStatus,
 } from "@relay/protocol";
 import { Text } from "@/ui/Text";
+import { ReplyQuote } from "@/ui/ReplyQuote";
 import { Holdable } from "@/ui/Holdable";
 import { openMediaActions } from "@/media/actions";
 import { Pill, type PillProps } from "@/ui/Pill";
@@ -178,17 +180,20 @@ function MessageRow({ sessionId, message, onOpenImage, error, pending, thread }:
   }
   switch (message.role) {
     case "user": {
+      // A reply (`[answer to: "..."]`, the bubble menu's Reply) shows its quote above the bubble and only his words in it.
+      const reply = replyOf(untagged(message.text));
       // A slash command reads as one: the command in a chip, whatever followed it under.
-      const { command, rest: typed } = userBubble(message.text);
+      const { command, rest: typed } = userBubble(reply?.words ?? message.text);
       // A direct image link he typed shows as a picture, not a link.
       const linked = userImageUrls(typed);
       const rest = linked.rest;
       return (
         <View style={{ alignItems: "flex-end", paddingHorizontal: spacing.xl, gap: spacing.xs }}>
+          {reply !== null && <ReplyQuote quote={reply.quote} />}
           <ChatBubble
             messageKey={reactionKey}
             side="right"
-            text={message.text}
+            text={reply?.words ?? message.text}
             style={{ maxWidth: "85%" }}
             radius={USER_RADIUS}
             // The bubble's tint is see-through: lifted over the blur it keeps the chat's surface under it.

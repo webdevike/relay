@@ -10,7 +10,7 @@ import {
 } from 'react'
 import { ActionIcon } from '@mantine/core'
 import { Tooltip } from '../../ui/Tooltip'
-import { IconMoodSmile, IconPin, IconPinFilled } from '@tabler/icons-react'
+import { IconArrowBackUp, IconMoodSmile, IconPin, IconPinFilled } from '@tabler/icons-react'
 import type { ChatMessage } from '@evaos/chat-core/message'
 import { pinId, pinOfText } from '@evaos/chat-core/pins'
 import { untagged } from '@evaos/chat-core/session'
@@ -30,15 +30,6 @@ import { ReactionBar } from './ReactionBar'
 import { ReactionScope, react, useReactions, type ReactionScopeValue } from './reactions-store'
 
 export const RELAY_DOWN = "Reactions need Relay, and it isn't connected."
-
-/** `text` as a markdown quote for the composer: each line behind `> `, then a blank line. */
-export function quoteOf(text: string): string {
-  return `${text
-    .trim()
-    .split('\n')
-    .map((l) => (l === '' ? '>' : `> ${l}`))
-    .join('\n')}\n\n`
-}
 
 /**
  * Tapbacks and the context menu for one user or assistant bubble. Hovering shows a react button on
@@ -107,6 +98,8 @@ function Actions({
     if (pins !== null && menuSelection.current !== null) pins.pin(menuSelection.current.note)
   }
   const barOpen = open !== null && canBar
+  // A bubble still streaming in has nothing settled to reply to yet.
+  const canReply = !m.streaming
 
   const close = (): void => {
     // Focus inside the bar goes back to the button that opened it.
@@ -177,8 +170,23 @@ function Actions({
           <div ref={content} className="eva-bubble-content">
             {children}
           </div>
-          {(current === null && reactable) || canPin ? (
+          {(current === null && reactable) || canPin || canReply ? (
             <div ref={cornerRef} className="eva-react-corner" data-corner={corner}>
+              {canReply ? (
+                <Tooltip label="Reply" openDelay={300} disabled={barOpen}>
+                  <ActionIcon
+                    variant="default"
+                    radius="xl"
+                    size="sm"
+                    className="eva-react-btn"
+                    data-testid={`reply-btn-${m.id}`}
+                    aria-label="Reply"
+                    onClick={() => scope.replyTo(m)}
+                  >
+                    <IconArrowBackUp size={15} stroke={1.5} />
+                  </ActionIcon>
+                </Tooltip>
+              ) : null}
               {current === null && reactable ? (
                 <Tooltip label={up ? 'React' : RELAY_DOWN} openDelay={300} disabled={barOpen}>
                   <ActionIcon
@@ -256,7 +264,7 @@ function Actions({
             onClose={close}
             dropdownRef={menuRef}
             actions={{
-              reply: () => scope.reply(quoteOf(m.text)),
+              reply: () => scope.replyTo(m),
               // The reply as it reads (innerText keeps its line breaks), else its markdown.
               copy: () => {
                 const shown = content.current?.innerText ?? content.current?.textContent

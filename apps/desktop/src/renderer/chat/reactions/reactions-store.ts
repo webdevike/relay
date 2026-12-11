@@ -2,6 +2,7 @@ import { createContext, useEffect, useState } from 'react'
 import { useStore } from 'zustand'
 import { createStore } from 'zustand/vanilla'
 import { withIsaacReaction, type ThreadReactions } from '@evaos/chat-core/reactions'
+import type { ChatMessage } from '@evaos/chat-core/message'
 import type { ReactionsView } from '@evaos/contract'
 import { invoke, on } from '../../ipc'
 import { applyHostBookmarks } from '../minimap/bookmarks'
@@ -97,12 +98,16 @@ export async function react(
   }
 }
 
-/** What a chat log's bubbles react in, and where Reply puts its quote. Absent: plain rows. */
+/** What a chat log's bubbles react in, and what Reply does there. Absent: plain rows. */
 export interface ReactionScopeValue {
   /** The chat's reaction thread; null while it has none (bubbles still get the menu). */
   thread: string | null
   /** Puts `text` into the chat's composer and focuses it. */
   reply(text: string): void
+  /** Makes message `m` the composer's reply target (Reply on a bubble). */
+  replyTo(m: ChatMessage): void
+  /** Brings the message Isaac's reply `from` quotes (`quote`) into view. */
+  openQuote(quote: string, from: string): void
 }
 
 export const ReactionScope = createContext<ReactionScopeValue | null>(null)

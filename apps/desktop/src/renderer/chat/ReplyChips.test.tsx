@@ -39,11 +39,11 @@ describe('reply chips on a message row', () => {
     expect(container.textContent).not.toContain('replies:')
   })
 
-  it('a tap sends the label as the next message, once per tap', () => {
+  it('a tap sends the label as a reply naming its question, once per tap', () => {
     const { reply } = show(makeMessage('a', 'assistant', ASK), true)
     fireEvent.click(screen.getByRole('button', { name: 'Not yet' }))
     expect(reply).toHaveBeenCalledTimes(1)
-    expect(reply).toHaveBeenCalledWith('Not yet')
+    expect(reply).toHaveBeenCalledWith('[answer to: "Push it?"] Not yet')
   })
 
   it('an older row strips the token but shows no chips', () => {

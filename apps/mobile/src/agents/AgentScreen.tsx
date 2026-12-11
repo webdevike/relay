@@ -11,7 +11,7 @@ import Animated, {
   withTiming,
   type EntryExitAnimationFunction,
 } from "react-native-reanimated";
-import { sessionReactionThread, type AgentSession } from "@relay/protocol";
+import { answerText, messageGist, sessionReactionThread, type AgentSession } from "@relay/protocol";
 import { Text } from "@/ui/Text";
 import { Banner } from "@/ui/Banner";
 import { EmptyState } from "@/ui/EmptyState";
@@ -20,6 +20,7 @@ import { NotchedSurface, type Notch } from "@/ui/NotchedSurface";
 import { CardUndoToast } from "@/ui/CardUndoToast";
 import { IconButton } from "@/ui/IconButton";
 import { useCoversContent } from "@/ui/covering";
+import { ReplyPreview } from "@/ui/ReplyPreview";
 import { motion, spacing, useColors } from "@/theme";
 import { LAUNCH_ECHO, subagentsOf, useAgentsStore } from "@/state/agents";
 import { agentTitle, useAssistantStore } from "@/state/assistant";
@@ -44,7 +45,7 @@ import { AgentScrubber, TRACK_HEIGHT } from "@/agents/AgentScrubber";
 import { AgentSettingsSheet } from "@/agents/AgentSettingsSheet";
 import { TypedReply } from "@/agents/TypedReply";
 import { SessionWidgetActions } from "@/agents/WidgetActions";
-import { AskCard } from "@/agents/AskCard";
+import { FormQuestionCard } from "@/agents/QuestionCard";
 import { usePendingAsk } from "@/agents/usePendingAsk";
 import { SessionApprovalCard } from "@/agents/SessionApprovalCard";
 import { HabitGate } from "@/gate/HabitGate";
@@ -55,7 +56,6 @@ import { SubagentsSheet } from "@/agents/SubagentsSheet";
 import { SessionActivity } from "@/agents/SessionActivity";
 import { useSentCommand } from "@/agents/useSentCommand";
 import { BubbleMenuProvider } from "@/agents/BubbleMenu";
-import { quoteIntoDraft } from "@/lib/bubbleMenu";
 import { tapHaptic } from "@/lib/haptics";
 import { copyText, readClipboardImage, readClipboardText } from "@/lib/clipboard";
 import { warn } from "@/connection/log";
@@ -71,6 +71,8 @@ const PILL_INSET = spacing.sm;
 const MIC_NOTCH_SIZE = MIC_SIZE + CUTOUT_GAP * 2;
 /** The image pill's thumbnail, standing where the skill pill has its mic glyph. */
 const CHIP_SIZE = 20;
+/** Tallest the ask form's card body grows over the transcript before it scrolls. */
+const ASK_BODY_MAX = 320;
 
 const wheelEntries: ActionWheelEntry[] = [
   { key: "copy", label: "Copy", symbol: "doc.on.doc" },
@@ -434,19 +436,25 @@ export function AgentScreen({ linkedId, pinnedId }: AgentScreenProps) {
   useEffect(() => {
     collapse.value = withTiming(typing ? 1 : 0, { duration: motion.duration.base });
   }, [typing, collapse]);
+  // Reply from a bubble's menu: that message is the reply target of this session's typed reply (its
+  // preview above the field); the next send quotes it as `[answer to: "<its question>"] words`.
+  const [replyTo, setReplyTo] = useState<{ session: string; quote: string } | null>(null);
+  const replyQuote = replyTo !== null && replyTo.session === selectedId ? replyTo.quote : null;
   const sendTyped = (): void => {
-    dictationActor.send({ type: "typed", text: draft });
+    const text = replyQuote === null ? draft : answerText(draft, replyQuote, true);
+    dictationActor.send({ type: "typed", text });
     setDraft("");
+    setReplyTo(null);
   };
-  /** Reply from a bubble's menu: its text quoted into the typed reply, which opens focused. */
+  /** Reply from a bubble's menu: the message becomes the typed reply's target, which opens focused. */
   const replyWith = useCallback(
-    (quoted: string) => {
-      setDraft((current) => quoteIntoDraft(current, current.length, quoted).draft);
+    (_key: string, text: string) => {
+      if (selectedId === undefined) return;
+      setReplyTo({ session: selectedId, quote: messageGist(text) });
       setTyping(true);
     },
-    [setDraft],
+    [selectedId],
   );
-
   const [settingsFor, setSettingsFor] = useState<string | null>(null);
   const onHold = useCallback((slot: number) => {
     const id = orderRef.current[slot];
@@ -800,9 +808,11 @@ export function AgentScreen({ linkedId, pinnedId }: AgentScreenProps) {
             </View>
           ) : session !== undefined && pendingAsk !== undefined ? (
             <View style={styles.askOverlay}>
-              <AskCard
+              <FormQuestionCard
                 key={pendingAsk.id}
                 ask={pendingAsk}
+                connected={connected}
+                maxBodyHeight={ASK_BODY_MAX}
                 onSubmit={answerAsk}
                 onCancel={cancelAsk}
               />
@@ -830,6 +840,16 @@ export function AgentScreen({ linkedId, pinnedId }: AgentScreenProps) {
               canSend={phase === "idle"}
               onSend={sendTyped}
               skills={commands}
+              reply={
+                replyQuote === null ? undefined : (
+                  <ReplyPreview
+                    text={replyQuote === "" ? "Message" : replyQuote}
+                    onCancel={() => {
+                      setReplyTo(null);
+                    }}
+                  />
+                )
+              }
               onPasteImage={(image) => {
                 tapHaptic();
                 dictationActor.send({ type: "attach", image });

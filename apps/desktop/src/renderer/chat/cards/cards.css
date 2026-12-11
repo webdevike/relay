@@ -33,23 +33,6 @@
   display: flex;
   gap: var(--eva-space-sm);
 }
-/* QuestionCard option rows (Mantine UnstyledButton). */
-.eva-question-option {
-  padding: var(--mantine-spacing-xs) var(--mantine-spacing-sm);
-  border: 1px solid var(--mantine-color-default-border);
-  border-radius: var(--mantine-radius-md);
-}
-.eva-question-option:hover:not(:disabled) {
-  background: var(--mantine-color-default-hover);
-}
-.eva-question-option[data-selected='true'] {
-  border-color: var(--mantine-primary-color-filled);
-  background: var(--mantine-primary-color-light);
-}
-.eva-question-option:focus-visible {
-  outline: 2px solid var(--mantine-primary-color-filled);
-  outline-offset: -1px;
-}
 .eva-card-button {
   min-height: var(--eva-kit-control-md);
   padding: 0 var(--eva-space-md);

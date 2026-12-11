@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { OpenAsk } from '@evaos/contract'
 import type { Dialog } from '@evaos/chat-core/message'
-import { askDetail, stackCards, type StackSources } from './stack-cards'
+import { askHead, defaultNote, stackCards, type StackSources } from './stack-cards'
 
 const ask = (id: string, at: number, over: Partial<OpenAsk> = {}): OpenAsk => ({
   id,
@@ -51,20 +51,23 @@ describe('stackCards', () => {
   })
 })
 
-describe('askDetail', () => {
-  it('is the question when the label does not say it, with a session default after it', () => {
-    expect(askDetail(ask('a', 1))).toBe('Question a?')
-    expect(askDetail(ask('a', 1, { label: 'Same?', question: 'Same?' }))).toBeNull()
+describe('askHead and defaultNote', () => {
+  it('heads the card with a label that adds words, never with the question again', () => {
+    expect(askHead(ask('a', 1), 'Waiting on you')).toBe('Label a')
+    expect(askHead(ask('a', 1, { label: 'Same?', question: 'Same?' }), 'Waiting on you')).toBe(
+      'Waiting on you',
+    )
     expect(
-      askDetail(
-        ask('a', 1, {
-          source: 'session',
-          label: 'Golf: tee time?',
-          question: 'Book 8am or 9am?',
-          replies: ['8am', '9am'],
-          default: '9am',
-        }),
+      askHead(
+        ask('a', 1, { label: 'Ship the…', question: 'Ship the wallet PR?' }),
+        'Waiting on you',
       ),
-    ).toBe('Book 8am or 9am? Going with 9am unless you say otherwise.')
+    ).toBe('Waiting on you')
+  })
+
+  it("names a session's default only when it is one of its answers", () => {
+    const session = ask('a', 1, { source: 'session', replies: ['8am', '9am'], default: '9am' })
+    expect(defaultNote(session)).toBe('Going with 9am unless you say otherwise.')
+    expect(defaultNote({ ...session, default: '10am' })).toBeNull()
   })
 })

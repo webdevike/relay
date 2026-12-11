@@ -90,7 +90,6 @@ export const ASK_CARD: AskCard = {
   kind: 'ask',
   id: `ask:${ASK.id}`,
   title: ASK.label,
-  detail: ASK.question,
   ask: ASK,
 }
 

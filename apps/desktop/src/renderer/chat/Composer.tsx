@@ -20,9 +20,14 @@ import {
   IconDeviceDesktop,
   IconPlayerStopFilled,
   IconPlus,
+  IconX,
 } from '@tabler/icons-react'
 import { invoke } from '../ipc'
+import { answerText, MAX_ASK_ANSWER } from '@relay/protocol'
 import { chatStore, useChatStore } from './chat-store'
+import { resolveAsk } from './asks/asks-store'
+import { jumpToMessage } from './log-jump'
+import { cardAnswerOf, setReplyTarget, useReplyTarget } from './reply/reply-store'
 import { draftText, saveDraft, useDraftsLoaded } from './drafts'
 import { composerFillStore, takeComposerFill, takeComposerImages } from './composer-fill'
 import { WriterPrompt } from './WriterPrompt'
@@ -177,13 +182,21 @@ export function Composer({
   const [notice, setNotice] = useState<string | null>(null)
   const [dragging, setDragging] = useState(false)
   const [focused, setFocused] = useState(false)
-  const minRows = INPUT_ROWS[useLookPart((l) => l.input.style)]
+  const inputStyle = useLookPart((l) => l.input.style)
+  const minRows = INPUT_ROWS[inputStyle]
   /** Set while the shared writer prompt is open: main's message for why it asked. */
   const [writerPrompt, setWriterPrompt] = useState<string | null>(null)
   const dragDepth = useRef(0)
   const nextId = useRef(0)
   const picker = useRef<HTMLInputElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
+  // What Isaac replies to: a message (its preview over the field; the send names it) or an open
+  // question card (the send answers its shown question as "Other"). Picking a message focuses here.
+  const target = useReplyTarget(paneId)
+  const targetId = target?.kind === 'message' ? target.id : null
+  useEffect(() => {
+    if (targetId !== null) input.current?.focus()
+  }, [targetId])
   const root = useRef<HTMLDivElement>(null)
   /** A widget reply main asked to confirm (owned elsewhere): resent as-is on confirm. */
   const pendingReply = useRef<string | null>(null)
@@ -431,6 +444,12 @@ export function Composer({
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
   }, [running, paneId])
+  // Esc in the field drops the reply (or closes the open card) before it blurs.
+  useDismissable(
+    DISMISS_PRIORITY.subPageBack + 1.5,
+    () => setReplyTarget(paneId, null),
+    focused && target !== null,
+  )
   // An open `/` menu takes Escape ahead of the stop above.
   useDismissable(
     DISMISS_PRIORITY.subPageBack + 2,
@@ -482,6 +501,15 @@ export function Composer({
     const draft = reply === undefined
     const typed = draft ? text.trim() : ''
     const sentChip = draft ? computer : null
+    // The open question card takes the typed words as its answer; nothing goes to the chat here.
+    const answering = draft && target?.kind === 'card' ? cardAnswerOf(paneId) : null
+    if (answering !== null) {
+      if (typed === '') return
+      setBox((b) => ({ key: b.key, text: '', computer: null }))
+      answering(typed)
+      return
+    }
+    const replying = draft && target?.kind === 'message' ? target : null
     if (draft && sentChip !== null && typed === '' && !design) return
     // Design Mode's selection: his words go in the note's text, its screenshots ride along.
     let message = draft ? withChip(sentChip, typed) : reply.trim()
@@ -496,7 +524,8 @@ export function Composer({
         return
       }
     }
-    const value = message
+    // A reply names the message it answers for the agent; the bubble shows only his words.
+    const value = replying === null ? message : answerText(message, replying.question, true)
     const sending = draft ? images : []
     if ((value === '' && sending.length === 0) || disabled) return
     const sentKey = box.key
@@ -524,6 +553,12 @@ export function Composer({
     if (r.ok) {
       // A prompt that went through supersedes any earlier failure or unexpected exit.
       chatStore.getState().setError(paneId, null)
+      if (replying !== null) {
+        setReplyTarget(paneId, null)
+        const words = message.trim().slice(0, MAX_ASK_ANSWER)
+        if (replying.ask !== null && agent !== null)
+          void resolveAsk(agent, replying.ask, 'answered', words === '' ? undefined : words)
+      }
       for (const img of sending) URL.revokeObjectURL(img.previewUrl)
       // The selection went with the message: the page tab's chips are spent.
       if (draft && design) designActorOf(design.tabId).send({ type: 'request.consumed' })
@@ -647,6 +682,37 @@ export function Composer({
     if (hasError) chatStore.getState().dismissError(paneId)
   }
 
+  // The message Isaac replies to: 1-2 lines over the field, a click shows it, X (or Esc) drops it.
+  const replyPreview =
+    target?.kind === 'message' ? (
+      <div className="eva-reply-preview" data-testid="reply-preview">
+        <button
+          type="button"
+          className="eva-reply-preview-text"
+          title="Show message"
+          onClick={() => void jumpToMessage(paneId, target.id)}
+        >
+          {target.preview}
+        </button>
+        <Tooltip label="Cancel reply (Esc)" position="top">
+          <ActionIcon
+            variant="subtle"
+            color="gray"
+            size="sm"
+            radius="xl"
+            aria-label="Cancel reply"
+            data-testid="reply-cancel"
+            onClick={() => {
+              setReplyTarget(paneId, null)
+              input.current?.focus()
+            }}
+          >
+            <IconX size={12} />
+          </ActionIcon>
+        </Tooltip>
+      </div>
+    ) : null
+
   return (
     <div
       ref={root}
@@ -683,6 +749,8 @@ export function Composer({
         void attach(Array.from(e.dataTransfer.files))
       }}
     >
+      {/* The Pill floats: the reply preview is a tab over it, tucked behind the bar. */}
+      {inputStyle === 'pill' ? replyPreview : null}
       <div className="eva-composer-frame">
         {dragging ? <div className="eva-composer-drop">Drop images to attach</div> : null}
         {slash.hits.length > 0 ? (
@@ -702,6 +770,7 @@ export function Composer({
         ) : null}
         {design ? <DesignChips tabId={design.tabId} chips={design.chips} /> : null}
         <ImageChips chips={images} onRemove={remove} />
+        {inputStyle === 'pill' ? null : replyPreview}
         <div className="eva-composer-line">
           {computer ? (
             <ComputerChip
@@ -731,7 +800,9 @@ export function Composer({
                 ? 'Session is not running. Resume it to send a message.'
                 : computer
                   ? 'What should Computer do?'
-                  : 'Ask anything, / for commands, @ for agents, Computer and skills'
+                  : target?.kind === 'card'
+                    ? 'Or type your own answer'
+                    : 'Ask anything, / for commands, @ for agents, Computer and skills'
             }
             disabled={disabled}
             value={text}

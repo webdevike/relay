@@ -1,10 +1,9 @@
 /**
- * The cards of a chat's stack on the composer, in order, from the chat's own data: only what waits
- * on Isaac (2026-12-04): the question the session is blocked on (its live dialog), then the
- * assistant thread's open asks oldest first. What runs for the chat (worker sessions, subagents,
- * terminals, canvas rooms) is the chip row under the header (chat/strips/WorkerChips), never a
- * card. Pure; the stack's machine holds only the ids and which card is in front
- * (`card-stack.machine.ts`).
+ * The questions of a chat waiting on Isaac, in order, from the chat's own data (2026-12-04): the
+ * question the session is blocked on (its live dialog), then the assistant thread's open asks
+ * oldest first. Each is a badge over the composer (`CardStack.tsx`); one opened is the composer's
+ * reply target, drawn as the question card. What runs for the chat (worker sessions, subagents,
+ * terminals, canvas rooms) is the chip row under the header (chat/strips/WorkerChips). Pure.
  */
 import type { OpenAsk } from '@evaos/contract'
 import type { Dialog } from '@evaos/chat-core/message'
@@ -22,8 +21,6 @@ export interface AskCard {
   kind: 'ask'
   id: string
   title: string
-  /** What the card says under its title; null when the title says it all. */
-  detail: string | null
   ask: OpenAsk
 }
 
@@ -64,11 +61,21 @@ export function defaultNote(ask: OpenAsk): string | null {
     : null
 }
 
-/** An ask card's line under its title: the question when the label does not already say it, and the default. */
-export function askDetail(ask: OpenAsk): string | null {
-  const question = ask.question.trim() === ask.label.trim() ? null : ask.question
-  const parts = [question, defaultNote(ask)].filter((p): p is string => p !== null && p !== '')
-  return parts.length === 0 ? null : parts.join(' ')
+/** Words only, lowercase: how a label is told apart from the question it was cut from. */
+const wordsOf = (text: string): string =>
+  text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+
+/**
+ * An ask card's header line: its label when that says something the question does not (the
+ * reply's `[[ask-label]]`, a session's asker), else `fallback`; the question itself leads the card,
+ * never twice.
+ */
+export function askHead(ask: OpenAsk, fallback: string): string {
+  const label = wordsOf(ask.label.replace(/…$/, ''))
+  return label === '' || wordsOf(ask.question).includes(label) ? fallback : ask.label
 }
 
 export function stackCards(src: StackSources): StackCard[] {
@@ -83,7 +90,7 @@ export function stackCards(src: StackSources): StackCard[] {
   }
   for (const ask of [...src.asks].sort((a, b) => a.at - b.at)) {
     if (mirrorsDialog(ask, src.dialog)) continue
-    cards.push({ kind: 'ask', id: `ask:${ask.id}`, title: ask.label, detail: askDetail(ask), ask })
+    cards.push({ kind: 'ask', id: `ask:${ask.id}`, title: ask.label, ask })
   }
   return cards
 }

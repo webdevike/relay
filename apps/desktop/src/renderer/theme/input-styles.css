@@ -113,6 +113,26 @@
     max-width: calc(var(--eva-chat-column-w) - var(--eva-tile-md) * 2.5);
   }
 
+  /* The reply preview is a tab over the bar, like the ask card, its bottom ending at the bar's edge. */
+  :scope[data-look-input='pill'] .eva-composer > .eva-reply-preview {
+    position: relative;
+    width: calc(100% - var(--eva-tile-md) * 2.5);
+    max-width: calc(var(--eva-chat-column-w) - var(--eva-tile-md) * 2.5);
+    margin: 0 auto calc(-1 * var(--mantine-spacing-md));
+    /* Bottom: the md overlap under the bar plus the xs * 0.6 inset (xs * 2.2 on Mantine's scale). */
+    padding: calc(var(--mantine-spacing-xs) * 0.6) calc(var(--mantine-spacing-xs) * 0.6)
+      calc(var(--mantine-spacing-xs) * 2.2) var(--mantine-spacing-sm);
+    border: 1px solid var(--relay-panel-border, var(--eva-border));
+    border-bottom: 0;
+    border-radius: var(--eva-radius-xl) var(--eva-radius-xl) 0 0;
+    background: var(--relay-panel, var(--eva-surface));
+    backdrop-filter: var(--relay-filter, none);
+    clip-path: inset(0 0 calc(var(--mantine-spacing-md) - var(--eva-space-native-xs)) 0);
+  }
+  :scope[data-look-input='pill'] .eva-composer > .eva-reply-preview + .eva-composer-frame {
+    z-index: 1;
+  }
+
   /*
    * Minimal: no box, the field on a hairline underline that takes the accent while it is focused.
    * The controls sit at the line's right end, the row under the line, and both show on hover,
@@ -187,10 +207,21 @@
     > .eva-composer-row {
     opacity: 1;
   }
+  /* The reply preview is a hairline row over the field. */
+  :scope[data-look-input='minimal'] .eva-composer-frame > .eva-reply-preview {
+    grid-column: 1 / -1;
+    margin: 0;
+    padding: calc(var(--mantine-spacing-xs) * 0.6) 0;
+    border-bottom: 1px solid var(--relay-panel-border, var(--eva-border));
+    border-radius: 0;
+    background: transparent;
+  }
   /* No frame for the ask card to tuck behind: it stops at the composer's top, its own card. (The
      doubled attribute outranks look.css's glass clip, whichever loads first.) */
   :scope[data-look-input='minimal'][data-look-input] .eva-stack-card {
-    clip-path: inset(0 0 18px 0 round 0 0 var(--eva-radius-xl) var(--eva-radius-xl));
+    clip-path: inset(
+      0 0 var(--mantine-spacing-md) 0 round 0 0 var(--eva-radius-xl) var(--eva-radius-xl)
+    );
   }
 
   /*
@@ -212,6 +243,15 @@
     padding: calc(var(--mantine-spacing-xs) / 2) var(--mantine-spacing-xs);
     border-top: 1px solid var(--relay-panel-border, var(--eva-border));
     border-radius: 0 0 calc(var(--eva-card-radius) - 1px) calc(var(--eva-card-radius) - 1px);
+    background: var(--relay-wash, var(--eva-surface));
+  }
+  /* The reply preview is the card's top row: tinted like the toolbar row, a hairline under it. */
+  :scope[data-look-input='card'] .eva-composer-frame > .eva-reply-preview {
+    margin: 0;
+    padding: calc(var(--mantine-spacing-xs) * 0.6) calc(var(--mantine-spacing-xs) * 0.6)
+      calc(var(--mantine-spacing-xs) * 0.6) var(--mantine-spacing-sm);
+    border-bottom: 1px solid var(--relay-panel-border, var(--eva-border));
+    border-radius: calc(var(--eva-card-radius) - 1px) calc(var(--eva-card-radius) - 1px) 0 0;
     background: var(--relay-wash, var(--eva-surface));
   }
   :scope[data-look-input='card'] .eva-stack-card {
@@ -260,6 +300,15 @@
   }
   :scope[data-look-input='bracketed'] :is(.eva-composer-round, .eva-composer-chip) {
     border-radius: 2px;
+  }
+  /* The reply preview is a square hairline row inside the brackets. */
+  :scope[data-look-input='bracketed'] .eva-composer-frame > .eva-reply-preview {
+    margin: 0;
+    padding: calc(var(--mantine-spacing-xs) * 0.6) calc(var(--mantine-spacing-xs) * 0.6)
+      calc(var(--mantine-spacing-xs) * 0.6) var(--mantine-spacing-sm);
+    border-bottom: 1px solid var(--relay-panel-border, var(--eva-border));
+    border-radius: 0;
+    background: transparent;
   }
   :scope[data-look-input='bracketed'] .eva-stack-card {
     border-radius: 2px 2px 0 0;

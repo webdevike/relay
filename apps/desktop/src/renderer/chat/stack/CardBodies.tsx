@@ -1,108 +1,72 @@
-import { useState } from 'react'
-import { ActionIcon, Button, Textarea, TextInput } from '@mantine/core'
-import { IconArrowRight, IconArrowUp } from '@tabler/icons-react'
+import { useMemo, useState } from 'react'
+import { ActionIcon } from '@mantine/core'
+import { IconChevronDown } from '@tabler/icons-react'
 import type { DialogResponse } from '@evaos/contract'
+import {
+  askQuestions,
+  dialogAnswerOf,
+  dialogQuestions,
+  pageAnswer,
+} from '@evaos/chat-core/question-card'
 import { invoke } from '../../ipc'
+import { Tooltip } from '../../ui/Tooltip'
 import { ExtensionUiCard } from '../cards/ExtensionUiCard'
 import { QuestionCard } from '../cards/QuestionCard'
-import type { AskCard, DialogCard } from './stack-cards'
+import { askHead, defaultNote, type AskCard, type DialogCard } from './stack-cards'
 
-/**
- * An open ask: what it asks, then its answers (two side by side, more as a list, or a typed answer
- * when it offers none), and a typed answer under the options.
- */
-export function AskBody({ card, onAnswer }: { card: AskCard; onAnswer: (reply: string) => void }) {
-  const [text, setText] = useState('')
-  const replies = card.ask.replies
-  const submit = (): void => {
-    if (text.trim() !== '') onAnswer(text.trim())
-  }
+/** A question card's header line when nothing shorter names it. */
+const WAITING = 'Waiting on you'
+
+/** An open ask of the thread as the question card: its answers, or a typed one. */
+export function AskBody({
+  paneId,
+  card,
+  onAnswer,
+  onDismiss,
+  onClose,
+  onSource,
+}: {
+  paneId: string
+  card: AskCard
+  onAnswer: (reply: string) => void
+  onDismiss: () => void
+  onClose: () => void
+  onSource: () => void
+}) {
+  const questions = useMemo(() => askQuestions(card.ask), [card.ask])
   return (
-    <div className="eva-stack-ask" data-kind="ask">
-      {card.detail === null ? null : <div className="eva-stack-detail">{card.detail}</div>}
-      {replies.length === 2 ? (
-        <div className="eva-stack-yn">
-          <Button fullWidth onClick={() => onAnswer(replies[0]!)}>
-            {replies[0]}
-          </Button>
-          <Button fullWidth variant="default" onClick={() => onAnswer(replies[1]!)}>
-            {replies[1]}
-          </Button>
-        </div>
-      ) : replies.length > 0 ? (
-        <div className="eva-stack-opts">
-          {replies.map((r) => (
-            <button key={r} type="button" className="eva-stack-opt" onClick={() => onAnswer(r)}>
-              <span className="eva-stack-opt-label">{r}</span>
-            </button>
-          ))}
-        </div>
-      ) : null}
-      {replies.length === 0 ? (
-        <div>
-          <Textarea
-            autosize
-            minRows={2}
-            maxRows={4}
-            aria-label="Your answer"
-            placeholder="Type your answer"
-            value={text}
-            onChange={(e) => setText(e.currentTarget.value)}
-          />
-          <Button
-            mt={8}
-            fullWidth
-            disabled={text.trim() === ''}
-            onClick={submit}
-            rightSection={<IconArrowRight size={16} />}
-          >
-            Send answer
-          </Button>
-        </div>
-      ) : (
-        <TextInput
-          mt={10}
-          size="sm"
-          aria-label="Or type an answer"
-          placeholder="Or type an answer"
-          value={text}
-          onChange={(e) => setText(e.currentTarget.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.nativeEvent.isComposing) submit()
-          }}
-          rightSection={
-            <ActionIcon
-              size="sm"
-              radius="xl"
-              disabled={text.trim() === ''}
-              onClick={submit}
-              aria-label="Send answer"
-            >
-              <IconArrowUp size={14} />
-            </ActionIcon>
-          }
-        />
-      )}
-    </div>
+    <QuestionCard
+      paneId={paneId}
+      head={askHead(card.ask, WAITING)}
+      questions={questions}
+      free
+      note={defaultNote(card.ask)}
+      onSend={(s) => onAnswer(pageAnswer(s, 0))}
+      dismissLabel="Dismiss this question"
+      onDismiss={onDismiss}
+      onClose={onClose}
+      onSource={card.ask.messageId === undefined && card.ask.source !== 'replies' ? null : onSource}
+    />
   )
 }
 
-/** The session's question or approval, answered through omp; a refused answer says why under it. */
+/**
+ * The session's question or approval, answered through omp; a refused answer says why under it.
+ * Once answered the session drops the dialog, and its card with it.
+ */
 export function DialogBody({
   paneId,
   card,
-  onAnswering,
+  onClose,
 }: {
   paneId: string
   card: DialogCard
-  /** Right before the answer goes out. */
-  onAnswering: () => void
+  onClose: () => void
 }) {
   const [failed, setFailed] = useState<string | null>(null)
   const dialog = card.dialog
   const answer = async (response: DialogResponse): Promise<boolean> => {
     setFailed(null)
-    onAnswering()
     const r = await invoke('chat.answerUi', { paneId, id: dialog.id, response })
     if (!r.ok) {
       setFailed(r.error.message)
@@ -114,12 +78,47 @@ export function DialogBody({
     }
     return true
   }
+  const questions = useMemo(
+    () => (dialog.kind === 'select' || dialog.kind === 'ask' ? dialogQuestions(dialog) : []),
+    [dialog],
+  )
   return (
     <div className="eva-stack-dialog">
       {dialog.kind === 'select' || dialog.kind === 'ask' ? (
-        <QuestionCard key={dialog.id} dialog={dialog} titled onAnswer={answer} />
+        <QuestionCard
+          key={dialog.id}
+          paneId={paneId}
+          head={WAITING}
+          questions={questions}
+          free={dialog.kind === 'ask'}
+          onSend={(s) => answer(dialogAnswerOf(dialog, questions, s))}
+          dismissLabel="Skip this question"
+          onDismiss={() => void answer({ kind: 'cancel' })}
+          onClose={onClose}
+        />
       ) : (
-        <ExtensionUiCard key={dialog.id} dialog={dialog} titled onAnswer={answer} />
+        <>
+          <div className="eva-stack-head">
+            <span className="eva-stack-title" data-testid="card-stack-title">
+              {card.title}
+            </span>
+            <Tooltip label="Collapse" position="top">
+              <ActionIcon
+                variant="subtle"
+                color="gray"
+                size="sm"
+                aria-label="Collapse"
+                data-testid="card-stack-collapse"
+                onClick={onClose}
+              >
+                <IconChevronDown size={16} />
+              </ActionIcon>
+            </Tooltip>
+          </div>
+          <div className="eva-stack-ext">
+            <ExtensionUiCard key={dialog.id} dialog={dialog} titled onAnswer={answer} />
+          </div>
+        </>
       )}
       {failed ? (
         <div className="eva-error-banner" role="alert">

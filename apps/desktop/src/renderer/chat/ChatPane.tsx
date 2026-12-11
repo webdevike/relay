@@ -58,6 +58,30 @@ import { PinsScope, usePinsFor } from '../pins/pins-scope'
 import { PinsButton, PinsRail, useRailFits } from '../pins/PinsRail'
 import { PinHoverLayer } from '../pins/PinHoverLayer'
 import type { OpenAsk } from '@evaos/contract'
+import type { ChatMessage } from '@evaos/chat-core/message'
+import { untagged } from '@evaos/chat-core/session'
+import { messageGist, replyOf } from '@relay/protocol'
+import { setReplyTarget, type ReplyTarget } from './reply/reply-store'
+import { jumpToQuote } from './log-jump'
+
+/** Message `m` as the reply target: its question (the open ask's when it carries one) previewed and named. */
+function messageTarget(m: ChatMessage, asks: readonly OpenAsk[]): ReplyTarget {
+  const ask =
+    asks.find((a) => a.messageId === m.id) ??
+    (m.role === 'assistant'
+      ? asks.find((a) => a.source === 'replies' && a.messageId === undefined && a.at === m.at)
+      : undefined) ??
+    null
+  const text = untagged(m.text)
+  const gist = ask?.question ?? messageGist(replyOf(text)?.words ?? text)
+  return {
+    kind: 'message',
+    id: m.id,
+    preview: gist !== '' ? gist : m.images.length > 0 ? 'Image' : 'Message',
+    question: gist,
+    ask,
+  }
+}
 
 declare global {
   interface Window {
@@ -191,14 +215,22 @@ function ChatView({
     return a?.status === 'working' ? a.title : null
   })
   // Tapbacks: the thread this chat's bubbles react in, as Relay keeps it for every device; Reply
-  // quotes a bubble into this pane's composer.
+  // makes a bubble the composer's reply target.
   const reactionThread = useReactionThread(pane?.file ?? '', agent)
   // The assistant thread's open asks (the host's questions Isaac has not answered), for the log
   // and the card stack on the composer.
   const askAgent = askAgentOf(reactionThread)
   useWatchedAsks(askAgent)
+  const asks = useOpenAsks(askAgent)
+  const asksNow = useRef(asks)
+  asksNow.current = asks
   const reactionScope = useMemo<ReactionScopeValue>(
-    () => ({ thread: reactionThread, reply: (text) => fillComposer(paneId, text) }),
+    () => ({
+      thread: reactionThread,
+      reply: (text) => fillComposer(paneId, text),
+      replyTo: (m) => setReplyTarget(paneId, messageTarget(m, asksNow.current)),
+      openQuote: (quote, from) => void jumpToQuote(paneId, quote, from),
+    }),
     [reactionThread, paneId],
   )
   const placeChat = place.page === 'chat' ? place.chat : thread
@@ -220,6 +252,8 @@ function ChatView({
   useEffect(() => {
     drillStore.popTo(paneId, 0)
   }, [paneId, paneFile, placeChat])
+  // A reply target belongs to the chat it was picked in: it ends when the pane shows another.
+  useEffect(() => () => setReplyTarget(paneId, null), [paneId, paneFile])
 
   // A tab whose place is a session path shows that session; a draft tab shows a new chat.
   useEffect(() => {
@@ -262,7 +296,6 @@ function ChatView({
     return [runs, own] as const
   }, [activityItems, ownThread, minute, cleared, subagents, paneFile])
 
-  const asks = useOpenAsks(askAgent)
   const dialog = pane?.dialog ?? null
   const cards = useMemo(() => stackCards({ dialog, asks }), [dialog, asks])
   const answerOpenAsk = (ask: OpenAsk, reply: string): void => {

@@ -5,7 +5,7 @@
  * the transcript costs nothing. A draft that starts with "/" opens the session's commands above
  * the field; picking one completes the draft, and sending goes out as typed.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { StyleSheet, TextInput, View } from "react-native";
 import type { AgentSkill } from "@relay/protocol";
 import { IconButton } from "@/ui/IconButton";
@@ -32,9 +32,11 @@ export interface TypedReplyProps {
   skills?: readonly AgentSkill[] | undefined;
   /** A pasted clipboard image (long-press the field, Paste) to attach to the next send. */
   onPasteImage: (image: PendingImage) => void;
+  /** Above the field: the reply target's preview (`ui/ReplyPreview`). */
+  reply?: ReactNode;
 }
 
-export function TypedReply({ draft, onDraft, canSend, onSend, onPasteImage, skills }: TypedReplyProps) {
+export function TypedReply({ draft, onDraft, canSend, onSend, onPasteImage, skills, reply }: TypedReplyProps) {
   const colors = useColors();
   const scheme = useScheme();
   const field = useRef<TextInput>(null);
@@ -64,6 +66,7 @@ export function TypedReply({ draft, onDraft, canSend, onSend, onPasteImage, skil
           />
         </View>
       )}
+      {reply !== undefined && <View style={styles.reply}>{reply}</View>}
       <TextInput
         ref={field}
         style={[styles.field, { backgroundColor: colors.bg, color: colors.text }]}
@@ -95,6 +98,8 @@ export function TypedReply({ draft, onDraft, canSend, onSend, onPasteImage, skil
 const styles = StyleSheet.create({
   /** Floats above the panel, clear of its edge, so the transcript stays put while it is open. */
   menu: { position: "absolute", left: 0, right: 0, bottom: "100%", marginBottom: spacing.md + spacing.sm },
+  /** The reply preview, above the field and inset from the panel's corners. */
+  reply: { paddingHorizontal: spacing.sm, paddingBottom: spacing.sm },
   field: {
     minHeight: FIELD_MIN_HEIGHT,
     maxHeight: MAX_FIELD_HEIGHT,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { markdownQuote, overlayPlacement, quoteIntoDraft, type OverlayPlacementInput } from "./bubbleMenu";
+import { overlayPlacement, type OverlayPlacementInput } from "./bubbleMenu";
 
 const base: OverlayPlacementInput = {
   bubble: { x: 16, y: 400, width: 200, height: 80 },
@@ -66,35 +66,5 @@ describe("overlayPlacement", () => {
   it("never shows past the end of a tall bubble", () => {
     const p = overlayPlacement({ ...base, bubble: { ...base.bubble, y: -2000, height: 2100 } });
     expect(p.contentOffset).toBe(2100 - p.bubble.height);
-  });
-});
-
-describe("markdownQuote", () => {
-  it("quotes every line, blank ones as a bare marker, without surface tags", () => {
-    expect(markdownQuote("<surface>iPhone - Relay</surface>\nfirst\n\nsecond\n")).toBe("> first\n>\n> second");
-  });
-});
-
-describe("quoteIntoDraft", () => {
-  it("fills an empty composer with the quote and a blank line, cursor after it", () => {
-    expect(quoteIntoDraft("", 0, "ship it")).toEqual({ draft: "> ship it\n\n", cursor: 11 });
-  });
-
-  it("puts the quote above the cursor's line and keeps the cursor in its words", () => {
-    const draft = "intro\nwhat about this";
-    const cursor = draft.indexOf("about");
-    const result = quoteIntoDraft(draft, cursor, "a\nb");
-    expect(result.draft).toBe("intro\n> a\n> b\n\nwhat about this");
-    expect(result.draft.slice(result.cursor)).toBe("about this");
-  });
-
-  it("quotes above the last line when the cursor is at the end", () => {
-    const result = quoteIntoDraft("thanks", 6, "done");
-    expect(result.draft).toBe("> done\n\nthanks");
-    expect(result.cursor).toBe(result.draft.length);
-  });
-
-  it("clamps a stale cursor", () => {
-    expect(quoteIntoDraft("hi", 99, "x")).toEqual({ draft: "> x\n\nhi", cursor: 7 });
   });
 });

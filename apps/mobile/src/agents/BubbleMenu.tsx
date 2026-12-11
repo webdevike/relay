@@ -8,9 +8,9 @@
  *
  * Tapping an emoji toggles it (`toggleReaction`: the same one takes it back) with a selection
  * haptic and sends it (`react`); offline nothing changes and a warning haptic says so. Reply hands
- * the bubble's text to the screen (`onReply`), which quotes it into its composer
- * (`lib/bubbleMenu.ts` `quoteIntoDraft`); Copy, Select Text and Share act on the text without its
- * surface tag.
+ * the bubble's key and text to the screen (`onReply`), which makes that message the reply target
+ * (its preview above the composer's field); Copy, Select Text and Share act on the text without
+ * its surface tag.
  */
 import {
   createContext,
@@ -69,8 +69,8 @@ const BubbleMenuContext = createContext<BubbleMenuContextValue | null>(null);
 export interface BubbleMenuProviderProps {
   /** The reaction thread on screen (`assistantReactionThread` / `sessionReactionThread`); null while there is none. */
   thread: string | null;
-  /** Reply: the bubble's text (surface tag dropped) to quote into the composer. */
-  onReply: (text: string) => void;
+  /** Reply: the bubble's reaction key and its text (surface tag dropped); the screen makes it the reply target. */
+  onReply: (key: string, text: string) => void;
   children: ReactNode;
 }
 
@@ -123,7 +123,7 @@ export function BubbleMenuProvider({ thread, onReply, children }: BubbleMenuProv
         symbol: "arrowshape.turn.up.left",
         onPress: () => {
           setOpen(null);
-          onReply(text);
+          onReply(bubble.key, text);
         },
       },
       {

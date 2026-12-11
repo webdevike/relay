@@ -2,7 +2,7 @@ import { useCallback } from "react";
 import type { AgentAsk, OpenAsk } from "@relay/protocol";
 import { useAgentsStore } from "@/state/agents";
 import { cardAskKey } from "@/lib/openAsks";
-import type { AskAnswer } from "@/agents/askState";
+import type { AskAnswer } from "@/agents/askForm";
 import { answerAsk, dismissAsk, type AskSources } from "./asks";
 
 export interface PendingAsk {

@@ -4,22 +4,23 @@ import { resolveAsk } from './asks/asks-store'
 import { useWidgetActions } from './widgets/actions'
 
 /**
- * Tap-to-answer buttons under the newest reply (its `[[replies: ...]]` line). A tap sends the label
- * as Isaac's next message through the composer's send, leaving the draft alone; nothing is sent
- * without one. Disabled where the composer could not send either. Under an open `ask` of assistant
- * `agent`'s thread, a tap also closes that ask on the host; when that bubble is not the newest
- * (`older`), the sent text carries the question it answers (`answerText`).
+ * Tap-to-answer buttons under a reply (its `[[replies: ...]]` line). A tap sends the label as
+ * Isaac's reply to that bubble through the composer's send, leaving the draft alone: the sent text
+ * names `question`, the bubble's question (`[answer to: "..."]`), so his bubble shows it quoted and
+ * the agent reads which message it answers. Nothing is sent without a tap. Disabled where the
+ * composer could not send either. Under an open `ask` of assistant `agent`'s thread, a tap also
+ * closes that ask on the host.
  */
 export function ReplyChips({
   replies,
+  question,
   ask,
   agent,
-  older = false,
 }: {
   replies: string[]
+  question: string
   ask?: OpenAsk
   agent?: string
-  older?: boolean
 }) {
   const { reply, canReply } = useWidgetActions()
   return (
@@ -36,7 +37,7 @@ export function ReplyChips({
           className="eva-reply-chip"
           disabled={!canReply}
           onClick={() => {
-            reply(ask === undefined ? label : answerText(label, ask.question, older))
+            reply(answerText(label, question, true))
             if (ask !== undefined && agent !== undefined)
               void resolveAsk(agent, ask, 'answered', label)
           }}

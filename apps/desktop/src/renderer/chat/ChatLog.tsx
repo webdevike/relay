@@ -23,7 +23,9 @@ import { buildTurns, type Turn } from '@evaos/chat-core/turns'
 import { turnRows } from './minimap/rows'
 import { askAgentOf, resolveAsk, useOpenAsks } from './asks/asks-store'
 import { askRow, looseAsks, waitingRows, waitingTurns } from './asks/open-asks'
-import { jumpToAsk, registerAskJump } from './asks/ask-jump'
+import { jumpToAsk, registerLogJump } from './log-jump'
+import { useReplyRow } from './reply/reply-store'
+import { quotedIndex } from '@relay/protocol'
 import { Pills } from './Pills'
 import { pinReducer, type PinState } from './pin'
 import { chatStore, useChatStore } from './chat-store'
@@ -273,18 +275,39 @@ export function ChatLog({
   const waiting = useMemo(() => waitingRows(rows, asks), [rows, asks])
   const waitingByTurn = useMemo(() => waitingTurns(turns, rows, asks), [turns, rows, asks])
   const loose = useMemo(() => looseAsks(rows, asks), [rows, asks])
-  useEffect(
-    () =>
-      registerAskJump(paneId, (ask) => {
+  // The row Isaac is replying to (or whose question card is open): highlighted until he sends.
+  const replyRow = useReplyRow(paneId)
+  useEffect(() => {
+    // Each jump puts the row in view: a restore still putting the log back must not undo it.
+    const reveal = (at: number): string | null => {
+      const item = items[at]
+      if (item?.kind !== 'message') return null
+      restoring.current += 1
+      revealRow(at, item.m.id, 'center')
+      return item.m.id
+    }
+    const at = (id: string): number => items.findIndex((i) => i.kind === 'message' && i.m.id === id)
+    return registerLogJump(paneId, {
+      ask: (ask) => {
         const row = askRow(rows, ask)
-        if (row === null) return false
-        // A restore still putting the log back must not undo the jump.
-        restoring.current += 1
-        revealRow(row.index, row.id, 'center')
-        return true
-      }),
-    [paneId, rows],
-  )
+        return row === null ? null : reveal(at(row.id))
+      },
+      message: (id) => reveal(at(id)),
+      quote: (quote, from) => {
+        const before: number[] = []
+        const texts: string[] = []
+        for (let i = 0; i < Math.max(0, at(from)); i++) {
+          const item = items[i]
+          if (item?.kind !== 'message' || (item.m.role !== 'assistant' && item.m.role !== 'user'))
+            continue
+          before.push(i)
+          texts.push(item.m.text)
+        }
+        const hit = quotedIndex(texts, quote)
+        return hit < 0 ? null : reveal(before[hit]!)
+      },
+    })
+  }, [paneId, rows, items])
   const scrollWatchers = useRef(new Set<() => void>())
   const watchScroll = useCallback((fn: () => void) => {
     scrollWatchers.current.add(fn)
@@ -341,6 +364,7 @@ export function ChatLog({
                 m={item.m}
                 live={item.m.id === liveId}
                 waiting={waiting.get(item.m.id)}
+                target={item.m.id === replyRow}
                 agent={agent ?? undefined}
               />
             )
@@ -359,7 +383,7 @@ export function ChatLog({
         turns={turns}
         waiting={waitingByTurn}
         loose={loose}
-        onJumpAsk={(ask) => jumpToAsk(paneId, ask)}
+        onJumpAsk={(ask) => jumpToAsk(paneId, ask) !== null}
         onResolveAsk={(ask, how, answer) => {
           if (agent !== null) void resolveAsk(agent, ask, how, answer)
         }}

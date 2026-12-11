@@ -160,10 +160,10 @@ html[data-eva-motion='off'] :is(.relay-backdrop-art, .relay-backdrop-dim) {
     .dv-groupview[data-pane-kind='tool'][data-top]::before {
     top: var(--eva-tab-strip-h);
   }
-  /* The ask card's bottom hangs 18px behind the composer (chat/stack/stack.css); a glass composer
+  /* The ask card's bottom hangs behind the composer (chat/stack/stack.css); a glass composer
      would show it through, so it stops at the composer's edge. */
   :scope[data-look-surface='glass'] .eva-stack-card {
-    clip-path: inset(0 0 18px 0);
+    clip-path: inset(0 0 var(--mantine-spacing-md) 0);
   }
   /* The composer's @ and / menus open over the ask card: they keep the popover's opaque fill, so
      no text behind them shows through (glass clears --mantine-color-body, the Paper's fill). */

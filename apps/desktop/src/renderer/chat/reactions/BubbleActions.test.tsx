@@ -11,7 +11,7 @@ vi.mock('../../ipc', () => ({ invoke, on: () => () => {} }))
 import { assistantsStore } from '../../assistants/assistants-store'
 import { dismissTop } from '../../hotkeys/dismiss'
 import { MessageRow } from '../MessageRow'
-import { RELAY_DOWN, quoteOf } from './BubbleActions'
+import { RELAY_DOWN } from './BubbleActions'
 import { ReactionBar } from './ReactionBar'
 import { ReactionScope, reactionsStore } from './reactions-store'
 
@@ -26,7 +26,7 @@ function show(m: ChatMessage, thread: string | null = THREAD) {
   const replyTo = vi.fn()
   render(
     <MantineProvider>
-      <ReactionScope.Provider value={{ thread, reply: replyTo }}>
+      <ReactionScope.Provider value={{ thread, reply: vi.fn(), replyTo, openQuote: vi.fn() }}>
         <MessageRow m={m} />
       </ReactionScope.Provider>
     </MantineProvider>,
@@ -40,12 +40,6 @@ beforeEach(() => {
   writeText.mockClear()
   reactionsStore.setState({ up: true, threads: {} })
   assistantsStore.setState({ data: null })
-})
-
-describe('quoteOf', () => {
-  it('quotes every line for the composer and leaves a blank line to type after', () => {
-    expect(quoteOf('one\n\ntwo\n')).toBe('> one\n>\n> two\n\n')
-  })
 })
 
 describe('reaction bar and badge', () => {
@@ -302,11 +296,11 @@ describe('bubble context menu', () => {
     ])
   })
 
-  it('Reply quotes the bubble into the composer', async () => {
+  it('Reply makes the bubble the reply target', async () => {
     const { replyTo } = show(user)
     fireEvent.contextMenu(screen.getByTestId('bubble-u1'), { clientX: 1, clientY: 1 })
     fireEvent.click(await screen.findByTestId('bubble-menu-reply'))
-    expect(replyTo).toHaveBeenCalledWith('> Can you fix\n> the dock?\n\n')
+    expect(replyTo).toHaveBeenCalledWith(expect.objectContaining({ id: 'u1' }))
     await waitFor(() => expect(screen.queryByTestId('bubble-menu')).toBeNull())
     expect(screen.queryByTestId('reaction-bar')).toBeNull()
   })
@@ -336,7 +330,7 @@ describe('bubble context menu', () => {
     expect(writeText.mock.calls[1]![0]).not.toContain('replies')
     fireEvent.contextMenu(screen.getByTestId('bubble-a2'), { clientX: 1, clientY: 1 })
     fireEvent.click(await screen.findByTestId('bubble-menu-reply'))
-    expect(replyTo).toHaveBeenCalledWith('> Push **it**?\n\n')
+    expect(replyTo).toHaveBeenCalledWith(expect.objectContaining({ text: 'Push **it**?' }))
   })
 
   it('Select text selects the bubble', async () => {

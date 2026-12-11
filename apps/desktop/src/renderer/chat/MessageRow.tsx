@@ -1,7 +1,7 @@
 import './asks/asks.css'
 import { memo, useContext, useMemo, useState } from 'react'
 import { ActionIcon } from '@mantine/core'
-import { IconX } from '@tabler/icons-react'
+import { IconCornerUpLeft, IconX } from '@tabler/icons-react'
 import type { ChatMessage } from '@evaos/chat-core/message'
 import { splitReplies } from '@evaos/chat-core/replies'
 import { splitPins } from '@evaos/chat-core/pins'
@@ -23,7 +23,7 @@ import { CanvasRow } from './CanvasRow'
 import { GuestRow } from './GuestRow'
 import { BackgroundRow } from './BackgroundRow'
 import { parseBackground } from '@evaos/chat-core/background'
-import { splitRoomCards, splitSignin, stripAnswerContext } from '@relay/protocol'
+import { messageGist, replyOf, splitRoomCards, splitSignin } from '@relay/protocol'
 import { RoomCards } from '../rooms/RoomCard'
 import { ReplyChips } from './ReplyChips'
 import { SignInCard } from './SignInCard'
@@ -69,6 +69,7 @@ function Row({
   id,
   role,
   waiting = false,
+  target = false,
   fresh = false,
   children,
 }: {
@@ -76,6 +77,8 @@ function Row({
   role: string
   /** The bubble carries an open ask: a thin accent edge until it is answered. */
   waiting?: boolean
+  /** Isaac is replying to it (or its question card is open): tinted, with the accent edge. */
+  target?: boolean
   /** New while the chat is open (not a row scrolled back into view): it enters under a motion level. */
   fresh?: boolean
   children: React.ReactNode
@@ -86,6 +89,7 @@ function Row({
       data-testid={`msg-${id}`}
       data-role={role}
       data-waiting={waiting || undefined}
+      data-target={target || undefined}
       data-fresh={fresh || undefined}
     >
       <div className="eva-row-inner">{children}</div>
@@ -170,9 +174,8 @@ function AssistantBody({
       {(live || waiting !== undefined) && !m.streaming && split.replies ? (
         <ReplyChips
           replies={split.replies}
-          {...(waiting !== undefined && agent !== undefined
-            ? { ask: waiting, agent, older: !live }
-            : {})}
+          question={waiting?.question ?? messageGist(split.text)}
+          {...(waiting !== undefined && agent !== undefined ? { ask: waiting, agent } : {})}
         />
       ) : null}
     </>
@@ -189,19 +192,22 @@ function AssistantMentions({ text }: { text: string }) {
 /**
  * `live`: the newest row of an idle chat, the one tap-to-answer replies show under. `waiting`: the
  * open ask (of assistant `agent`'s thread) this row carries; it keeps its replies, an accent edge
- * and a tag until the ask closes.
+ * and a tag until the ask closes. `target`: the row Isaac is replying to.
  */
 function MessageRowImpl({
   m,
   live = false,
   waiting,
+  target = false,
   agent,
 }: {
   m: ChatMessage
   live?: boolean
   waiting?: OpenAsk | undefined
+  target?: boolean
   agent?: string | undefined
 }) {
+  const scope = useContext(ReactionScope)
   // New, not history: streaming, a running tool, a prompt omp has not echoed yet, or a row
   // stamped in the last few seconds.
   const [fresh] = useState(
@@ -228,16 +234,30 @@ function MessageRowImpl({
       />
     )
   } else if (m.role === 'user') {
-    // A direct image link he typed shows as a picture, not a link.
-    const linked = userImageUrls(stripAnswerContext(m.text))
+    // A reply shows his words under a one-line quote of the message it answers (the tag the
+    // agent reads never shows). A direct image link he typed shows as a picture, not a link.
+    const reply = replyOf(m.text)
+    const linked = userImageUrls(reply?.words ?? m.text)
     const text = linked.rest.trim() !== ''
     const pictures = linked.urls.map((src) => <MarkdownMedia key={src} src={src} alt="" />)
     // Tapbacks go on the text bubble, or on the images of an image-only prompt.
     body = (
       <div className="eva-turn-user">
+        {reply !== null ? (
+          <button
+            type="button"
+            className="eva-reply-quote"
+            data-testid="reply-quote"
+            title="Show message"
+            onClick={() => scope?.openQuote(reply.quote, m.id)}
+          >
+            <IconCornerUpLeft size={12} stroke={2} aria-hidden />
+            <span>{reply.quote}</span>
+          </button>
+        ) : null}
         {text ? <Images images={m.images} /> : null}
         {text ? pictures : null}
-        <BubbleActions m={m} corner="start">
+        <BubbleActions m={reply === null ? m : { ...m, text: reply.words }} corner="start">
           {text ? (
             <div className="eva-bubble">
               <AssistantMentions text={linked.rest} />
@@ -266,7 +286,7 @@ function MessageRowImpl({
   }
   // The row's media load newest message first; a row omp has not stamped yet is the newest.
   return (
-    <Row id={m.id} role={m.role} waiting={waiting !== undefined} fresh={fresh}>
+    <Row id={m.id} role={m.role} waiting={waiting !== undefined} target={target} fresh={fresh}>
       <MediaRank.Provider value={m.at ?? Number.MAX_SAFE_INTEGER}>{body}</MediaRank.Provider>
     </Row>
   )

@@ -1,9 +1,7 @@
 /**
  * Pure pieces of the long-press overlay on a chat bubble (`ui/BubbleContextOverlay`): where the
- * lifted bubble, the reaction bar above it and the menu below it go, and what Reply puts in the
- * composer.
+ * lifted bubble, the reaction bar above it and the menu below it go.
  */
-import { untagged } from "@relay/protocol";
 
 export interface Rect {
   x: number;
@@ -79,25 +77,4 @@ export function overlayPlacement(input: OverlayPlacementInput): OverlayPlacement
     bar: { x: along(bar.width), y: y - growth - gap - bar.height },
     menu: { x: along(menu.width), y: y + height + growth + gap },
   };
-}
-
-/** `text` as a Markdown quote: every line behind `> ` (a blank line as a bare `>`), surface tags dropped. */
-export function markdownQuote(text: string): string {
-  return untagged(text)
-    .trim()
-    .split("\n")
-    .map((line) => (line.trim() === "" ? ">" : `> ${line}`))
-    .join("\n");
-}
-
-/**
- * Reply: the quote of `text` goes in `draft` above the line the cursor is on, followed by a blank
- * line so what Isaac types next is not part of the quote. Returns the new draft and where the
- * cursor goes: the same spot in the text it was in, now below the quote.
- */
-export function quoteIntoDraft(draft: string, cursor: number, text: string): { draft: string; cursor: number } {
-  const at = clamp(cursor, 0, draft.length);
-  const lineStart = at === 0 ? 0 : draft.lastIndexOf("\n", at - 1) + 1;
-  const block = `${markdownQuote(text)}\n\n`;
-  return { draft: draft.slice(0, lineStart) + block + draft.slice(lineStart), cursor: at + block.length };
 }

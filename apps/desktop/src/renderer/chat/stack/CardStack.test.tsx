@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MantineProvider } from '@mantine/core'
 import type { OpenAsk } from '@evaos/contract'
@@ -14,6 +14,7 @@ vi.mock('../../ipc', () => ({
 import { answerAsk } from '../asks/asks-store'
 import { CardStack, type CardStackProps } from './CardStack'
 import { stackCards, type StackSources } from './stack-cards'
+import { replyTargetOf, setReplyTarget } from '../reply/reply-store'
 
 const ask = (id: string, over: Partial<OpenAsk> = {}): OpenAsk => ({
   id,
@@ -50,54 +51,26 @@ afterEach(() => {
 })
 
 describe('CardStack', () => {
-  it('shows no tab without cards', () => {
+  afterEach(() => setReplyTarget('pane-1', null))
+
+  it('shows no badges and no card without questions', () => {
     show(props())
+    expect(screen.queryByTestId('ask-badges')).toBeNull()
     expect(screen.queryByTestId('card-stack')).toBeNull()
   })
 
-  it('collapsed, the tab names the front card with no count, and a sliver shows the next one', () => {
-    show(props({ cards: cardsOf({ asks: [ask('aaaaaaaa'), ask('bbbbbbbb', { at: 2 })] }) }))
-    const tab = screen.getByTestId('card-stack-tab')
-    expect(tab).toHaveTextContent('Ask aaaaaaaa')
-    expect(screen.getByTestId('card-stack')).not.toHaveTextContent(/\bof\b|\d+ \/ \d+/)
-    expect(screen.getByTestId('card-stack-peek')).toBeInTheDocument()
-    expect(screen.getByTestId('card-stack-dismiss')).toHaveAccessibleName('Dismiss this decision')
-  })
-
-  it('open, the header holds the title and only Collapse; dots step, the active one wider', async () => {
+  it('a badge per question; a badge opens its card as the reply target, again closes it', async () => {
     const user = userEvent.setup()
     show(props({ cards: cardsOf({ asks: [ask('aaaaaaaa'), ask('bbbbbbbb', { at: 2 })] }) }))
-    await user.click(screen.getByTestId('card-stack-tab'))
-    expect(screen.getByTestId('card-stack')).toHaveAttribute('data-state', 'expanded')
-    const head = screen.getByTestId('card-stack-title').parentElement!
-    expect(head).toHaveTextContent('Ask aaaaaaaa')
-    expect(
-      within(head)
-        .getAllByRole('button')
-        .map((b) => b.getAttribute('aria-label')),
-    ).toEqual(['Collapse'])
-    expect(screen.queryByRole('button', { name: /close|dismiss/i })).toBeNull()
-    expect(screen.queryByRole('button', { name: /next|previous/i })).toBeNull()
-    const dots = screen.getAllByTestId('card-stack-dot')
-    expect(dots.map((d) => d.dataset['on'])).toEqual(['true', 'false'])
-    expect(getComputedStyle(dots[0]!).width).toBe('16px')
-    expect(getComputedStyle(dots[1]!).width).toBe('6px')
-    await user.click(dots[1]!)
-    expect(screen.getByTestId('card-stack-title')).toHaveTextContent('Ask bbbbbbbb')
-    fireEvent.keyDown(window, { key: 'ArrowLeft' })
-    await waitFor(() =>
-      expect(screen.getByTestId('card-stack-title')).toHaveTextContent('Ask aaaaaaaa'),
-    )
-    await user.click(screen.getByTestId('card-stack-collapse'))
-    expect(screen.getByTestId('card-stack')).toHaveAttribute('data-state', 'collapsed')
-  })
-
-  it('a click outside the open card collapses it', async () => {
-    const user = userEvent.setup()
-    show(props({ cards: cardsOf({ asks: [ask('aaaaaaaa')] }) }))
-    await user.click(screen.getByTestId('card-stack-tab'))
-    fireEvent.pointerDown(document.body)
-    expect(screen.getByTestId('card-stack')).toHaveAttribute('data-state', 'collapsed')
+    const badges = screen.getAllByTestId('ask-badge')
+    expect(badges.map((b) => b.textContent)).toEqual(['Ask aaaaaaaa', 'Ask bbbbbbbb'])
+    await user.click(badges[1]!)
+    expect(screen.getByTestId('card-stack')).toHaveAttribute('data-front', 'ask:bbbbbbbb')
+    expect(screen.getByText('Which way for bbbbbbbb?')).toBeInTheDocument()
+    expect(replyTargetOf('pane-1')).toMatchObject({ kind: 'card', id: 'ask:bbbbbbbb' })
+    await user.click(screen.getAllByTestId('ask-badge')[1]!)
+    expect(screen.queryByTestId('card-stack')).toBeNull()
+    expect(replyTargetOf('pane-1')).toBeNull()
   })
 
   it("answering a replies ask sends Isaac's turn and resolves it on the host", async () => {
@@ -111,9 +84,8 @@ describe('CardStack', () => {
         onAnswerAsk: (a, reply) => void answerAsk('nova', a, reply, send),
       }),
     )
-    await user.click(screen.getByTestId('card-stack-tab'))
-    expect(screen.getByText('Which way for aaaaaaaa?')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Right' }))
+    await user.click(screen.getAllByTestId('ask-badge')[0]!)
+    await user.click(screen.getByRole('radio', { name: 'Right' }))
     expect(send).toHaveBeenCalledWith('[answer to: "Which way for aaaaaaaa?"] Right')
     expect(invoke).toHaveBeenCalledWith('asks.resolve', {
       agent: 'nova',
@@ -123,7 +95,7 @@ describe('CardStack', () => {
     })
     // A session's ask only resolves: the host hands the answer to the asking session.
     send.mockClear()
-    await user.click(screen.getAllByTestId('card-stack-dot')[1]!)
+    await user.click(screen.getAllByTestId('ask-badge')[1]!)
     await user.type(screen.getByRole('textbox', { name: 'Or type an answer' }), 'Neither{Enter}')
     expect(send).not.toHaveBeenCalled()
     expect(invoke).toHaveBeenCalledWith('asks.resolve', {
@@ -134,22 +106,7 @@ describe('CardStack', () => {
     })
   })
 
-  it('an ask with no replies takes a typed answer', async () => {
-    const user = userEvent.setup()
-    const onAnswerAsk = vi.fn()
-    show(props({ cards: cardsOf({ asks: [ask('aaaaaaaa', { replies: [] })] }), onAnswerAsk }))
-    await user.click(screen.getByTestId('card-stack-tab'))
-    const send = screen.getByRole('button', { name: 'Send answer' })
-    expect(send).toBeDisabled()
-    await user.type(screen.getByRole('textbox', { name: 'Your answer' }), 'Battery life')
-    await user.click(send)
-    expect(onAnswerAsk).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'aaaaaaaa' }),
-      'Battery life',
-    )
-  })
-
-  it("the session's new question opens the stack on it and answers through chat.answerUi", async () => {
+  it("the session's new question opens its card and answers through chat.answerUi", async () => {
     const user = userEvent.setup()
     const select: Dialog = {
       kind: 'select',
@@ -158,8 +115,8 @@ describe('CardStack', () => {
       options: [{ label: 'A' }, { label: 'B' }],
     }
     show(props({ cards: cardsOf({ dialog: select, asks: [ask('aaaaaaaa')] }) }))
-    expect(screen.getByTestId('card-stack')).toHaveAttribute('data-state', 'expanded')
-    expect(screen.getByTestId('card-stack-title')).toHaveTextContent('Pick one')
+    expect(screen.getByTestId('card-stack')).toHaveAttribute('data-front', 'dialog:u2')
+    expect(screen.getByText('Pick one')).toBeInTheDocument()
     await user.click(screen.getByRole('radio', { name: /B/ }))
     expect(invoke).toHaveBeenCalledWith('chat.answerUi', {
       paneId: 'pane-1',

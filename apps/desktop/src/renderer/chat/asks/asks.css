@@ -23,3 +23,50 @@
   line-height: var(--eva-lh-label);
   color: var(--relay-accent-text, var(--eva-accent));
 }
+
+/*
+ * The reply target: the row Isaac is replying to (or whose question card is open) gets a quiet
+ * accent tint across the row and the same accent edge, until he sends or cancels.
+ */
+.eva-row[data-target='true'] {
+  background: color-mix(in srgb, var(--eva-accent) 8%, transparent);
+}
+.eva-row[data-target='true'] .eva-row-inner {
+  position: relative;
+}
+.eva-row[data-target='true'] .eva-row-inner::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: calc(var(--eva-space-native-lg) / -2);
+  width: 2px;
+  border-radius: 1px;
+  background: var(--eva-accent);
+}
+
+/* A sent reply: one line quoting what it answers, over his bubble; a click shows the message. */
+.eva-reply-quote {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--mantine-spacing-xs) / 2);
+  max-width: 80%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: var(--eva-fz-label);
+  color: var(--eva-text-dim);
+  cursor: pointer;
+}
+.eva-reply-quote span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.eva-reply-quote svg {
+  flex: none;
+}
+.eva-reply-quote:hover {
+  color: var(--eva-text);
+}

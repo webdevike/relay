@@ -35,7 +35,7 @@ const RADIUS = PILL_INNER / 2 + BORDER;
 /** Opaque fill in dark mode, so the chat never reads through it. */
 const FILL_DARK = "#262626";
 
-/** The composer's fill: opaque in dark mode, the surface in light. The card stack's tab and cards share it. */
+/** The composer's fill: opaque in dark mode, the surface in light. The question card grown up out of it shares it. */
 export function useComposerFill(): string {
   const colors = useColors();
   return useScheme() === "dark" ? FILL_DARK : colors.surface;

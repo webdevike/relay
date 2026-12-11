@@ -1,8 +1,8 @@
 /**
  * Pure rules for an assistant thread's open asks (`AssistantSnapshot.asks`: questions the
- * assistant asked that Isaac has not answered), shown as question cards in the thread's card stack
- * (`lib/stackCards.ts`). Which show and in what order, which ask a reply chip or ask card stands
- * for, and which thread row asked it (a bubble, or an inline card for an ask without one). No React
+ * assistant asked that Isaac has not answered), shown as badges above the thread's composer, each
+ * opening its question card (`agents/QuestionCard`). Which show and in what order, which ask a reply
+ * chip or ask card stands for, and which thread row asked it (a bubble, or an inline card for an ask without one). No React
  * Native imports.
  */
 import type { AssistantMessage, OpenAsk } from "@relay/protocol";
@@ -45,7 +45,7 @@ export function cardAskKey(sessionId: string, askId: string): string {
 
 /**
  * The answer record of open ask `ask` in `agent`'s thread: its ask card's when it stands for one, so
- * the card, a chip and the stack's question card answer the same question once.
+ * the ask form's card, a chip and the open ask's question card answer the same question once.
  */
 export function openAskKey(agent: string, ask: OpenAsk): string {
   return ask.sessionId !== undefined && ask.askId !== undefined

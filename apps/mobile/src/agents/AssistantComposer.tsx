@@ -10,7 +10,7 @@
  * transcript bubble. Holding the pill's open middle talks
  * the same way; tapping it starts typing.
  */
-import { useEffect, useLayoutEffect, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { useEffect, useLayoutEffect, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from "react";
 import { StyleSheet, TextInput, View } from "react-native";
 import type { SharedValue } from "react-native-reanimated";
 import { useActorRef, useSelector } from "@xstate/react";
@@ -43,10 +43,12 @@ export interface AssistantComposerProps {
   setDraft: (text: string) => void;
   photos: Photo[];
   setPhotos: Dispatch<SetStateAction<Photo[]>>;
-  /** The field, for Reply's quote and focus. */
+  /** The field, for focus. */
   inputRef: RefObject<TextInput | null>;
-  /** Where the field's cursor is, for Reply to quote above it. */
-  cursor: RefObject<number>;
+  /** Above the field, inside the card: the reply target's preview (`ui/ReplyPreview`). The card stays open while it shows. */
+  reply?: ReactNode;
+  /** The field's placeholder instead of the default (a question card open: the composer answers it). */
+  placeholder?: string | undefined;
   onComposing: (focused: boolean) => void;
   onAttach: () => void;
   /** Sends a turn: the words and the queued photos. */
@@ -61,7 +63,7 @@ export interface AssistantComposerProps {
   onModes: () => void;
 }
 
-export function AssistantComposer({ title, connected, draft, setDraft, photos, setPhotos, inputRef, cursor, onComposing, onAttach, onSend, onWalkie, height, modesActive, onModes }: AssistantComposerProps) {
+export function AssistantComposer({ title, connected, draft, setDraft, photos, setPhotos, inputRef, reply, placeholder, onComposing, onAttach, onSend, onWalkie, height, modesActive, onModes }: AssistantComposerProps) {
   const colors = useColors();
   const dark = useScheme() === "dark";
   const button = dark ? BUTTON_DARK : colors.surfaceRaised;
@@ -98,7 +100,8 @@ export function AssistantComposer({ title, connected, draft, setDraft, photos, s
   const holding = useSelector(shape, isHolding);
   // The card (open, or held tall by a draft or photos), a dictation's words and the hold-to-talk
   // glow all reach over the transcript.
-  useCoversContent(open || draft !== "" || photos.length > 0 || dictating || holding);
+  const replying = reply !== undefined && reply !== null;
+  useCoversContent(open || draft !== "" || photos.length > 0 || replying || dictating || holding);
   // A tap on the pill (or the mic) starts the keyboard's rise, opens the card and focuses the field
   // in the same tick, so card, keyboard and the lift on it are one motion from the first frame (the
   // collapsed field takes no touches of its own).
@@ -124,7 +127,7 @@ export function AssistantComposer({ title, connected, draft, setDraft, photos, s
 
   const text = draft.trim();
   const hasContent = text !== "" || photos.length > 0;
-  const expanded = open || draft !== "" || photos.length > 0;
+  const expanded = open || draft !== "" || photos.length > 0 || replying;
   // The finger is down on a hold: the pill shows the live level and "Release to send".
   const talking = holding && (phase === "listening" || phase === "requesting_permission");
 
@@ -136,9 +139,6 @@ export function AssistantComposer({ title, connected, draft, setDraft, photos, s
         // While dictating the field shows the live words; typing waits for stop.
         if (!tap.dictating) setDraft(next);
       }}
-      onSelectionChange={(event) => {
-        cursor.current = event.nativeEvent.selection.start;
-      }}
       onFocus={() => {
         shape.send({ type: "composer.focus" });
         onComposing(true);
@@ -147,7 +147,7 @@ export function AssistantComposer({ title, connected, draft, setDraft, photos, s
         shape.send({ type: "composer.blur" });
         onComposing(false);
       }}
-      placeholder={!connected ? "Not connected" : expanded ? `Chat with ${title}` : "Type or hold to talk"}
+      placeholder={!connected ? "Not connected" : (placeholder ?? (expanded ? `Chat with ${title}` : "Type or hold to talk"))}
       // Editable offline too: a reconnect must not drop the keyboard mid-word; the draft is kept and only sending waits.
       editable
       multiline
@@ -188,14 +188,17 @@ export function AssistantComposer({ title, connected, draft, setDraft, photos, s
       <ComposerPill
         expanded={expanded}
         header={
-          photos.length > 0 ? (
-            <View style={styles.tray}>
-              <AttachmentTray
-                uris={photos.map((photo) => photo.uri)}
-                onRemove={(index) => {
-                  setPhotos((current) => current.filter((_, i) => i !== index));
-                }}
-              />
+          photos.length > 0 || replying ? (
+            <View style={styles.header}>
+              {reply}
+              {photos.length > 0 && (
+                <AttachmentTray
+                  uris={photos.map((photo) => photo.uri)}
+                  onRemove={(index) => {
+                    setPhotos((current) => current.filter((_, i) => i !== index));
+                  }}
+                />
+              )}
             </View>
           ) : undefined
         }
@@ -244,7 +247,8 @@ export function AssistantComposer({ title, connected, draft, setDraft, photos, s
 const styles = StyleSheet.create({
   /** The same metrics in both shapes (`COMPOSER_FIELD`): opening the card moves the field, never restyles it. */
   input: { fontSize: 17, lineHeight: COMPOSER_FIELD.line, paddingHorizontal: spacing.xs, paddingTop: COMPOSER_FIELD.padTop, paddingBottom: COMPOSER_FIELD.padBottom, minHeight: COMPOSER_FIELD.min, maxHeight: COMPOSER_FIELD.max, textAlignVertical: "top" },
-  tray: { paddingBottom: spacing.sm },
+  /** Above the field: the reply preview, then queued photos. */
+  header: { paddingTop: spacing.xs, paddingBottom: spacing.sm, gap: spacing.sm },
   /** The Modes button's mark: some mode is away from its default. */
   dot: { position: "absolute", top: 3, right: 3, width: 8, height: 8, borderRadius: 4 },
 });

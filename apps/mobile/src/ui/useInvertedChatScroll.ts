@@ -35,6 +35,10 @@ function PinnedScrollView({ maintainVisibleContentPosition: anchor, stickyHeader
 const renderScrollComponent = (props: ScrollViewProps) => createElement(PinnedScrollView, props);
 type ScrollEvent = NativeSyntheticEvent<NativeScrollEvent>;
 
+/** Rough scrolls a jump may take toward a row the list has not measured, and the wait after each. */
+const JUMP_TRIES = 3;
+const JUMP_RETRY_MS = 80;
+
 /** Inverted transcripts share one rule: only a reader gesture can suspend following (`chatFollow.machine.ts`). */
 export function useInvertedChatScroll<T>({ initialOffset = 0, onOffset }: { initialOffset?: number; onOffset?: (offset: number) => void } = {}) {
   const listRef = useRef<FlatList<T>>(null);
@@ -79,8 +83,29 @@ export function useInvertedChatScroll<T>({ initialOffset = 0, onOffset }: { init
     return offset;
   };
 
+  /** Tries left for the jump in flight: a row the list has not measured yet takes a rough scroll, then another try. */
+  const jumpTries = useRef(0);
+  /**
+   * Scrolls row `index` (of the list's data, newest first) to the middle of the screen for the
+   * reader: following stops there, as after a drag. A row the list has not laid out yet is reached
+   * through its estimated offset first (`onScrollToIndexFailed`).
+   */
+  const jumpTo = useCallback((index: number) => {
+    jumpTries.current = JUMP_TRIES;
+    follow.send({ type: "follow.jump" });
+    listRef.current?.scrollToIndex({ index, viewPosition: 0.5, animated: !reducedMotion });
+  }, [follow, reducedMotion]);
+  const onScrollToIndexFailed = useCallback((info: { index: number; averageItemLength: number }) => {
+    if (jumpTries.current <= 0) return;
+    jumpTries.current -= 1;
+    listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: false });
+    setTimeout(() => {
+      listRef.current?.scrollToIndex({ index: info.index, viewPosition: 0.5, animated: !reducedMotion });
+    }, JUMP_RETRY_MS);
+  }, [reducedMotion]);
+
   return {
-    listRef, offsetRef, awayFromBottom, scrollToBottom, followContent,
+    listRef, offsetRef, awayFromBottom, scrollToBottom, followContent, jumpTo,
     scrollHandlers: {
       onContentSizeChange: () => { followContent(); requestSettle(); },
       // Each scroll event pushes the 3D live slot's settle back; it follows the viewport once the list rests.
@@ -92,6 +117,7 @@ export function useInvertedChatScroll<T>({ initialOffset = 0, onOffset }: { init
       scrollEventThrottle: 16,
       maintainVisibleContentPosition: awayFromBottom ? ANCHOR : null,
       renderScrollComponent,
+      onScrollToIndexFailed,
     },
   };
 }
