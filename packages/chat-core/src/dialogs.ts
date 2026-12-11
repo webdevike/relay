@@ -17,6 +17,11 @@ export type Dialog =
   | { kind: 'input'; id: string; title: string; placeholder?: string }
   | { kind: 'editor'; id: string; title: string; placeholder?: string; prefill?: string }
   | { kind: 'ask'; id: string; questions: AskQuestion[] }
+  /**
+   * omp's `ask` tool since 18.18.3: one HTML form (`method: "form"`), answered with its data. The
+   * desktop draws its fields as the question card's pages; `title` is its first legend or heading.
+   */
+  | { kind: 'form'; id: string; title: string; html: string }
 
 export type DialogParse =
   { dialog: Dialog } | { unreadable: { id: string } } | { cancelTarget: string } | null
@@ -29,6 +34,8 @@ export type DialogAnswer =
       kind: 'ask'
       answers: Array<{ id: string; picked: string[] } | { id: string; typed: string }>
     }
+  /** A form's data: each answered field's value (an option's value, typed text, or a list). */
+  | { kind: 'form'; data: Record<string, string | string[]> }
   | { kind: 'cancel' }
 
 export const UNREADABLE_ASK_NOTICE =
@@ -114,6 +121,12 @@ export function parseDialog(frame: Record<string, unknown>): DialogParse {
         ? { unreadable: { id } }
         : { dialog: { kind: 'ask', id, questions } }
     }
+    case 'form': {
+      const html = nonEmpty(frame.html)
+      return html === undefined
+        ? { unreadable: { id } }
+        : { dialog: { kind: 'form', id, title: formTitle(html), html } }
+    }
     case 'cancel': {
       const target = nonEmpty(frame.targetId)
       return target === undefined ? null : { cancelTarget: target }
@@ -142,6 +155,8 @@ export function dialogResponse(id: string, answer: DialogAnswer): Record<string,
             : { id: a.id, selectedOptions: a.picked },
         ),
       }
+    case 'form':
+      return { type, id, data: answer.data }
     case 'cancel':
       return { type, id, cancelled: true }
   }
@@ -177,10 +192,43 @@ export function answerSummary(a: DialogAnswer, dialogKind?: Dialog['kind']): str
     case 'text':
       return oneLined(a.value, 80)
     case 'cancel':
-      return dialogKind === 'select' || dialogKind === 'ask' ? SKIPPED : 'Declined'
+      return dialogKind === 'select' || dialogKind === 'ask' || dialogKind === 'form'
+        ? SKIPPED
+        : 'Declined'
     case 'ask': {
       const parts = a.answers.flatMap((x) => ('typed' in x ? [x.typed] : x.picked))
       return oneLined(parts.join(', '), 160) || 'Declined'
     }
+    case 'form':
+      return oneLined(Object.values(a.data).flat().join(', '), 160) || 'Submitted'
   }
+}
+
+const ENTITIES: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+}
+
+/**
+ * A form's first legend, heading or paragraph as plain text, else "omp is asking": what its log row
+ * and badge say. No DOM here (main process): the card's own parse is the renderer's.
+ */
+export function formTitle(html: string): string {
+  for (const tag of ['legend', 'h[1-6]', 'p']) {
+    const m = new RegExp(`<(${tag})\\b[^>]*>([\\s\\S]*?)</\\1\\s*>`, 'i').exec(html)
+    const text = oneLined(
+      (m?.[2] ?? '')
+        .replace(/<[^>]*>/g, ' ')
+        .replace(/&(#\d+|[a-z]+);/gi, (all, e: string) =>
+          e.startsWith('#') ? String.fromCodePoint(Number(e.slice(1))) : (ENTITIES[e] ?? all),
+        ),
+      200,
+    )
+    if (text !== '') return text
+  }
+  return 'omp is asking'
 }

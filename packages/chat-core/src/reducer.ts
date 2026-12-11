@@ -10,7 +10,7 @@ const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : und
 
 const SENT = 'sent-'
 const STDERR_LINES = 20
-const DIALOG_METHODS = new Set(['select', 'confirm', 'input', 'editor', 'ask', 'cancel'])
+const DIALOG_METHODS = new Set(['select', 'confirm', 'input', 'editor', 'ask', 'form', 'cancel'])
 export const DEAD_DIALOG_TEXT = 'This question can no longer be answered.'
 export const EOF_ERROR =
   'The session ended unexpectedly. Output so far is kept. Resume the session to continue.'

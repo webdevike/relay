@@ -94,6 +94,7 @@ export const DialogSchema = z.discriminatedUnion('kind', [
     prefill: z.string().optional(),
   }),
   z.object({ kind: z.literal('ask'), id: z.string(), questions: z.array(AskQuestionSchema) }),
+  z.object({ kind: z.literal('form'), id: z.string(), title: z.string(), html: z.string() }),
 ])
 export type DialogOption = z.infer<typeof DialogOptionSchema>
 export type AskQuestion = z.infer<typeof AskQuestionSchema>

@@ -35,6 +35,7 @@ const DIALOG_METHODS: Record<string, true> = {
   input: true,
   editor: true,
   ask: true,
+  form: true,
 }
 
 /** Inline images up to this much base64 per turn; omp's rpc-ui frames cap at 1 MiB. */

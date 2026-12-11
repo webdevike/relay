@@ -11,6 +11,7 @@ import {
 import { invoke } from '../../ipc'
 import { Tooltip } from '../../ui/Tooltip'
 import { ExtensionUiCard } from '../cards/ExtensionUiCard'
+import { formCard } from '../cards/form-dialog'
 import { QuestionCard } from '../cards/QuestionCard'
 import { askHead, defaultNote, type AskCard, type DialogCard } from './stack-cards'
 
@@ -78,20 +79,31 @@ export function DialogBody({
     }
     return true
   }
+  // omp's ask tool sends one HTML form: its fields are the card's pages.
+  const form = useMemo(() => (dialog.kind === 'form' ? formCard(dialog.html) : null), [dialog])
   const questions = useMemo(
-    () => (dialog.kind === 'select' || dialog.kind === 'ask' ? dialogQuestions(dialog) : []),
-    [dialog],
+    () =>
+      form?.questions ??
+      (dialog.kind === 'select' || dialog.kind === 'ask' ? dialogQuestions(dialog) : []),
+    [dialog, form],
   )
   return (
     <div className="eva-stack-dialog">
-      {dialog.kind === 'select' || dialog.kind === 'ask' ? (
+      {(dialog.kind === 'select' || dialog.kind === 'ask' || dialog.kind === 'form') &&
+      questions.length > 0 ? (
         <QuestionCard
           key={dialog.id}
           paneId={paneId}
           head={WAITING}
           questions={questions}
-          free={dialog.kind === 'ask'}
-          onSend={(s) => answer(dialogAnswerOf(dialog, questions, s))}
+          free={form?.typed ?? dialog.kind === 'ask'}
+          onSend={(s) =>
+            answer(
+              dialog.kind === 'form'
+                ? { kind: 'form', data: form?.data(s) ?? {} }
+                : dialogAnswerOf(dialog, questions, s),
+            )
+          }
           dismissLabel="Skip this question"
           onDismiss={() => void answer({ kind: 'cancel' })}
           onClose={onClose}
@@ -116,7 +128,29 @@ export function DialogBody({
             </Tooltip>
           </div>
           <div className="eva-stack-ext">
-            <ExtensionUiCard key={dialog.id} dialog={dialog} titled onAnswer={answer} />
+            {dialog.kind === 'form' ? (
+              // A form with no field to answer: it goes out as it stands, or is skipped.
+              <div className="eva-question" data-testid="pending-dialog">
+                <div className="eva-question-actions">
+                  <button
+                    type="button"
+                    className="eva-card-button"
+                    onClick={() => void answer({ kind: 'form', data: {} })}
+                  >
+                    Continue
+                  </button>
+                  <button
+                    type="button"
+                    className="eva-card-button"
+                    onClick={() => void answer({ kind: 'cancel' })}
+                  >
+                    Skip
+                  </button>
+                </div>
+              </div>
+            ) : dialog.kind === 'select' || dialog.kind === 'ask' ? null : (
+              <ExtensionUiCard key={dialog.id} dialog={dialog} titled onAnswer={answer} />
+            )}
           </div>
         </>
       )}

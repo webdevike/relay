@@ -143,6 +143,13 @@ export const DialogResponseSchema = z.discriminatedUnion('kind', [
       ]),
     ),
   }),
+  z.object({
+    kind: z.literal('form'),
+    data: z.record(
+      z.string().max(256),
+      z.union([z.string().max(200_000), z.array(z.string().max(2000)).max(500)]),
+    ),
+  }),
   z.object({ kind: z.literal('cancel') }),
 ])
 
