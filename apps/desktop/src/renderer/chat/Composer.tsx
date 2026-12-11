@@ -15,6 +15,7 @@ import type { Modes } from '@evaos/chat-core/modes'
 import { ActionIcon, Textarea } from '@mantine/core'
 import { Tooltip } from '../ui/Tooltip'
 import {
+  IconArrowBackUp,
   IconArrowUp,
   IconChevronLeft,
   IconDeviceDesktop,
@@ -682,7 +683,8 @@ export function Composer({
     if (hasError) chatStore.getState().dismissError(paneId)
   }
 
-  // The message Isaac replies to: 1-2 lines over the field, a click shows it, X (or Esc) drops it.
+  // The message Isaac replies to: one quiet line at the frame's top (a reply arrow and the message
+  // cut to fit), a click shows it, X (or Esc) drops it.
   const replyPreview =
     target?.kind === 'message' ? (
       <div className="eva-reply-preview" data-testid="reply-preview">
@@ -692,13 +694,14 @@ export function Composer({
           title="Show message"
           onClick={() => void jumpToMessage(paneId, target.id)}
         >
-          {target.preview}
+          <IconArrowBackUp size={13} aria-hidden />
+          <span>{target.preview}</span>
         </button>
         <Tooltip label="Cancel reply (Esc)" position="top">
           <ActionIcon
             variant="subtle"
             color="gray"
-            size="sm"
+            size="xs"
             radius="xl"
             aria-label="Cancel reply"
             data-testid="reply-cancel"
@@ -707,7 +710,7 @@ export function Composer({
               input.current?.focus()
             }}
           >
-            <IconX size={12} />
+            <IconX size={10} />
           </ActionIcon>
         </Tooltip>
       </div>

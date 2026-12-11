@@ -113,18 +113,19 @@
     max-width: calc(var(--eva-chat-column-w) - var(--eva-tile-md) * 2.5);
   }
 
-  /* The reply preview is a tab over the bar, like the ask card, its bottom ending at the bar's edge. */
+  /* The reply preview is a tab joining the bar: its sides start where the bar's round ends do and
+     its bottom runs on under the bar. */
   :scope[data-look-input='pill'] .eva-composer > .eva-reply-preview {
+    --pill-end: calc(var(--eva-tile-md) * 0.5 + var(--eva-font-size) * 0.75);
     position: relative;
-    width: calc(100% - var(--eva-tile-md) * 2.5);
-    max-width: calc(var(--eva-chat-column-w) - var(--eva-tile-md) * 2.5);
+    width: calc(100% - var(--pill-end) * 2);
     margin: 0 auto calc(-1 * var(--mantine-spacing-md));
-    /* Bottom: the md overlap under the bar plus the xs * 0.6 inset (xs * 2.2 on Mantine's scale). */
-    padding: calc(var(--mantine-spacing-xs) * 0.6) calc(var(--mantine-spacing-xs) * 0.6)
-      calc(var(--mantine-spacing-xs) * 2.2) var(--mantine-spacing-sm);
+    /* Bottom: the md overlap under the bar plus the xs / 2 inset (xs * 2.1 on Mantine's scale). */
+    padding: calc(var(--mantine-spacing-xs) / 2) calc(var(--mantine-spacing-xs) / 2)
+      calc(var(--mantine-spacing-xs) * 2.1) var(--mantine-spacing-sm);
     border: 1px solid var(--relay-panel-border, var(--eva-border));
     border-bottom: 0;
-    border-radius: var(--eva-radius-xl) var(--eva-radius-xl) 0 0;
+    border-radius: var(--eva-radius-lg) var(--eva-radius-lg) 0 0;
     background: var(--relay-panel, var(--eva-surface));
     backdrop-filter: var(--relay-filter, none);
     clip-path: inset(0 0 calc(var(--mantine-spacing-md) - var(--eva-space-native-xs)) 0);
@@ -207,14 +208,12 @@
     > .eva-composer-row {
     opacity: 1;
   }
-  /* The reply preview is a hairline row over the field. */
+  /* The reply preview is a hairline row over the field, its text where the field's starts. */
   :scope[data-look-input='minimal'] .eva-composer-frame > .eva-reply-preview {
     grid-column: 1 / -1;
-    margin: 0;
-    padding: calc(var(--mantine-spacing-xs) * 0.6) 0;
+    padding: calc(var(--mantine-spacing-xs) / 2) 0 calc(var(--mantine-spacing-xs) / 2)
+      calc(var(--mantine-spacing-xs) / 4);
     border-bottom: 1px solid var(--relay-panel-border, var(--eva-border));
-    border-radius: 0;
-    background: transparent;
   }
   /* No frame for the ask card to tuck behind: it stops at the composer's top, its own card. (The
      doubled attribute outranks look.css's glass clip, whichever loads first.) */
@@ -247,9 +246,9 @@
   }
   /* The reply preview is the card's top row: tinted like the toolbar row, a hairline under it. */
   :scope[data-look-input='card'] .eva-composer-frame > .eva-reply-preview {
-    margin: 0;
-    padding: calc(var(--mantine-spacing-xs) * 0.6) calc(var(--mantine-spacing-xs) * 0.6)
-      calc(var(--mantine-spacing-xs) * 0.6) var(--mantine-spacing-sm);
+    /* Left: the card field's xs * 0.6 inset plus its text's (eva-kit-input-px), 16px. */
+    padding: calc(var(--mantine-spacing-xs) / 2) calc(var(--mantine-spacing-xs) * 0.6)
+      calc(var(--mantine-spacing-xs) / 2) var(--mantine-spacing-md);
     border-bottom: 1px solid var(--relay-panel-border, var(--eva-border));
     border-radius: calc(var(--eva-card-radius) - 1px) calc(var(--eva-card-radius) - 1px) 0 0;
     background: var(--relay-wash, var(--eva-surface));
@@ -301,14 +300,10 @@
   :scope[data-look-input='bracketed'] :is(.eva-composer-round, .eva-composer-chip) {
     border-radius: 2px;
   }
-  /* The reply preview is a square hairline row inside the brackets. */
+  /* The reply preview is a hairline row inside the brackets. */
   :scope[data-look-input='bracketed'] .eva-composer-frame > .eva-reply-preview {
-    margin: 0;
-    padding: calc(var(--mantine-spacing-xs) * 0.6) calc(var(--mantine-spacing-xs) * 0.6)
-      calc(var(--mantine-spacing-xs) * 0.6) var(--mantine-spacing-sm);
+    padding-bottom: calc(var(--mantine-spacing-xs) / 2);
     border-bottom: 1px solid var(--relay-panel-border, var(--eva-border));
-    border-radius: 0;
-    background: transparent;
   }
   :scope[data-look-input='bracketed'] .eva-stack-card {
     border-radius: 2px 2px 0 0;
