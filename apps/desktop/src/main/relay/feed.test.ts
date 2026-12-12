@@ -97,6 +97,7 @@ describe('Relay feed', () => {
       assistant: null,
       activity: null,
       activityAt: null,
+      provider: 'omp',
     })
     // While waiting, the last activity is the question omp asked.
     const asking = parseSession(
