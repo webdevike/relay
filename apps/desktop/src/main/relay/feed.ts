@@ -89,6 +89,8 @@ export interface RelaySession {
    * write a new file, so this, not `id`, says which file the session is.
    */
   file?: string
+  /** The harness that runs it (`codex`, `claude-code`, `omp`) when the host reports it. */
+  provider?: string | null
 }
 
 // Lenient like native Session::parse: only `id` and a known `status` are required; any other field
@@ -107,6 +109,7 @@ const SessionSchema = z.object({
   lastActivityAt: z.number().finite().optional().catch(undefined),
   contextUsed: z.number().min(0).max(1).optional().catch(undefined),
   sessionFile: optText,
+  provider: optText,
 })
 
 /** One session as Relay sends it, or null when it has no id or a status this app does not know. */
@@ -130,6 +133,7 @@ export function parseSession(value: unknown): RelaySession | null {
     activityAt: s.lastActivityAt || null,
     ...(s.contextUsed === undefined ? {} : { contextUsed: s.contextUsed }),
     ...(s.sessionFile ? { file: s.sessionFile } : {}),
+    ...(s.provider ? { provider: s.provider } : {}),
   }
 }
 

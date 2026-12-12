@@ -40,6 +40,8 @@ export interface SessionFacts {
   lastSentMs: number | null
   /** The last message leaves a turn in progress (a prompt, a tool result or a tool call). */
   turnOpen: boolean
+  /** The `session` header's `harness` (`codex`, `claude-code`), null for omp. */
+  harness: string | null
 }
 
 interface Scan {
@@ -85,6 +87,7 @@ const emptyFacts = (): SessionFacts => ({
   worktrees: [],
   lastSentMs: null,
   turnOpen: false,
+  harness: null,
 })
 
 const ROLE = /"role":"([A-Za-z]+)"/
@@ -265,6 +268,7 @@ export class SessionScanner {
     f.headTitle = null
     f.cwd = null
     f.createdMs = null
+    f.harness = null
     for (const line of text.split('\n', HEADER_LINES)) {
       const r = parse(line)
       if (!r) continue
@@ -274,6 +278,7 @@ export class SessionScanner {
       } else if (r.type === 'session') {
         f.cwd = typeof r.cwd === 'string' ? r.cwd : null
         f.createdMs = timeOf(r.timestamp)
+        f.harness = typeof r.harness === 'string' ? r.harness : null
         f.headTitle ??= title
       }
     }

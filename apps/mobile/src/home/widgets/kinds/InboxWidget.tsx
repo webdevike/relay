@@ -6,6 +6,7 @@
  */
 import { StyleSheet, View } from "react-native";
 import type { AgentSession } from "@relay/protocol";
+import { harnessLabel } from "@evaos/chat-core/harness";
 import { Text } from "@/ui/Text";
 import { StatusDot } from "@/ui/StatusDot";
 import { countOf } from "@/lib/format";
@@ -24,6 +25,7 @@ function sessionLine(session: AgentSession): string {
 
 function SessionRow({ session, open, first }: { session: AgentSession; open: WidgetBodyProps["open"]; first: boolean }) {
   const colors = useColors();
+  const harness = harnessLabel(session.provider);
   return (
     <WidgetLink
       href={{ pathname: "/agents", params: { sessionId: session.id } }}
@@ -37,7 +39,7 @@ function SessionRow({ session, open, first }: { session: AgentSession; open: Wid
         </Text>
       </View>
       <Text variant="caption" color="textMuted" numberOfLines={1}>
-        {sessionLine(session)}
+        {harness === null ? sessionLine(session) : `${harness} · ${sessionLine(session)}`}
       </Text>
     </WidgetLink>
   );

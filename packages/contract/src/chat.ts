@@ -80,6 +80,8 @@ export const ChatRowSchema = z.object({
   startedMs: z.number().nullable(),
   /** The assistant that started it, else null (Isaac's own chat). */
   owner: ChatOwnerSchema.nullable(),
+  /** "Codex" or "Claude Code" when another harness runs the session; absent for omp. */
+  harness: z.string().optional(),
 })
 export const ChatPrefsSchema = z.object({
   chat_categories: z.array(z.string()),

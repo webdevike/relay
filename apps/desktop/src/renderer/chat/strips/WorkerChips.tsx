@@ -5,6 +5,7 @@ import { runClock } from '@evaos/chat-core/card-stack'
 import type { Subagent } from '@evaos/chat-core/message'
 import { useSecond } from '../WorkCard'
 import { ChipStrip, WorkerChip } from './Chip'
+import { harnessOfItem, useListRows } from '../list/harness'
 
 const SAID = {
   running: 'running',
@@ -39,17 +40,20 @@ export function WorkerChips({
   onClearDone: () => void
 }) {
   const now = useSecond(workers.some(isActive))
+  const rows = useListRows()
   if (workers.length === 0 && subagents.length === 0) return null
   const ended = workers.filter((i) => !isActive(i))
   const chip = (item: ActivityItem) => {
     const state = workerState(item)
     const clock = runClock((isActive(item) ? now : item.updatedAt) - item.startedAt)
+    const harness = harnessOfItem(rows, item)
     return (
       <Tooltip
         key={item.id}
         label={
           <div data-testid={`worker-badge-tip-${item.id}`}>
             <div>{item.title}</div>
+            {harness === null ? null : <div className="eva-dim">{harness}</div>}
             {item.model === undefined ? null : <div className="eva-dim">{item.model}</div>}
             {item.intent === '' ? null : <div>{item.intent}</div>}
           </div>
@@ -60,11 +64,11 @@ export function WorkerChips({
         position="bottom-start"
       >
         <WorkerChip
-          label={item.title}
+          label={harness === null ? item.title : `${harness} · ${item.title}`}
           state={state}
           clock={clock}
           data-testid={`worker-badge-${item.id}`}
-          aria-label={`${item.title}, ${SAID[state]}, ${clock}`}
+          aria-label={`${harness === null ? '' : `${harness}, `}${item.title}, ${SAID[state]}, ${clock}`}
           onClick={(e) => onOpen(item, e.metaKey || e.ctrlKey)}
         />
       </Tooltip>

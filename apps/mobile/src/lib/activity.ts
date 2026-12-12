@@ -7,6 +7,7 @@
  * opens. The detail lives in the Artifacts sheet's Working group (`artifacts/format.ts` `taskGroups`).
  */
 import { chipRuns, inProgressFirst, isActive, workerState, type ActivityItem, type WorkerState } from "@evaos/chat-core/activity";
+import { harnessLabel } from "@evaos/chat-core/harness";
 import type { AgentSession } from "@relay/protocol";
 
 /** One run of the thread (a worker session, a helper, a canvas room) as its chip shows it. */
@@ -21,6 +22,8 @@ export interface RunChip {
   endedAt?: number;
   /** The omp session a tap opens; absent: the Artifacts sheet's Working group. */
   sessionId?: string;
+  /** "Codex" or "Claude Code" when another harness runs the session; absent for omp. */
+  harness?: string;
 }
 
 const chipTitle = (title: string): string => title.replace(/ auto-work$/, "");
@@ -78,6 +81,7 @@ function sessionOf(item: ActivityItem, links: SessionLinks): string | undefined 
 export function runChips(items: readonly ActivityItem[], thread: string, links: SessionLinks, owned: readonly AgentSession[], now: number, cleared: readonly string[] = []): RunChip[] {
   const out: RunChip[] = chipRuns(items, thread, now, cleared).map((item) => {
     const sessionId = sessionOf(item, links);
+    const harness = item.kind === "session" && sessionId !== undefined ? harnessLabel(links.sessions[sessionId]?.provider) : null;
     return {
       id: item.id,
       title: chipTitle(item.title),
@@ -85,6 +89,7 @@ export function runChips(items: readonly ActivityItem[], thread: string, links: 
       startedAt: item.startedAt,
       ...(isActive(item) ? {} : { endedAt: item.updatedAt }),
       ...(sessionId === undefined ? {} : { sessionId }),
+      ...(harness === null ? {} : { harness }),
     };
   });
   for (const session of owned) {
@@ -93,11 +98,13 @@ export function runChips(items: readonly ActivityItem[], thread: string, links: 
     if (out.some((chip) => chip.id === id)) continue;
     // Listed under another owner, its item still knows when it started.
     const listed = items.find((item) => item.id === id);
+    const harness = harnessLabel(session.provider);
     out.push({
       id,
       title: chipTitle(session.title),
       state: session.status === "working" ? "running" : "waiting",
       sessionId: session.id,
+      ...(harness === null ? {} : { harness }),
       ...(listed === undefined ? {} : { startedAt: listed.startedAt }),
     });
   }

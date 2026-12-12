@@ -16,6 +16,7 @@ import {
 import { etaTrailing, useEtaView } from '../activity/eta'
 import { ListRow, ListTime, rowTip } from '../ui/list'
 import { ageText, whenText } from './artifacts-model'
+import { harnessOfItem, useListRows } from '../chat/list/harness'
 
 /** One icon per kind, on the Working rows and on the composer chips. */
 export const KIND_ICON: Readonly<Record<ActivityKind, typeof IconSubtask>> = {
@@ -26,12 +27,12 @@ export const KIND_ICON: Readonly<Record<ActivityKind, typeof IconSubtask>> = {
 }
 
 /** The kind's icon and label (`Helper`, `Session`, `Harness`, `Canvas`). */
-export function KindTag({ kind }: { kind: ActivityKind }) {
+export function KindTag({ kind, harness }: { kind: ActivityKind; harness?: string | null }) {
   const Icon = KIND_ICON[kind]
   return (
     <span className="eva-art-kind" data-kind={kind}>
       <Icon size={12} stroke={1.5} aria-hidden="true" />
-      {ACTIVITY_KIND_LABEL[kind]}
+      {harness ?? ACTIVITY_KIND_LABEL[kind]}
     </span>
   )
 }
@@ -52,10 +53,18 @@ export function StatusMark({ status }: { status: ActivityItem['status'] }) {
 export const costText = (usd: number): string => `$${usd.toFixed(2)}`
 
 /** A row's meta line: the kind, then the live intent (a waiting item's is the question). */
-export function KindMeta({ kind, intent }: { kind: ActivityKind; intent: string }): ReactNode {
+export function KindMeta({
+  kind,
+  intent,
+  harness,
+}: {
+  kind: ActivityKind
+  intent: string
+  harness?: string | null
+}): ReactNode {
   return (
     <span className="eva-art-meta-line">
-      <KindTag kind={kind} />
+      <KindTag kind={kind} harness={harness} />
       {intent === '' ? null : <span className="eva-art-intent">{intent}</span>}
     </span>
   )
@@ -78,6 +87,7 @@ export function ActivityRow({
   const live = item.status === 'working' || item.status === 'waiting'
   const view = useEtaView(item)
   const left = view === null ? null : etaTrailing(view)
+  const harness = harnessOfItem(useListRows(), item)
   return (
     <ListRow
       data-testid={`activity-row-${item.id}`}
@@ -85,9 +95,10 @@ export function ActivityRow({
       data-kind={item.kind}
       leading={<StatusMark status={item.status} />}
       title={item.title}
-      meta={<KindMeta kind={item.kind} intent={item.intent} />}
+      meta={<KindMeta kind={item.kind} intent={item.intent} harness={harness} />}
       tooltip={rowTip(
         item.title,
+        harness !== null && `Run by ${harness}`,
         item.intent,
         item.model !== undefined && `Model: ${item.model}`,
         item.cost !== undefined && `Spent: ${costText(item.cost)}`,

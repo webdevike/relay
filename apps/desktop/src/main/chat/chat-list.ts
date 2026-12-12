@@ -2,6 +2,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { ChatList, ChatPrefs, ChatRow } from '@evaos/contract'
 import { CHAT_AGENTS } from '@evaos/chat-core/agent'
+import { harnessLabel } from '@evaos/chat-core/harness'
 import { isRecentlyActive } from '@evaos/chat-core/chat-groups'
 import { sessionId } from '@evaos/chat-core/session-id'
 import { sessionsDirs } from '@evaos/chat-core/sessions-dir'
@@ -372,6 +373,7 @@ export class ChatListService {
         sent: f.lastSentMs ?? f.createdMs,
       })
       const shown = title || id
+      const harness = harnessLabel(relay?.get(id)?.provider) ?? harnessLabel(f.harness)
       rows.push({
         id,
         file,
@@ -394,6 +396,7 @@ export class ChatListService {
         wokeMs: null,
         startedMs: null,
         owner: owners.get(id) ?? null,
+        ...(harness === null ? {} : { harness }),
       })
     }
     this.scanner.retain(seen)

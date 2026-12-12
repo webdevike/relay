@@ -6,6 +6,7 @@
  */
 import { artifactFaded, compareArtifacts, subagentView, type AgentApproval, type AgentAsk, type AgentSession, type Artifact, type ArtifactKind, type ArtifactTab, type AssistantAgent, type TabRule } from "@relay/protocol";
 import { ACTIVITY_KIND_LABEL, activitySections, type ActivityItem } from "@evaos/chat-core/activity";
+import { harnessLabel } from "@evaos/chat-core/harness";
 import { elapsed, mediaClock } from "@/lib/format";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -391,10 +392,12 @@ export function activityRow(item: ActivityItem, sessions: Readonly<Record<string
   const live = item.status === "working";
   const intent = item.intent.trim();
   const state: TaskState = item.status === "working" ? "running" : item.status;
+  const harness = item.open.to === "chat" && item.open.session !== undefined ? harnessLabel(sessions[item.open.session]?.provider) : null;
+  const title = item.title === "" ? ACTIVITY_KIND_LABEL[item.kind] : item.title;
   return {
     key: `activity:${item.id}`,
     state,
-    title: item.title === "" ? ACTIVITY_KIND_LABEL[item.kind] : item.title,
+    title: harness === null ? title : `${title} · ${harness}`,
     line: intent !== "" ? intent : item.status === "waiting" ? "Waiting on you" : item.status === "failed" ? "Failed" : item.status === "done" ? "Done" : ACTIVITY_KIND_LABEL[item.kind],
     at: live ? item.startedAt : item.updatedAt,
     timeStyle: live ? "elapsed" : "clock",

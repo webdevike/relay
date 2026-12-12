@@ -26,6 +26,7 @@ import { chipCardId, chipRuns, isActive, type ActivityItem } from '@evaos/chat-c
 import { dismissCard, useDismissedIds } from './status-card/dismissed-cards'
 import type { Subagent } from '@evaos/chat-core/message'
 import { listStore, useListStore } from './list/list-store'
+import { useFileHarness } from './list/harness'
 import { sessionId } from '@evaos/chat-core/session-id'
 import { NO_EXTRAS, chatStore, useChatStore } from './chat-store'
 import { createStreamDrain } from './stream-drain'
@@ -249,6 +250,7 @@ function ChatView({
   const trail = useDrillTrail(paneId)
   const current = trail[trail.length - 1]
   const paneFile = pane?.file ?? ''
+  const harness = useFileHarness(paneFile)
   useEffect(() => {
     drillStore.popTo(paneId, 0)
   }, [paneId, paneFile, placeChat])
@@ -375,6 +377,11 @@ function ChatView({
               )}
             </h2>
             {agent !== null ? <AgentNotch id={agent} edit={{ paneId }} /> : null}
+            {harness !== null ? (
+              <span className="eva-chat-saved" data-testid="chat-harness">
+                {harness}
+              </span>
+            ) : null}
             {pane.file && !pane.extras.running && !pane.owner && !pane.away ? (
               <span className="eva-chat-saved">Saved session</span>
             ) : null}

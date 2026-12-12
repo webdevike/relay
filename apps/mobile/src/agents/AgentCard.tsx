@@ -24,6 +24,7 @@ import type { SentCommand } from "@/lib/sentCommand";
 import { echoRows, type UserEcho } from "@/lib/userEcho";
 import { ImageViewer } from "./ImageViewer";
 import { modelShortName, VendorLogo } from "./VendorLogo";
+import { harnessLabel, harnessVendor } from "@evaos/chat-core/harness";
 import { MessageText } from "./MessageText";
 import { MarkdownImages } from "./MarkdownImages";
 import { RenderMessage } from "./RenderReportContext";
@@ -299,6 +300,8 @@ export interface AgentHeaderProps {
 /** The session's title, status, account, and model: the inbox's top card. */
 export function AgentHeader({ session }: AgentHeaderProps) {
   const pill = pillFor[session.status];
+  const harness = harnessLabel(session.provider);
+  const harnessMark = harnessVendor(session.provider);
   return (
     <View
       style={{
@@ -339,15 +342,20 @@ export function AgentHeader({ session }: AgentHeaderProps) {
           gap: spacing.sm,
         }}
       >
-        {session.model !== undefined ? (
+        {session.model !== undefined || harness !== null ? (
           <View
             style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm, flexShrink: 1 }}
           >
-            {session.modelVendor !== undefined && (
-              <VendorLogo vendor={session.modelVendor} size={13} />
+            {harnessMark !== null ? (
+              <VendorLogo vendor={harnessMark} size={13} />
+            ) : (
+              session.modelVendor !== undefined && (
+                <VendorLogo vendor={session.modelVendor} size={13} />
+              )
             )}
             <Text variant="caption" color="textFaint" numberOfLines={1} style={{ flexShrink: 1 }}>
-              {modelShortName(session.model, session.modelVendor)}
+              {harness === null ? "" : session.model === undefined ? harness : `${harness} · `}
+              {session.model === undefined ? "" : modelShortName(session.model, session.modelVendor)}
               {session.thinkingLevel === undefined ? "" : ` · ${session.thinkingLevel}`}
             </Text>
           </View>

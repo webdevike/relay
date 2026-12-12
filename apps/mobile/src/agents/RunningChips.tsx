@@ -93,13 +93,14 @@ export function RunningChips({ agent, thread, sessionId, onOpenSession, onOpenWo
 function RunChipView({ chip, now, onPress }: { chip: RunChip; now: number; onPress: () => void }) {
   const colors = useColors();
   const { state } = chip;
+  const title = chip.harness === undefined ? chip.title : `${chip.title} · ${chip.harness}`;
   const clock = chip.startedAt === undefined ? null : runClock((chip.endedAt ?? now) - chip.startedAt);
   return (
     <View testID={`run-chip-${chip.id}`}>
       <Chip
-        label={chip.title}
+        label={title}
         tone={state === "failed" ? "danger" : state === "done" ? "muted" : undefined}
-        accessibilityLabel={`${chip.title}, ${SAID[state]}${clock === null ? "" : `, ${clock}`}`}
+        accessibilityLabel={`${title}, ${SAID[state]}${clock === null ? "" : `, ${clock}`}`}
         accessibilityHint="Opens its session"
         leading={
           state === "running" ? (

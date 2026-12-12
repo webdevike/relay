@@ -453,6 +453,11 @@ function ChatRowImpl({
                     <span className="eva-cl-category">{category}</span>
                   </>
                 )}
+                {row.harness ? (
+                  <span className="eva-cl-harness" data-testid={`chat-harness-${row.id}`}>
+                    {row.harness}
+                  </span>
+                ) : null}
                 {row.pinned ? (
                   <IconPin size={12} stroke={1.75} className="eva-cl-flag" aria-label="Pinned" />
                 ) : null}
