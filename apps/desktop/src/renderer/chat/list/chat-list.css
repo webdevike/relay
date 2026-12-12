@@ -358,7 +358,7 @@
 /* The harness (Codex, Claude Code) that runs a session; omp's sessions carry none. */
 .eva-cl-harness {
   flex: none;
-  padding: 0 var(--eva-space-native-xs);
+  padding: 0 calc(var(--mantine-spacing-xs) / 2);
   border-radius: var(--eva-radius-round);
   background: var(--eva-c-muted-background);
   color: var(--eva-text-dim);
