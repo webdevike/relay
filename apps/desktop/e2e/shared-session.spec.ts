@@ -191,11 +191,12 @@ test('an outside session streams live and takes replies, stop, answers, model an
       { id: 'q1', question: 'Which animal next?', options: [{ label: 'Owls' }, { label: 'Bats' }] },
     ],
   })
-  // The session is blocked on it: its question card opens on the composer, its title the
-  // question.
+  // The session is blocked on it: its question card opens on the composer, a quiet label over the
+  // question as its lead.
   const card = shell.locator(sel('card-stack'))
   await expect(card).toHaveAttribute('data-state', 'expanded')
-  await expect(shell.locator(sel('card-stack-title'))).toHaveText('Which animal next?')
+  await expect(shell.locator(sel('card-stack-title'))).toHaveText('Waiting on you')
+  await expect(card.locator(sel('question-card-question'))).toHaveText('Which animal next?')
   await card.getByRole('radio', { name: /Bats/ }).click()
   await expect
     .poll(() => host.commands.find((c) => c.cmd.kind === 'agent.ask.answer')?.cmd)
@@ -499,13 +500,20 @@ withAssistants(
     await expect(menu).toBeVisible()
     await proofShot(app, shell, 'reactions-bar-menu', { phase: 'reactions' })
 
-    // 5. Reply quotes the bubble into the composer.
+    // 5. Reply targets the bubble: a one-line preview above the composer, the message tinted, the
+    //    input left empty and focused.
     await menu.locator(sel('bubble-menu-reply')).click()
     await expect(menu).toHaveCount(0)
     await expect(bar).toHaveCount(0)
+    await expect(shell.locator(sel('reply-preview'))).toContainText(
+      'Can you tidy the report header?',
+    )
+    await expect(shell.locator(sel('msg-u2'))).toHaveAttribute('data-target', 'true')
     const box = shell.locator(sel('composer-input'))
-    await expect(box).toHaveValue('> Can you tidy the report header?\n\n')
+    await expect(box).toHaveValue('')
     await expect(box).toBeFocused()
+    await shell.locator(sel('reply-cancel')).click()
+    await expect(shell.locator(sel('reply-preview'))).toHaveCount(0)
 
     // 6. Picking the current one again takes Isaac's off; Astra's stays.
     await shell.locator(sel('reaction-badge-u2')).click()

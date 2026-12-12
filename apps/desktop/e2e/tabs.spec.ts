@@ -3,7 +3,7 @@ import * as path from 'node:path'
 import type { Page } from '@playwright/test'
 import { test, expect, launchApp } from './fixtures'
 import { startStaticServer, type StaticServer } from './helpers/static-server'
-import { navigate, newPage, pageTabs, viewVisible } from './helpers/web'
+import { navigate, newPage, pageTabs, viewOf, viewVisible } from './helpers/web'
 
 type G = {
   __evaosTest: {
@@ -168,8 +168,13 @@ test('context menu, pin, pinned rules', async ({ app, shell }) => {
 
   await shell.locator(`[data-testid=tab-${first!.id}]`).click({ button: 'right' })
   await expect(shell.locator('[data-testid=tab-menu]')).toBeVisible()
-  // The native page hides while the menu is open, so it never covers it.
-  await expect.poll(() => viewVisible(app, page)).toBe(false)
+  // The menu is clear of the page beside it, so the page stays live under it (only a page a menu
+  // overlaps gives way to a still).
+  const menu = (await shell.locator('[data-testid=tab-menu]').boundingBox())!
+  const view = (await viewOf(app, page))!.bounds
+  expect(menu.x + menu.width <= view.x || menu.y + menu.height <= view.y).toBe(true)
+  await shell.waitForTimeout(300)
+  expect(await viewVisible(app, page)).toBe(true)
   await shell.keyboard.press('Escape')
   await expect(shell.locator('[data-testid=tab-menu]')).toBeHidden()
   await expect.poll(() => viewVisible(app, page)).toBe(true)

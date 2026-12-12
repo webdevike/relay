@@ -214,9 +214,12 @@ test("an assistant's portrait thinks, researches and works with its thread; its 
   await expect(side).toHaveAttribute('data-state', 'idle')
   await expect(crumb).toHaveAttribute('data-state', 'idle')
   await expect(words).toHaveText('needs you')
-  await expect(shell.locator(sel('card-stack-title'))).toHaveText('Move the dentist to Friday?')
-  await shell.locator(sel('pending-dialog')).getByRole('radio', { name: /Yes/ }).click()
-  await expect(shell.locator(sel('pending-dialog'))).toHaveCount(0)
+  const question = shell.locator(sel('question-card'))
+  await expect(question.locator(sel('question-card-question'))).toHaveText(
+    'Move the dentist to Friday?',
+  )
+  await question.getByRole('radio', { name: /Yes/ }).click()
+  await expect(question).toHaveCount(0)
 
   // 9. The next turn runs a command and fails: Working, then a resting face that "hit a snag".
   host.upsert({ ...NOVA_THREAD, statusDetail: 'bash' })

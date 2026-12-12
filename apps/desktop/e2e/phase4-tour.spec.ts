@@ -75,12 +75,13 @@ test('one session: question, image, live settings and a new chat', async ({ app,
   await expect(asked).toContainText('Input')
   // The session is blocked on it: the stack on the composer opens on the question.
   await expect(shell.locator(sel('card-stack'))).toHaveAttribute('data-state', 'expanded')
-  await expect(shell.locator(sel('pending-dialog'))).toBeVisible()
+  const question = shell.locator(sel('question-card'))
+  await expect(question).toBeVisible()
   await shell.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
   await proofShot(app, shell, 'tour-chat-question', PHASE)
-  await shell.keyboard.press('1')
+  await question.getByRole('radio').first().click()
   await expect(shell.locator(sel('chat-log'))).toContainText('Answer received')
-  await expect(shell.locator(sel('pending-dialog'))).toHaveCount(0)
+  await expect(question).toHaveCount(0)
   await expect(asked).toHaveCount(0)
   // Idle and shown, so read: no status pill, just its age.
   await expect(ecard.locator('.eva-cl-pill')).toHaveCount(0, { timeout: 15_000 })

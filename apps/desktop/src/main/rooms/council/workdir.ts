@@ -51,6 +51,8 @@ export class RoomWorkdir {
   readonly refsDir: string
   readonly roundsDir: string
   readonly seatsDir: string
+  /** Seat worktrees are added one at a time: git races on `.git/worktrees/` when two run at once. */
+  private adding: Promise<unknown> = Promise.resolve()
 
   private constructor(
     readonly root: string,
@@ -133,11 +135,24 @@ export class RoomWorkdir {
   }
 
   /** A seat's worktree on its own branch, `seats/<seat id>`, from main's tip (kept when it exists). */
-  async addSeat(seatId: string): Promise<string> {
+  addSeat(seatId: string): Promise<string> {
     const dir = path.join(this.seatsDir, seatId)
-    if (fs.existsSync(path.join(dir, '.git'))) return dir
-    await this.git(this.main, ['worktree', 'add', '-q', '-b', seatBranch(seatId), dir, MAIN_BRANCH])
-    return dir
+    const add = async (): Promise<string> => {
+      if (fs.existsSync(path.join(dir, '.git'))) return dir
+      await this.git(this.main, [
+        'worktree',
+        'add',
+        '-q',
+        '-b',
+        seatBranch(seatId),
+        dir,
+        MAIN_BRANCH,
+      ])
+      return dir
+    }
+    const next = this.adding.then(add, add)
+    this.adding = next.catch(() => undefined)
+    return next
   }
 
   async head(tree: string): Promise<string> {

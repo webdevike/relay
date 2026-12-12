@@ -2,7 +2,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { RoomWorkdir, roomImagePath } from './workdir'
+import { execFileP, RoomWorkdir, roomImagePath } from './workdir'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -46,6 +46,31 @@ describe('RoomWorkdir', () => {
     expect((await wd.git(seat, ['status', '--porcelain'])).trim()).toBe('')
     // The source was never touched.
     expect(fs.readFileSync(path.join(src, 'build.py'), 'utf8')).toBe('a\n')
+  })
+
+  it('adds seat worktrees one at a time, so a council opening every seat at once loses none', async () => {
+    const evaRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'workdir-')))
+    dirs.push(evaRoot)
+    let adding = 0
+    let most = 0
+    const wd = await RoomWorkdir.create({
+      evaRoot,
+      roomId: 'room-1',
+      refs: [],
+      exec: async (file, args, cwd) => {
+        const add = args.includes('worktree')
+        if (add) most = Math.max(most, ++adding)
+        try {
+          return await execFileP(file, args, cwd)
+        } finally {
+          if (add) adding--
+        }
+      },
+    })
+    const ids = Array.from({ length: 8 }, (_, i) => `builder-${i + 1}`)
+    const trees = await Promise.all(ids.map((id) => wd.addSeat(id)))
+    expect(most).toBe(1)
+    for (const t of trees) expect(fs.existsSync(path.join(t, '.git'))).toBe(true)
   })
 
   it('room images are only files inside the workdir or its refs', async () => {

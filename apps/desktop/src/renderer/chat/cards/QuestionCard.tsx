@@ -165,7 +165,9 @@ export function QuestionCard({
         </Tooltip>
       </div>
       <div className="eva-stack-ask" data-kind="ask">
-        <div className="eva-qcard-q">{q.question}</div>
+        <div className="eva-qcard-q" data-testid="question-card-question">
+          {q.question}
+        </div>
         {note === null ? null : <div className="eva-stack-detail">{note}</div>}
         {q.options.length > 0 || typed !== '' ? (
           <div
