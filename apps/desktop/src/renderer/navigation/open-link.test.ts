@@ -48,6 +48,12 @@ vi.mock('../studio/studio-store', () => ({
 }))
 const openPlace = vi.fn()
 vi.mock('./navigate', () => ({ openPlace: (...a: unknown[]) => openPlace(...a) }))
+// The real one polls the DOM for 3 s to spotlight the row; its timer outlived this file and
+// threw `CSS is not defined` after jsdom's teardown (nightly 2026-12-13).
+const focusConnection = vi.fn()
+vi.mock('../settings/connections-store', () => ({
+  focusConnection: (...a: unknown[]) => focusConnection(...a),
+}))
 
 import { takeComposerFill } from '../chat/composer-fill'
 import { linkPrefsStore } from './link-prefs'
@@ -112,6 +118,7 @@ describe('openAppLink: relay:// addresses', () => {
     expect(tiling.openPlaceBeside).toHaveBeenCalledWith(
       placeOf('settings', { settingsSection: 'Connections' }),
     )
+    expect(focusConnection).toHaveBeenCalledWith('github')
     // The sidebar footer's usage icon links here: section id `usage`.
     expect(openAppLink('relay://open/settings/usage')).toBe(true)
     expect(tiling.openPlaceBeside).toHaveBeenLastCalledWith(

@@ -240,11 +240,13 @@ test('appearance-live-switch', async ({ app, shell }) => {
   await pickScheme(shell, 'dark')
   await resolved(shell).toHaveAttribute('data-resolved', 'dark')
   await expect(shell.locator('style[data-mantine-disable-transition]')).toHaveCount(0)
+  // Counted inside the shell only: portals on body (a hover tooltip whose open delay ends
+  // mid-switch on a loaded machine, nightly 2026-12-13) come and go on their own.
   const before = await shell.evaluate(() => {
     ;(window as unknown as { __sb: Element | null }).__sb =
       document.querySelector('[data-testid=sidebar]')
     return {
-      count: document.querySelectorAll('*').length,
+      count: document.querySelectorAll('[data-testid=shell] *').length,
       bg: getComputedStyle(document.body).backgroundColor,
     }
   })
@@ -257,7 +259,7 @@ test('appearance-live-switch', async ({ app, shell }) => {
       (window as unknown as { __sb: Element }).__sb ===
         document.querySelector('[data-testid=sidebar]') &&
       (window as unknown as { __sb: Element }).__sb.isConnected,
-    count: document.querySelectorAll('*').length,
+    count: document.querySelectorAll('[data-testid=shell] *').length,
     bg: getComputedStyle(document.body).backgroundColor,
   }))
   expect(after.same).toBe(true)

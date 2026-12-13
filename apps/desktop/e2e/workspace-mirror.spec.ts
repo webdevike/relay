@@ -13,7 +13,9 @@ import { startStaticServer, type StaticServer } from './helpers/static-server'
 // isolated config): the Mini's own desktop (local mode, its boards folder is the host's) and the
 // MacBook (remote mode, paired) show the same app tabs, panes and web pages, and the same boards.
 // Boards the MacBook kept before go up to the host once. The MacBook restores the mirrored window
-// after a restart. Both windows stay hidden; WORKSPACE_MIRROR_OUT=<dir> keeps the videos and shots.
+// after a restart. Both windows stay hidden; WORKSPACE_MIRROR_OUT=<dir> keeps the shots and records
+// videos. Videos only then: recordVideo needs Playwright's ffmpeg, and without it the Electron
+// launch hangs until the test times out (nightly 2026-12-13, ~/Library/Caches/ms-playwright gone).
 
 const HOST_SCRIPT = path.join(REPO_ROOT, 'apps/linux/test/control-host.ts')
 const BOARDS_SEED = path.join(REPO_ROOT, 'fixtures/canvases')
@@ -84,7 +86,9 @@ test('two Macs show one window and one set of boards through the Relay Host', as
   configDir,
 }, testInfo) => {
   test.setTimeout(240_000)
-  const out = process.env['WORKSPACE_MIRROR_OUT'] ?? testInfo.outputPath('proof')
+  const keep = process.env['WORKSPACE_MIRROR_OUT']
+  const out = keep ?? testInfo.outputPath('proof')
+  const video = (name: string) => (keep ? { dir: path.join(out, name), size: SIZE } : undefined)
   const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'evaos-mirror-')))
   const web: StaticServer = await startStaticServer()
   const apps: ElectronApplication[] = []
@@ -127,7 +131,7 @@ test('two Macs show one window and one set of boards through the Relay Host', as
     const mini = await launchApp(
       configDir,
       { EVAOS_RELAY_DIR: relayDir, EVAOS_CANVAS_DIR: boards, EVAOS_AGENT_CONTROL: '1' },
-      { dir: path.join(out, 'video-mini'), size: SIZE },
+      video('video-mini'),
     )
     apps.push(mini)
     const miniPage = await ready(mini)
@@ -150,10 +154,7 @@ test('two Macs show one window and one set of boards through the Relay Host', as
       { mode: 0o600 },
     )
     const bookEnv = { EVAOS_AGENT_CONTROL: '1', EVAOS_CANVAS_DIR: bookBoards }
-    let book = await launchApp(bookConfig, bookEnv, {
-      dir: path.join(out, 'video-book'),
-      size: SIZE,
-    })
+    let book = await launchApp(bookConfig, bookEnv, video('video-book'))
     apps.push(book)
     let bookPage = await ready(book)
 
@@ -228,10 +229,7 @@ test('two Macs show one window and one set of boards through the Relay Host', as
     const saved = fs.readFileSync(path.join(bookConfig, 'layout.json'), 'utf8')
     expect(saved).toContain(made.slug)
     expect(saved).toContain(`"${opened.tabId}"`)
-    book = await launchApp(bookConfig, bookEnv, {
-      dir: path.join(out, 'video-book-relaunch'),
-      size: SIZE,
-    })
+    book = await launchApp(bookConfig, bookEnv, video('video-book-relaunch'))
     apps.push(book)
     bookPage = await ready(book)
     await expect
