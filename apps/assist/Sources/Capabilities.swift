@@ -58,7 +58,7 @@ enum Capabilities {
             "com.apple.systempreferences": ("where's Wi-Fi", "take me to Bluetooth"),
             "com.apple.Safari": ("where are my bookmarks", "take me to Settings"),
             "com.google.Chrome": ("where are my bookmarks", "take me to Settings"),
-            "company.thebrowser.Browser": ("where are my bookmarks", "take me to Settings"),
+            "company.thebrowser.dia": ("where are my bookmarks", "take me to Settings"),
             "com.tinyspeck.slackmacgap": ("where are my saved items", "take me to my DMs"),
         ]
         let (first, second) = known[bundleID] ?? ("what's this window for?", "take me to Settings")

@@ -73,13 +73,13 @@ test('overlay-open', async ({ app, shell }) => {
   await proofShot(app, shell, 'overlay-open')
 })
 
-test('import-arc-confirm', async ({ app, shell }) => {
+test('import-dia-confirm', async ({ app, shell }) => {
   const id = await openPage(shell, server.url('/a.html'), 'Page A')
-  await webPanel(shell, id).locator('[data-testid=btn-import-arc]').click()
-  await expect(shell.locator('[data-testid=import-arc-modal]')).toBeVisible()
-  await expect(shell.getByText('Import Arc logins', { exact: true }).last()).toBeVisible()
+  await webPanel(shell, id).locator('[data-testid=btn-import-dia]').click()
+  await expect(shell.locator('[data-testid=import-dia-modal]')).toBeVisible()
+  await expect(shell.getByText('Import Dia logins', { exact: true }).last()).toBeVisible()
   await expect.poll(async () => (await viewOf(app, id))?.visible).toBe(false)
-  await proofShot(app, shell, 'import-arc-confirm')
+  await proofShot(app, shell, 'import-dia-confirm')
 })
 
 test('extension-loaded', async ({ app, shell }) => {

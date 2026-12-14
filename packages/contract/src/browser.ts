@@ -240,7 +240,7 @@ export const browserInvoke = {
       extensions: z.array(z.object({ id: z.string(), name: z.string(), version: z.string() })),
     }),
   },
-  'browser.importArc': {
+  'browser.importDia': {
     input: z.object({}).strict(),
     output: z.object({ count: z.number().int().min(0) }),
   },

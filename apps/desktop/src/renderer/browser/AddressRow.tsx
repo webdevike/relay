@@ -17,7 +17,7 @@ import {
 import { NOTE_MARK_COLOR, type AnnotateMark, type TabState } from '@evaos/contract'
 import { invoke, on } from '../ipc'
 import { addressDisplay } from './address-display'
-import { ImportArcModal } from './ImportArcModal'
+import { ImportDiaModal } from './ImportDiaModal'
 import { ExtensionActions } from './ExtensionActions'
 import { NoteComposer } from './NoteComposer'
 import { Suggestions, type SuggestionItem } from './Suggestions'
@@ -105,7 +105,7 @@ export function AddressRow({
     setImportOpen(false)
     setImporting(true)
     try {
-      const r = await invoke('browser.importArc', {})
+      const r = await invoke('browser.importDia', {})
       if (r.ok) {
         notifications.show({
           message: `Imported ${r.value.count} logins. Reloading the page.`,
@@ -114,7 +114,7 @@ export function AddressRow({
       } else {
         notifications.show({
           color: 'red',
-          message: `Could not import Arc logins: ${r.error.message}. Check that Arc is installed and allow Keychain access, then try again.`,
+          message: `Could not import Dia logins: ${r.error.message}. Check that Dia is installed and allow Keychain access, then try again.`,
           autoClose: 8000,
         })
       }
@@ -302,12 +302,12 @@ export function AddressRow({
         <IconMessagePlus size={16} />
       </Btn>
       <Suggestions items={items} active={active} onPick={(it) => go(it.url)} />
-      <Tooltip label="Import Arc logins" openDelay={400}>
+      <Tooltip label="Import Dia logins" openDelay={400}>
         <ActionIcon
           variant="subtle"
           size={28}
-          aria-label="Import Arc logins"
-          data-testid="btn-import-arc"
+          aria-label="Import Dia logins"
+          data-testid="btn-import-dia"
           disabled={importing}
           onClick={() => setImportOpen(true)}
         >
@@ -317,7 +317,7 @@ export function AddressRow({
       {/* Extension actions act on the host's active page: the one last focused. */}
       {hostActive && tab ? <ExtensionActions /> : null}
       {children}
-      <ImportArcModal
+      <ImportDiaModal
         opened={importOpen}
         onConfirm={() => void runImport()}
         onCancel={() => setImportOpen(false)}

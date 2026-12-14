@@ -8,14 +8,14 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { openPage, viewOf, webPanel } from './helpers/web'
 
-const MARK = path.join(os.tmpdir(), `evaos-arc-mark-${process.pid}`)
+const MARK = path.join(os.tmpdir(), `evaos-dia-mark-${process.pid}`)
 test.use({
   launchEnv: {
-    EVAOS_ARC_EXPORT_CMD: JSON.stringify([
+    EVAOS_DIA_EXPORT_CMD: JSON.stringify([
       'node',
-      path.join(FIXTURES_DIR, 'arc-export-fixture.mjs'),
+      path.join(FIXTURES_DIR, 'dia-export-fixture.mjs'),
     ]),
-    ARC_FIXTURE_MARK: MARK,
+    DIA_FIXTURE_MARK: MARK,
   },
 })
 
@@ -36,7 +36,7 @@ test.afterAll(async () => {
   fs.rmSync(MARK, { force: true })
 })
 
-test('Import Arc logins: confirm modal, cookies only in persist:browser, never on launch', async ({
+test('Import Dia logins: confirm modal, cookies only in persist:browser, never on launch', async ({
   app,
   shell,
 }) => {
@@ -52,14 +52,14 @@ test('Import Arc logins: confirm modal, cookies only in persist:browser, never o
     )
   await expect.poll(text).toContain('SIGNED OUT')
 
-  await webPanel(shell, id).locator('[data-testid=btn-import-arc]').click()
-  await expect(shell.locator('[data-testid=import-arc-modal]')).toBeVisible()
-  await expect(shell.getByText('Import Arc logins', { exact: true }).last()).toBeVisible()
+  await webPanel(shell, id).locator('[data-testid=btn-import-dia]').click()
+  await expect(shell.locator('[data-testid=import-dia-modal]')).toBeVisible()
+  await expect(shell.getByText('Import Dia logins', { exact: true }).last()).toBeVisible()
   await expect.poll(async () => (await viewOf(app, id))?.visible).toBe(false)
   expect(fs.existsSync(MARK)).toBe(false)
-  await proofShot(app, shell, 'harness-import-arc-modal')
+  await proofShot(app, shell, 'harness-import-dia-modal')
 
-  await shell.locator('[data-testid=import-arc-confirm]').click()
+  await shell.locator('[data-testid=import-dia-confirm]').click()
   await expect(shell.getByText('Imported 3 logins. Reloading the page.')).toBeVisible()
   await expect.poll(text).toContain('SIGNED IN fixture-user')
   expect(fs.existsSync(MARK)).toBe(true)
@@ -73,5 +73,5 @@ test('Import Arc logins: confirm modal, cookies only in persist:browser, never o
 
   const errors = await app.evaluate(() => (globalThis as unknown as G).__evaosTest.errors)
   expect(JSON.stringify(errors)).not.toContain('fixture-user')
-  recordMetrics('browser', { arcImportCount: 3 })
+  recordMetrics('browser', { diaImportCount: 3 })
 })

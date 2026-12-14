@@ -167,6 +167,6 @@ Every run starts from a plan (`main/computer/brief.ts`), shown on its row as a c
 3. A hidden side request (`btw`-style, no visible turn) needs a host bridge request; today the plan
    request and the report are background lines (quiet rows) and the assistant's replies are visible.
 4. Phone: allow `@computer` from the phone to drive the Mini headless (approvals on the phone)?
-5. "Walk me through ENG-6810": walk its QA steps in the browser (Arc on staging), or tour the
+5. "Walk me through ENG-6810": walk its QA steps in the browser (Dia on staging), or tour the
    ticket in Linear? v1 walks the QA steps when the ticket has them.
 6. Retire the hotkey entirely once walk covers lessons, or keep "where is X" on it?

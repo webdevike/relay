@@ -24,7 +24,7 @@ short lessons ("teach me to ...", "walk me through ...") that move on by themsel
 - **Who answers** (local rules, no model call), logged as `route=agent:<id> reason=...`:
   1. a name in the question ("Nova, where is Wi-Fi", "... , Astra?", "ask Astra ...") wins, and
      the name is removed from the question;
-  2. eCard on screen: Linear in front, or a Slack, Chrome or Arc window whose title or address
+  2. eCard on screen: Linear in front, or a Slack, Chrome or Dia window whose title or address
      bar shows eCard (the eCard Platform Slack workspace, `ecardsystems`, `github.com/eCardSystems`,
      or one of the org's hyphenated repo names, listed with `gh repo list eCardSystems` once a day
      into `~/Library/Caches/RelayBuddy/ecard-repos.txt`): Astra;

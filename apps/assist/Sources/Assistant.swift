@@ -147,7 +147,7 @@ extension NSColor {
 
 /// Who answers, by local rules only (no model call): a name in the question wins; then eCard
 /// context on screen (Linear, or an eCard Slack workspace / GitHub org / repo in Slack, Chrome or
-/// Arc); then eCard words in the question (an issue key, "PR", "pull request", an eCard repo);
+/// Dia); then eCard words in the question (an issue key, "PR", "pull request", an eCard repo);
 /// otherwise the personal assistant.
 enum AssistantRouter {
     struct Decision {
@@ -159,7 +159,7 @@ enum AssistantRouter {
 
     static let linearBundleID = "com.linear"
     static let contextApps: [String: String] = [
-        "com.tinyspeck.slackmacgap": "Slack", "com.google.Chrome": "Chrome", "company.thebrowser.Browser": "Arc",
+        "com.tinyspeck.slackmacgap": "Slack", "com.google.Chrome": "Chrome", "company.thebrowser.dia": "Dia",
     ]
 
     /// `stage`: "summon" (screen only, before the question) or "ask" (the final decision).
@@ -254,7 +254,7 @@ enum AssistantRouter {
     }
 
     /// Text the focused window shows that a title may not: its document URL and text field values
-    /// (a browser's address bar). Not static text: Arc's sidebar lists every open tab's title. Shallow walk, capped.
+    /// (a browser's address bar). Not static text: a browser sidebar can list every open tab's title. Shallow walk, capped.
     static func axText(pid: pid_t) -> String {
         let app = AXUIElementCreateApplication(pid)
         guard let window = attribute(app, kAXFocusedWindowAttribute) as! AXUIElement? else { return "" }

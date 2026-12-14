@@ -3,7 +3,7 @@ import type { MainContext } from '../context'
 import { handle } from '../ipc/handle'
 import { app, session } from 'electron'
 import { listSwitchApps, type SessionFetch } from './app-switch'
-import { importArcLogins } from './arc-import'
+import { importDiaLogins } from './dia-import'
 import { GUEST_PARTITION } from './guest-session'
 import { listExtensions } from './extensions'
 import type { BrowserHost } from './browser-host'
@@ -66,8 +66,8 @@ export function registerBrowserIpc(ctx: MainContext, host: BrowserHost): void {
     return { ok: true as const }
   })
   handle(ctx, 'browser.extensions', () => ({ extensions: listExtensions() }))
-  handle(ctx, 'browser.importArc', () =>
-    importArcLogins(ctx.env, session.fromPartition(GUEST_PARTITION), host),
+  handle(ctx, 'browser.importDia', () =>
+    importDiaLogins(ctx.env, session.fromPartition(GUEST_PARTITION), host),
   )
   // Main's own fetch belongs to no tab: the switch answers for the partition cookie, and
   // listSwitchApps marks the tab's own app active instead (tab-app-cookies.ts).

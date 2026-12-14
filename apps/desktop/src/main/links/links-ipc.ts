@@ -38,7 +38,7 @@ export function appDirs(home = os.homedir()): string[] {
   ]
 }
 
-/** Installed app names (`Arc`, `Linear`), sorted, without duplicates. */
+/** Installed app names (`Dia`, `Linear`), sorted, without duplicates. */
 export function installedApps(dirs: readonly string[]): string[] {
   const names = new Set<string>()
   for (const dir of dirs) {

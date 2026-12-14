@@ -16,7 +16,7 @@ export interface Env {
   /** Live default only: the pre-rename folder to move into configDir once. */
   legacyConfigDir: string | null
   sessionsDir: string
-  arcExportCmd: string[] | null
+  diaExportCmd: string[] | null
   /** `eva` (Isaac's home base, every page) or `starter` (a new user: the pages profile.ts lists). */
   profile: 'eva' | 'starter'
   /** False until the first-run setup wizard finishes (starter only). */
@@ -71,7 +71,7 @@ export interface Env {
   relayRemote: RelayRemote | null
   /**
    * Chrome DevTools Protocol port on 127.0.0.1 so Eva can drive the running app with Playwright.
-   * Live default 9339 for the stable app and 9340 for Relay Dev (Arc 9222, eva-browser 9292,
+   * Live default 9339 for the stable app and 9340 for Relay Dev (Dia 9222, eva-browser 9292,
    * Slack 9333, Chrome 9444); EVAOS_CDP_PORT overrides, 0 turns it off; null in tests. Relay Dev
    * may never take 9339.
    */
@@ -105,7 +105,12 @@ export interface ResolveEnvInput {
   platform?: NodeJS.Platform
 }
 
-const DEFAULT_ARC_CMD = ['bun', '.omp/tools/arc-cookies.ts', '.omp/tools/lib/evaos-arc-sites.txt']
+const DEFAULT_DIA_CMD = [
+  'bun',
+  '.omp/tools/browser-cookies.ts',
+  '.omp/tools/lib/evaos-signed-in-sites.txt',
+  'dia',
+]
 
 export interface HomeConfig {
   root: string
@@ -209,8 +214,8 @@ function findClaude(env: NodeJS.ProcessEnv, homedir: string): string {
   return path.join(homedir, '.local/bin/claude')
 }
 
-function parseArcCmd(raw: string | undefined): string[] | null {
-  if (!raw) return DEFAULT_ARC_CMD
+function parseDiaCmd(raw: string | undefined): string[] | null {
+  if (!raw) return DEFAULT_DIA_CMD
   try {
     const parsed: unknown = JSON.parse(raw)
     if (Array.isArray(parsed) && parsed.every((x) => typeof x === 'string') && parsed.length > 0) {
@@ -219,7 +224,7 @@ function parseArcCmd(raw: string | undefined): string[] | null {
   } catch {
     /* fall through */
   }
-  throw new Error('EVAOS_ARC_EXPORT_CMD must be a JSON array of strings')
+  throw new Error('EVAOS_DIA_EXPORT_CMD must be a JSON array of strings')
 }
 
 /**
@@ -422,7 +427,7 @@ export function resolveEnv(input: ResolveEnvInput): Env {
     configDir,
     legacyConfigDir,
     sessionsDir,
-    arcExportCmd: parseArcCmd(env.EVAOS_ARC_EXPORT_CMD),
+    diaExportCmd: parseDiaCmd(env.EVAOS_DIA_EXPORT_CMD),
     live,
     stable,
     instance: stable ? 'stable' : 'dev',

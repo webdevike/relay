@@ -69,7 +69,7 @@ let meetingApps: [MeetingApp] = [
   MeetingApp(name: "Webex", prefixes: ["com.cisco.webexmeetingsapp", "com.webex.", "Cisco-Systems.Spark"], browser: false),
   MeetingApp(name: "Slack", prefixes: ["com.tinyspeck.slackmacgap"], browser: false),
   MeetingApp(name: "Google Chrome", prefixes: ["com.google.Chrome"], browser: true),
-  MeetingApp(name: "Arc", prefixes: ["company.thebrowser."], browser: true),
+  MeetingApp(name: "Dia", prefixes: ["company.thebrowser.dia"], browser: true),
   MeetingApp(name: "Safari", prefixes: ["com.apple.Safari", "com.apple.WebKit."], browser: true),
   MeetingApp(name: "Microsoft Edge", prefixes: ["com.microsoft.edgemac"], browser: true),
   MeetingApp(name: "Firefox", prefixes: ["org.mozilla.firefox"], browser: true),

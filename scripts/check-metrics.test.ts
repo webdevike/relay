@@ -17,7 +17,7 @@ const good = () => ({
     cdpText: 'hello',
     devtoolsCoexist: true,
     extensionLoaded: true,
-    arcImportCount: 3,
+    diaImportCount: 3,
   },
 })
 

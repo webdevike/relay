@@ -1,4 +1,4 @@
-// Port of apps/evaos/src/panel/browser/history.rs (address bar suggestions), minus Arc sqlite.
+// Port of apps/evaos/src/panel/browser/history.rs (address bar suggestions), minus Dia sqlite.
 
 export interface Visit {
   url: string

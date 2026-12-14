@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
-/** Playwright cookie as printed by Eva's Arc exporter (`.omp/tools/arc-cookies.ts`). */
-export const ArcCookieSchema = z.object({
+/** Playwright cookie as printed by Eva's Dia exporter (`.omp/tools/browser-cookies.ts`). */
+export const DiaCookieSchema = z.object({
   name: z.string().min(1),
   value: z.string(),
   url: z.string().optional(),
@@ -12,7 +12,7 @@ export const ArcCookieSchema = z.object({
   secure: z.boolean().optional(),
   sameSite: z.string().optional(),
 })
-export type ArcCookie = z.output<typeof ArcCookieSchema>
+export type DiaCookie = z.output<typeof DiaCookieSchema>
 
 export interface ElectronCookie {
   url: string
@@ -40,10 +40,10 @@ function sameSite(v: string | undefined): ElectronCookie['sameSite'] {
 }
 
 /**
- * Mirrors Rust `arc_cookie`: host-only cookies carry `url` and keep no `domain` (so `__Host-`
+ * Mirrors Rust `dia_cookie` (apps/evaos logins.rs): host-only cookies carry `url` and keep no `domain` (so `__Host-`
  * cookies are accepted); the rest carry `domain` + `path`. `expires` <= 0 is a session cookie.
  */
-export function toElectronCookie(c: ArcCookie): ElectronCookie | null {
+export function toElectronCookie(c: DiaCookie): ElectronCookie | null {
   let url: string
   let domain: string | undefined
   let path = '/'
@@ -74,17 +74,17 @@ export function toElectronCookie(c: ArcCookie): ElectronCookie | null {
 }
 
 /** Parses exporter stdout. Invalid entries are dropped; non-array JSON throws. */
-export function parseArcExport(stdout: string): ElectronCookie[] {
+export function parseDiaExport(stdout: string): ElectronCookie[] {
   let json: unknown
   try {
     json = JSON.parse(stdout)
   } catch {
-    throw new Error('The Arc export was not JSON')
+    throw new Error('The Dia export was not JSON')
   }
-  if (!Array.isArray(json)) throw new Error('The Arc export was not JSON')
+  if (!Array.isArray(json)) throw new Error('The Dia export was not JSON')
   const out: ElectronCookie[] = []
   for (const item of json) {
-    const p = ArcCookieSchema.safeParse(item)
+    const p = DiaCookieSchema.safeParse(item)
     if (!p.success) continue
     const c = toElectronCookie(p.data)
     if (c) out.push(c)

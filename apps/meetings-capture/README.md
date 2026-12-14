@@ -7,7 +7,7 @@ Microphone grants to Relay. Relay.app's Info.plist carries both reasons
 tap records silence and reports no error.
 
 - **Detection**: Core Audio's process list. A call is a meeting app's process (Teams, Zoom, Webex,
-  Slack) running audio input for 3 s; it ends 15 s after none does. Browsers (Chrome, Arc, Safari,
+  Slack) running audio input for 3 s; it ends 15 s after none does. Browsers (Chrome, Dia, Safari,
   Edge, Firefox) are reported as `browser: true` and Relay asks before recording.
 - **Recording**: a private, unmuted process tap scoped to the app's processes (everything the Mac
   plays except this helper when the app has no audio process; rebuilt when the app starts playing

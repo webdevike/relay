@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { parseArcExport, toElectronCookie } from './arc-cookies'
+import { parseDiaExport, toElectronCookie } from './dia-cookies'
 
-describe('arc cookies', () => {
+describe('dia cookies', () => {
   it('maps the Rust host-only __Host- case with no domain', () => {
     const c = toElectronCookie({
       name: '__Host-user_session_same_site',
@@ -59,7 +59,7 @@ describe('arc cookies', () => {
   })
 
   it('drops invalid entries, keeps neighbours, and rejects non-array JSON', () => {
-    const out = parseArcExport(
+    const out = parseDiaExport(
       JSON.stringify([
         { name: 'broken' },
         { value: 'no name', domain: 'x.com' },
@@ -67,7 +67,7 @@ describe('arc cookies', () => {
       ]),
     )
     expect(out.map((c) => c.name)).toEqual(['ok'])
-    expect(() => parseArcExport('{"a":1}')).toThrow('The Arc export was not JSON')
-    expect(() => parseArcExport('Error: no keychain')).toThrow('The Arc export was not JSON')
+    expect(() => parseDiaExport('{"a":1}')).toThrow('The Dia export was not JSON')
+    expect(() => parseDiaExport('Error: no keychain')).toThrow('The Dia export was not JSON')
   })
 })

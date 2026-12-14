@@ -31,10 +31,11 @@ describe('resolveEnv', () => {
     expect(e.sessionsDir).toBe('/repo/fixtures/agent/sessions/-fixture')
     expect(e.configDir).toBe('/tmp/evaos-electron-dev-42')
     expect(e.live).toBe(false)
-    expect(e.arcExportCmd).toEqual([
+    expect(e.diaExportCmd).toEqual([
       'bun',
-      '.omp/tools/arc-cookies.ts',
-      '.omp/tools/lib/evaos-arc-sites.txt',
+      '.omp/tools/browser-cookies.ts',
+      '.omp/tools/lib/evaos-signed-in-sites.txt',
+      'dia',
     ])
   })
 
@@ -176,19 +177,19 @@ describe('resolveEnv', () => {
     expect(e.legacyConfigDir).toBeNull()
   })
 
-  it('EVAOS_CONFIG_DIR always wins and the arc command can be overridden', () => {
+  it('EVAOS_CONFIG_DIR always wins and the dia command can be overridden', () => {
     const e = resolveEnv(
       base({
-        env: { EVAOS_CONFIG_DIR: '/c', EVAOS_ARC_EXPORT_CMD: '["node","x.js"]', EVAOS_E2E: '1' },
+        env: { EVAOS_CONFIG_DIR: '/c', EVAOS_DIA_EXPORT_CMD: '["node","x.js"]', EVAOS_E2E: '1' },
       }),
     )
     expect(e.configDir).toBe('/c')
-    expect(e.arcExportCmd).toEqual(['node', 'x.js'])
+    expect(e.diaExportCmd).toEqual(['node', 'x.js'])
     expect(e.e2e).toBe(true)
   })
 
-  it('rejects a malformed arc command', () => {
-    expect(() => resolveEnv(base({ env: { EVAOS_ARC_EXPORT_CMD: 'nope' } }))).toThrow(/JSON array/)
+  it('rejects a malformed dia command', () => {
+    expect(() => resolveEnv(base({ env: { EVAOS_DIA_EXPORT_CMD: 'nope' } }))).toThrow(/JSON array/)
   })
 
   it('defaults gate, job-run, clock and photo dir to fakes outside live mode', () => {

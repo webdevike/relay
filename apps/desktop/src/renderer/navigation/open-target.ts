@@ -4,7 +4,7 @@
  * - `here`: in this workspace, in front and focused (a chat of another workspace switches to it).
  * - `background`: in this workspace as a tab that does not come to the front or take focus.
  * - `split`: a new split beside the current pane.
- * - `external`: outside Relay (web links only: Arc).
+ * - `external`: outside Relay (web links only: Dia, else the default browser).
  * - `tab`: a new top-level app tab.
  */
 export type OpenTarget = 'here' | 'background' | 'split' | 'external' | 'tab'

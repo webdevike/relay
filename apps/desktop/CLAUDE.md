@@ -15,7 +15,7 @@ Isaac is asleep. Sessions run headless, one per phase. Never wait for input.
 - Isaac works on this Mac while you run. Never steal focus: every app launch (e2e, proof, smoke, diagnostics, packaged checks) sets `EVAOS_E2E=1` so the app runs as a background accessory app with `showInactive`. Never use `open`, `pnpm dev`, or `pnpm dev:live` to launch a visible app, never call `win.focus()`/`app.focus()` in test paths, and never drive real OS mouse or keyboard events (no `EVAOS_OS_EVENTS=1`, no cliclick/osascript/computer use).
 
 ## Isaac's decisions
-- Browser keeps Bitwarden and Arc login import; do not drop them as anti-features. Prefer real Chrome extensions over reimplementation: load them with `electron-chrome-extensions` + `electron-chrome-web-store` (Bitwarden extension from the Chrome Web Store) in the browser panel's session. If the roadmap omitted this, add it to the browser phase (or insert a decimal phase) before marking browser parity complete.
+- Browser keeps Bitwarden and Dia login import; do not drop them as anti-features. Prefer real Chrome extensions over reimplementation: load them with `electron-chrome-extensions` + `electron-chrome-web-store` (Bitwarden extension from the Chrome Web Store) in the browser panel's session. If the roadmap omitted this, add it to the browser phase (or insert a decimal phase) before marking browser parity complete.
 
 <!-- GSD:project-start source:PROJECT.md -->
 ## Project
@@ -131,7 +131,7 @@ A port of EvaOS, Isaac's desktop app for his AI assistant Eva, from Rust + gpui-
 | yaml | **2.9.1** | `habits.yml`, job frontmatter, meeting/work item YAML | Maintained, YAML 1.2, comment-preserving `Document` API (useful if we ever write YAML back, which we mostly do not). | HIGH |
 | Frontmatter | hand-rolled 15-line splitter + `yaml` | `workspaces/<id>.md`, `jobs/<name>/job.md` | **Not `gray-matter` 4.0.3** (last release 2019, bundles old js-yaml 3, eval-capable JS front matter engines). Split on a leading `---\n...\n---`, parse with `yaml`, validate with Zod. | HIGH |
 | Todos/journal parsing | plain line parsers in `packages/core` | `memory/todos.md`, `memory/journal.md` | These are line-oriented conventions, not CommonMark; a markdown AST adds nothing and makes "append a correctly numbered row after the last open row" harder. Unit-test heavily against fixtures copied (read-only) from the Eva checkout. | HIGH |
-| node:sqlite | built into Electron 44 (Node 24.21) | Read Arc browser history (and any other read-only DB) | **Prefer over better-sqlite3.** `require('node:sqlite')` is Stability 1.2 (release candidate since Node 24.15), needs no flag, supports `new DatabaseSync(path, { readOnly: true })`, and requires **no native rebuild or asarUnpack**. Arc keeps its `History` DB locked/WAL-active, so **copy the file (plus `-wal`/`-shm`) to a temp dir and open the copy read-only**. Verify node:sqlite is exposed inside Electron's main process in a 5-minute spike (expected yes, it is Node's own module). | MEDIUM |
+| node:sqlite | built into Electron 44 (Node 24.21) | Read Dia browser history (and any other read-only DB) | **Prefer over better-sqlite3.** `require('node:sqlite')` is Stability 1.2 (release candidate since Node 24.15), needs no flag, supports `new DatabaseSync(path, { readOnly: true })`, and requires **no native rebuild or asarUnpack**. Chromium browsers (Dia) keep the `History` DB locked/WAL-active, so **copy the file (plus `-wal`/`-shm`) to a temp dir and open the copy read-only**. Verify node:sqlite is exposed inside Electron's main process in a 5-minute spike (expected yes, it is Node's own module). | MEDIUM |
 | better-sqlite3 | 13.0.3 (fallback) | Same | Only if `node:sqlite` fails inside Electron. Needs `@electron/rebuild`, `asarUnpack`, and `engines node >=22`. | MEDIUM |
 | write safety | `node:fs` + temp-file-then-rename | job.md, todos, layout.json, inbox.jsonl | Atomic write helper in one shared module; append via `fs.appendFile` for `inbox.jsonl`. Do **not** add `electron-store` 12.0.0: layout/chat state have fixed file names and shapes defined by the Rust app. | HIGH |
 ### Process management and logging
@@ -203,7 +203,7 @@ A port of EvaOS, Isaac's desktop app for his AI assistant Eva, from Rust + gpui-
 - Electron Forge Vite plugin docs https://www.electronforge.io/config/plugins/vite (experimental status) via search; MEDIUM.
 - node-pty 1.1.0 tarball inspected locally (`prebuilds/darwin-arm64/pty.node`, `spawn-helper`). HIGH.
 - Relay conventions: `/Users/ike/Eva/work/relay/package.json`, `pnpm-workspace.yaml`. HIGH.
-- Training-knowledge-only (flagged LOW/MEDIUM inline): virtua chat ergonomics, DevTools+CDP coexistence, Playwright visibility of WebContentsView, Streamdown/remend internals, Arc DB locking behaviour.
+- Training-knowledge-only (flagged LOW/MEDIUM inline): virtua chat ergonomics, DevTools+CDP coexistence, Playwright visibility of WebContentsView, Streamdown/remend internals, Chromium (Dia) DB locking behaviour.
 <!-- GSD:stack-end -->
 
 <!-- GSD:conventions-start source:CONVENTIONS.md -->

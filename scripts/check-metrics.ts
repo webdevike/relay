@@ -35,7 +35,7 @@ export function checkMetrics(m: Json): string[] {
   need('browser.cdpText', (v) => typeof v === 'string' && v.length > 0, 'non-empty string')
   need('browser.devtoolsCoexist', (v) => v === true, '=== true')
   need('browser.extensionLoaded', (v) => v === true, '=== true')
-  need('browser.arcImportCount', (v) => num(v) && (v as number) >= 1, '>= 1')
+  need('browser.diaImportCount', (v) => num(v) && (v as number) >= 1, '>= 1')
   need('display.hz', (v) => num(v) && (v as number) > 0, '> 0')
   return problems
 }

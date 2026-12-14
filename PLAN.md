@@ -121,7 +121,7 @@ too, so "WER vs MT" is agreement with today's engine, not accuracy against a hum
   on quit. A separate helper rather than code in Assist: a crash or hang in one cannot take the other down, and
   capture never shares a process with Assist's voice engine (the VPIO finding).
 - Detection loop (1 s): Core Audio process list as above. Start when a meeting app's process runs input for 3 s;
-  end when none has for 15 s (MT's `endGrace`). Browser calls (Chrome/Arc/Safari helpers holding the mic) are asked,
+  end when none has for 15 s (MT's `endGrace`). Browser calls (Chrome/Dia/Safari helpers holding the mic) are asked,
   not recorded: a desktop notification "Record this call?" (MT parity). Title: the meeting app's front window title
   through `CGWindowListCopyWindowInfo` (titles need Screen Recording, which Relay is granted for Assist; no
   Accessibility); the calendar lookup names it later anyway.
