@@ -27,8 +27,12 @@ if (!result.success) {
 }
 const [bundle] = result.outputs;
 if (bundle === undefined) throw new Error("Bun.build produced no output");
-// Inlined in a <script> element: nothing may close it early.
-const js = (await bundle.text()).replaceAll("</script", "<\\/script");
+// Inlined in a <script> element: nothing may close it early. Pure ASCII (every other character
+// as a \u escape, the same code), so Hermes keeps the string at one byte a character in the
+// phone's bundle instead of two.
+const js = (await bundle.text())
+  .replaceAll("</script", "<\\/script")
+  .replace(/[\u0080-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 const out = join(here, "generated", "mermaid.ts");
 writeFileSync(
   out,
