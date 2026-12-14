@@ -8,13 +8,16 @@
     "./theme": "./src/theme.ts",
     "./theme-components.css": "./src/theme-components.css",
     "./frame": "./src/frame.ts",
+    "./mermaid": "./src/mermaid.ts",
+    "./mermaid-frame": "./src/mermaid-frame.ts",
     "./proto": "./src/proto.ts",
     "./check": "./src/check.ts",
     "./systems": "./src/systems/index.ts"
   },
   "scripts": {
     "build": "bun build.ts",
-    "lint": "eslint src test build.ts",
+    "build:mermaid": "bun build-mermaid.ts",
+    "lint": "eslint src test build.ts build-mermaid.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run"
   },
@@ -27,6 +30,7 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "jsdom": "^26",
+    "mermaid": "12.3.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "recharts": "3.10.1",

@@ -42,7 +42,8 @@ import {
 
 type ViewChange = (view: View, natural: Size, stage: Size) => View
 
-function LightboxButton({
+/** A toolbar button of a full-window viewer (the board lightbox, the chat's diagram viewer). */
+export function LightboxButton({
   label,
   testid,
   onClick,

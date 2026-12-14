@@ -10,6 +10,8 @@
  *   variables (`--fg`, `--muted`, `--accent`, ...).
  * - ```mantine-widget: `mantineFrameDocument`, the agent's JSX evaluated by the bundled Mantine
  *   runtime (`runtime/index.tsx`) with the shared theme (`theme.ts`).
+ * - ```mermaid on the phone: `mermaid-frame.ts`, the bundled Mermaid drawing the fence (posts the
+ *   SVG back as `diagram`), or that SVG again without Mermaid.
  * - a canvas `proto` node: `proto.ts`, built from the pieces exported here.
  */
 import { WIDGET_RUNTIME_CSS, WIDGET_RUNTIME_JS } from "../generated/bundle";
@@ -51,7 +53,13 @@ export type FrameMessage =
   | { type: "content"; w: number; h: number }
   /** Revision `rev` drew and `units` elements of it are streaming in, the last one in `ms` from
    * now (0 without motion). Sent only when something arrives. */
-  | { type: "reveal"; rev: number; units: number; ms: number };
+  | { type: "reveal"; rev: number; units: number; ms: number }
+  /** A Mermaid page's drawing (`mermaid-frame.ts`): the SVG, or why the source did not draw. */
+  | { type: "diagram"; ok: true; svg: string }
+  | { type: "diagram"; ok: false; error: string };
+
+/** Longest SVG a Mermaid page may post back. */
+const MAX_DIAGRAM_SVG = 4_000_000;
 
 /** An assistant registry id (`relay.reply`'s `agent`). */
 const AGENT_ID = /^[a-z][a-z0-9-]{0,63}$/;
@@ -93,7 +101,7 @@ export function head(csp: string): string {
  * itself would narrow the page, shrink width-driven content (an AspectRatio, a `w="100%"` image),
  * change the height the page reports, and settle with a stray scrollbar. Wheel and touch still scroll.
  */
-const CHROME_STYLE = `html, body { background: transparent !important; -webkit-text-size-adjust: 100%; scrollbar-width: none; }
+export const CHROME_STYLE = `html, body { background: transparent !important; -webkit-text-size-adjust: 100%; scrollbar-width: none; }
 ::-webkit-scrollbar { display: none; }
 body {
   margin: 0; padding: 0; display: flow-root;
@@ -103,7 +111,7 @@ body {
 input, textarea, [contenteditable] { -webkit-user-select: text; user-select: text; }
 img, svg, canvas, video { max-width: 100%; }`;
 
-function paletteStyle(theme: FrameTheme): string {
+export function paletteStyle(theme: FrameTheme): string {
   const { colors, font, radius } = theme;
   return `:root {
   color-scheme: ${theme.dark ? "dark" : "light"};
@@ -320,6 +328,18 @@ export function parseFrameMessage(data: unknown): FrameMessage | null {
       h >= 0
       ? { type: "content", w, h }
       : null;
+  }
+  if (message["type"] === "diagram") {
+    const { svg, error } = message;
+    if (message["ok"] === true)
+      return typeof svg === "string" && svg.startsWith("<svg") && svg.length <= MAX_DIAGRAM_SVG
+        ? { type: "diagram", ok: true, svg }
+        : null;
+    return {
+      type: "diagram",
+      ok: false,
+      error: typeof error === "string" ? error.slice(0, 2000) : "",
+    };
   }
   if (message["type"] === "reveal") {
     const { rev, units, ms } = message;

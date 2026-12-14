@@ -51,6 +51,9 @@ export type Block =
   /** A ```mantine-widget fence: agent-written JSX drawn with Mantine in a sandboxed web view
    * (MantineWidget). `partial` while the fence is still open; it renders only once closed. */
   | { kind: "mantine"; code: string; partial: boolean }
+  /** A ```mermaid fence: a diagram drawn by the bundled Mermaid in a sandboxed web view
+   * (MermaidDiagram). `partial` while the fence is still open; it shows as code until closed. */
+  | { kind: "mermaid"; code: string; partial: boolean }
   | ({ kind: "image" } & MessageImage)
   | { kind: "hr" };
 
@@ -292,8 +295,14 @@ export function topLevelImages(text: string): { images: MessageImage[]; hasBody:
   return { images, hasBody };
 }
 
-/** Fences drawn as widgets (```ui, ```openui, ```html-widget, ```mantine-widget). */
-const WIDGET_FENCES: Record<string, true> = { ui: true, openui: true, "html-widget": true, "mantine-widget": true };
+/** Fences drawn as widgets (```ui, ```openui, ```html-widget, ```mantine-widget, ```mermaid). */
+const WIDGET_FENCES: Record<string, true> = {
+  ui: true,
+  openui: true,
+  "html-widget": true,
+  "mantine-widget": true,
+  mermaid: true,
+};
 
 /** One bubble's worth of a message: prose for a text bubble, or one widget fence for a full-width card. */
 export interface BubbleSegment {
@@ -387,6 +396,10 @@ function parseLines(lines: string[], allowWidgets: boolean): Block[] {
       }
       if (allowWidgets && lang === "mantine-widget") {
         blocks.push({ kind: "mantine", code, partial: !closed });
+        continue;
+      }
+      if (allowWidgets && lang === "mermaid") {
+        blocks.push({ kind: "mermaid", code, partial: !closed });
         continue;
       }
       const spec = allowWidgets && lang === "ui" ? parseWidget(code) : null;
@@ -602,6 +615,8 @@ function blockPreview(block: Block): string {
       return block.header.map(inlinePreview).filter((cell) => cell !== "").join(" ");
     case "code":
       return "Code";
+    case "mermaid":
+      return "Diagram";
     case "widget":
     case "openui":
     case "html":

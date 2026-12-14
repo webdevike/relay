@@ -4,9 +4,10 @@ description: >
   Render native widgets (chart, stat, ticket carousel, table, before/after slider, audio, 3D
   model, PR, recipe, gallery, compositions) in the Relay phone and Relay desktop chat by emitting
   a ```openui fenced block written in OpenUI Lang, or a bespoke interactive tool with real Mantine
-  components (```mantine-widget JSX) or raw HTML (```html-widget). Use when a reply is better seen
-  than read: bar/line charts, headline metrics, swipeable ticket summaries, visual proof, clips to
-  hear, choices to tap, a small custom tool. Relay parses and renders the block; anywhere else it
+  components (```mantine-widget JSX) or raw HTML (```html-widget), and diagrams (```mermaid). Use
+  when a reply is better seen than read: bar/line charts, headline metrics, swipeable ticket
+  summaries, visual proof, clips to hear, choices to tap, a small custom tool, a flow, sequence,
+  state machine or data model. Relay parses and renders the block; anywhere else it
   degrades to a code block, so it is always safe to emit.
 ---
 
@@ -295,6 +296,33 @@ The body is an HTML fragment (markup, `<style>`, inline `<script>`) placed in th
 
 Where they render: Relay phone (TestFlight build 11+, both fences; JS updates arrive over the air) and Relay desktop (evaos-electron main 402ba81+, installed in ~/Applications/Relay.app). EvaOS native shows them as code. Source: `~/Eva/work/relay/packages/widget-runtime` (`src/frame.ts` pages, `src/runtime/` Mantine runtime, `src/theme.ts` the one theme shared with the desktop app; rebuild the bundle with `pnpm -C packages/widget-runtime build`).
 
+## Diagrams: ```mermaid
+
+A flow, sequence, state machine or data model reads better drawn: write a ```mermaid fence. Relay desktop and the phone draw it in Relay's own palette and font (light and dark), fit to the chat column (wide or tall diagrams scale down); a tap or click opens it full size with zoom and pan. It draws once the fence closes (code while it streams), offline on both. Source Mermaid cannot parse shows as the code block with a quiet "Diagram couldn't render" line, so check the syntax.
+
+- Kinds that render well: `flowchart` (`TD` or `LR`), `sequenceDiagram`, `stateDiagram-v2`, `erDiagram`; class diagrams work too.
+- One statement per line: one node, edge, message or transition per line, no `;` chains.
+- Short labels (a few words); quote labels with punctuation: `A["Fence closed?"]`. Edge labels `A -->|yes| B`.
+- No styling (`style`, `classDef`, `%%{init}%%`, colors): Relay's theme draws it. No `click` links (disabled).
+- Keep it small: about 15 nodes or 10 messages. Split a bigger picture into two diagrams.
+
+```mermaid
+flowchart LR
+  A[Reply streams] --> B{Fence closed?}
+  B -->|no| C[Show source]
+  B -->|yes| D[Draw diagram]
+  D --> E[Tap: full size]
+```
+
+```mermaid
+sequenceDiagram
+  participant P as Phone
+  participant H as Relay Host
+  P->>H: assistant.turn
+  H-->>P: reply with diagram
+  Note over P,H: drawn offline on both
+```
+
 ## Links that open in their native app: `[label](url "app")`
 
 A web link in a message opens Relay's way by default (on the phone a GitHub PR, Linear issue or Slack message opens in Reviews). When Isaac should land in the native app instead (the GitHub app for a PR, issue, commit or file), give that one link the markdown title `"app"`: `[PR #12](https://github.com/o/r/pull/12 "app")`. The phone hands it to iOS, so a universal link opens its app and anything else Safari; Relay desktop ignores the title and opens the link by its own link rules. Chat markdown only (not widget `url`s), http(s) only; Isaac can do the same for any link by holding it and choosing Open in App.
@@ -362,4 +390,5 @@ Adding, renaming or removing a widget also updates its one-line WHEN rule in `~/
 ## When not to use
 
 - Prose answers, code, or a few rows of mixed text: use Markdown (tables, lists).
+- A diagram whose order is a plain list of steps: a numbered list reads faster.
 - Never put numbers you did not compute or were not given into a widget; it must reflect real data.

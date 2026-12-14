@@ -16,6 +16,7 @@ import { Text } from "@/ui/Text";
 import { CodeBlock } from "./CodeBlock";
 import { MarkdownImages } from "./MarkdownImages";
 import { HtmlWidget } from "./HtmlWidget";
+import { MermaidDiagram } from "./MermaidDiagram";
 import { type Align, type Block, type Inline, type MessageImage, parseBlocks } from "./markdown";
 import { openUIView, syncOpenUIRuntime } from "./openui";
 import { OpenUIRuntimeContext } from "./OpenUIRuntime";
@@ -219,6 +220,13 @@ function BlockView({
           fontSize={body.fontSize}
           lineHeight={body.lineHeight}
         />
+      );
+    case "mermaid":
+      // While the fence streams it reads as its source; the diagram draws once it closes.
+      return block.partial ? (
+        <CodeBlock code={block.code} lang="mermaid" />
+      ) : (
+        <MermaidDiagram code={block.code} fontSize={body.fontSize} lineHeight={body.lineHeight} />
       );
     case "image":
       return <MessageImages images={[{ src: block.src, alt: block.alt }]} />;

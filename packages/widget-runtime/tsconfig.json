@@ -16,5 +16,5 @@
       "react-dom/*": ["./node_modules/@types/react-dom/*"]
     }
   },
-  "include": ["src", "test", "generated", "build.ts"]
+  "include": ["src", "test", "generated", "build.ts", "build-mermaid.ts"]
 }

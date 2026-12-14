@@ -7,6 +7,7 @@ import ReactMarkdown, {
 } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { CodeBlock } from './CodeBlock'
+import { MermaidDiagram } from './MermaidDiagram'
 import { openTargetOf } from '../../navigation/open-target'
 import { openLink } from '../../navigation/open-link'
 import { OpenUIBlock, WidgetBlock } from '../widgets/Widget'
@@ -114,6 +115,13 @@ function Pre({ node }: ExtraProps) {
       <WidgetFrame runtime={lang === 'mantine-widget' ? 'mantine' : 'html'} code={code} />
     ) : (
       <WidgetFramePending />
+    )
+  // A diagram draws once its fence closes; while it streams it reads as its source.
+  if (lang === 'mermaid')
+    return fenceClosed(node, source) ? (
+      <MermaidDiagram code={code} />
+    ) : (
+      <CodeBlock lang="mermaid" code={code} />
     )
   return <CodeBlock lang={lang} code={code} />
 }

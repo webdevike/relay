@@ -16,7 +16,9 @@
 .eva-md ol,
 .eva-md blockquote,
 .eva-md .eva-md-table,
-.eva-md .eva-codeblock {
+.eva-md .eva-codeblock,
+.eva-md .eva-diagram,
+.eva-md .eva-diagram-failed {
   margin: 0 0 var(--eva-space-native-xs);
 }
 .eva-md h1,
@@ -320,4 +322,82 @@
 }
 .eva-md a.eva-md-applink:hover {
   background: var(--mantine-primary-color-light-hover);
+}
+
+/* A ```mermaid fence (MermaidDiagram.tsx): the diagram in a quiet hairline frame, fit to the
+   column and never taller than 600px; a click opens it full window (DiagramViewer.tsx). */
+.eva-diagram {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: var(--mantine-spacing-md);
+  border: 1px solid var(--eva-border);
+  border-radius: var(--eva-radius);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: initial;
+  cursor: zoom-in;
+}
+.eva-diagram[data-state='loading'] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 160px;
+  cursor: default;
+  font-size: var(--eva-fz-caption);
+  color: var(--eva-text-dim);
+}
+.eva-diagram:focus-visible {
+  outline: 2px solid var(--eva-c-ring);
+  outline-offset: -2px;
+}
+.eva-diagram-svg {
+  display: flex;
+  justify-content: center;
+}
+.eva-diagram-svg svg {
+  display: block;
+  max-width: 100%;
+  max-height: 600px;
+  height: auto;
+}
+.eva-diagram-expand {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--eva-radius-sm);
+  color: var(--eva-text-dim);
+  opacity: 0;
+  transition: opacity 120ms;
+}
+.eva-diagram:hover .eva-diagram-expand,
+.eva-diagram:focus-visible .eva-diagram-expand {
+  opacity: 1;
+}
+.eva-diagram-note {
+  margin-top: calc(var(--mantine-spacing-xs) / 2);
+  font-size: var(--eva-fz-caption);
+  color: var(--eva-text-dim);
+}
+.eva-diagram-stage {
+  outline: none;
+}
+.eva-diagram-full {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  pointer-events: none;
+}
+.eva-diagram-full svg {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
 }
