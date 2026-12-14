@@ -225,6 +225,7 @@ export function AvatarWidget({ spec }: { spec: AvatarSpec }) {
 }
 
 export function TimelineWidget({ spec }: { spec: TimelineSpec }) {
+  const active = spec.items.reduce((last, item, i) => (item.tone === undefined ? last : i), -1);
   return (
     <View>
       {spec.items.map((item, i) => (
@@ -233,7 +234,9 @@ export function TimelineWidget({ spec }: { spec: TimelineSpec }) {
           title={item.title}
           time={item.time}
           text={item.text}
-          color={item.tone === undefined ? "textFaint" : toneColor[item.tone]}
+          color={item.tone === undefined ? undefined : toneColor[item.tone]}
+          active={i <= active}
+          lineActive={i < active}
           last={i === spec.items.length - 1}
         />
       ))}
