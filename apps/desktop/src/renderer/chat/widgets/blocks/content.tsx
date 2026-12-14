@@ -317,32 +317,23 @@ export function AvatarBlock({ spec }: { spec: AvatarSpec }) {
   )
 }
 
-/** Moments down a hairline; a toned moment fills its bullet in that tone. */
+/**
+ * Stock Mantine Timeline (the docs demo): the line fills through the last toned moment, a toned
+ * bullet takes its tone, and each moment is title, dimmed text, then its time.
+ */
 export function TimelineBlock({ spec }: { spec: TimelineSpec }) {
   const color = useToneColor()
   return (
     <Timeline
-      active={-1}
-      bulletSize={12}
-      lineWidth={1}
+      active={spec.items.findLastIndex((item) => item.tone !== undefined)}
+      lineWidth={2}
       className="eva-wb-timeline"
       data-testid="widget-timeline"
     >
       {spec.items.map((item, i) => (
         <Timeline.Item
           key={i}
-          title={
-            <Group justify="space-between" gap="sm" wrap="nowrap">
-              <Text size="sm" fw={500}>
-                {item.title}
-              </Text>
-              {item.time !== undefined ? (
-                <Text size="xs" c="dimmed" className="eva-wb-num">
-                  {item.time}
-                </Text>
-              ) : null}
-            </Group>
-          }
+          title={item.title}
           styles={
             item.tone !== undefined
               ? {
@@ -358,6 +349,11 @@ export function TimelineBlock({ spec }: { spec: TimelineSpec }) {
           {item.text !== undefined ? (
             <Text size="sm" c="dimmed">
               {item.text}
+            </Text>
+          ) : null}
+          {item.time !== undefined ? (
+            <Text size="xs" c="dimmed" mt={4} className="eva-wb-num">
+              {item.time}
             </Text>
           ) : null}
         </Timeline.Item>
