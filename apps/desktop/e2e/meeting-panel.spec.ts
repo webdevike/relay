@@ -185,7 +185,7 @@ test('the Meeting panel: Now, a transcript that follows, key moments, one Ask me
   shell,
 }) => {
   await shell.locator(sel('nav-assistants')).click()
-  await shell.locator(sel('sidebar-agent-astra')).click()
+  await shell.locator(sel('rail-agent-astra')).click()
   await shell.locator(sel('meeting-card')).click()
   const tab = shell.locator(sel('meeting-tab'))
   const view = tab.locator(sel('meeting-tab-view'))
@@ -367,7 +367,7 @@ test('proof: key moments and the shared screen from e2e/fixtures/meeting-proof',
   host.meetingRecording({ ...recording, share: 'sharing' })
 
   await shell.locator(sel('nav-assistants')).click()
-  await shell.locator(sel('sidebar-agent-astra')).click()
+  await shell.locator(sel('rail-agent-astra')).click()
   await shell.locator(sel('meeting-card')).click()
   const tab = shell.locator(sel('meeting-tab'))
   const moments = tab.locator(sel('meeting-now')).locator(sel('meeting-moment'))

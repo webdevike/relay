@@ -1,7 +1,7 @@
 import { notifications } from '@mantine/notifications'
 import { useStore } from 'zustand'
 import { createStore } from 'zustand/vanilla'
-import { SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN, fitSidebar } from '@evaos/shell-core'
+import { RAIL_W, SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN, fitSidebar } from '@evaos/shell-core'
 import { invoke } from '../ipc'
 import { registerAction } from '../hotkeys/router'
 import { applySavedLayout, tilingStore } from '../tiling/tiling-store'
@@ -15,6 +15,7 @@ export type SidebarState = 'open' | 'hidden' | 'folded'
 
 /** The sidebar column. The panes beside it live in the tiling store. */
 export interface LayoutState {
+  /** The width the sidebar and the panes share: the window's, less the assistant rail. */
   windowWidth: number
   /** Preferred width persisted to layout.json, never overwritten by window fitting. */
   sidebarWidth: number
@@ -41,7 +42,7 @@ function derive(b: Base): Pick<LayoutState, 'sidebarPx' | 'state'> {
 
 function initial(): LayoutState {
   const base: Base = {
-    windowWidth: typeof window === 'undefined' ? 1280 : window.innerWidth,
+    windowWidth: typeof window === 'undefined' ? 1280 : window.innerWidth - RAIL_W,
     sidebarWidth: SIDEBAR_DEFAULT,
     sidebarWanted: true,
     contentMin: tilingStore.getState().contentMin,

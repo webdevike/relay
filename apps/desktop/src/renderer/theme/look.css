@@ -272,15 +272,19 @@ html[data-eva-motion='off'] :is(.relay-backdrop-art, .relay-backdrop-dim) {
 
   /* Panels as Relay has them, over a background: the sidebar a panel inset from top and bottom,
      drawn by its fill alone (its inner edge is the pane's own line). */
-  :scope[data-look-backdrop]:not([data-look-panels]) .eva-sidebar-inner {
+  :scope[data-look-backdrop]:not([data-look-panels]) :is(.eva-sidebar-inner, .eva-rail-inner) {
     height: calc(100% - var(--eva-gap) * 2);
     margin-top: var(--eva-gap);
     border-radius: 0 var(--eva-card-radius) var(--eva-card-radius) 0;
   }
+  /* The rail and an open sidebar are one panel, parted by the rail's line. */
+  :scope[data-look-backdrop][data-sidebar-state='open']:not([data-look-panels]) .eva-rail-inner {
+    border-radius: 0;
+  }
   /* Without a gap beside the sidebar its grip sits on the sidebar's edge, not over the pane's
      controls (a glass pane is a stacking context, so the grip would cover them). */
   :scope[data-look-surface]:not([data-look-panels='floating']) .eva-grip-sidebar {
-    left: calc(var(--eva-sidebar-w) - var(--eva-gap));
+    left: calc(var(--eva-rail-w) + var(--eva-sidebar-w) - var(--eva-gap));
   }
 
   /*
@@ -291,6 +295,20 @@ html[data-eva-motion='off'] :is(.relay-backdrop-art, .relay-backdrop-dim) {
    */
   :scope[data-look-panels='floating'] .eva-sidebar {
     background: transparent;
+  }
+  /* The rail a card of its own beside the sidebar's, on the same lines. */
+  :scope[data-look-panels='floating'] .eva-rail-inner {
+    --eva-sidebar-top: var(--mantine-spacing-sm);
+    --eva-rail-bg: var(--relay-sidebar, var(--eva-c-background));
+    width: calc(100% - var(--eva-gap));
+    height: calc(100% - var(--eva-tab-strip-h) - var(--eva-footer-h) - var(--eva-gap));
+    top: var(--eva-tab-strip-h);
+    margin-left: var(--eva-gap);
+    border: 1px solid var(--relay-panel-border, var(--eva-c-border));
+    border-radius: var(--eva-card-radius);
+  }
+  :scope[data-look-panels='floating'] .eva-rail-heads {
+    border-bottom-width: 0;
   }
   :scope[data-look-panels='floating'] .eva-sidebar-inner {
     --eva-sidebar-top: var(--mantine-spacing-sm);
@@ -310,7 +328,7 @@ html[data-eva-motion='off'] :is(.relay-backdrop-art, .relay-backdrop-dim) {
     margin-bottom: var(--eva-gap);
   }
   :scope[data-look-panels='floating'] .eva-grip-sidebar {
-    left: var(--eva-sidebar-w);
+    left: calc(var(--eva-rail-w) + var(--eva-sidebar-w));
   }
   /* A floating card holds no inner lines of its own: the Pinned rows part by their spacing, and
      the narrow Files explorer stands alone in its pane (above). */
@@ -361,6 +379,15 @@ html[data-eva-motion='off'] :is(.relay-backdrop-art, .relay-backdrop-dim) {
     top: var(--eva-tab-strip-h);
     border: 0;
     border-radius: 0;
+  }
+  /* The rail spans the same height, its line the edge it shares with the sidebar or the sheet. */
+  :scope[data-look-panels='docked'] .eva-rail-inner {
+    --eva-sidebar-top: var(--mantine-spacing-sm);
+    height: calc(100% - var(--eva-tab-strip-h) - var(--eva-footer-h));
+    top: var(--eva-tab-strip-h);
+  }
+  :scope[data-look-panels='docked'] .eva-rail-heads {
+    border-bottom-width: 0;
   }
   /* The sheet is a clear tint, unblurred, so the art shows sharp; what the words still need comes
      from the chat's blurred column (below), the tool panes' own glass and the footer's scrim. */

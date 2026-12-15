@@ -113,7 +113,7 @@ test('S3 a guest joins, answers as a guest bubble, leaves, and its errand is one
   })
   await resize(app, 1280, 900)
   await shell.getByTestId('nav-assistants').click()
-  await shell.getByTestId('sidebar-agent-nova').click()
+  await shell.getByTestId('rail-agent-nova').click()
   const log = shell.locator(LOG)
   await expect(log.locator(sel('guest-line'))).toContainText('Penny joined the chat')
   // Isaac's "@Penny ..." is the room's chip in his bubble, the rest plain text.

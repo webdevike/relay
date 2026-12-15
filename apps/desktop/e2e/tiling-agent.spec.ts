@@ -113,7 +113,7 @@ test("Nova's thread tab, dragged onto its pane's edge, splits into a pane that i
   rendererErrors,
 }) => {
   await shell.locator(sel('nav-assistants')).click()
-  await shell.locator(sel('sidebar-agent-nova')).click()
+  await shell.locator(sel('rail-agent-nova')).click()
   // A second app tab of Nova's workspace (a session she owns opens beside her thread), so the
   // pane the thread leaves keeps one; then Nova's thread in front again.
   await shell.evaluate(

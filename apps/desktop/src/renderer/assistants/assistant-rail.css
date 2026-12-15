@@ -1,0 +1,186 @@
+/*
+ * The assistant rail (AssistantRail.tsx): a fixed column at the window's left edge, left of the
+ * sidebar, running down over the footer strip as the sidebar does. Its fill and blur are the
+ * sidebar's (--relay-sidebar over a background); theme/look.css gives it the sidebar's panel shape
+ * under each look. Static: no hover states, nothing slides or folds.
+ */
+.eva-rail {
+  flex: none;
+  position: relative;
+  z-index: 1;
+  align-self: flex-start;
+  box-sizing: border-box;
+  width: var(--eva-rail-w);
+  height: calc(100% + var(--eva-footer-h));
+  -webkit-app-region: drag;
+}
+.eva-rail-inner {
+  /* Clears the traffic lights, as the sidebar's own top does. */
+  --eva-sidebar-top: 34px;
+  /* What a head's dot and count ring themselves with, so they read as cut out of the rail. */
+  --eva-rail-bg: var(--relay-sidebar, var(--eva-chrome));
+  position: relative;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  overflow: clip;
+  background: var(--eva-rail-bg);
+  backdrop-filter: var(--relay-sidebar-filter, none);
+  border-right: 1px solid var(--relay-panel-border, var(--eva-c-border));
+}
+html[data-platform='linux'] .eva-rail-inner {
+  --eva-sidebar-top: 10px;
+}
+.eva-rail-heads {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  height: 100%;
+  box-sizing: border-box;
+  /* Room for the first head's ring and count; the last clears the footer strip. Insets are
+     transparent borders, outside the scrolling heads (spacing lint covers padding). */
+  padding: calc(var(--mantine-spacing-xs) / 2) 0;
+  border-top: var(--eva-sidebar-top) solid transparent;
+  border-bottom: var(--eva-footer-h) solid transparent;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.eva-rail-head {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+.eva-rail-head:focus-visible {
+  outline: none;
+}
+/* The one in front: a pill on the rail's edge and a ring around its face. */
+.eva-rail-head[aria-current]::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 4px;
+  height: 28px;
+  transform: translateY(-50%);
+  border-radius: 0 4px 4px 0;
+  background: var(--eva-nav-active-fg);
+}
+.eva-rail-face {
+  position: relative;
+  display: inline-flex;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+}
+.eva-rail-face > .eva-pm {
+  width: 100%;
+  height: 100%;
+}
+/* Round at every radius setting (Mantine's xl radius is smaller than half of 40px on some). */
+.eva-rail-face .eva-as-avatar {
+  border-radius: 50%;
+}
+.eva-rail-head[aria-current] .eva-rail-face {
+  outline: 2px solid var(--eva-nav-active-fg);
+  outline-offset: 2px;
+}
+.eva-rail-head:focus-visible .eva-rail-face {
+  outline: 2px solid var(--eva-c-ring);
+  outline-offset: 2px;
+}
+/* Status, bottom right: the chat list's colours for working and ready (chat-list.css). */
+.eva-rail-status {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 12px;
+  height: 12px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--eva-rail-bg);
+}
+.eva-rail-status[data-status='working'] {
+  background: color-mix(in srgb, var(--mantine-color-blue-text) 55%, var(--mantine-color-text));
+}
+.eva-rail-status[data-status='ready'] {
+  background: color-mix(in srgb, var(--eva-c-success) 55%, var(--mantine-color-text));
+}
+.eva-rail-status[data-status='needs-you'] {
+  background: color-mix(in srgb, var(--eva-chart-3) 55%, var(--mantine-color-text));
+}
+.eva-rail-status[data-status='warn'] {
+  background: color-mix(in srgb, var(--eva-c-warning) 55%, var(--mantine-color-text));
+}
+.eva-rail-status[data-status='danger'] {
+  background: color-mix(in srgb, var(--eva-c-danger) 55%, var(--mantine-color-text));
+}
+/* Unread, top right: the sidebar's grey count (sidebar.css .eva-sb-count) on an opaque base. */
+.eva-rail-count {
+  position: absolute;
+  top: -4px;
+  right: -6px;
+  min-width: 16px;
+  height: 16px;
+  box-sizing: border-box;
+  padding: 0 calc(var(--mantine-spacing-xs) / 2);
+  border-radius: var(--eva-radius-sm);
+  background: linear-gradient(var(--eva-hover), var(--eva-hover)) var(--eva-c-popover-background);
+  box-shadow: 0 0 0 2px var(--eva-rail-bg);
+  color: var(--eva-chrome-text);
+  font-size: var(--eva-fz-caption);
+  font-weight: var(--eva-fw-regular);
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+  text-align: center;
+}
+/* The quiet workspace dot (agent/workspace-dot.css) in the count's place. */
+.eva-rail-ws {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--eva-accent);
+  box-shadow: 0 0 0 2px var(--eva-rail-bg);
+}
+
+.eva-rail-menu-anchor {
+  position: fixed;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+.eva-rail-menu-trouble {
+  display: flex;
+  gap: var(--mantine-spacing-xs);
+  padding: var(--mantine-spacing-xs);
+  font-size: var(--mantine-font-size-xs);
+  color: var(--eva-c-muted-foreground);
+}
+.eva-rail-menu-trouble > svg {
+  flex: none;
+  margin-top: calc(var(--mantine-spacing-xs) / 5);
+  color: var(--eva-c-danger);
+}
+.eva-rail-menu-trouble[data-tone='warn'] > svg {
+  color: var(--eva-c-warning);
+}
+.eva-rail-menu-trouble strong {
+  color: var(--eva-c-foreground);
+  font-weight: var(--eva-fw-medium);
+}
+.eva-rail-menu-kbd {
+  font-size: var(--mantine-font-size-xs);
+  color: var(--eva-c-muted-foreground);
+}

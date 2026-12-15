@@ -163,21 +163,21 @@ test('each assistant keeps its own panes; an agent opens into its own workspace 
   const away = await layout(configDir, 'agent:astra')
   expect(away).toMatchObject({ shown: false })
   expect(JSON.stringify(away.root)).toContain('view:page:test-bench')
-  // A quiet dot on Astra's sidebar row, none on Nova's.
+  // A quiet dot on Astra's rail head, none on Nova's.
   await shell.locator(sel('nav-assistants')).click()
-  // Nova back in front (the Assistants list stays in the sidebar).
+  // Nova back in front (the rail stays at the window's edge).
   await open(shell, 'agent:nova')
   await expect(shell.locator(sel('chat-log'))).toContainText('Hi Nova')
-  await expect(shell.locator(sel('sidebar-dot-astra'))).toBeVisible()
-  await expect(shell.locator(sel('sidebar-dot-nova'))).toHaveCount(0)
+  await expect(shell.locator(sel('rail-dot-astra'))).toBeVisible()
+  await expect(shell.locator(sel('rail-dot-nova'))).toHaveCount(0)
   await shot(app, shell, 'background-dot')
 
   // Back to Astra: her panes exactly as they were, Test Bench waiting, the dot gone.
-  await shell.locator(sel('sidebar-agent-astra')).click()
+  await shell.locator(sel('rail-agent-astra')).click()
   await expect.poll(async () => (await toolTabs(shell)).flat()).toContain('view:page:test-bench')
   const back = await layout(configDir, 'agent:astra')
   expect(back.panes).toEqual(away.panes)
-  await expect(shell.locator(sel('sidebar-dot-astra'))).toHaveCount(0)
+  await expect(shell.locator(sel('rail-dot-astra'))).toHaveCount(0)
   await shot(app, shell, 'astra-restored')
 })
 

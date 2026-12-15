@@ -79,7 +79,7 @@ test('Edit instructions opens prime.md and thread.md in the Files tab; saving wr
   )
   host.upsert({ id: 'nova-1', status: 'idle', kind: 'assistant', assistant: 'nova', title: 'Nova' })
   await shell.locator(sel('nav-assistants')).click()
-  await shell.locator(sel('sidebar-agent-nova')).click()
+  await shell.locator(sel('rail-agent-nova')).click()
   await expect(shell.locator(sel('chat-log'))).toContainText('Hi Isaac!', { timeout: 10_000 })
 
   const shot = async (name: string): Promise<void> => {

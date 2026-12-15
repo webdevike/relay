@@ -9,7 +9,7 @@ import { APP_DIR, EVA_FIXTURE_ROOT } from './helpers/paths'
 // An assistant whose turn failed before it started (its profile's Claude sign-in expired, so omp
 // had no API key) is never silent: the host's `assistant.agents` row carries the failure and the
 // profile's sign-in state, and the app shows the failure at the end of the thread with "Sign in
-// again", a warning mark on its sidebar row and home card, and the profile's sign-in under
+// again", a warning mark on its rail head and home card, and the profile's sign-in under
 // Settings > Connections. Nothing here clicks Sign in again: that would run omp's real login.
 
 let fx: ChatFixture
@@ -130,7 +130,7 @@ test("a failed turn shows in the thread with Sign in again, on the assistant's m
 
   // 1. The thread ends on the failure, over the composer, with Sign in again.
   await shell.locator(sel('nav-assistants')).click()
-  await shell.locator(sel('sidebar-agent-nova')).click()
+  await shell.locator(sel('rail-agent-nova')).click()
   await expect(shell.locator(sel('chat-log'))).toContainText('Hi Isaac!', { timeout: 10_000 })
   const strip = shell.locator(sel('turn-failure-nova'))
   await expect(strip).toBeVisible()
@@ -140,13 +140,12 @@ test("a failed turn shows in the thread with Sign in again, on the assistant's m
   await expect(shell.locator(sel('turn-failure-nova-signin'))).toHaveText('Sign in again')
   await shell.locator(sel('chat-pane')).screenshot({ path: proof('thread') })
 
-  // 2. Nova's sidebar row carries the warning mark; Astra's, signed in, does not.
-  await expect(shell.locator(sel('sidebar-trouble-nova'))).toBeVisible()
-  await expect(shell.locator(sel('sidebar-trouble-astra'))).toHaveCount(0)
-  await shell.locator(sel('sidebar-trouble-nova')).hover()
-  await expect(shell.getByRole('tooltip')).toContainText(FAILURE_TEXT)
-  await shell.locator(sel('chat-log')).hover()
-  await expect(shell.getByRole('tooltip')).toHaveCount(0)
+  // 2. Nova's rail head carries the warning dot and says why; Astra's, signed in, does not.
+  await expect(shell.locator(sel('rail-trouble-nova'))).toBeVisible()
+  await expect(shell.locator(sel('rail-trouble-astra'))).toHaveCount(0)
+  expect(await shell.locator(sel('rail-agent-nova')).getAttribute('aria-label')).toContain(
+    FAILURE_TEXT,
+  )
 
   // 3. So does her home card.
   await openPlace(shell, 'assistants')

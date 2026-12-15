@@ -92,9 +92,9 @@ test("an assistant's portrait thinks, researches and works with its thread; its 
   await shell.locator(sel('nav-assistants')).click()
 
   // 1. The start card rests at Idle; the crumb says nothing more than the name.
-  await shell.locator(sel('sidebar-agent-nova')).click()
+  await shell.locator(sel('rail-agent-nova')).click()
   const card = shell.locator(`${sel('agent-start-nova')} ${sel('agent-portrait-nova')}`)
-  const side = shell.locator(sel('sidebar-portrait-nova'))
+  const side = shell.locator(sel('rail-portrait-nova'))
   const words = shell.locator(`${sel('agent-crumb-status')} > span:not([data-leaving])`)
   await expect(card).toHaveAttribute('data-state', 'idle')
   // At rest the notch's muted word is "idle" (AgentCrumb.test pins it).
@@ -261,7 +261,7 @@ test("proof: the start cards' Extended faces (Idle blinks, Thinking, Researching
       kind: 'assistant',
       assistant: id,
     }
-    await shell.locator(sel(`sidebar-agent-${id}`)).click()
+    await shell.locator(sel(`rail-agent-${id}`)).click()
     const card = shell.locator(`${sel(`agent-start-${id}`)} ${sel(`agent-portrait-${id}`)}`)
     await expect(card).toHaveAttribute('data-state', 'idle')
     await shell.waitForTimeout(BEAT_MS + 1_000)
@@ -400,7 +400,7 @@ async function cpuSampler(app: ElectronApplication, shell: Page): Promise<CpuSam
 
 /** Astra's start card at rest with motion off and on, researching (magnifier), and hidden. */
 async function measureCard(app: ElectronApplication, shell: Page, cpu: CpuSampler): Promise<void> {
-  await shell.locator(sel('sidebar-agent-astra')).click()
+  await shell.locator(sel('rail-agent-astra')).click()
   const card = shell.locator(`${sel('agent-start-astra')} ${sel('agent-portrait-astra')}`)
   await expect(card).toHaveAttribute('data-state', 'idle', { timeout: 8_000 })
   await cpu.motion(false)

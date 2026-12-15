@@ -101,7 +101,7 @@ test("a worker session's badge opens it in place under a crumb, Cmd+click splits
   }
 
   await shell.locator(sel('nav-assistants')).click()
-  await shell.locator(sel('sidebar-agent-nova')).click()
+  await shell.locator(sel('rail-agent-nova')).click()
   await shell.locator(sel('start-nova')).click()
   await expect.poll(() => host.kinds()).toContain('assistant.turn')
   host.upsert(NOVA_THREAD)

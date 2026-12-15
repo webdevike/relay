@@ -65,6 +65,7 @@ import {
   type Tabs,
   type ToolKind,
   type ToolTab,
+  RAIL_W,
 } from '@evaos/shell-core'
 import { invoke, on } from '../ipc'
 import { draftText } from '../chat/drafts'
@@ -357,7 +358,7 @@ function windowLayout(from: SavedLayout, tabs: Tabs): { json: DockJson; tabs: Ta
     }
   }
   if (!json) {
-    const room = window.innerWidth - from.sidebarWidth - 3 * GAP
+    const room = window.innerWidth - RAIL_W - from.sidebarWidth - 3 * GAP
     const share = from.legacy
       ? from.legacy.width / Math.max(room, from.legacy.width + MAIN_MIN)
       : TOOL_PANE_SHARE

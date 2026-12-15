@@ -2,10 +2,14 @@
    chat and tool panes, tiling/) as bordered 10px cards (border only, no shadow), 44px card
    headers on a hairline, the sidebar slides, a pill grip fades in on each gap. */
 .eva-shell {
-  --eva-traffic: 80px;
+  /* How far the traffic lights (80px from the window's edge) reach past the assistant rail: the
+     room a pane at the top left leaves them when the sidebar is away. */
+  --eva-traffic: 20px;
   --eva-gap: 8px;
   --eva-footer-h: 32px;
   --eva-sidebar-w: 272px;
+  /* The assistant rail left of the sidebar (assistants/assistant-rail.css); never folds. */
+  --eva-rail-w: 60px;
   --eva-main-left: 0px;
   display: flex;
   flex-direction: column;
@@ -44,11 +48,11 @@ html[data-platform='linux'] * {
   background: var(--eva-chrome);
   -webkit-app-region: drag;
 }
-/* The sidebar column reaches down over the strip's left end, so content starts after it. */
+/* The rail and sidebar columns reach down over the strip's left end, so content starts after them. */
 .eva-footer::before {
   content: '';
   flex: none;
-  width: max(0px, calc(var(--eva-sidebar-w) - var(--eva-gap)));
+  width: max(var(--eva-rail-w), calc(var(--eva-rail-w) + var(--eva-sidebar-w) - var(--eva-gap)));
   /* The footer comes after the sidebar in the tree, so its drag region would win over the
      sidebar's no-drag one here and swallow every click and hover on the icon row. */
   -webkit-app-region: no-drag;
@@ -169,7 +173,7 @@ body.eva-resizing .eva-grip-sidebar {
   --eva-grip-active: var(--mantine-color-dark-2);
 }
 .eva-grip-sidebar {
-  left: calc(var(--eva-sidebar-w) - var(--eva-gap) / 2);
+  left: calc(var(--eva-rail-w) + var(--eva-sidebar-w) - var(--eva-gap) / 2);
 }
 .eva-grip-bar {
   width: 3px;

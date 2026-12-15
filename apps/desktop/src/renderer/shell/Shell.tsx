@@ -1,6 +1,7 @@
 import './shell.css'
 import { useLayoutEffect, useState } from 'react'
-import { GAP } from '@evaos/shell-core'
+import { GAP, RAIL_W } from '@evaos/shell-core'
+import { AssistantRail } from '../assistants/AssistantRail'
 import { TestOverlay, useTestOverlayOpener } from '../overlay/TestOverlay'
 import { ShellLookLayer } from '../theme/ShellLookLayer'
 import { SidebarColumn } from '../sidebar/SidebarColumn'
@@ -39,7 +40,7 @@ export function Shell() {
       root.style.setProperty('--eva-sidebar-w', `${s.sidebarPx}px`)
       root.style.setProperty('--eva-main-left', s.sidebarPx > 0 ? '0px' : `${GAP}px`)
     }
-    setWindowWidth(window.innerWidth)
+    setWindowWidth(window.innerWidth - RAIL_W)
     write()
     const off = layoutStore.subscribe(write)
     let frame = 0
@@ -47,7 +48,7 @@ export function Shell() {
       if (frame) return
       frame = requestAnimationFrame(() => {
         frame = 0
-        setWindowWidth(window.innerWidth)
+        setWindowWidth(window.innerWidth - RAIL_W)
       })
     }
     window.addEventListener('resize', onResize)
@@ -62,6 +63,7 @@ export function Shell() {
     <div className="eva-shell" data-testid="shell" data-sidebar-state={state} ref={setShellEl}>
       <ShellLookLayer target={shellEl} />
       <div className="eva-shell-body">
+        <AssistantRail />
         <SidebarColumn />
         {state === 'open' ? <Grip /> : null}
         <DockRoot />

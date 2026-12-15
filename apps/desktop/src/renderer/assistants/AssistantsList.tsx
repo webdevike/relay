@@ -3,22 +3,17 @@ import { createPortal } from 'react-dom'
 import { ActionIcon } from '@mantine/core'
 import { IconPlus, IconUsersGroup } from '@tabler/icons-react'
 import { placeOf } from '@evaos/shell-core'
-import { roomIsLive, type Assistant } from '@evaos/contract'
-import { WorkspaceDot } from '../agent/WorkspaceDot'
+import { roomIsLive } from '@evaos/contract'
 import { openFromNav } from '../navigation/open-in-app'
 import { RoomMenu, RoomRenameField } from '../rooms/RoomMenu'
 import { roomIdOf, useRooms } from '../rooms/rooms-store'
 import type { Room } from '../rooms/types'
 import { activePlace, useTabs } from '../tabs/tabs-store'
-import { ListRow, ListView, rowTip } from '../ui/list'
-import { agentIdOf, useAssistants } from './assistants-store'
-import { AgentAvatar } from './PortraitMotion'
-import { TroubleMark } from './TroubleMark'
-import { troubleOf } from './agent-signin'
+import { ListRow, ListView } from '../ui/list'
 import './assistants.css'
 import '../rooms/rooms.css'
 
-type Row = { kind: 'agent'; a: Assistant } | { kind: 'room'; r: Room } | { kind: 'new' }
+type Row = { kind: 'room'; r: Room } | { kind: 'new' }
 
 /** What a room row says on its right: Idle before anything ran, Paused, a green dot while live. */
 function RoomTag({ room }: { room: Room }) {
@@ -30,20 +25,16 @@ function RoomTag({ room }: { room: Room }) {
 }
 
 /**
- * The sidebar's Assistants page (native assistants_view::sidebar_list): one row per agent, its
- * portrait beside its title and scope, breathing with the agent's mood (PortraitMotion); then
- * Rooms: one row per room (right click for its menu) and New room. The open one is highlighted.
+ * The sidebar's Assistants page: Rooms, one row per room (right click for its menu), and New
+ * room; the open one is highlighted. The assistants themselves are on the rail (AssistantRail).
  */
 export function AssistantsList() {
-  const agents = useAssistants((s) => s.data?.agents ?? null)
   const here = useTabs(activePlace)
   const order = useRooms((s) => s.order)
   const rooms = useRooms((s) => s.rooms)
   const renaming = useRooms((s) => (s.renaming?.where === 'nav' ? s.renaming.id : null))
   // The menu stays mounted after it closes, so the Delete confirm it opened stays up.
   const [menu, setMenu] = useState<{ room: Room; x: number; y: number; open: boolean } | null>(null)
-  if (agents === null) return null
-  const open = agentIdOf(here)
   const openRoom = roomIdOf(here.page)
   const roomRows: Row[] = [
     // A council proposal lives on its card in the assistant's chat until Isaac convenes it.
@@ -58,7 +49,6 @@ export function AssistantsList() {
         data-testid="assistants-list"
         density="compact"
         groups={[
-          { id: 'agents', items: agents.map((a): Row => ({ kind: 'agent', a })) },
           {
             id: 'rooms',
             label: 'Rooms',
@@ -80,42 +70,8 @@ export function AssistantsList() {
             items: roomRows,
           },
         ]}
-        rowKey={(row) =>
-          row.kind === 'agent' ? row.a.id : row.kind === 'room' ? `room:${row.r.id}` : 'room-new'
-        }
+        rowKey={(row) => (row.kind === 'room' ? `room:${row.r.id}` : 'room-new')}
         renderRow={(row) => {
-          if (row.kind === 'agent') {
-            const a = row.a
-            const trouble = troubleOf(a)
-            return (
-              <ListRow
-                key={a.id}
-                data-testid={`sidebar-agent-${a.id}`}
-                active={open === a.id}
-                aria-current={open === a.id ? 'page' : undefined}
-                leading={
-                  <AgentAvatar
-                    id={a.id}
-                    face={a.avatar}
-                    size="sm"
-                    testId={`sidebar-portrait-${a.id}`}
-                  />
-                }
-                title={a.title}
-                trailing={
-                  <>
-                    {trouble ? (
-                      <TroubleMark trouble={trouble} testId={`sidebar-trouble-${a.id}`} />
-                    ) : null}
-                    <WorkspaceDot ws={`page:agent:${a.id}`} testId={`sidebar-dot-${a.id}`} />
-                  </>
-                }
-                tooltip={rowTip(a.title, a.scope)}
-                onActivate={(e) => openFromNav(placeOf(`agent:${a.id}`), e)}
-                middleClick
-              />
-            )
-          }
           if (row.kind === 'new') {
             return (
               <ListRow

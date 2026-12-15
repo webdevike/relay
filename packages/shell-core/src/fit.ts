@@ -1,6 +1,8 @@
 /** Shell geometry, after apps/evaos layout.rs `fit`. */
 export const GAP = 8
 export const TRAFFIC_LIGHTS = 80
+/** The assistant rail at the window's left edge (desktop --eva-rail-w), left of the sidebar. */
+export const RAIL_W = 60
 export const MAIN_MIN = 480
 export const SIDEBAR_MIN = 200
 export const SIDEBAR_MAX = 420

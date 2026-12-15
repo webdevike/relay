@@ -29,6 +29,7 @@ import {
 import { GAP } from '@evaos/shell-core'
 import { EvaModal } from '../overlay'
 import { AgentNotch } from '../assistants/AgentNotch'
+import { AssistantRail } from '../assistants/AssistantRail'
 import { AgentPortrait } from '../assistants/AgentPortrait'
 import { useAssistants } from '../assistants/assistants-store'
 import { logItems } from '../chat/ChatLog'
@@ -235,6 +236,7 @@ function MiniWindow({ zoom, width, height }: { zoom: number; width: number; heig
         <LookBackdrop look={look} scheme={scheme} colors={colors} accent={accent} />
       )}
       <div className="eva-shell-body">
+        <AssistantRail preview />
         <aside className="eva-sidebar" data-sidebar-level="root">
           <div className="eva-sidebar-inner">
             <div className="eva-sb-track" data-level="root">

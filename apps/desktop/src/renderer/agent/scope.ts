@@ -13,7 +13,7 @@ import { withFocusHold } from './focus-safety'
  * Where an agent's content action lands: the workspace it works in (its assistant's, when the
  * session is one an assistant owns; else its chat's or page's), even when Isaac is looking at
  * another one. The change goes into that workspace's panes without switching workspaces, and its
- * sidebar row shows a quiet dot until he opens it.
+ * rail head (an assistant's) or sidebar row (a chat's) shows a quiet dot until he opens it.
  */
 export interface ScopeTarget {
   /** The workspace key (also its browser scope): `page:agent:nova`, `chat:<file>`, `page:jobs`. */
@@ -138,8 +138,8 @@ export function useScopeBadges(): Record<string, string> {
 }
 
 /**
- * Tells Isaac what an agent did in a workspace he is not looking at: a quiet dot on its sidebar
- * row (and its tab, where one shows), until he opens it. Nothing takes focus or pops up.
+ * Tells Isaac what an agent did in a workspace he is not looking at: a quiet dot on its rail head
+ * or sidebar row (and its tab, where one shows), until he opens it. Nothing takes focus or pops up.
  */
 export function announce(t: ScopeTarget, what: string): void {
   const message = `${t.actor} ${what}`

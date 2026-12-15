@@ -6,7 +6,8 @@ import { portrait } from '../ui/portrait'
 export interface AssistantAvatarProps {
   /** A notionists seed, or a designed portrait. */
   face: string | AssistantPortrait
-  size?: MantineSize | undefined
+  /** A Mantine size, or pixels (the assistant rail's 40px heads). */
+  size?: MantineSize | number | undefined
   /** The agent's mood (motion-store): it breathes slower while snoozing. */
   state?: MotionState | undefined
   className?: string | undefined

@@ -180,7 +180,7 @@ test("Astra's thread draws a reply exactly like a normal chat; a clicked image o
     title: 'Astra',
   })
   await shell.getByTestId('nav-assistants').click()
-  await shell.getByTestId('sidebar-agent-astra').click()
+  await shell.getByTestId('rail-agent-astra').click()
   await expect(shell.getByTestId('agent-crumb')).toBeVisible()
   await expect(log).toContainText('Here is where the Platform Assets work stands.', {
     timeout: 15_000,

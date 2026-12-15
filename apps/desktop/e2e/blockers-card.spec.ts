@@ -136,7 +136,7 @@ test('a live SCRUM shows the blockers card under the meeting card; it dismisses 
   shell,
 }) => {
   await shell.locator(sel('nav-assistants')).click()
-  await shell.locator(sel('sidebar-agent-astra')).click()
+  await shell.locator(sel('rail-agent-astra')).click()
   const meeting = shell.locator(sel('meeting-card'))
   await expect(meeting).toContainText(`Meeting in progress · ${TITLE}`, { timeout: 15_000 })
 

@@ -174,6 +174,25 @@ export const GLOBAL_CHORDS: ReadonlyArray<{ chord: string; action: ActionId }> =
   { chord: 'cmd+shift+c', action: 'copy-link' },
 ]
 
+/**
+ * The assistant rail's switch chords: Ctrl+1..9 and Cmd+1..9 open the rail's nth assistant (off
+ * macOS Ctrl is the app modifier, so both are `cmd+n` there). Web pages forward them too.
+ */
+export function assistantChords(
+  mac: boolean = IS_MAC,
+): ReadonlyArray<{ chord: string; n: number }> {
+  return [1, 2, 3, 4, 5, 6, 7, 8, 9].flatMap((n) =>
+    mac
+      ? [
+          { chord: `ctrl+${n}`, n },
+          { chord: `cmd+${n}`, n },
+        ]
+      : [{ chord: `cmd+${n}`, n }],
+  )
+}
+
+export const ASSISTANT_CHORDS = assistantChords()
+
 const BY_CHORD = new Map(GLOBAL_CHORDS.map((c) => [c.chord, c.action]))
 
 export function actionFor(chord: string): ActionId | null {
@@ -219,6 +238,7 @@ export const FORWARD_FROM_GUEST: ReadonlySet<string> = new Set([
     (c) => c !== 'escape' && TEXT_OWNED_CHORDS[c] !== true,
   ),
   'cmd+l',
+  ...ASSISTANT_CHORDS.map((c) => c.chord),
 ])
 
 const NATIVE_EDIT = new Set(['cmd+c', 'cmd+v', 'cmd+x', 'cmd+a', 'cmd+z', 'cmd+shift+z'])

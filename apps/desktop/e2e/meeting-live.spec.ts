@@ -171,7 +171,7 @@ test("a live meeting shows as a card in its assistant's chat and opens beside it
   shell,
 }) => {
   await shell.locator(sel('nav-assistants')).click()
-  await shell.locator(sel('sidebar-agent-astra')).click()
+  await shell.locator(sel('rail-agent-astra')).click()
   await expect(shell.locator(sel('chat-log'))).toContainText('Developer Sync', { timeout: 15_000 })
 
   if (!withMeeting) {

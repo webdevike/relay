@@ -21,6 +21,26 @@ export interface AgentEditTarget {
 /** What the instructions item shows dimmed under its label: the two files it opens. */
 export const INSTRUCTION_FILES_HINT = 'prime.md, thread.md'
 
+/** Drops agent `id`'s live avatar editor into the chat in pane `paneId`. */
+export function editAgentAvatar(id: string, paneId: string): void {
+  const face = agentOf(assistantsStore.getState(), id)?.avatar
+  const current: Portrait = face ?? { style: 'notionists', seed: id }
+  openAvatarEditor(paneId, id, current)
+}
+
+/** Opens the Markdown files that define agent `id` (prime.md, thread.md) in the Files tab. */
+export function editAgentInstructions(id: string): void {
+  const name = agentTitle(id) ?? id
+  // The Files panel follows the front chat; the instructions open in its panel.
+  const file = chatStore.getState().panes[frontChatPaneOf()]?.file || null
+  revealTool('files')
+  void openAgentFiles(id, name, file).catch((e: unknown) =>
+    console.warn(
+      `Could not open ${name}'s instructions: ${e instanceof Error ? e.message : String(e)}`,
+    ),
+  )
+}
+
 /**
  * An assistant's portrait in its chat header that turns editable on hover: a small pencil appears
  * on it, and clicking opens a menu. "Edit avatar" drops the live avatar editor into the thread;
@@ -38,21 +58,6 @@ export function AgentEdit({
 }) {
   const [open, setOpen] = useState(false)
   const name = agentTitle(id) ?? id
-  const editAvatar = (): void => {
-    const face = agentOf(assistantsStore.getState(), id)?.avatar
-    const current: Portrait = face ?? { style: 'notionists', seed: id }
-    openAvatarEditor(target.paneId, id, current)
-  }
-  const editInstructions = (): void => {
-    // The Files panel follows the front chat; the instructions open in its panel.
-    const file = chatStore.getState().panes[frontChatPaneOf()]?.file || null
-    revealTool('files')
-    void openAgentFiles(id, name, file).catch((e: unknown) =>
-      console.warn(
-        `Could not open ${name}'s instructions: ${e instanceof Error ? e.message : String(e)}`,
-      ),
-    )
-  }
   return (
     <span className="eva-as-edit" data-open={open || undefined} data-testid="agent-edit">
       {children}
@@ -74,14 +79,14 @@ export function AgentEdit({
           <EvaMenu.Divider />
           <EvaMenu.Item
             leftSection={<IconMoodSmile size={16} stroke={1.5} />}
-            onClick={editAvatar}
+            onClick={() => editAgentAvatar(id, target.paneId)}
             data-testid="agent-edit-avatar"
           >
             Edit avatar
           </EvaMenu.Item>
           <EvaMenu.Item
             leftSection={<IconFileText size={16} stroke={1.5} />}
-            onClick={editInstructions}
+            onClick={() => editAgentInstructions(id)}
             data-testid="agent-edit-instructions"
           >
             <span className="eva-as-edit-label">Edit instructions</span>

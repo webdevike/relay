@@ -124,7 +124,7 @@ test("a sign-in reply is a card: password to the host, Eva's browser in a page t
     title: 'Astra',
   })
   await shell.getByTestId('nav-assistants').click()
-  await shell.getByTestId('sidebar-agent-astra').click()
+  await shell.getByTestId('rail-agent-astra').click()
   const log = shell.locator(LOG)
   const card = log.getByTestId('signin-card')
   await expect(card).toBeVisible({ timeout: 15_000 })

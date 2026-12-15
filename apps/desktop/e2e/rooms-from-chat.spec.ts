@@ -110,7 +110,7 @@ test('S5 rooms.create posts a live Room ready card; rooms.update, Open room, and
 }) => {
   host.upsert({ id: THREAD, status: 'idle', kind: 'assistant', assistant: 'nova', title: 'Nova' })
   await shell.getByTestId('nav-assistants').click()
-  await shell.getByTestId('sidebar-agent-nova').click()
+  await shell.getByTestId('rail-agent-nova').click()
   const log = shell.locator(LOG)
 
   const setup = {
@@ -179,7 +179,7 @@ test('S5 rooms.create posts a live Room ready card; rooms.update, Open room, and
   await shot(shell, 's5-open-room.png')
 
   // A council proposal: not listed until Isaac convenes it.
-  await shell.getByTestId('sidebar-agent-nova').click()
+  await shell.getByTestId('rail-agent-nova').click()
   const question = 'Should Boxhead go Godot or Unreal?'
   const council = {
     proposal: true,
@@ -218,7 +218,7 @@ test('S5 rooms.create posts a live Room ready card; rooms.update, Open room, and
   await shot(shell, 's5-convened-room.png')
 
   // Not now on another proposal: the room goes, the card is one quiet line.
-  await shell.getByTestId('sidebar-agent-nova').click()
+  await shell.getByTestId('rail-agent-nova').click()
   const againReply = await agent(configDir, 'rooms.create', {
     ...council,
     draft: 'Rename the game?',
