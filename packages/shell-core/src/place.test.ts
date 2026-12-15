@@ -30,8 +30,9 @@ describe('pages', () => {
     ]
     for (const p of pages) expect(pageFromKey(pageKey(p))).toBe(p)
     expect(pageFromKey('nope')).toBeNull()
-    // The retired Agents page: an old layout.json tab of it reads as no page.
+    // The retired Agents and Assistants pages: an old layout.json tab of either reads as no page.
     expect(pageFromKey('agents')).toBeNull()
+    expect(pageFromKey('assistants')).toBeNull()
     expect(pageFromKey('board:')).toBeNull()
     expect(pageFromKey('review:')).toBeNull()
     expect(pageFromKey('room:')).toBeNull()

@@ -13,7 +13,7 @@ export interface NamesState {
   boards: Record<string, string>
   /** Review item titles by the id after `review:` (`pr:owner/repo#12`), as the queue or detail last showed them. */
   reviews: Record<string, string>
-  /** Room titles by id (Assistants > Rooms), as main last sent them. */
+  /** Room titles by id (Rooms), as main last sent them. */
   rooms: Record<string, string>
   version: number
 }

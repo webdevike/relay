@@ -1,17 +1,15 @@
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ActionIcon } from '@mantine/core'
 import { IconPlus, IconUsersGroup } from '@tabler/icons-react'
 import { placeOf } from '@evaos/shell-core'
 import { roomIsLive } from '@evaos/contract'
 import { openFromNav } from '../navigation/open-in-app'
-import { RoomMenu, RoomRenameField } from '../rooms/RoomMenu'
-import { roomIdOf, useRooms } from '../rooms/rooms-store'
-import type { Room } from '../rooms/types'
 import { activePlace, useTabs } from '../tabs/tabs-store'
 import { ListRow, ListView } from '../ui/list'
-import './assistants.css'
-import '../rooms/rooms.css'
+import { RoomMenu, RoomRenameField } from './RoomMenu'
+import { roomIdOf, useRooms } from './rooms-store'
+import type { Room } from './types'
+import './rooms.css'
 
 type Row = { kind: 'room'; r: Room } | { kind: 'new' }
 
@@ -25,10 +23,10 @@ function RoomTag({ room }: { room: Room }) {
 }
 
 /**
- * The sidebar's Assistants page: Rooms, one row per room (right click for its menu), and New
- * room; the open one is highlighted. The assistants themselves are on the rail (AssistantRail).
+ * The sidebar's Rooms page: one row per room (right click for its menu), then New room; the open
+ * one is highlighted. Its header carries the same New room as a +.
  */
-export function AssistantsList() {
+export function RoomsList() {
   const here = useTabs(activePlace)
   const order = useRooms((s) => s.order)
   const rooms = useRooms((s) => s.rooms)
@@ -46,30 +44,9 @@ export function AssistantsList() {
   return (
     <>
       <ListView<Row>
-        data-testid="assistants-list"
+        data-testid="rooms-list"
         density="compact"
-        groups={[
-          {
-            id: 'rooms',
-            label: 'Rooms',
-            count: null,
-            collapsible: false,
-            testid: 'assistants-rooms',
-            actions: (
-              <ActionIcon
-                variant="subtle"
-                size="var(--eva-kit-control-sm)"
-                aria-label="New room"
-                title="New room"
-                data-testid="rooms-new-button"
-                onClick={(e) => openFromNav(placeOf('rooms'), e)}
-              >
-                <IconPlus size="calc(var(--eva-font-size) * .875)" stroke={1.5} />
-              </ActionIcon>
-            ),
-            items: roomRows,
-          },
-        ]}
+        groups={[{ id: 'rooms', testid: 'rooms-group', items: roomRows }]}
         rowKey={(row) => (row.kind === 'room' ? `room:${row.r.id}` : 'room-new')}
         renderRow={(row) => {
           if (row.kind === 'new') {

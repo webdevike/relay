@@ -195,7 +195,7 @@ function ChatRoomView({ room }: { room: Room }) {
   )
 }
 
-/** One room under Assistants > Rooms (`room:<id>`). */
+/** One room under Rooms (`room:<id>`). */
 export function RoomPage({ place }: { place: Place }) {
   const id = roomIdOf(place.page) ?? ''
   const room = useRooms((s) => s.rooms[id] ?? null)

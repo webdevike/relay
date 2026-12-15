@@ -170,7 +170,6 @@ test("a live meeting shows as a card in its assistant's chat and opens beside it
   app,
   shell,
 }) => {
-  await shell.locator(sel('nav-assistants')).click()
   await shell.locator(sel('rail-agent-astra')).click()
   await expect(shell.locator(sel('chat-log'))).toContainText('Developer Sync', { timeout: 15_000 })
 

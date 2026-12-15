@@ -58,7 +58,7 @@ export function roomsAgentDeps(ctx: MainContext): RoomsAgentDeps {
 }
 
 /**
- * `rooms.*`: the rooms of this app. Council rooms (seats in worktrees) and chat rooms (Assistants >
+ * `rooms.*`: the rooms of this app. Council rooms (seats in worktrees) and chat rooms (the sidebar's
  * Rooms) both keep their state in `<eva>/work/rooms/<id>/room.json`, so the ones found there at
  * launch are listed again: a council room resumes where it stopped, a chat room is as it was.
  * Returns the same rooms as a service for the phone's bridge.

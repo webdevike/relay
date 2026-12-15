@@ -10,10 +10,10 @@ import { blit } from './helpers/image'
 import { APP_DIR, EVA_FIXTURE_ROOT } from './helpers/paths'
 
 // Component cards are frames (artboards) of real Relay surfaces. This spec measures every surface
-// in the running app against FRAME_PRESETS, then designs the Assistants grid (Isaac's five real
-// assistants, their registry portraits) in a `page` frame and the kit's session badge strip in a
-// `chips` frame, and checks each lands within 2px of the page the app ships and of the strip's
-// preset band (the app's composer shows runs as cards now, so no strip ships to measure).
+// in the running app against FRAME_PRESETS, then designs the Settings > Assistants grid (Isaac's
+// five real assistants, their registry portraits) in a `page-narrow` frame and the kit's session
+// badge strip in a `chips` frame, and checks each lands within 2px of the grid the app ships and of
+// the strip's preset band (the app's composer shows runs as cards now, so no strip ships to measure).
 // Side-by-side screenshots go to EVAOS_FRAMES_PROOF (default test-results/canvas-frames).
 
 let fx: ChatFixture
@@ -74,6 +74,15 @@ async function box(l: Locator): Promise<Box> {
 const place = (shell: Page, page: string) =>
   shell.evaluate((p) => (window as unknown as Shell).__evaosShell.openPlace(p), page)
 
+const settings = (shell: Page, section: string) =>
+  shell.evaluate(
+    (s) =>
+      (window as unknown as Shell).__evaosShell.openPlace('settings', false, {
+        settingsSection: s,
+      }),
+    section,
+  )
+
 /** Two screenshots side by side on a neutral sheet, 24px apart. */
 function sideBySide(left: Buffer, right: Buffer, out: string): void {
   const a = PNG.sync.read(left)
@@ -132,22 +141,17 @@ test('component card frames are the real surfaces, and designs in them land wher
   await shell.evaluate(() => (window as unknown as Shell).__evaosShell.setPanel(false))
   await expect(shell.locator('[data-pane-kind=tool]')).toBeHidden()
   // A page's body under its header, then the page columns at a window wide enough for them.
-  await place(shell, 'assistants')
-  await expect(shell.locator('.eva-asg-card')).toHaveCount(5)
+  await place(shell, 'jobs')
   const viewport = await box(
     shell
-      .locator('[data-testid=assistants-home]')
+      .locator(sel('page-jobs'))
       .locator('xpath=ancestor::*[contains(@class,"ScrollArea-viewport")][1]'),
   )
   await size(app, shell, 1700, 1000)
-  const page = await box(shell.locator(sel('assistants-home')))
+  const page = await box(shell.locator(sel('page-jobs')))
   measured.page = { w: page.w, h: viewport.h }
   // Theme is a full-bleed editor; every other section draws in the narrow column.
-  await shell.evaluate(() =>
-    (window as unknown as Shell).__evaosShell.openPlace('settings', false, {
-      settingsSection: 'Chat',
-    }),
-  )
+  await settings(shell, 'Chat')
   const narrow = await box(shell.locator('.eva-settings-col').first())
   measured['page-narrow'] = { w: narrow.w, h: viewport.h }
   fs.writeFileSync(path.join(proof, 'measured.json'), JSON.stringify(measured, null, 2))
@@ -164,17 +168,17 @@ test('component card frames are the real surfaces, and designs in them land wher
       .sort(),
   )
 
-  // 2. The shipped Assistants page at its full width: five real assistants and their portraits.
-  await place(shell, 'assistants')
-  const home = shell.locator(sel('assistants-home'))
+  // 2. The shipped Settings > Assistants grid in its narrow column: five real assistants and their
+  // portraits. Card boxes are read from the grid's own corner, so the heading above it is moot.
+  await settings(shell, 'Assistants')
+  const home = shell.locator(sel('assistants-grid'))
   await expect(home.locator('.eva-asg-card')).toHaveCount(5)
   await shell.waitForTimeout(500)
-  const shipped = await home.evaluate((col) => {
-    const o = col.getBoundingClientRect()
+  const shipped = await home.evaluate((grid) => {
+    const o = grid.getBoundingClientRect()
     return {
-      title: col.querySelector('.eva-as-title')!.textContent!,
-      description: col.querySelector('.eva-as-dim')!.textContent!,
-      cards: [...col.querySelectorAll('.eva-asg-card')].map((c) => {
+      w: o.width,
+      cards: [...grid.querySelectorAll('.eva-asg-card')].map((c) => {
         const r = c.getBoundingClientRect()
         return {
           name: c.querySelector('.eva-asg-name')!.textContent!,
@@ -191,7 +195,7 @@ test('component card frames are the real surfaces, and designs in them land wher
   }
   expect(shipped.cards.map((c) => c.name)).toEqual(registry.agents.map((a) => a.title))
 
-  // 3. Nova designs it on a board, in a `page` frame, from the page's own classes and the kit.
+  // 3. Nova designs it on a board, in a `page-narrow` frame, from the grid's own class and the kit.
   const file = path.join(configDir, 'agent-control.json')
   await expect.poll(() => fs.existsSync(file), { timeout: 15_000 }).toBe(true)
   const { port, token } = JSON.parse(fs.readFileSync(file, 'utf8')) as {
@@ -215,7 +219,7 @@ test('component card frames are the real surfaces, and designs in them land wher
   const slug = String(opened['slug'])
   const board = shell.locator(`${sel('canvas-board')}[data-slug="${slug}"]`)
   await expect(board).toBeVisible()
-  // Room for a 1120px page at 100%: a big window and the board's pane maximized.
+  // Room for the frame at 100%: a big window and the board's pane maximized.
   await size(app, shell, 2400, 1300)
   const panes: { pane: string; tabs: unknown[] }[] = []
   const walk = (v: unknown): void => {
@@ -234,14 +238,9 @@ test('component card frames are the real surfaces, and designs in them land wher
   const cards = registry.agents
     .map((a, i) => `<AssistantCard agent="${a.id}" status="${shipped.cards[i]!.status}" />`)
     .join('\n      ')
-  const grid = `<div className="eva-as-col">
-  <div className="eva-as-head">
-    <div className="eva-as-head-row">
-      <h1 className="eva-as-title">${shipped.title}</h1>
-      <Button variant="default" size="xs" leftSection={<TablerIcon name="plus" size={14} />}>New assistant</Button>
-    </div>
-    <p className="eva-as-dim">${shipped.description}</p>
-  </div>
+  // The settings column's padding (settings.css .eva-settings-col, --eva-space-lg) around the grid.
+  const grid = `<div style={{ padding: 24 }}>
+  <Button variant="default" size="xs" mb="md" leftSection={<TablerIcon name="plus" size={14} />}>New assistant</Button>
   <div className="eva-asg">
       ${cards}
   </div>
@@ -254,26 +253,26 @@ test('component card frames are the real surfaces, and designs in them land wher
     type: 'proto',
     title: 'Assistants',
     body: grid,
-    data: { frame: 'page' },
-    caption: 'The Assistants grid at the page width',
+    data: { frame: 'page-narrow' },
+    caption: 'The Assistants grid at the settings width',
   })
   expect(added).toMatchObject({ compile: 'ok' })
   const gridId = String(added['id'])
   const gridBody = shell.locator(sel(`canvas-proto-${gridId}`))
   await expect(gridBody).toHaveAttribute('data-phase', 'live', { timeout: 20_000 })
-  await expect(gridBody).toHaveAttribute('data-frame', 'page')
+  await expect(gridBody).toHaveAttribute('data-frame', 'page-narrow')
   await expect(shell.locator(sel(`canvas-proto-frame-${gridId}`))).toHaveText(
-    /Page\s*1120\s*×\s*684/,
+    /Narrow page\s*720\s*×\s*684/,
   )
   const inGrid = gridBody.frameLocator('iframe')
   await expect(inGrid.locator('.eva-asg-card')).toHaveCount(5)
   await shell.waitForTimeout(500)
-  const designed = await inGrid.locator('.eva-as-col').evaluate((col) => {
-    const o = col.getBoundingClientRect()
+  const designed = await inGrid.locator('.eva-asg').evaluate((grid) => {
+    const o = grid.getBoundingClientRect()
     return {
-      col: { w: o.width },
+      w: o.width,
       doc: { w: document.documentElement.clientWidth, h: document.documentElement.clientHeight },
-      cards: [...col.querySelectorAll('.eva-asg-card')].map((c) => {
+      cards: [...grid.querySelectorAll('.eva-asg-card')].map((c) => {
         const r = c.getBoundingClientRect()
         return {
           name: c.querySelector('.eva-asg-name')!.textContent!,
@@ -283,9 +282,9 @@ test('component card frames are the real surfaces, and designs in them land wher
       }),
     }
   })
-  // The page draws at the frame's real size, 1:1: the column is the shipped one.
-  expect(designed.doc).toEqual({ w: 1120, h: 684 })
-  expect(designed.col.w).toBe(page.w)
+  // The page draws at the frame's real size, 1:1: the grid is as wide as the shipped one.
+  expect(designed.doc).toEqual({ w: 720, h: 684 })
+  expect(Math.abs(designed.w - shipped.w)).toBeLessThanOrEqual(1)
   const deltas = designed.cards.map((c, i) => {
     const s = shipped.cards[i]!
     expect(c.name).toBe(s.name)
@@ -402,7 +401,7 @@ test('component card frames are the real surfaces, and designs in them land wher
   await ok('canvas.zoom', { slug, node: gridId, zoom: 0.5 })
   await shell.waitForTimeout(600)
   const half = await box(gridBody)
-  expect(Math.abs(half.w - 1122 / 2)).toBeLessThanOrEqual(1)
+  expect(Math.abs(half.w - 722 / 2)).toBeLessThanOrEqual(1)
   expect(Math.abs(half.h - 686 / 2)).toBeLessThanOrEqual(1)
   await board.screenshot({ path: path.join(proof, '11-board-half-zoom.png'), style: NO_CURSOR })
 })

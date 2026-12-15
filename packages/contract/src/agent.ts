@@ -275,7 +275,7 @@ export const CardVariantSchema = z
   })
 export type CardVariant = z.output<typeof CardVariantSchema>
 const COMPONENT_CARDS =
-  'Component cards (`type: "proto"`, the design canvas): `body` is Mantine JSX (a component body or one element; every Mantine and @mantine/hooks name, React hooks, and in the `relay` system Relay\'s own components, in scope; no imports), drawn live in the app\'s theme; `data.system` `relay` (default for new cards), `ecard` or `mantine`. A component card is a frame (an artboard) of the real Relay surface it is designed for, drawn 1:1 and clipped, never stretched: a new one needs `data.frame`, one of `page` (1120x684, Assistants, Boards, Jobs, Habits, Dashboard, Reviews), `page-narrow` (720x684, Settings, Meetings), `chat` (780x684, the chat column), `chips` (820x43, the band over the composer holding the 780px chip strip), `pane` (331x728, a tool pane), `sidebar` (272x800), `menu` (240x384, the Add tab menu), `window` (1280x800) or `phone` (390x844), or `<w>x<h>` for any other size; its card sizes itself to the frame. A component card answers `compile`: `ok`, or why its code does not compile (the card keeps its last good render and shows the error; fix it next call).'
+  'Component cards (`type: "proto"`, the design canvas): `body` is Mantine JSX (a component body or one element; every Mantine and @mantine/hooks name, React hooks, and in the `relay` system Relay\'s own components, in scope; no imports), drawn live in the app\'s theme; `data.system` `relay` (default for new cards), `ecard` or `mantine`. A component card is a frame (an artboard) of the real Relay surface it is designed for, drawn 1:1 and clipped, never stretched: a new one needs `data.frame`, one of `page` (1120x684, Boards, Jobs, Habits, Dashboard, Reviews), `page-narrow` (720x684, Settings incl. Assistants, Meetings), `chat` (780x684, the chat column), `chips` (820x43, the band over the composer holding the 780px chip strip), `pane` (331x728, a tool pane), `sidebar` (272x800), `menu` (240x384, the Add tab menu), `window` (1280x800) or `phone` (390x844), or `<w>x<h>` for any other size; its card sizes itself to the frame. A component card answers `compile`: `ok`, or why its code does not compile (the card keeps its last good render and shows the error; fix it next call).'
 export const agentActions = {
   'state.read': {
     title: 'Read state',
@@ -1416,7 +1416,7 @@ export const agentActions = {
   },
   'rooms.create': {
     title: 'Set up a room',
-    description: `Sets up a room in Assistants > Rooms from your conversation with Isaac: members (an \`assistant\` id or a \`custom\` name, each on an exact omp \`model\` with its \`thinking\` level, a \`role\` and optional \`instructions\`), \`effort\` 1..5, \`budget\` (USD hard cap), optional \`title\`, \`folder\` (copied into the room), \`refs\`, \`draft\` (prefilled in the room's composer, never sent) and \`template\`. It is created idle: nobody speaks until Isaac sends a message there. Your rooms stay within $${ASSISTANT_ROOM_LIMITS.budget} and effort ${ASSISTANT_ROOM_LIMITS.effort} unless Isaac raises them. \`proposal: true\` proposes a council on a question instead (\`draft\` is the question): it is not listed until Isaac presses Convene on the card, which sends the question as his first message. Answers {roomId, link, state, card}: put \`card\` on its own line in your reply; Relay draws it as a live card of the room (Open room, Edit setup) and keeps it current through rooms.update.`,
+    description: `Sets up a room in Relay's Rooms (a sidebar item) from your conversation with Isaac: members (an \`assistant\` id or a \`custom\` name, each on an exact omp \`model\` with its \`thinking\` level, a \`role\` and optional \`instructions\`), \`effort\` 1..5, \`budget\` (USD hard cap), optional \`title\`, \`folder\` (copied into the room), \`refs\`, \`draft\` (prefilled in the room's composer, never sent) and \`template\`. It is created idle: nobody speaks until Isaac sends a message there. Your rooms stay within $${ASSISTANT_ROOM_LIMITS.budget} and effort ${ASSISTANT_ROOM_LIMITS.effort} unless Isaac raises them. \`proposal: true\` proposes a council on a question instead (\`draft\` is the question): it is not listed until Isaac presses Convene on the card, which sends the question as his first message. Answers {roomId, link, state, card}: put \`card\` on its own line in your reply; Relay draws it as a live card of the room (Open room, Edit setup) and keeps it current through rooms.update.`,
     params: z
       .object({ ...RoomsCreateFields, scope })
       .strict()
@@ -1442,7 +1442,7 @@ export const agentActions = {
   'rooms.list': {
     title: 'List rooms',
     description:
-      'The rooms in Assistants > Rooms, latest activity first: roomId, title, kind (chat or council), phase (idle, open, paused, proposed...), link, members (id, name, model, thinking, role), effort, budget, spent, rev, how many messages, who set it up, and its card token.',
+      'The rooms in Relay (the Rooms item in the sidebar), latest activity first: roomId, title, kind (chat or council), phase (idle, open, paused, proposed...), link, members (id, name, model, thinking, role), effort, budget, spent, rev, how many messages, who set it up, and its card token.',
     params: Empty,
     side: 'main',
     focus: 'none',

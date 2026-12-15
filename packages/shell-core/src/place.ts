@@ -2,7 +2,6 @@
 
 export type FixedPage =
   | 'dashboard'
-  | 'assistants'
   | 'board'
   | 'chat'
   | 'skills'
@@ -23,7 +22,7 @@ export type FixedPage =
  * both saved like native tabs.rs. `review:<kind>:<id>` is one
  * Reviews item (a pull request, Linear issue or Slack thread) as its own place, so it opens in
  * its own tab or pane; the app defines the id (`review:pr:owner/repo#12`). `room:<id>` is one room
- * under Assistants > Rooms (`rooms` is the New room page). `ticket:<KEY>` is one Linear ticket's
+ * under Rooms (`rooms` is the New room page). `ticket:<KEY>` is one Linear ticket's
  * page (`ticket:item/<id>` a ledger-only work item, `ticket:<KEY>/pr/<owner>/<repo>/<n>` one of
  * its pull requests, `#comment-<id>` a comment to show); the app defines the id after `ticket:`.
  */
@@ -38,6 +37,7 @@ export type PageKey =
 
 export const SETTINGS_SECTIONS = [
   'Theme',
+  'Assistants',
   'Chat',
   'Links',
   'Notifications',
@@ -63,7 +63,6 @@ export interface Place {
 
 const FIXED_PAGES: readonly string[] = [
   'dashboard',
-  'assistants',
   'board',
   'chat',
   'skills',

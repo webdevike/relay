@@ -5,10 +5,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 vi.mock('../ipc', () => ({ invoke: vi.fn(), on: () => () => {} }))
 
 import type { Assistant, AssistantPortrait } from '@evaos/contract'
-import { placeOf } from '@evaos/shell-core'
+import { AssistantsSection } from '../settings/AssistantsSection'
 import { portrait } from '../ui/portrait'
 import { AgentNotch } from './AgentNotch'
-import { AssistantsHome } from './AssistantsHome'
 import { assistantsStore } from './assistants-store'
 
 const NOVA: AssistantPortrait = {
@@ -59,7 +58,7 @@ describe('assistant portraits', () => {
     expect(portrait({ style: 'notionists', seed: 'astra-2' })).toBe(portrait('astra-2'))
   })
 
-  it("seeds each Home card and an agent's notch from the registry, else from its id", () => {
+  it("seeds each Settings > Assistants card and an agent's notch from the registry, else from its id", () => {
     assistantsStore.setState({
       data: {
         agents: [agent('astra', { style: 'notionists', seed: 'astra-2' }), agent('nova', NOVA)],
@@ -68,7 +67,7 @@ describe('assistant portraits', () => {
     })
     render(
       <MantineProvider>
-        <AssistantsHome place={placeOf('assistants')} />
+        <AssistantsSection />
         <AgentNotch id="astra" />
         <AgentNotch id="gone" />
       </MantineProvider>,

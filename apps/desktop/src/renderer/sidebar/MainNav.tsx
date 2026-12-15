@@ -24,7 +24,7 @@ import './customize.css'
 import { NavRow } from './NavRow'
 import { SidebarFooter } from './SidebarFooter'
 import { ensureSkillsLoaded, useSkillCount } from '../skills/skills-store'
-import { inAssistants, openSub } from './nav-level'
+import { inRooms, openSub } from './nav-level'
 import { SidebarMenu, type MenuAt, type MenuTarget } from './SidebarMenu'
 import {
   FAVORITES_ID,
@@ -58,7 +58,7 @@ type Entry =
 
 const entryKey = (e: Entry): string => (e.kind === 'fav' ? e.fav.node.id : `${e.kind}:${e.item.id}`)
 
-const PREVIEW_PLACE = placeOf('assistants')
+const PREVIEW_PLACE = placeOf('agent:preview')
 
 /** `preview`: a picture of the nav (Settings > Theme's window preview), without its menu and Customize modal. */
 export function MainNav({ preview = false }: { preview?: boolean } = {}) {
@@ -158,9 +158,10 @@ export function MainNav({ preview = false }: { preview?: boolean } = {}) {
   const go = (page: Place['page'], e: ClickMods): void => {
     const here_ = navTargetOf(e) === 'here'
     const nav = (p: Place): void => openFromNav(p, e)
-    if (page === 'assistants') {
-      nav(placeOf('assistants'))
-      openSub('assistants')
+    if (page === 'rooms') {
+      // A plain click while on a room (or New room) only drills in; else it opens New room too.
+      if (!(inRooms(here) && here_)) nav(placeOf('rooms'))
+      openSub('rooms')
     } else if (page === 'chat') {
       // A plain click on Chat while already on a chat only drills in.
       if (!(here.page === 'chat' && here_)) nav(placeOf('chat'))
@@ -313,7 +314,7 @@ export function MainNav({ preview = false }: { preview?: boolean } = {}) {
         icon={n.icon}
         active={
           here.page === n.page ||
-          (n.id === 'assistants' && inAssistants(here)) ||
+          (n.id === 'rooms' && inRooms(here)) ||
           (n.id === 'board' && here.page.startsWith('ticket:')) ||
           (n.id === 'reviews' && here.page.startsWith('review:'))
         }
@@ -321,7 +322,7 @@ export function MainNav({ preview = false }: { preview?: boolean } = {}) {
         dot={prefs.badgeStyle === 'dot' && count > 0}
         countTestid={n.id in counts ? `count-${n.id}` : undefined}
         chevron={
-          n.id === 'assistants' ||
+          n.id === 'rooms' ||
           n.id === 'chat' ||
           n.id === 'canvas' ||
           n.id === 'meetings' ||

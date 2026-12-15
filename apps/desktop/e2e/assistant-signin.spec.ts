@@ -129,7 +129,6 @@ test("a failed turn shows in the thread with Sign in again, on the assistant's m
   host.setAssistantAgents(hostAgents(true))
 
   // 1. The thread ends on the failure, over the composer, with Sign in again.
-  await shell.locator(sel('nav-assistants')).click()
   await shell.locator(sel('rail-agent-nova')).click()
   await expect(shell.locator(sel('chat-log'))).toContainText('Hi Isaac!', { timeout: 10_000 })
   const strip = shell.locator(sel('turn-failure-nova'))
@@ -147,8 +146,8 @@ test("a failed turn shows in the thread with Sign in again, on the assistant's m
     FAILURE_TEXT,
   )
 
-  // 3. So does her home card.
-  await openPlace(shell, 'assistants')
+  // 3. So does her card in Settings > Assistants.
+  await openPlace(shell, 'settings', { settingsSection: 'Assistants' })
   await expect(shell.locator(sel('assistant-trouble-nova'))).toBeVisible()
   await expect(shell.locator(sel('assistant-trouble-astra'))).toHaveCount(0)
   await shell.locator(sel('assistants-grid')).screenshot({ path: proof('home') })

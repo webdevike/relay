@@ -119,7 +119,7 @@ Working (anything else), Idle, Snoozing after 30 quiet minutes (Waking when it s
 alone shows state on an avatar: no working ring, no status dot. Needing Isaac and failing never
 change the face; the agent's crumb says them.
 
-- **Small portraits** (tab, crumb, Assistants home and sidebar rows: `PortraitMotion`) share one
+- **Small portraits** (tab, crumb, rail heads and Settings > Assistants cards: `PortraitMotion`) share one
   director per agent (`motion-store.ts`, ticked on store changes and once a second) and only
   breathe, in CSS (slower while snoozing).
 - **The crumb** ("< Assistants / Nova") follows the name with muted words (`CrumbStatus`, the

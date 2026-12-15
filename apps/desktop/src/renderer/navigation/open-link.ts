@@ -189,6 +189,10 @@ export function appLinkPlace(link: AppLink): Place | null {
     if (link.sub !== undefined) return placeOf(`${link.page}:${link.sub}`)
     if (link.page !== 'board') return null
   }
+  // The retired Assistants page: its list is Settings > Assistants now.
+  if (link.page === 'assistants' && link.sub === undefined) {
+    return placeOf('settings', { settingsSection: 'Assistants' })
+  }
   const page = pageFromKey(link.page)
   if (page === null) return null
   if (page === 'settings') {

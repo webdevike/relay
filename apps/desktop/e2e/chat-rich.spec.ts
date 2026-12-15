@@ -200,7 +200,6 @@ test('the same rich reply works in an assistant thread, a chat and a subagent tr
     assistant: 'astra',
     title: 'Astra',
   })
-  await shell.getByTestId('nav-assistants').click()
   await shell.getByTestId('rail-agent-astra').click()
   await expect(shell.getByTestId('agent-crumb')).toBeVisible()
   await expectRich(log)

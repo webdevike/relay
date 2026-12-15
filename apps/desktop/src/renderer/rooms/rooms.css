@@ -1,4 +1,4 @@
-/* Rooms (Assistants > Rooms): a council room's feed and cards, a chat room's notch, members and setup form. */
+/* Rooms (the sidebar's Rooms): a council room's feed and cards, a chat room's notch, members and setup form. */
 .eva-rooms {
   flex: 1;
   min-height: 0;

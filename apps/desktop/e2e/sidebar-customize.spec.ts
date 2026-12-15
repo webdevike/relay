@@ -90,7 +90,7 @@ test('customize the sidebar: menu, dialog, hidden rows, favorites and relaunch',
     await shell.getByRole('option', { name: 'Count', exact: true }).click()
 
     const grip = dialog.locator(sel('cz-grip-meetings'))
-    const target = dialog.locator(sel('cz-row-assistants'))
+    const target = dialog.locator(sel('cz-row-board'))
     const g = (await grip.boundingBox())!
     const t = (await target.boundingBox())!
     await shell.mouse.move(g.x + g.width / 2, g.y + g.height / 2)
@@ -107,7 +107,7 @@ test('customize the sidebar: menu, dialog, hidden rows, favorites and relaunch',
           els.slice(0, 2).map((e) => e.getAttribute('data-testid')),
         ),
       )
-      .toEqual(['cz-row-meetings', 'cz-row-assistants'])
+      .toEqual(['cz-row-meetings', 'cz-row-board'])
     await shell.screenshot({ path: path.join(SHOTS, 'customize-dark.png') })
     await pickScheme(shell, 'light')
     // Colors ease between schemes; shoot once they have settled.
@@ -121,7 +121,7 @@ test('customize the sidebar: menu, dialog, hidden rows, favorites and relaunch',
     const ids = await shell.$$eval('[data-testid=sidebar-main] [data-testid^="nav-"]', (els) =>
       els.map((e) => e.getAttribute('data-testid')),
     )
-    expect(ids.slice(0, 2)).toEqual(['nav-meetings', 'nav-assistants'])
+    expect(ids.slice(0, 2)).toEqual(['nav-meetings', 'nav-board'])
     await shell.locator(sel('sidebar')).screenshot({ path: path.join(SHOTS, 'hidden-item.png') })
 
     // Favorites: a page, a chat, and a folder holding one of them.
@@ -183,7 +183,7 @@ test('customize the sidebar: menu, dialog, hidden rows, favorites and relaunch',
     const after = await shell.$$eval('[data-testid=sidebar-main] [data-testid^="nav-"]', (els) =>
       els.map((e) => e.getAttribute('data-testid')),
     )
-    expect(after.slice(0, 2)).toEqual(['nav-meetings', 'nav-assistants'])
+    expect(after.slice(0, 2)).toEqual(['nav-meetings', 'nav-board'])
     // A favorited page opens from its row.
     await shell.locator(sel('fav-item')).filter({ hasText: 'Meetings' }).click()
     await expect(shell.locator(sel('sidebar'))).toHaveAttribute('data-sidebar-level', 'root')

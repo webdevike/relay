@@ -27,9 +27,9 @@ export function isDesignSystem(value: unknown): value is DesignSystem {
 export const FRAME_PRESETS = {
   /** main/window.ts: a new window's bounds. */
   window: { label: "Desktop window", w: 1280, h: 800 },
-  /** tokens.css `--eva-page-w` (Assistants, Boards, Jobs, Habits, Dashboard, Reviews); the page body under its 44px header. */
+  /** tokens.css `--eva-page-w` (Boards, Jobs, Habits, Dashboard, Reviews); the page body under its 44px header. */
   page: { label: "Page", w: 1120, h: 684 },
-  /** tokens.css `--eva-page-w-narrow` (Settings, Meetings, Setup). */
+  /** tokens.css `--eva-page-w-narrow` (Settings incl. Assistants, Meetings, Setup). */
   "page-narrow": { label: "Narrow page", w: 720, h: 684 },
   /** tokens.css `--eva-chat-column-w`: the chat log's column, header to pane bottom. */
   chat: { label: "Chat column", w: 780, h: 684 },

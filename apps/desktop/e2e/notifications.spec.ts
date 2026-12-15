@@ -141,7 +141,6 @@ test('replies, questions and canvases notify under the rules; settings mute and 
 }) => {
   await shell.waitForFunction(() => Boolean((window as unknown as W).__evaosShell))
   // Nova's thread is listed with its first reply: the baseline, not news.
-  await shell.locator(sel('nav-assistants')).click()
   await expect(shell.locator(sel('rail-agent-nova'))).toBeVisible()
   await shell.waitForTimeout(500)
   expect(await shown(app)).toEqual([])

@@ -8,8 +8,7 @@
       "phone": "/"
     },
     {
-      "what": "page: assistants",
-      "params": { "page": "assistants" },
+      "what": "page: assistants (retired on desktop, which opens Settings > Assistants; older links still open)",
       "url": "relay://open/assistants",
       "phone": "/assistants"
     },
@@ -232,6 +231,12 @@
       "params": { "page": "settings", "section": "Theme" },
       "url": "relay://open/settings/theme",
       "phone": "/settings"
+    },
+    {
+      "what": "settings section: Assistants",
+      "params": { "page": "settings", "section": "Assistants" },
+      "url": "relay://open/settings/assistants",
+      "phone": "/assistants"
     },
     {
       "what": "settings section: Chat",

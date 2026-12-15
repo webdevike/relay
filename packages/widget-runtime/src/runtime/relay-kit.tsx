@@ -79,7 +79,7 @@ function AssistantAvatar(props: Omit<AssistantAvatarProps, "face"> & FaceOrAgent
 }
 
 /**
- * The Assistants page's cover card; `agent="nova"` takes that registry assistant's real portrait
+ * Settings > Assistants' cover card; `agent="nova"` takes that registry assistant's real portrait
  * and, unless `title` is given, its name.
  */
 function AssistantCard(

@@ -32,7 +32,7 @@ export const ROOMS_FEATURE = "rooms";
  */
 export const ROOMS_RESUME_FEATURE = "rooms.resume";
 /**
- * A host that relays chat rooms (Assistants > Rooms on the desktop: `kind: "chat"`, the `idle`
+ * A host that relays chat rooms (Rooms on the desktop: `kind: "chat"`, the `idle`
  * phase, members with their own model and role). A desktop sends them only to such a host (an
  * older one drops the socket over the `idle` phase); the host sends them only to phones that ask
  * with `rooms.get {chat: true}`, so a phone that cannot draw them never sees one.

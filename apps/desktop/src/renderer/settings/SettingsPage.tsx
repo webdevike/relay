@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import type { Place } from '@evaos/shell-core'
 import { AboutSection } from './AboutSection'
+import { AssistantsSection } from './AssistantsSection'
 import { ChangelogSection } from './ChangelogSection'
 import { ChatSection } from './ChatSection'
 import { ConnectionsSection } from './ConnectionsSection'
@@ -16,6 +17,10 @@ import './settings.css'
 
 const SECTIONS = {
   Theme: { Body: ThemeSection, desc: 'Colors, fonts and shape for the whole app.' },
+  Assistants: {
+    Body: AssistantsSection,
+    desc: "Always-on agents, each with its own thread and a head on the rail at the window's left edge. Right click a head for its model, avatar and instructions.",
+  },
   Chat: { Body: ChatSection, desc: "What conversations show besides Eva's replies." },
   Links: { Body: LinksSection, desc: 'Where clicked links open, by site.' },
   Notifications: {

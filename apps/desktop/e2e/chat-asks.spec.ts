@@ -123,7 +123,6 @@ async function openChat(app: ElectronApplication, shell: Page): Promise<void> {
     title: 'Nova',
   })
   await resize(app, 1900, 1000)
-  await shell.getByTestId('nav-assistants').click()
   await shell.getByTestId(`rail-agent-${AGENT}`).click()
   await expect(shell.locator(LOG)).toContainText('Filler question 16')
 }

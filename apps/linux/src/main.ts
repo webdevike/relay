@@ -251,7 +251,7 @@ const USAGE = `relay-linux <command>
                                    is done. \`consult -\` or no question reads stdin
   rooms list | create '<json>' | update <roomId> '<json>' [--device <id or name>]
                                    from an assistant's session ($RELAY_ASSISTANT): set up a
-                                   room in Relay Desktop (Assistants > Rooms) from this chat, or
+                                   room in Relay Desktop (Rooms) from this chat, or
                                    change one; created idle, nothing runs until Isaac speaks.
                                    create prints the card token to put on its own line in your
                                    reply. \`relay-linux rooms\` alone prints the JSON shape; - or

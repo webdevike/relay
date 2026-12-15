@@ -288,7 +288,6 @@ test.describe('the run knows its chat', () => {
         assistant: 'nova',
         title: 'Nova',
       })
-      await shell.getByTestId('nav-assistants').click()
       await shell.getByTestId('rail-agent-nova').click()
       const log = shell.locator('[data-testid=chat-pane] [data-testid=chat-log]')
       await expect(log).toContainText('Hello from p4-ecard')

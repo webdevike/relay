@@ -164,7 +164,6 @@ test('each assistant keeps its own panes; an agent opens into its own workspace 
   expect(away).toMatchObject({ shown: false })
   expect(JSON.stringify(away.root)).toContain('view:page:test-bench')
   // A quiet dot on Astra's rail head, none on Nova's.
-  await shell.locator(sel('nav-assistants')).click()
   // Nova back in front (the rail stays at the window's edge).
   await open(shell, 'agent:nova')
   await expect(shell.locator(sel('chat-log'))).toContainText('Hi Nova')

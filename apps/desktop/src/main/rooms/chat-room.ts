@@ -1,4 +1,4 @@
-// A chat room (Assistants > Rooms): its setup, its messages, its members' seats and its file.
+// A chat room (Rooms): its setup, its messages, its members' seats and its file.
 // Created idle and saved at once to `<eva>/work/rooms/<id>/room.json` (the folder council rooms
 // use), rewritten after every message and change, and listed again at the next launch.
 //

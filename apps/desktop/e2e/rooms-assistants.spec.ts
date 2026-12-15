@@ -5,7 +5,7 @@ import * as path from 'node:path'
 import { test as base, expect } from './fixtures'
 import { EVA_FIXTURE_ROOT, REPO_ROOT } from './helpers/paths'
 
-// Assistants > Rooms. Slice 1: the Rooms section under the assistants, a Debate room made on the
+// Rooms (its own sidebar item). Slice 1: the sidebar's Rooms list, a Debate room made on the
 // New room page with a custom member on an exact model from the fake omp catalog, the empty idle
 // room with its notch avatar stack and hover card, then Rename, Duplicate and Delete from the
 // row's right-click menu. Slice 2: a two-member room talks (fake omp seats answer as themselves),
@@ -223,14 +223,14 @@ const saved = (
   }
 } => JSON.parse(fs.readFileSync(path.join(evaRoot, 'work', 'rooms', id, 'room.json'), 'utf8'))
 
-test('rooms live under Assistants: new idle room, notch stack, rename, duplicate, delete', async ({
+test('rooms live under the sidebar Rooms item: new idle room, notch stack, rename, duplicate, delete', async ({
   shell,
 }) => {
-  await shell.locator(sel('nav-assistants')).click()
-  await expect(shell.locator(sel('sidebar-sub-assistants'))).toBeVisible()
-  await expect(shell.locator(sel('assistants-rooms'))).toBeVisible()
+  await expect(shell.locator(sel('nav-assistants'))).toHaveCount(0)
+  await shell.locator(sel('nav-rooms')).click()
+  await expect(shell.locator(sel('sidebar-sub-rooms'))).toBeVisible()
+  await expect(shell.locator(sel('rooms-group'))).toBeVisible()
   await expect(shell.locator(sel('sidebar-room-new'))).toBeVisible()
-  await expect(shell.locator(sel('nav-rooms'))).toHaveCount(0)
 
   // New room: Debate fills Nova and two custom agents; one becomes "Skeptic" on an exact model.
   await shell.locator(sel('rooms-new-button')).click()
@@ -302,7 +302,7 @@ test('rooms live under Assistants: new idle room, notch stack, rename, duplicate
 test('S2 members talk: @ picker with members and guests, chip, both reply, speaking ring', async ({
   shell,
 }) => {
-  await shell.locator(sel('nav-assistants')).click()
+  await shell.locator(sel('nav-rooms')).click()
   await shell.locator(sel(`sidebar-room-${S2_ROOM}`)).click()
   await expect(shell.locator(sel('room-empty'))).toBeVisible()
   await expect(shell.locator(sel('room-spend'))).toContainText('$0.00 / $3.00')
@@ -392,7 +392,7 @@ test('S4 decision cards: poll, votes, pros/cons, a question, the call; Where we 
   } =>
     JSON.parse(fs.readFileSync(path.join(evaRoot, 'work', 'rooms', S4_ROOM, 'room.json'), 'utf8'))
       .room
-  await shell.locator(sel('nav-assistants')).click()
+  await shell.locator(sel('nav-rooms')).click()
   await shell.locator(sel(`sidebar-room-${S4_ROOM}`)).click()
   const feed = shell.locator(sel('room-feed'))
   await expect(feed).toContainText('Peak is 40 writes a second')

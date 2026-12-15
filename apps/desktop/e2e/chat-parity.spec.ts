@@ -179,7 +179,6 @@ test("Astra's thread draws a reply exactly like a normal chat; a clicked image o
     assistant: 'astra',
     title: 'Astra',
   })
-  await shell.getByTestId('nav-assistants').click()
   await shell.getByTestId('rail-agent-astra').click()
   await expect(shell.getByTestId('agent-crumb')).toBeVisible()
   await expect(log).toContainText('Here is where the Platform Assets work stands.', {

@@ -8,8 +8,8 @@ vi.mock('../navigation/open-in-app', () => ({ openFromNav }))
 
 import type { Assistant } from '@evaos/contract'
 import { placeOf } from '@evaos/shell-core'
-import { AssistantsHome } from './AssistantsHome'
-import { assistantsStore } from './assistants-store'
+import { AssistantsSection } from './AssistantsSection'
+import { assistantsStore } from '../assistants/assistants-store'
 
 const agent = (id: string, patch: Partial<Assistant> = {}): Assistant => ({
   id,
@@ -29,7 +29,7 @@ const show = (agents: Assistant[]) => {
   assistantsStore.setState({ data: { agents, relayUp: true } })
   render(
     <MantineProvider>
-      <AssistantsHome place={placeOf('assistants')} />
+      <AssistantsSection />
     </MantineProvider>,
   )
 }
@@ -39,7 +39,7 @@ afterEach(() => {
   openFromNav.mockClear()
 })
 
-describe('AssistantsHome', () => {
+describe('Settings > Assistants', () => {
   it("shows a card per agent with its status and opens that agent's thread on click", () => {
     show([
       agent('astra'),

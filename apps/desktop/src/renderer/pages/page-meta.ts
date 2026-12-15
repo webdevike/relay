@@ -21,15 +21,7 @@ export interface NavPage {
 
 /** The single copy table for nav pages (D-09, UI-SPEC Copywriting). Sidebar and pages share it. */
 export const NAV_PAGES: readonly NavPage[] = [
-  // First, like native's sidebar.
-  {
-    slug: 'assistants',
-    page: 'assistants',
-    title: 'Assistants',
-    description:
-      'Always-on agents, each with its own thread. Open one to pick up where it left off.',
-    icon: 'IconMessageChatbot',
-  },
+  // The assistants themselves are on the rail at the window's left edge (AssistantRail).
   {
     slug: 'board',
     page: 'board',
@@ -45,6 +37,8 @@ export const NAV_PAGES: readonly NavPage[] = [
     icon: 'IconLayoutDashboard',
   },
   { slug: 'chat', page: 'chat', title: 'Chat', description: '', icon: 'IconMessage' },
+  // Its row drills into the rooms list; the page itself is New room (pageMeta below).
+  { slug: 'rooms', page: 'rooms', title: 'Rooms', description: '', icon: 'IconUsersGroup' },
   {
     slug: 'skills',
     page: 'skills',
@@ -162,7 +156,7 @@ const PREFIXED: ReadonlyArray<readonly [string, (id: string) => PageMeta]> = [
       description: '',
     }),
   ],
-  // Rooms live under Assistants: `rooms` is the New room page, `room:<id>` one room.
+  // Rooms live under the sidebar's Rooms: `rooms` is the New room page, `room:<id>` one room.
   [
     'room:',
     (id) => ({

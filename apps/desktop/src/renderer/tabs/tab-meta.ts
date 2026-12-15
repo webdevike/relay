@@ -15,7 +15,6 @@ import { ticketTabTitle } from '../tickets/ticket-place'
 
 const TITLES: Record<string, string> = {
   dashboard: 'Dashboard',
-  assistants: 'Assistants',
   agents: 'Agents',
   board: 'Board',
   chat: 'Chat',
@@ -35,7 +34,6 @@ const TITLES: Record<string, string> = {
 
 const ICONS: Record<string, string> = {
   dashboard: 'IconLayoutDashboard',
-  assistants: 'IconMessageChatbot',
   agents: 'IconRobot',
   board: 'IconLayoutKanban',
   chat: 'IconMessage',

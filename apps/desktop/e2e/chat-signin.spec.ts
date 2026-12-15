@@ -123,7 +123,6 @@ test("a sign-in reply is a card: password to the host, Eva's browser in a page t
     assistant: 'astra',
     title: 'Astra',
   })
-  await shell.getByTestId('nav-assistants').click()
   await shell.getByTestId('rail-agent-astra').click()
   const log = shell.locator(LOG)
   const card = log.getByTestId('signin-card')

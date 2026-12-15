@@ -2,7 +2,6 @@ import type { ComponentType } from 'react'
 import type { Place } from '@evaos/shell-core'
 import { createElement } from 'react'
 import { AgentPage } from '../assistants/AgentPage'
-import { AssistantsHome } from '../assistants/AssistantsHome'
 import { AgentBoardPage } from '../agents-board/AgentBoardPage'
 import { BoardPage } from '../boards/BoardPage'
 import { CanvasPage } from '../canvas/CanvasPage'
@@ -38,7 +37,6 @@ export type PageRegistryKind =
   | 'ticket'
 
 const PAGE_BY_SLUG: Record<string, ComponentType<{ place: Place }>> = {
-  assistants: AssistantsHome,
   board: AgentBoardPage,
   dashboard: DashboardPage,
   jobs: JobsPage,

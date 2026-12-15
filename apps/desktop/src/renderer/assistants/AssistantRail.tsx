@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
+import { notifications } from '@mantine/notifications'
 import {
   IconAlertTriangle,
   IconArrowRight,
   IconFileText,
   IconLayoutColumns,
   IconMoodSmile,
+  IconPlus,
+  IconSettings,
   IconSquarePlus,
 } from '@tabler/icons-react'
 import { ASSISTANT_CHORDS, keyLabel, placeOf } from '@evaos/shell-core'
@@ -18,6 +21,7 @@ import { registerPageChord } from '../hotkeys/router'
 import { openFromNav, openPlaceAt } from '../navigation/open-in-app'
 import type { OpenTarget } from '../navigation/open-target'
 import { EvaMenu } from '../overlay'
+import { openSub } from '../sidebar/nav-level'
 import { countLabel } from '../sidebar/sidebar-store'
 import { activePlace, useTabs } from '../tabs/tabs-store'
 import { editAgentAvatar, editAgentInstructions, INSTRUCTION_FILES_HINT } from './AgentEdit'
@@ -25,6 +29,7 @@ import { AgentModelSettings } from './AgentModelSettings'
 import { agentIdOf, assistantsStore, useAssistants } from './assistants-store'
 import { AgentAvatar } from './PortraitMotion'
 import { troubleOf, type Trouble } from './agent-signin'
+import { newAssistant, useNewAssistant } from './new-assistant'
 import './assistant-rail.css'
 
 /** What a head's status dot says: the chat list's working and ready, its question, a sign-in fault. */
@@ -73,10 +78,13 @@ interface Menu {
  * (or the quiet workspace dot) and, for the one in front, a ring and a pill on the rail's edge.
  * No hover states; each head's name is for screen readers only. A click opens the assistant's
  * thread in place (Cmd and Cmd+Shift as every nav row); Ctrl+1..9 and Cmd+1..9 do too; a right
- * click opens its menu. `preview`: a picture for Settings > Theme's window preview.
+ * click opens its menu. A quiet + after the last head is New assistant. `preview`: a picture for
+ * Settings > Theme's window preview.
  */
 export function AssistantRail({ preview = false }: { preview?: boolean } = {}) {
   const agents = useAssistants((s) => s.data?.agents ?? null)
+  const relayUp = useAssistants((s) => s.data?.relayUp === true)
+  const creating = useNewAssistant((s) => s.creating)
   const here = useTabs(activePlace)
   const rows = useListStore((s) => s.list?.rows ?? null)
   const badges = useScopeBadges()
@@ -192,6 +200,25 @@ export function AssistantRail({ preview = false }: { preview?: boolean } = {}) {
               </button>
             )
           })}
+          {agents === null ? null : (
+            <button
+              type="button"
+              className="eva-rail-add"
+              data-testid={preview ? undefined : 'rail-new-assistant'}
+              aria-label={relayUp ? 'New assistant' : 'New assistant, Relay is not connected'}
+              aria-busy={creating || undefined}
+              disabled={!relayUp || creating}
+              tabIndex={preview ? -1 : undefined}
+              onClick={() => {
+                if (preview) return
+                void newAssistant().then((failed) => {
+                  if (failed !== null) notifications.show({ message: failed, color: 'red' })
+                })
+              }}
+            >
+              <IconPlus size={18} stroke={1.5} aria-hidden />
+            </button>
+          )}
         </div>
       </div>
       {menu && menuAgent
@@ -270,6 +297,17 @@ export function AssistantRail({ preview = false }: { preview?: boolean } = {}) {
                 >
                   <span className="eva-as-edit-label">Edit instructions</span>
                   <span className="eva-as-edit-hint">{INSTRUCTION_FILES_HINT}</span>
+                </EvaMenu.Item>
+                <EvaMenu.Divider />
+                <EvaMenu.Item
+                  leftSection={<IconSettings size={16} stroke={1.5} />}
+                  onClick={(e) => {
+                    openFromNav(placeOf('settings', { settingsSection: 'Assistants' }), e)
+                    openSub('settings')
+                  }}
+                  data-testid="rail-menu-settings"
+                >
+                  Assistant settings
                 </EvaMenu.Item>
               </EvaMenu.Dropdown>
             </EvaMenu>,

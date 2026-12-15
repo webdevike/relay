@@ -272,8 +272,14 @@ export function DoneStep({ ctx }: { ctx: WizardCtx }) {
   const open = async (): Promise<void> => {
     setError(null)
     setFinishing(true)
-    // The tab that was the wizard becomes Assistants, so the relaunched app lands there.
-    openPlace(placeOf('assistants'))
+    // The tab that was the wizard becomes the first assistant's thread (else Settings >
+    // Assistants), so the relaunched app lands there.
+    const first = ctx.state.assistants?.[0]?.id
+    openPlace(
+      first === undefined
+        ? placeOf('settings', { settingsSection: 'Assistants' })
+        : placeOf(`agent:${first}`),
+    )
     flushPendingTabs()
     if (ctx.rerun) {
       ctx.finish()

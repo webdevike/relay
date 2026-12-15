@@ -152,7 +152,6 @@ async function scheme(shell: Page, s: 'light' | 'dark'): Promise<void> {
 test("an assistant's Working tab lists everything its agents run, and the run chips follow", async ({
   shell,
 }) => {
-  await shell.locator(sel('nav-assistants')).click()
   await shell.locator(sel('rail-agent-nova')).click()
   await shell.locator(sel('start-nova')).click()
   await expect.poll(() => host.kinds()).toContain('assistant.turn')

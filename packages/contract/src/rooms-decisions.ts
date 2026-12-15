@@ -1,4 +1,4 @@
-// Decision cards in chat rooms (Assistants > Rooms): a poll, a pros/cons list, a question for Isaac
+// Decision cards in chat rooms (Rooms): a poll, a pros/cons list, a question for Isaac
 // and a decision record. Members make them with plain markers in a reply (`[[poll: q | a | b]]`,
 // `[[vote: a]]`, `[[pros: subject | point]]`, `[[ask-isaac: q | Yes | No]]`, `[[decision: call |
 // why | next]]` ...): `splitDecisionMarkers` cuts them out of the shown text, `applyDecisionMarkers`

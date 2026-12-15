@@ -281,7 +281,7 @@ describe('customization', () => {
       .getAllByTestId(/^nav-/)
       .map((el) => el.getAttribute('data-testid'))
       .slice(0, 3)
-    expect(rows).toEqual(['nav-meetings', 'nav-jobs', 'nav-assistants'])
+    expect(rows).toEqual(['nav-meetings', 'nav-jobs', 'nav-board'])
   })
 
   it('a section can be collapsed from its header and hidden whole', () => {

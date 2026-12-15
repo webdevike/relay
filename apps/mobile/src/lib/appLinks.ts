@@ -164,6 +164,8 @@ function openRoute(link: OpenLink): AppRoute {
       return home("Workspaces are on desktop");
     case "settings": {
       if (link.sub === "usage") return nav("/usage");
+      // Desktop keeps its assistant list in Settings > Assistants; the phone has its own screen.
+      if (link.sub === "assistants") return nav("/assistants");
       if (link.sub === undefined || SETTINGS_ON_PHONE[link.sub] === true) return nav("/settings");
       return nav("/settings", "That settings section is on desktop");
     }

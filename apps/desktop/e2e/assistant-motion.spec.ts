@@ -89,7 +89,6 @@ test("an assistant's portrait thinks, researches and works with its thread; its 
   shell,
 }) => {
   test.skip(PROOF !== '', 'EVAOS_MOTION_PROOF runs the proof only')
-  await shell.locator(sel('nav-assistants')).click()
 
   // 1. The start card rests at Idle; the crumb says nothing more than the name.
   await shell.locator(sel('rail-agent-nova')).click()
@@ -250,7 +249,6 @@ test("proof: the start cards' Extended faces (Idle blinks, Thinking, Researching
 }) => {
   test.skip(PROOF === '', 'set EVAOS_MOTION_PROOF=<dir> to record')
   test.setTimeout(300_000)
-  await shell.locator(sel('nav-assistants')).click()
   const cpu = await cpuSampler(app, shell)
   await measureCard(app, shell, cpu)
   const stopRecording = await record(shell)

@@ -11,9 +11,9 @@ export type Profile = 'eva' | 'starter'
  * Jobs, Habits and Meetings read Eva's own folders and tools and stay Eva only.
  */
 export const STARTER_SLUGS: Record<string, true> = {
-  assistants: true,
   dashboard: true,
   chat: true,
+  rooms: true,
   skills: true,
   canvas: true,
   studio: true,

@@ -112,7 +112,6 @@ test('S3 a guest joins, answers as a guest bubble, leaves, and its errand is one
     title: 'Nova',
   })
   await resize(app, 1280, 900)
-  await shell.getByTestId('nav-assistants').click()
   await shell.getByTestId('rail-agent-nova').click()
   const log = shell.locator(LOG)
   await expect(log.locator(sel('guest-line'))).toContainText('Penny joined the chat')

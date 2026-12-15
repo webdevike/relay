@@ -107,7 +107,6 @@ async function openThread(app: ElectronApplication, shell: Page): Promise<void> 
     assistant: AGENT,
     title: 'Nova',
   })
-  await shell.getByTestId('nav-assistants').click()
   await shell.getByTestId(`rail-agent-${AGENT}`).click()
   await expect(shell.locator(sel('chat-log'))).toBeVisible()
 }

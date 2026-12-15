@@ -94,7 +94,6 @@ test('the header pencil opens Edit avatar and Edit instructions; Save sends the 
     ].join('\n') + '\n',
   )
   host.upsert({ id: 'nova-1', status: 'idle', kind: 'assistant', assistant: 'nova', title: 'Nova' })
-  await shell.locator(sel('nav-assistants')).click()
   await shell.locator(sel('rail-agent-nova')).click()
   await expect(shell.locator(sel('chat-log'))).toContainText('Hi Isaac!', { timeout: 10_000 })
 

@@ -130,6 +130,17 @@ describe('openAppLink: relay:// addresses', () => {
     expect(openAppLink('relay://open/nope')).toBe(false)
   })
 
+  it('opens the retired Assistants page as Settings > Assistants', () => {
+    expect(openAppLink('relay://open/assistants')).toBe(true)
+    expect(tiling.openPlaceBeside).toHaveBeenLastCalledWith(
+      placeOf('settings', { settingsSection: 'Assistants' }),
+    )
+    expect(openAppLink('relay://open/settings/assistants')).toBe(true)
+    expect(tiling.openPlaceBeside).toHaveBeenLastCalledWith(
+      placeOf('settings', { settingsSection: 'Assistants' }),
+    )
+  })
+
   it("sends an assistant link's words only when a click opened it, else drafts them", async () => {
     invoke.mockResolvedValue({ ok: true, value: { sent: true } })
     openLink('relay://assistant/penny?send=Add%20lamp', { gesture: true })

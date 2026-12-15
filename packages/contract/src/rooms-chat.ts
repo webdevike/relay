@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
 // ---------------------------------------------------------------------------------------------
-// Chat rooms (Assistants > Rooms): a persisted conversation of several members, each an exact omp
+// Chat rooms (Rooms): a persisted conversation of several members, each an exact omp
 // model with its own thinking level and role. Created idle; nothing runs until Isaac's first
 // message. Spec: HANDOFF.md in the relay repo (Rooms inside Assistants) and Eva
 // work/rooms-assistants-proto.

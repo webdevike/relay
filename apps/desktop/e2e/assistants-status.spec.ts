@@ -31,7 +31,9 @@ const test = base.extend({
 })
 test.use({ toolPanes: false })
 
-type Shell = { __evaosShell: { openPlace(page: string): void } }
+type Shell = {
+  __evaosShell: { openPlace(page: string, newTab?: boolean, extra?: object): void }
+}
 const statusOf = (shell: Page, id: string) =>
   shell.locator(`[data-testid="assistant-status-${id}"]`)
 const agent = (id: string, title: string, status: string, background: number) => ({
@@ -58,7 +60,11 @@ test('a card counts the background work its assistant owns, and rests once it en
     agent('penny', 'Penny', 'needs_you', 0),
     agent('iris', 'Iris', 'not_started', 0),
   ])
-  await shell.evaluate(() => (window as unknown as Shell).__evaosShell.openPlace('assistants'))
+  await shell.evaluate(() =>
+    (window as unknown as Shell).__evaosShell.openPlace('settings', false, {
+      settingsSection: 'Assistants',
+    }),
+  )
   await expect(statusOf(shell, 'nova')).toHaveText('Working \u00b7 3 tasks')
   await expect(statusOf(shell, 'astra')).toHaveText('Working')
   await expect(statusOf(shell, 'polaris')).toHaveText('Idle')

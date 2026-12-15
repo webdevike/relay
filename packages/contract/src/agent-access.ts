@@ -11,7 +11,6 @@ import { buildAppLink, parseAppLink, type AppLink } from '@evaos/chat-core/widge
 /** Top-level pages (shell-core FixedPage); `workspace:`, `agent:` and `board:` keys open details. */
 export const AGENT_FIXED_PAGES = [
   'dashboard',
-  'assistants',
   'board',
   'chat',
   'skills',
@@ -32,6 +31,7 @@ export type AgentFixedPage = (typeof AGENT_FIXED_PAGES)[number]
 /** Settings > sections, in sidebar order (shell-core SETTINGS_SECTIONS holds the same list). */
 export const AGENT_SETTINGS_SECTIONS = [
   'Theme',
+  'Assistants',
   'Chat',
   'Links',
   'Notifications',
@@ -73,14 +73,6 @@ export const AGENT_PAGES: readonly AgentPageInfo[] = [
     change: ['page.open', 'shortcut.run new-todo'],
   },
   {
-    key: 'assistants',
-    title: 'Assistants',
-    description: 'Every assistant (Nova, Astra, ...) with its thread.',
-    link: 'relay://open/assistants',
-    read: PANES,
-    change: ['page.open'],
-  },
-  {
     key: 'board',
     title: 'Board',
     description:
@@ -92,7 +84,8 @@ export const AGENT_PAGES: readonly AgentPageInfo[] = [
   {
     key: 'agent:<id>',
     title: 'Assistant thread',
-    description: "One assistant's whole thread and its Artifacts.",
+    description:
+      "One assistant's whole thread and its Artifacts; its head on the rail at the window's left edge opens it (right click: model, avatar, instructions, Assistant settings).",
     link: 'relay://assistant/<id>',
     read: [...PANES, 'artifacts.list'],
     change: ['page.open', 'artifacts.*'],
@@ -164,7 +157,8 @@ export const AGENT_PAGES: readonly AgentPageInfo[] = [
   {
     key: 'rooms',
     title: 'New room',
-    description: 'Assemble a room of assistants and custom agents (Assistants > Rooms).',
+    description:
+      'Assemble a room of assistants and custom agents (the sidebar Rooms item lists every room).',
     link: 'relay://open/rooms',
     read: PANES,
     change: ['page.open'],
@@ -172,7 +166,7 @@ export const AGENT_PAGES: readonly AgentPageInfo[] = [
   {
     key: 'room:<id>',
     title: 'Room',
-    description: 'One room under Assistants > Rooms: its members and messages.',
+    description: 'One room under Rooms in the sidebar: its members and messages.',
     link: 'relay://open/room/<id>',
     read: PANES,
     change: ['page.open'],
@@ -213,7 +207,7 @@ export const AGENT_PAGES: readonly AgentPageInfo[] = [
     key: 'settings',
     title: 'Settings',
     description:
-      'Theme (presets, colors, light or dark), Chat, Links, Notifications, Meetings, Dictation, Connections, Setup, About, Changelog.',
+      'Theme (presets, colors, light or dark), Assistants (every assistant as a card, New assistant), Chat, Links, Notifications, Meetings, Dictation, Connections, Setup, About, Changelog.',
     link: 'relay://open/settings/<section>?setting=<key>',
     sections: AGENT_SETTINGS_SECTIONS,
     read: [...PANES, 'settings.get', 'connections.list'],

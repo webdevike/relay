@@ -112,7 +112,7 @@ test('theme, sidebar order, sidebar and panel widths survive reload, quit and a 
     await shell.locator(sel('sidebar-menu-customize')).click()
     const dialog = shell.locator(sel('customize-sidebar'))
     const grip = dialog.locator(sel('cz-grip-meetings'))
-    const target = dialog.locator(sel('cz-row-assistants'))
+    const target = dialog.locator(sel('cz-row-board'))
     const g = (await grip.boundingBox())!
     const t = (await target.boundingBox())!
     await shell.mouse.move(g.x + g.width / 2, g.y + g.height / 2)
@@ -126,7 +126,7 @@ test('theme, sidebar order, sidebar and panel widths survive reload, quit and a 
           els.slice(0, 2).map((e) => e.getAttribute('data-testid')),
         ),
       )
-      .toEqual(['cz-row-meetings', 'cz-row-assistants'])
+      .toEqual(['cz-row-meetings', 'cz-row-board'])
     await shell.keyboard.press('Escape')
     await expect(dialog).toBeHidden()
 
@@ -175,7 +175,7 @@ test('theme, sidebar order, sidebar and panel widths survive reload, quit and a 
     await shell.waitForTimeout(600)
     const want = await snapshot(shell)
     expect(want.scheme).toBe('dark')
-    expect(want.nav).toEqual(['nav-meetings', 'nav-assistants'])
+    expect(want.nav).toEqual(['nav-meetings', 'nav-board'])
     expect(want.sidebarOpen).toBe('false')
     expect(layoutFile(configDir)['ui']).toMatchObject({ 'shell.sidebarOpen': false })
 

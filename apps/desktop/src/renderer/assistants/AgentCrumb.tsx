@@ -31,7 +31,7 @@ export function AgentCrumb({ id }: { id: string }) {
           className="eva-as-crumb-back"
           aria-label="Back"
           data-testid="breadcrumb-back"
-          onClick={(e) => back(e, placeOf('assistants'))}
+          onClick={(e) => back(e, placeOf('settings', { settingsSection: 'Assistants' }))}
         >
           <IconChevronLeft stroke={2} aria-hidden />
         </button>

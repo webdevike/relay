@@ -57,7 +57,7 @@ export interface RoomsRelaying {
 
 const fail = (code: string, message: string): RoomsResult => ({ ok: false, code, message });
 
-/** A chat room (Assistants > Rooms): only phones that draw them get it. */
+/** A chat room (Rooms): only phones that draw them get it. */
 const isChat = (room: HostRoom): boolean => room["kind"] === "chat";
 
 export class RoomsRelay implements RoomsRelaying {

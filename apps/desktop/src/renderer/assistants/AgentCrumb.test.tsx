@@ -19,12 +19,13 @@ afterEach(() => {
 })
 
 describe('assistant breadcrumb', () => {
-  it('each segment navigates: Assistants to the home, the name to its thread', () => {
+  it('each segment navigates: Back to Settings > Assistants with nothing behind, the name to its thread', () => {
     ui(<AgentCrumb id="nova" />)
     fireEvent.click(screen.getByTestId('breadcrumb-back'))
-    expect(open).toHaveBeenLastCalledWith(expect.objectContaining({ page: 'assistants' }), {
-      newTab: false,
-    })
+    expect(open).toHaveBeenLastCalledWith(
+      expect.objectContaining({ page: 'settings', settingsSection: 'Assistants' }),
+      { newTab: false },
+    )
     fireEvent.click(screen.getByTestId('breadcrumb-agent'))
     expect(open).toHaveBeenLastCalledWith(expect.objectContaining({ page: 'agent:nova' }), {
       newTab: false,

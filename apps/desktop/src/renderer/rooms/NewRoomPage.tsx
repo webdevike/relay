@@ -4,7 +4,7 @@ import { RoomSetupForm } from './RoomSetupForm'
 import { openRoom } from './rooms-store'
 import './rooms.css'
 
-/** Assistants > Rooms > New room: Create room makes an idle room and this tab becomes it. */
+/** Rooms > New room: Create room makes an idle room and this tab becomes it. */
 export function NewRoomPage(_props: { place: Place }) {
   const replace = useReplacePlace()
   return (

@@ -9,6 +9,7 @@ import {
   IconInfoCircle,
   IconLink,
   IconMessage,
+  IconMessageChatbot,
   IconMicrophone,
   IconPalette,
   IconPlugConnected,
@@ -18,11 +19,11 @@ import {
 } from '@tabler/icons-react'
 import { useState, type MouseEvent } from 'react'
 import { SETTINGS_SECTIONS, placeOf, type SettingsSection } from '@evaos/shell-core'
-import { AssistantsList } from '../assistants/AssistantsList'
 import { CanvasList } from '../canvas/CanvasList'
 import { newBoard } from '../canvas/canvas-store'
 import { openFromNav } from '../navigation/open-in-app'
 import { navTargetOf } from '../navigation/open-target'
+import { RoomsList } from '../rooms/RoomsList'
 import { activePlace, newChatTab, useTabs } from '../tabs/tabs-store'
 import { ScrollArea } from '../ui/ScrollArea'
 import { MeetingsList } from '../meetings/MeetingsList'
@@ -34,6 +35,7 @@ import { backToRoot, type NavLevel } from './nav-level'
 
 const SECTION_ICON = {
   Theme: IconPalette,
+  Assistants: IconMessageChatbot,
   Chat: IconMessage,
   Links: IconLink,
   Notifications: IconBell,
@@ -59,12 +61,11 @@ export function SubPage({ level }: { level: Exclude<NavLevel, 'root'> }) {
   const starter = useStarterProfile()
   // The chats page pins its Settled fold here, below the scrolling list.
   const [footer, setFooter] = useState<HTMLDivElement | null>(null)
-  const copy =
-    level === 'settings' || level === 'assistants' || level === 'reviews' ? null : COPY[level]
+  const copy = level === 'settings' || level === 'rooms' || level === 'reviews' ? null : COPY[level]
   const title = copy
     ? copy.title
-    : level === 'assistants'
-      ? 'Assistants'
+    : level === 'rooms'
+      ? 'Rooms'
       : level === 'reviews'
         ? 'Reviews'
         : 'Settings'
@@ -100,16 +101,7 @@ export function SubPage({ level }: { level: Exclude<NavLevel, 'root'> }) {
           </button>
         </Tooltip>
         <div className="eva-sb-sub-title">
-          {level === 'assistants' ? (
-            <button
-              type="button"
-              className="eva-sb-title-btn"
-              data-testid="assistants-home-link"
-              onClick={(e) => openFromNav(placeOf('assistants'), e)}
-            >
-              {title}
-            </button>
-          ) : level === 'meetings' ? (
+          {level === 'meetings' ? (
             <button
               type="button"
               className="eva-sb-title-btn"
@@ -143,6 +135,16 @@ export function SubPage({ level }: { level: Exclude<NavLevel, 'root'> }) {
             >
               <IconPlus size="calc(var(--eva-font-size) * .875)" stroke={1.5} />
             </ActionIcon>
+          ) : level === 'rooms' ? (
+            <ActionIcon
+              variant="subtle"
+              size="var(--eva-kit-control-sm)"
+              aria-label="New room"
+              data-testid="rooms-new-button"
+              onClick={(e) => openFromNav(placeOf('rooms'), e)}
+            >
+              <IconPlus size="calc(var(--eva-font-size) * .875)" stroke={1.5} />
+            </ActionIcon>
           ) : null}
         </div>
         {copy ? (
@@ -157,8 +159,8 @@ export function SubPage({ level }: { level: Exclude<NavLevel, 'root'> }) {
       </div>
       <div className="eva-sb-scroll">
         <ScrollArea>
-          {level === 'assistants' ? (
-            <AssistantsList />
+          {level === 'rooms' ? (
+            <RoomsList />
           ) : level === 'meetings' ? (
             <MeetingsList query={query} />
           ) : level === 'reviews' ? (

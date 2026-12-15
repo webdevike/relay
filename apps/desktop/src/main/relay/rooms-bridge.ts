@@ -6,7 +6,7 @@
 // renderer's IPC uses and goes back as `rooms.res` with the same rid. Older hosts get nothing; a
 // host without ROOMS_RESUME_FEATURE refuses the `paused` phase, so it sees paused rooms as resolved.
 //
-// Chat rooms (Assistants > Rooms) go out only to a host with ROOMS_CHAT_FEATURE: every older Relay
+// Chat rooms (Rooms) go out only to a host with ROOMS_CHAT_FEATURE: every older Relay
 // Host refuses a room in the `idle` phase (its RoomWireSchema knows five phases and drops the
 // socket over a frame it refuses). That host hands them only to phones that can draw them.
 import { roomsInvoke, type Room } from '@evaos/contract'

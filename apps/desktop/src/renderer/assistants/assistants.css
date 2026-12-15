@@ -1,35 +1,14 @@
-/* Home */
-.eva-as-col {
-  max-width: var(--eva-page-w);
-  margin: 0 auto;
-  padding: var(--mantine-spacing-lg);
+/* Settings > Assistants: New assistant, and why the last one failed under it. */
+.eva-as-actions {
   display: flex;
   flex-direction: column;
-  gap: var(--mantine-spacing-lg);
-}
-.eva-as-head {
-  display: flex;
-  flex-direction: column;
+  align-items: flex-start;
   gap: var(--mantine-spacing-xs);
-}
-.eva-as-title {
-  margin: 0;
-  font-size: var(--eva-fz-display);
-  font-weight: var(--eva-fw-semibold);
-  line-height: 1.2;
-  color: var(--eva-c-foreground);
 }
 .eva-as-dim {
   margin: 0;
   font-size: var(--eva-fz-body);
   color: var(--eva-c-muted-foreground);
-}
-/* The heading beside its "New assistant" button. */
-.eva-as-head-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--mantine-spacing-sm);
 }
 /* Why Relay could not add an assistant (a taken name, Relay down). */
 .eva-as-error {

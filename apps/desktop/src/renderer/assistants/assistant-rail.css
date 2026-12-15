@@ -98,6 +98,31 @@ html[data-platform='linux'] .eva-rail-inner {
   outline: 2px solid var(--eva-c-ring);
   outline-offset: 2px;
 }
+/* New assistant, after the last head: a head-sized outline circle with a +, quieter than a face. */
+.eva-rail-add {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  box-sizing: border-box;
+  padding: 0;
+  border: 1px solid var(--relay-panel-border, var(--eva-c-border));
+  border-radius: 50%;
+  background: transparent;
+  color: var(--eva-c-muted-foreground);
+  font: inherit;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+.eva-rail-add:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.eva-rail-add:focus-visible {
+  outline: 2px solid var(--eva-c-ring);
+  outline-offset: 2px;
+}
 /* Status, bottom right: the chat list's colours for working and ready (chat-list.css). */
 .eva-rail-status {
   position: absolute;
