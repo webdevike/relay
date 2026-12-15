@@ -69,6 +69,19 @@ body {
   }
 }
 
+/* The live transcript: plain weight, so the words read as words rather than a status. Too long for
+   one line it keeps its latest words and cuts the start (the right-to-left box puts the ellipsis
+   there; the words inside stay left-to-right). */
+.relay-dictation-live {
+  direction: rtl;
+  font-weight: 400;
+}
+
+.relay-dictation-live > span {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
 .relay-dictation-hint {
   font-size: 11px;
   font-weight: 400;

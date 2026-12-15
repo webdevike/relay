@@ -1,8 +1,9 @@
 // fn-key dictation (dictation.machine.ts) wired to the world: the helper (helper.ts) reports the fn
-// key, records and transcribes; cleanup.ts tidies the words; they are typed into the focused field.
-// In Relay that is the focused page itself (webContents.insertText, no clipboard); in any other app
-// the helper pastes them. A small floating window (renderer dictation.html) shows what is going on.
-// Settings live in dictation.json in the config dir.
+// key, records and transcribes (live while listening, for the indicator; the whole clip once fn is
+// let go, for the words that are typed); cleanup.ts tidies the words; they are typed into the
+// focused field. In Relay that is the focused page itself (webContents.insertText, no clipboard);
+// in any other app the helper pastes them. A small floating window (renderer dictation.html) shows
+// what is going on, the live words included. Settings live in dictation.json in the config dir.
 import { setTimeout as sleep } from 'node:timers/promises'
 import path from 'node:path'
 import { BaseWindow, BrowserWindow, screen, webContents } from 'electron'
@@ -17,7 +18,7 @@ import {
 import { readOpenAIKey } from '../computer/brain'
 import type { MainContext } from '../context'
 import { emit, handle } from '../ipc/handle'
-import { cleanUpTranscript } from './cleanup'
+import { cleanUpTranscript, needsCleanup, openCleanupLine, type CleanupLine } from './cleanup'
 import { dictationMachine } from './dictation.machine'
 import { startDictationHelper, type HelperEvent } from './helper'
 
@@ -51,6 +52,10 @@ export function registerDictation(
   let pasteWait: PromiseWithResolvers<void> | null = null
   /** Percent of the first-use model download, while there is one. */
   let modelDownload: number | null = null
+  /** The live transcript of the press in progress. */
+  let liveText = ''
+  /** The cleanup socket, opened once a press is listening and used (or closed) when it ends. */
+  let line: CleanupLine | null = null
 
   const setStatus = (patch: Partial<DictationStatus>): void => {
     Object.assign(status, patch)
@@ -70,6 +75,12 @@ export function registerDictation(
           indicator.webContents.send('dictation.level', {
             value: Math.min(1, Math.max(0, e.value)),
           })
+        }
+        return
+      case 'partial':
+        if (actor.getSnapshot().matches('recording')) {
+          liveText = e.text
+          render()
         }
         return
       case 'transcript':
@@ -118,7 +129,10 @@ export function registerDictation(
   const actor = createActor(
     dictationMachine.provide({
       actions: {
-        openMic: () => helper?.send({ cmd: 'start' }),
+        openMic: () => {
+          liveText = ''
+          helper?.send({ cmd: 'start' })
+        },
         discardMic: () => helper?.send({ cmd: 'cancel' }),
       },
       actors: {
@@ -140,8 +154,14 @@ export function registerDictation(
           return wait.promise
         }),
         cleanUp: fromPromise<string, { text: string }>(async ({ input }) => {
-          // A word or two has nothing to tidy; skipping the call keeps short replies instant.
-          if (!settings.cleanup || input.text.split(/\s+/).length <= 2) return input.text
+          const taken = line
+          line = null
+          // Words with nothing to tidy go in at once, as Voz punctuated them.
+          if (!settings.cleanup || !needsCleanup(input.text)) {
+            taken?.close()
+            return input.text
+          }
+          if (taken) return taken.clean(input.text)
           const key = readOpenAIKey(ctx.env.evaRoot)
           return key ? cleanUpTranscript(input.text, key) : input.text
         }),
@@ -235,16 +255,31 @@ export function registerDictation(
     }
   }
 
-  actor.subscribe((s) => {
+  function render(s = actor.getSnapshot()): void {
     show(
       s.hasTag('listening')
-        ? { phase: 'listening', handsFree: s.hasTag('handsFree') }
+        ? { phase: 'listening', handsFree: s.hasTag('handsFree'), text: liveText }
         : s.hasTag('working')
-          ? { phase: 'working' }
+          ? // The live words until the whole clip's transcript, then the words being typed.
+            { phase: 'working', text: s.matches('transcribing') ? liveText : s.context.text }
           : s.hasTag('error')
             ? { phase: 'error', message: s.context.message }
             : { phase: 'hidden' },
     )
+  }
+
+  actor.subscribe((s) => {
+    if (s.hasTag('listening')) {
+      // Connect while the words are still being spoken, so cleanup at the end only waits on the model.
+      if (!line && settings.cleanup) {
+        const key = readOpenAIKey(ctx.env.evaRoot)
+        if (key) line = openCleanupLine(key)
+      }
+    } else if (!s.hasTag('working')) {
+      line?.close()
+      line = null
+    }
+    render(s)
   })
   actor.start()
 

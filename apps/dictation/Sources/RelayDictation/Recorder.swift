@@ -1,8 +1,8 @@
 import AVFoundation
 
 /// The microphone while Relay's machine is listening: records into memory, reports `level`
-/// (0..1, about 15 a second) for the indicator, and hands the whole clip over on `stop`. Voz
-/// transcribes finished audio, as on the phone (VozDictationModule.swift). `start`, `stop` and
+/// (0..1, about 15 a second) for the indicator, hands every buffer to `feed` as it arrives (the
+/// live transcription, Speech.swift) and the whole clip over on `stop`. `start`, `stop` and
 /// `cancel` run in call order on one serial queue, so a quick tap can never leave the mic open.
 final class Recorder {
   private let queue = DispatchQueue(label: "relay.dictation.recorder", qos: .userInitiated)
@@ -11,11 +11,20 @@ final class Recorder {
   private var samples: [Float] = []
   private var sampleRate: Double = 0
   private var buffersSinceLevel = 0
+  private var feed: (([Float], Double) -> Void)?
+  /// Bench and dev runs only: `RELAY_DICTATION_FIXTURE=<audio file>` plays that file in real time
+  /// in place of the microphone, through the same path from here on (bench.ts).
+  private let fixture = ProcessInfo.processInfo.environment["RELAY_DICTATION_FIXTURE"]
+  private var fixtureTimer: DispatchSourceTimer?
 
-  func start() {
+  func start(feed: (([Float], Double) -> Void)?) {
+    if let fixture {
+      queue.async { self.openFixture(fixture, feed: feed) }
+      return
+    }
     switch AVCaptureDevice.authorizationStatus(for: .audio) {
     case .authorized:
-      queue.async { self.open() }
+      queue.async { self.open(feed: feed) }
     case .notDetermined:
       // The first press asks; the words spoken while the prompt is up are not recorded.
       AVCaptureDevice.requestAccess(for: .audio) { granted in
@@ -40,7 +49,7 @@ final class Recorder {
     queue.async { _ = self.close() }
   }
 
-  private func open() {
+  private func open(feed: (([Float], Double) -> Void)?) {
     _ = close()
     let engine = AVAudioEngine()
     let input = engine.inputNode
@@ -55,6 +64,7 @@ final class Recorder {
     samples.removeAll(keepingCapacity: true)
     sampleRate = format.sampleRate
     buffersSinceLevel = 0
+    self.feed = feed
     lock.unlock()
     input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
       self?.ingest(buffer)
@@ -69,7 +79,42 @@ final class Recorder {
     }
   }
 
+  private func openFixture(_ path: String, feed: (([Float], Double) -> Void)?) {
+    _ = close()
+    guard let file = try? AVAudioFile(forReading: URL(fileURLWithPath: path)) else {
+      Channel.send("error", ["stage": "record", "message": "No fixture at \(path)."])
+      return
+    }
+    let format = file.processingFormat
+    lock.lock()
+    samples.removeAll(keepingCapacity: true)
+    sampleRate = format.sampleRate
+    buffersSinceLevel = 0
+    self.feed = feed
+    lock.unlock()
+    // A mic buffer's worth at a time, kept to the wall clock so a late tick catches up.
+    let frames: AVAudioFrameCount = 1024
+    let opened = DispatchTime.now()
+    let timer = DispatchSource.makeTimerSource(queue: queue)
+    timer.schedule(
+      deadline: .now(), repeating: Double(frames) / format.sampleRate, leeway: .milliseconds(1))
+    timer.setEventHandler { [weak self] in
+      let elapsed = Double(DispatchTime.now().uptimeNanoseconds - opened.uptimeNanoseconds) / 1e9
+      let due = min(file.length, AVAudioFramePosition(elapsed * format.sampleRate))
+      while file.framePosition < due,
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
+        (try? file.read(into: buffer, frameCount: min(frames, AVAudioFrameCount(due - file.framePosition)))) != nil
+      {
+        self?.ingest(buffer)
+      }
+    }
+    fixtureTimer = timer
+    timer.resume()
+  }
+
   private func close() -> ([Float], Double) {
+    fixtureTimer?.cancel()
+    fixtureTimer = nil
     if let engine {
       engine.inputNode.removeTap(onBus: 0)
       engine.stop()
@@ -79,6 +124,7 @@ final class Recorder {
     let clip = samples
     let rate = sampleRate
     samples = []
+    feed = nil
     lock.unlock()
     return (clip, rate)
   }
@@ -95,7 +141,10 @@ final class Recorder {
     buffersSinceLevel += 1
     let emit = buffersSinceLevel >= 3
     if emit { buffersSinceLevel = 0 }
+    let feed = self.feed
+    let rate = sampleRate
     lock.unlock()
+    feed?(Array(mono), rate)
     if emit {
       // RMS in dBFS, mapped as on the phone so normal speech spans most of 0..1.
       let rms = (energy / Float(frames)).squareRoot()

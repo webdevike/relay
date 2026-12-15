@@ -1,8 +1,10 @@
 // The floating dictation indicator (main/dictation/index.ts opens it): its own small window over
 // every app, click-through, never focused. A glass pill with four overlapping waves in the mobile
 // ListeningOrb palette (orange, pink, violet, blue) that grow with the mic level, Siri-style, and a
-// label that shimmers in the same colours. Theme comes from the saved Relay theme, read again each
-// time it appears so it follows light and dark. Nothing animates while it is hidden.
+// label that shimmers in the same colours. Once words are heard the label is the live transcript
+// (its latest words, as they settle), and while they are written it shimmers. Theme comes from the
+// saved Relay theme, read again each time it appears so it follows light and dark. Nothing
+// animates while it is hidden.
 import { StrictMode, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { DictationView } from '@evaos/contract'
@@ -166,6 +168,12 @@ function Indicator() {
       <Waves mode={view.phase} light={light} />
       {view.phase === 'error' ? (
         <span className="relay-dictation-label relay-dictation-error">{view.message}</span>
+      ) : view.text !== '' ? (
+        <span className="relay-dictation-label relay-dictation-live">
+          <span className={view.phase === 'working' ? 'relay-dictation-shimmer' : undefined}>
+            {view.text}
+          </span>
+        </span>
       ) : (
         <span className="relay-dictation-label">
           <span className="relay-dictation-shimmer">

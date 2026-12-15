@@ -31,11 +31,15 @@ export const DictationStatusSchema = z.object({
 })
 export type DictationStatus = z.infer<typeof DictationStatusSchema>
 
-/** What the floating indicator shows. `hidden` covers idle and the first instant of an fn press. */
+/**
+ * What the floating indicator shows. `hidden` covers idle and the first instant of an fn press.
+ * `text` is the live transcript while listening (it settles as more is heard), and what was heard
+ * while the final words are written; '' until the first words.
+ */
 export const DictationViewSchema = z.discriminatedUnion('phase', [
   z.object({ phase: z.literal('hidden') }),
-  z.object({ phase: z.literal('listening'), handsFree: z.boolean() }),
-  z.object({ phase: z.literal('working') }),
+  z.object({ phase: z.literal('listening'), handsFree: z.boolean(), text: z.string() }),
+  z.object({ phase: z.literal('working'), text: z.string() }),
   z.object({ phase: z.literal('error'), message: z.string() }),
 ])
 export type DictationView = z.infer<typeof DictationViewSchema>

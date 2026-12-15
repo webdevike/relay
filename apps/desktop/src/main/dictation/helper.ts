@@ -26,6 +26,8 @@ export const HelperEvent = z.discriminatedUnion('event', [
   z.object({ event: z.literal('fn'), down: z.boolean() }),
   z.object({ event: z.literal('chord') }),
   z.object({ event: z.literal('level'), value: z.number() }),
+  /** The live transcript so far, while the mic is open: for the indicator only. */
+  z.object({ event: z.literal('partial'), text: z.string() }),
   z.object({ event: z.literal('transcript'), text: z.string() }),
   z.object({ event: z.literal('pasted') }),
   z.object({

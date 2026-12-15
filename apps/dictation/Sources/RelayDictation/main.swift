@@ -17,11 +17,12 @@ Channel.listen { command in
     // Turning fn dictation on is the moment to ask for Accessibility, through the system prompt.
     if on && !AXIsProcessTrusted() { Permissions.request() }
   case "start":
-    recorder.start()
+    recorder.start(feed: speech.begin())
   case "stop":
-    recorder.stop { clip, rate in DispatchQueue.main.async { speech.transcribe(clip, rate: rate) } }
+    recorder.stop { clip, rate in DispatchQueue.main.async { speech.finish(clip, rate: rate) } }
   case "cancel":
     recorder.cancel()
+    speech.cancel()
   case "paste":
     paster.paste(command["text"] as? String ?? "", submit: command["submit"] as? Bool ?? false)
   case "permissions":
