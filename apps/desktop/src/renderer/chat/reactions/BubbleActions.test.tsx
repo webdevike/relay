@@ -180,6 +180,7 @@ describe('reaction bar and badge', () => {
             tool: null,
             file: null,
             reply: null,
+            replies: [],
           },
         ],
         relayUp: true,

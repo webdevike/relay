@@ -22,6 +22,7 @@ const agent = (id: string, patch: Partial<Assistant> = {}): Assistant => ({
   tool: null,
   file: null,
   reply: null,
+  replies: [],
   ...patch,
 })
 

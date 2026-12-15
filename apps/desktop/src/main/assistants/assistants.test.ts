@@ -8,12 +8,12 @@ import {
   assistantIdFrom,
   AssistantsService,
   REGISTRY_FILE,
-  lastReply,
   parseHostAgents,
   parseHostHealth,
   parseHostStatus,
   parseRegistry,
   readTail,
+  visibleReplies,
   type Agent,
   type HostStatus,
 } from './assistants'
@@ -133,6 +133,7 @@ describe('assistant status like native', () => {
           tool: null,
           file: null,
           reply: null,
+          replies: [],
         },
         {
           id: 'nova',
@@ -145,6 +146,7 @@ describe('assistant status like native', () => {
           tool: null,
           file: null,
           reply: null,
+          replies: [],
         },
       ],
     })
@@ -204,6 +206,7 @@ describe('assistant status like native', () => {
       status: 'idle',
       file,
       reply: { text: 'Pushed the fix.', at: Date.parse('2026-10-23T11:00:00.000Z') },
+      replies: [Date.parse('2026-10-23T10:00:00.000Z'), Date.parse('2026-10-23T11:00:00.000Z')],
     })
     // Relay lists no thread for Nova yet: its page is the start card.
     expect(nova).toMatchObject({ status: 'not-started', file: null, reply: null })
@@ -331,8 +334,8 @@ describe("the host's word on an agent's sign-in", () => {
   })
 })
 
-describe('last reply', () => {
-  it('skips tool-only turns, thinking and user messages for the newest text', () => {
+describe('visible replies', () => {
+  it('skips tool-only turns, thinking and user messages', () => {
     const tail = [
       reply([{ type: 'text', text: 'The answer is 4.' }]),
       user('thanks'),
@@ -342,10 +345,9 @@ describe('last reply', () => {
       ]),
       '{"type":"message","message":{"role":"assistant"', // a line omp is still writing
     ].join('\n')
-    expect(lastReply(tail)).toEqual({
-      text: 'The answer is 4.',
-      at: Date.parse('2026-10-23T10:00:00.000Z'),
-    })
+    expect(visibleReplies(tail)).toEqual([
+      { text: 'The answer is 4.', at: Date.parse('2026-10-23T10:00:00.000Z') },
+    ])
   })
 
   it('skips background replies of (nothing to report)', () => {
@@ -354,7 +356,7 @@ describe('last reply', () => {
       user("[From Astra's background jobs] Heartbeat"),
       reply([{ type: 'text', text: '(nothing to report)' }], '2026-10-24T10:00:00.000Z'),
     ].join('\n')
-    expect(lastReply(tail)?.text).toBe('ENG-6409 needs review.')
+    expect(visibleReplies(tail).map((r) => r.text)).toEqual(['ENG-6409 needs review.'])
   })
 
   it('skips every reply to a probe line, and only those', () => {
@@ -367,14 +369,18 @@ describe('last reply', () => {
       reply([{ type: 'text', text: 'Checking.' }]),
       reply([{ type: 'text', text: 'NOVA-1' }], '2026-10-24T10:00:00.000Z'),
     ].join('\n')
-    expect(lastReply(tail)?.text).toBe('Hello.')
-    // Without the marker the same line is an ordinary job line whose answer counts.
-    expect(lastReply(tail.replace('[probe] ', ''))?.text).toBe('NOVA-1')
+    expect(visibleReplies(tail).map((r) => r.text)).toEqual(['Hello.'])
+    // Without the marker the same line is an ordinary job line whose answers count.
+    expect(visibleReplies(tail.replace('[probe] ', '')).map((r) => r.text)).toEqual([
+      'Hello.',
+      'Checking.',
+      'NOVA-1',
+    ])
   })
 
   it('joins text blocks on one line, clips long ones and keeps no time when none is readable', () => {
     const long = 'word '.repeat(100)
-    const r = lastReply(
+    const [r] = visibleReplies(
       rec({
         type: 'message',
         message: {
@@ -393,8 +399,8 @@ describe('last reply', () => {
   })
 
   it('has none for a thread with no reply yet', () => {
-    expect(lastReply(user('hi'))).toBeNull()
-    expect(lastReply('')).toBeNull()
+    expect(visibleReplies(user('hi'))).toEqual([])
+    expect(visibleReplies('')).toEqual([])
   })
 
   it('reads only the end of a long file, from its first whole line', () => {

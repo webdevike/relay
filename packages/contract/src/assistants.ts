@@ -103,6 +103,12 @@ export const AssistantSchema = z.object({
   file: z.string().nullable(),
   /** The newest assistant reply with text, on one line, and when omp wrote it (epoch ms). */
   reply: z.object({ text: z.string(), at: z.number().nullable() }).nullable(),
+  /**
+   * When omp wrote each reply Isaac sees in the thread (text, not a background "(nothing to
+   * report)", not a probe's answer), oldest first: the newest 100 of the file's tail. The rail
+   * counts those after the newest one he had seen.
+   */
+  replies: z.array(z.number()),
   /** The omp profile it runs under, as the host says; absent for omp's default profile. */
   profile: OmpProfileSchema.optional(),
   /** How its profile is signed in to its model's provider, when the host could read it. */

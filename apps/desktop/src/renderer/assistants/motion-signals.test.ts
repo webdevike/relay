@@ -22,6 +22,7 @@ const agent = (over: Partial<Assistant> = {}): Assistant => ({
   tool: null,
   file: FILE,
   reply: { text: 'Hi', at: 1_000 },
+  replies: [1_000],
   ...over,
 })
 

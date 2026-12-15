@@ -16,6 +16,7 @@ const agent = (id: string, title: string, over: Partial<Assistant> = {}): Assist
   tool: null,
   file: `/s/${id}.jsonl`,
   reply: null,
+  replies: [],
   ...over,
 })
 

@@ -49,6 +49,7 @@ const nova = (file: string | null): Assistant => ({
   tool: null,
   file,
   reply: null,
+  replies: [],
 })
 
 const ui = () =>

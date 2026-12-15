@@ -64,6 +64,7 @@ const agents = (text: string, at: number, status: 'idle' | 'working' = 'idle'): 
     file: `/s/${id}.jsonl`,
     // `at` is a small offset from just before the test clock's now, so every reply is fresh.
     reply: { text: `${id}: ${text}`, at: 1_000_000 - 1_000 + at },
+    replies: [1_000_000 - 1_000 + at],
   })),
 })
 

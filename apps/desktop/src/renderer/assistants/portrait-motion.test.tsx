@@ -44,6 +44,7 @@ function list(status: AssistantStatus, tool: string | null = null): void {
           tool,
           file: null,
           reply: null,
+          replies: [],
         },
       ],
       relayUp: true,

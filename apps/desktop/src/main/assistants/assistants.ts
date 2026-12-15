@@ -26,8 +26,11 @@ import { ASK_TOOL } from '../relay/away'
 /** The registry, relative to the Eva root. */
 export const REGISTRY_FILE = '.omp/assistant/agents.json'
 
-/** How much of the end of a session file is searched for the last reply. */
+/** How much of the end of a session file is searched for its replies. */
 export const TAIL_BYTES = 256 * 1024
+
+/** The newest reply times a thread's `replies` keeps: one past what the rail's 99+ needs. */
+export const REPLY_TIMES = 100
 
 /** Characters of a reply kept for its one-line preview. */
 export const PREVIEW_CHARS = 200
@@ -232,16 +235,15 @@ export interface Reply {
 }
 
 /**
- * The newest assistant message in `tail` that has text, newest last in the file. Turns that only
- * called tools have none and are skipped (native assistants_view::last_reply), and so are
- * background turns answered "(nothing to report)" and every answer to a probe line (an install or
- * health check): the reply counts once the user row that opened its turn is known not to be one.
+ * The assistant messages in `tail` Isaac sees in the thread, oldest first, as the chat log keeps
+ * them: those with text (turns that only called tools have none, native
+ * assistants_view::last_reply), never a background turn's "(nothing to report)" and never an
+ * answer to a probe line (an install or health check), up to the next user row.
  */
-export function lastReply(tail: string): Reply | null {
-  const lines = tail.split('\n')
-  let reply: Reply | null = null
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const line = lines[i]!
+export function visibleReplies(tail: string): Reply[] {
+  const out: Reply[] = []
+  let probing = false
+  for (const line of tail.split('\n')) {
     if (!line.includes('"role":"assistant"') && !line.includes('"role":"user"')) continue
     let record: {
       type?: unknown
@@ -268,18 +270,16 @@ export function lastReply(tail: string): Reply | null {
         .join(' ')
     else continue
     if (role === 'user') {
-      if (reply === null) continue
-      if (!isProbeLine(text)) return reply
-      reply = null
+      probing = isProbeLine(text)
       continue
     }
-    if (reply !== null) continue
+    if (probing) continue
     const one = oneLine(stripComputerPlan(text), PREVIEW_CHARS)
     if (one === '' || isNothingToReport(one)) continue
     const ms = typeof record.timestamp === 'string' ? Date.parse(record.timestamp) : NaN
-    reply = { text: one, at: Number.isNaN(ms) ? null : ms }
+    out.push({ text: one, at: Number.isNaN(ms) ? null : ms })
   }
-  return reply
+  return out
 }
 
 /** The last `TAIL_BYTES` of `file`, from the start of its first whole line; null when unreadable. */
@@ -339,7 +339,7 @@ export class AssistantsService {
   private readonly files = new Map<string, string>()
   private readonly replies = new Map<
     string,
-    { mtimeMs: number; size: number; reply: Reply | null }
+    { mtimeMs: number; size: number; reply: Reply | null; times: number[] }
   >()
 
   constructor(private readonly deps: AssistantsDeps) {}
@@ -378,6 +378,7 @@ export class AssistantsService {
         : session.file !== undefined && fs.existsSync(session.file)
           ? session.file
           : this.fileOf(session.id)
+      const replies = file ? this.repliesOf(file) : null
       const own = statusOf(session)
       // While Relay is down its last statuses are stale: nothing reads as running.
       const host = sessions === null ? undefined : this.deps.hostStatus?.()?.get(agent.id)
@@ -395,7 +396,8 @@ export class AssistantsService {
         // Relay's detail is the running tool while its own turn works (an open `ask` already reads Needs you).
         tool: own === 'working' ? (session?.detail ?? null) : null,
         file,
-        reply: file ? this.replyOf(file) : null,
+        reply: replies?.reply ?? null,
+        replies: replies?.times ?? [],
         ...health,
       }
     })
@@ -434,7 +436,8 @@ export class AssistantsService {
     return best.file
   }
 
-  private replyOf(file: string): Reply | null {
+  /** The thread's newest visible reply and the times of its newest REPLY_TIMES; null when unreadable. */
+  private repliesOf(file: string): { reply: Reply | null; times: number[] } | null {
     let st: fs.Stats
     try {
       st = fs.statSync(file)
@@ -443,10 +446,12 @@ export class AssistantsService {
       return null
     }
     const seen = this.replies.get(file)
-    if (seen && seen.mtimeMs === st.mtimeMs && seen.size === st.size) return seen.reply
+    if (seen && seen.mtimeMs === st.mtimeMs && seen.size === st.size) return seen
     const tail = readTail(file)
-    const reply = tail === null ? null : lastReply(tail)
-    this.replies.set(file, { mtimeMs: st.mtimeMs, size: st.size, reply })
-    return reply
+    const all = tail === null ? [] : visibleReplies(tail)
+    const times = all.flatMap((r) => (r.at === null ? [] : [r.at])).slice(-REPLY_TIMES)
+    const entry = { mtimeMs: st.mtimeMs, size: st.size, reply: all.at(-1) ?? null, times }
+    this.replies.set(file, entry)
+    return entry
   }
 }

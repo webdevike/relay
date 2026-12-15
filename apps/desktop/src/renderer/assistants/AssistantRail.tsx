@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type KeyboardEvent } from 'react'
+import { useEffect, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { notifications } from '@mantine/notifications'
 import {
@@ -12,11 +12,9 @@ import {
   IconSquarePlus,
 } from '@tabler/icons-react'
 import { ASSISTANT_CHORDS, keyLabel, placeOf } from '@evaos/shell-core'
-import type { Assistant, ChatRow } from '@evaos/contract'
+import type { Assistant } from '@evaos/contract'
 import { useScopeBadges } from '../agent/scope'
 import { frontChatPaneOf } from '../chat/front-chat'
-import { bright, isSnoozed } from '../chat/list/look'
-import { useListStore } from '../chat/list/list-store'
 import { registerPageChord } from '../hotkeys/router'
 import { openFromNav, openPlaceAt } from '../navigation/open-in-app'
 import type { OpenTarget } from '../navigation/open-target'
@@ -30,6 +28,7 @@ import { agentIdOf, assistantsStore, useAssistants } from './assistants-store'
 import { AgentAvatar } from './PortraitMotion'
 import { troubleOf, type Trouble } from './agent-signin'
 import { newAssistant, useNewAssistant } from './new-assistant'
+import { unreadOf, useSeen } from './unread'
 import './assistant-rail.css'
 
 /** What a head's status dot says: the chat list's working and ready, its question, a sign-in fault. */
@@ -50,19 +49,6 @@ function lightOf(a: Assistant, trouble: Trouble | null): Light | null {
   return a.status === 'idle' ? 'ready' : null
 }
 
-/**
- * Unread per assistant: the open chats it started that came back unread, wait on Isaac or woke
- * (the Chat badge's `bright` rule, which counts only Isaac's own chats), snoozed ones aside.
- */
-export function unreadByAgent(rows: readonly ChatRow[] | null): Record<string, number> {
-  const out: Record<string, number> = {}
-  for (const r of rows ?? []) {
-    if (!r.owner || r.owner.closed || r.archived || isSnoozed(r) || !bright(r)) continue
-    out[r.owner.agent] = (out[r.owner.agent] ?? 0) + 1
-  }
-  return out
-}
-
 const agentPlace = (id: string) => placeOf(`agent:${id}`)
 
 interface Menu {
@@ -75,7 +61,8 @@ interface Menu {
 /**
  * The assistant rail: a slim column at the window's left edge, left of the sidebar and always
  * there. One round head per assistant in registry order, with its status dot, its unread count
- * (or the quiet workspace dot) and, for the one in front, a ring and a pill on the rail's edge.
+ * (the replies in its thread Isaac has not seen, `unreadOf`; else the quiet workspace dot) and,
+ * for the one in front, a ring and a pill on the rail's edge.
  * No hover states; each head's name is for screen readers only. A click opens the assistant's
  * thread in place (Cmd and Cmd+Shift as every nav row); Ctrl+1..9 and Cmd+1..9 do too; a right
  * click opens its menu. A quiet + after the last head is New assistant. `preview`: a picture for
@@ -86,9 +73,8 @@ export function AssistantRail({ preview = false }: { preview?: boolean } = {}) {
   const relayUp = useAssistants((s) => s.data?.relayUp === true)
   const creating = useNewAssistant((s) => s.creating)
   const here = useTabs(activePlace)
-  const rows = useListStore((s) => s.list?.rows ?? null)
   const badges = useScopeBadges()
-  const unread = useMemo(() => unreadByAgent(rows), [rows])
+  const seen = useSeen()
   const [menu, setMenu] = useState<Menu | null>(null)
   const open = preview ? (agents?.[0]?.id ?? null) : agentIdOf(here)
   // The menu's assistant as the newest list has it (its status or sign-in may have changed).
@@ -141,7 +127,7 @@ export function AssistantRail({ preview = false }: { preview?: boolean } = {}) {
           {(agents ?? []).map((a, i) => {
             const trouble = troubleOf(a)
             const light = lightOf(a, trouble)
-            const count = countLabel(unread[a.id] ?? 0)
+            const count = countLabel(unreadOf(a, seen, open))
             const badge = badges[`page:agent:${a.id}`]
             const current = open === a.id
             const name = [

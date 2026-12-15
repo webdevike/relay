@@ -25,6 +25,7 @@ const agent = (
   tool: null,
   file: `/s/${id}.jsonl`,
   reply: null,
+  replies: [],
   ...over,
 })
 const list = (...agents: Assistants['agents']): Assistants => ({ agents, relayUp: true })

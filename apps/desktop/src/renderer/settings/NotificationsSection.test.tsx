@@ -36,6 +36,7 @@ beforeEach(() => {
         tool: null,
         file: null,
         reply: null,
+        replies: [],
       })),
     },
   })

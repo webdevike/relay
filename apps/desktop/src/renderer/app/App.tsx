@@ -17,6 +17,7 @@ import { startNewTodo } from '../todo/new-todo-store'
 import { GateOverlay } from '../habits/GateOverlay'
 import { startUsage } from '../usage/usage-store'
 import { startAssistants } from '../assistants/assistants-store'
+import { startAssistantSeen } from '../assistants/unread'
 import { startBoards } from '../boards/boards-store'
 import { startCanvasLive } from '../canvas/live/live-store'
 import { startCanvasRuns } from '../canvas/agent/runs-store'
@@ -51,6 +52,7 @@ export function App() {
     const stopNewTodo = startNewTodo()
     const stopUsage = startUsage()
     const stopAssistants = startAssistants()
+    const stopAssistantSeen = startAssistantSeen()
     const stopBoards = startBoards()
     const stopCanvasLive = startCanvasLive()
     const stopCanvasRuns = startCanvasRuns()
@@ -77,6 +79,7 @@ export function App() {
       stopNewTodo()
       stopUsage()
       stopAssistants()
+      stopAssistantSeen()
       stopBoards()
       stopCanvasLive()
       stopCanvasRuns()

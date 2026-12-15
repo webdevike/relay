@@ -33,6 +33,7 @@ const agent = (id: string, avatar: AssistantPortrait): Assistant => ({
   tool: null,
   file: null,
   reply: null,
+  replies: [],
 })
 
 afterEach(() => assistantsStore.setState({ data: null }))

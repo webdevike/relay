@@ -38,6 +38,7 @@ const nova = (over: Partial<Assistant> = {}): Assistant => ({
   tool: null,
   file: '/s/nova.jsonl',
   reply: null,
+  replies: [],
   profile: 'personal',
   ...over,
 })

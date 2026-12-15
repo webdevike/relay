@@ -289,6 +289,7 @@ describe('SettingsPage', () => {
       tool: null,
       file: null,
       reply: null,
+      replies: [],
     })
     assistantsStore.setState({
       data: {
