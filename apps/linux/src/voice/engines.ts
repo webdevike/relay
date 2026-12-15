@@ -9,7 +9,8 @@ import { Context, Effect, Layer } from "effect";
 import type { AgentProviderChange } from "../seams";
 import type { CallDeps } from "../call/call";
 import { deepgramLayer } from "../call/deepgramCall";
-import { type HostConfig, type ProviderId, DEFAULT_PROVIDER } from "../host-config";
+import { type HostConfig, type ProviderId, type VoiceBilling, DEFAULT_PROVIDER, voiceBilling } from "../host-config";
+import { CodexLive } from "../live/codex";
 import { type LiveApi, OpenAiLive, openAiKey } from "../live/openai";
 
 /** What a call needs from any engine, whatever the transport. */
@@ -35,7 +36,9 @@ export type PcmOpen = (deps: PcmCallDeps) => PcmCall;
 export interface WebrtcSidebandEngine {
   readonly id: string;
   readonly transport: "webrtc-sideband";
-  /** null when the host has no key. */
+  /** Who pays for the call (GPT-Live): the ChatGPT plan or the API key. */
+  readonly billing?: VoiceBilling;
+  /** null when the lane cannot run here (the API lane without a key). */
   readonly api: LiveApi | null;
 }
 
@@ -61,6 +64,9 @@ export type VoiceEngineSelector = Context.Service.Shape<typeof VoiceEngines>;
 export interface EngineEnv {
   readonly agentHome: string | null;
   readonly env: NodeJS.ProcessEnv;
+  /** host.json as it is now, read again for every call (so a billing switch needs no restart); absent: none. */
+  readonly config?: () => HostConfig | null;
+  readonly log?: (line: string) => void;
 }
 
 export type EngineLayer = (env: EngineEnv) => Layer.Layer<VoiceEngines>;
@@ -70,9 +76,18 @@ export function engineLayer(engine: VoiceEngine): Layer.Layer<VoiceEngines> {
   return Layer.succeed(VoiceEngines, VoiceEngines.of({ select: () => engine }));
 }
 
+/**
+ * GPT-Live, on the billing lane host.json names when each call starts (`voiceBilling`; an unknown
+ * `$RELAY_VOICE_BILLING` stops the host at start): the ChatGPT plan through Codex, or the API key.
+ */
 export function gptLiveLayer(env: EngineEnv): Layer.Layer<VoiceEngines> {
+  voiceBilling(null, env.env); // throws on an unknown $RELAY_VOICE_BILLING
   const key = openAiKey(env.agentHome, env.env);
-  return engineLayer({ id: "gpt-live", transport: "webrtc-sideband", api: key === null ? null : new OpenAiLive(key) });
+  const lanes: Readonly<Record<VoiceBilling, WebrtcSidebandEngine>> = {
+    subscription: { id: "gpt-live", transport: "webrtc-sideband", billing: "subscription", api: new CodexLive({ env: env.env, log: env.log ?? (() => undefined) }) },
+    api: { id: "gpt-live", transport: "webrtc-sideband", billing: "api", api: key === null ? null : new OpenAiLive(key) },
+  };
+  return Layer.succeed(VoiceEngines, VoiceEngines.of({ select: () => lanes[voiceBilling(env.config?.() ?? null, env.env)] }));
 }
 
 /** Total over `ProviderId`: a provider without an entry is a type error. */

@@ -7,9 +7,14 @@
 //   - the assistant thread is the RUNNING host's (`live-remote.ts`: a throwaway paired device),
 //     so the turns land in the real thread and its memory.
 // Prints a JSON report: latencies per question, transcripts, the thread rows, billed seconds.
+// `--billing subscription` (the default) runs the session on the ChatGPT plan through Codex
+// (live/codex.ts), `--billing api` on the OpenAI key. `--scripted "<reply>"` replaces the running
+// host's thread with a stand-in that answers every turn with that reply, so nothing reaches a
+// real thread or the installed host.
 //
 //   uv venv /tmp/live-e2e-venv && VIRTUAL_ENV=/tmp/live-e2e-venv uv pip install aiortc numpy
 //   bun test/live-smoke.ts --agent nova --ask "What time is it?" --ask "What's on my calendar tomorrow?"
+//       [--billing subscription|api] [--scripted "<reply>"]
 //       [--python /tmp/live-e2e-venv/bin/python] [--host ws://127.0.0.1:7817/relay] [--out dir]
 //
 // Questions are spoken with macOS `say`. "Speech end" is when the phone finished playing the WAV.
@@ -19,10 +24,14 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { LiveCall } from "../src/live/call";
-import { openAiKey, OpenAiLive } from "../src/live/openai";
+import type { AgentSession } from "@relay/protocol";
+import { VoiceBilling } from "../src/host-config";
+import { LiveCall, type LiveThread } from "../src/live/call";
+import { CodexLive } from "../src/live/codex";
+import { type LiveApi, openAiKey, OpenAiLive } from "../src/live/openai";
+import type { AgentProviderChange } from "../src/seams";
 import { systemClock } from "../src/session";
-import { connectRemoteThread } from "./live-remote";
+import { connectRemoteThread, type RemoteThread } from "./live-remote";
 
 const { values } = parseArgs({
   args: Bun.argv.slice(2),
@@ -35,11 +44,12 @@ const { values } = parseArgs({
     voice: { type: "string", default: "marin" },
     timeout: { type: "string", default: "240" },
     barge: { type: "string" },
+    billing: { type: "string", default: "subscription" },
+    scripted: { type: "string" },
   },
 });
 mkdirSync(values.out, { recursive: true });
-const key = openAiKey(process.env["RELAY_AGENT_HOME"] ?? join(process.env["HOME"] ?? "", "Eva"));
-if (key === null) throw new Error("no OpenAI key ($OPENAI_API_KEY or ~/Eva/secrets/openai.env)");
+const billing = VoiceBilling.parse(values.billing);
 
 /** `text` said by macOS into a 48 kHz mono WAV for the phone's microphone. */
 function spoken(text: string, index: number): string {
@@ -61,16 +71,49 @@ const mark = (what: string, at = Date.now()): void => {
   events.push({ at: rel(at), what });
 };
 
-// --- The running host's thread ------------------------------------------------------------------
-const remote = await connectRemoteThread(values.host, values.agent, "Live smoke");
-const thread = remote.thread;
-remote.onTurn = (at) => {
-  mark("turn acked by the host", at);
-};
+// --- The assistant thread: the running host's, or a scripted stand-in ---------------------------
 let call: LiveCall | null = null;
-remote.onChange = (change) => {
-  call?.observe(change);
-};
+/** A thread that answers every turn with `reply` after a second, the way the host reports a turn. */
+function scriptedThread(reply: string): { thread: LiveThread; rows: { role: string; voice: boolean; text: string }[] } {
+  let status: AgentSession["status"] = "idle";
+  const rows: { role: string; voice: boolean; text: string }[] = [];
+  const changed = (change: AgentProviderChange): void => {
+    call?.observe(change);
+  };
+  const thread: LiveThread = {
+    id: values.agent,
+    title: values.agent.charAt(0).toUpperCase() + values.agent.slice(1),
+    session: () => ({ id: "scripted", provider: "omp", title: values.agent, projectPath: "/tmp", status, lastActivity: "", lastActivityAt: 1, canRespond: true, kind: "assistant", assistant: values.agent }),
+    turn: (text) => {
+      mark("turn delivered to the scripted thread");
+      rows.push({ role: "user", voice: true, text });
+      status = "working";
+      changed({ kind: "sessions" });
+      setTimeout(() => {
+        rows.push({ role: "assistant", voice: false, text: reply });
+        changed({ kind: "message", sessionId: "scripted", id: `reply-${String(rows.length)}`, text: reply, streaming: false });
+        status = "idle";
+        changed({ kind: "sessions" });
+      }, 1_000);
+      return Promise.resolve();
+    },
+    rows: () => Promise.resolve([]),
+    memory: () => Promise.resolve(null),
+  };
+  return { thread, rows };
+}
+const scripted = values.scripted === undefined ? null : scriptedThread(values.scripted);
+const remote: RemoteThread | null = scripted === null ? await connectRemoteThread(values.host, values.agent, "Live smoke") : null;
+const thread = scripted?.thread ?? remote?.thread;
+if (thread === undefined) throw new Error("no thread");
+if (remote !== null) {
+  remote.onTurn = (at) => {
+    mark("turn acked by the host", at);
+  };
+  remote.onChange = (change) => {
+    call?.observe(change);
+  };
+}
 
 // --- The phone ----------------------------------------------------------------------------------
 const phone = Bun.spawn([values.python, join(import.meta.dir, "live_phone.py"), "--out", join(values.out, "heard.wav")], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
@@ -113,16 +156,22 @@ async function readPhone(): Promise<void> {
         if (event.type === "session.started") {
           marks.sessionStartedAt = line.at;
           mark("phone: session.started", line.at);
-        } else if (event.type === "session.input_transcript.delta" || event.type === "session.output_transcript.delta") {
-          const who = event.type === "session.input_transcript.delta" ? "isaac" : "voice";
-          const delta = typeof event["delta"] === "string" ? event["delta"] : "";
+        } else if (/^(session\.)?(input|output)_transcript\.(delta|added)$/.test(event.type)) {
+          // The API's `session.*_transcript.delta`, or the ChatGPT plan's `*_transcript.added` (`item.text`).
+          const who = event.type.includes("input") ? "isaac" : "voice";
+          const item = event["item"];
+          const delta = typeof event["delta"] === "string" ? event["delta"] : typeof item === "object" && item !== null && "text" in item && typeof item.text === "string" ? item.text : "";
           const last = transcript.at(-1);
           if (last?.who === who) last.text += delta;
           else transcript.push({ at: rel(line.at), who, text: delta });
           if (who === "voice") voiceDeltas.push({ at: line.at, text: delta });
         } else if (event.type === "session.closed") {
+          // API: `usage.seconds` billed; ChatGPT plan: `usage.audio_duration_ms` counted on the plan.
           const usage = event["usage"];
-          marks.billedSeconds = typeof usage === "object" && usage !== null && "seconds" in usage && typeof usage.seconds === "number" ? usage.seconds : null;
+          if (typeof usage === "object" && usage !== null) {
+            if ("seconds" in usage && typeof usage.seconds === "number") marks.billedSeconds = usage.seconds;
+            else if ("audio_duration_ms" in usage && typeof usage.audio_duration_ms === "number") marks.billedSeconds = usage.audio_duration_ms / 1000;
+          }
         }
       }
     }
@@ -138,12 +187,26 @@ const callLog: { at: number; line: string }[] = [];
 const states: { at: number; state: string; text?: string }[] = [];
 const handed: number[] = [];
 const delegations: number[] = [];
+const logLine = (line: string): void => {
+  const at = Date.now();
+  callLog.push({ at: rel(at), line });
+  if (line.includes(": delegation ")) delegations.push(at);
+  if (line.includes("first reply handed")) handed.push(at);
+  console.error(`+${String(rel(at))}ms ${line}`);
+};
+function liveApi(): LiveApi {
+  if (billing === "subscription") return new CodexLive({ env: process.env, log: logLine });
+  const key = openAiKey(process.env["RELAY_AGENT_HOME"] ?? join(process.env["HOME"] ?? "", "Eva"));
+  if (key === null) throw new Error("no OpenAI key ($OPENAI_API_KEY or ~/Eva/secrets/openai.env)");
+  return new OpenAiLive(key);
+}
 const pressAt = Date.now();
-mark("press (live.start)");
+mark(`press (live.start, ${billing})`);
 call = new LiveCall({
   callId: `smoke-${randomBytes(3).toString("hex")}`,
   thread,
-  api: new OpenAiLive(key),
+  api: liveApi(),
+  ...(billing === "subscription" ? { fallback: false } : {}),
   voice: values.voice,
   send: (message) => {
     if (message.t === "live.answer") {
@@ -156,13 +219,7 @@ call = new LiveCall({
     }
   },
   clock: systemClock,
-  log: (line) => {
-    const at = Date.now();
-    callLog.push({ at: rel(at), line });
-    if (line.includes(": delegation ")) delegations.push(at);
-    if (line.includes("first reply handed")) handed.push(at);
-    console.error(`+${String(rel(at))}ms ${line}`);
-  },
+  log: logLine,
   onEnded: () => undefined,
 });
 void call.start(offerSdp);
@@ -251,10 +308,11 @@ tellPhone({ t: "close" });
 await Promise.race([phoneClosed, Bun.sleep(8_000)]);
 phone.kill();
 await Bun.sleep(1_500);
-const rows = remote.newRows();
-remote.close();
+const rows = scripted?.rows ?? remote?.newRows() ?? [];
+remote?.close();
 const report = {
   agent: values.agent,
+  billing,
   ms: {
     pressToAnswer: marks.answerAt === null ? null : marks.answerAt - pressAt,
     pressToSessionStarted: marks.sessionStartedAt === null ? null : marks.sessionStartedAt - pressAt,

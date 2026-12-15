@@ -2,11 +2,14 @@
 // frames and the server every provider change. The audio runs phone <-> OpenAI without the host,
 // but a call whose socket closes is not left running: it waits LIVE_RECONNECT_GRACE_MS for the
 // phone to reconnect and claim it (`live.resume`), then ends, closing the GPT-Live session. The
-// session also ends when the phone hangs up, OpenAI drops it, or MAX_LIVE_CALL_MS passes. Without
-// an OpenAI key every `live.start` is answered with `ended` + `fallback`, and the phone uses the
-// local `call.*` call instead.
+// session also ends when the phone hangs up, OpenAI drops it, or MAX_LIVE_CALL_MS passes. On the API
+// billing lane without an OpenAI key every `live.start` is answered with `ended` + `fallback`, and
+// the phone uses the local `call.*` call instead. A call on the ChatGPT plan that cannot go live
+// ends with its reason and no `fallback`; the phone's own fallback call then opens by saying it
+// (`takeFailure`). No lane ever switches to the other.
 
 import { LIVE_RECONNECT_GRACE_MS } from "@relay/protocol";
+import { plainSpeech } from "../call/speech";
 import type { AgentProviderChange, FrameSink, LiveClientMessage, LiveRelaying } from "../seams";
 import type { SessionClock } from "../session";
 import { LiveCall, type LiveThread } from "./call";
@@ -23,7 +26,12 @@ export interface LiveServiceDeps {
   readonly log: (line: string) => void;
 }
 
+/** How long after a ChatGPT-plan call failed the next local call of that assistant opens by saying so. */
+export const FAILURE_NOTICE_MS = 60_000;
+
 export class LiveService implements LiveRelaying {
+  /** Why each assistant's latest ChatGPT-plan call could not go live, and when. */
+  private readonly failures = new Map<string, { readonly reason: string; readonly at: number }>();
   /** The call each open socket has. */
   private readonly bySink = new Map<FrameSink, LiveCall>();
   /** Every call still running, by call id, and the socket it reports to (null while it has none). */
@@ -53,11 +61,21 @@ export class LiveService implements LiveRelaying {
           return;
         }
         const id = message.callId;
+        const agent = message.agent;
+        const subscription = engine.billing === "subscription";
         const next: LiveCall = new LiveCall({
           callId: id,
           thread,
           api: engine.api,
           voice: this.deps.voice(message.agent),
+          ...(subscription
+            ? {
+                fallback: false,
+                onUnavailable: (reason: string) => {
+                  this.failures.set(agent, { reason, at: this.deps.clock.now() });
+                },
+              }
+            : {}),
           send: (frame) => {
             this.running.get(id)?.sink?.send(frame);
           },
@@ -73,7 +91,7 @@ export class LiveService implements LiveRelaying {
         });
         this.bySink.set(sink, next);
         this.running.set(id, { call: next, sink, cancelGrace: null });
-        this.deps.log(`live ${id}: calling ${thread.title}`);
+        this.deps.log(`live ${id}: calling ${thread.title} on ${subscription ? "the ChatGPT plan" : "the API key"}`);
         void next.start(message.sdp);
         return;
       }
@@ -114,6 +132,18 @@ export class LiveService implements LiveRelaying {
       entry.cancelGrace = null;
       if (entry.sink === null) call.end(`phone gone for ${String(LIVE_RECONNECT_GRACE_MS / 1000)} s`);
     });
+  }
+
+  /**
+   * What the next local call of `agent` says first when its ChatGPT-plan call failed within
+   * FAILURE_NOTICE_MS (once), so the failure is heard and the switch stays Isaac's.
+   */
+  takeFailure(agent: string): string | undefined {
+    const failure = this.failures.get(agent);
+    this.failures.delete(agent);
+    if (failure === undefined || this.deps.clock.now() - failure.at > FAILURE_NOTICE_MS) return undefined;
+    const reason = plainSpeech(failure.reason.replace(/^GPT-Live unavailable: (ChatGPT plan: )?/, ""), false).slice(0, 200);
+    return `Heads up: my ChatGPT plan voice didn't connect. ${reason}. This is my local voice; paid API voice stays off unless you switch to it.`;
   }
 
   observe(change: AgentProviderChange): void {

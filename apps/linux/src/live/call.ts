@@ -1,6 +1,7 @@
 // One GPT-Live call with an assistant. The phone's audio goes straight to OpenAI over WebRTC; the
-// host only creates the session (its key never leaves the Mini) and is the brain behind it. It
-// attaches to the session's sideband and, whenever the voice delegates, hands Isaac's words since
+// host only creates the session (on the API key or the ChatGPT plan, `LiveApi`; no credential
+// leaves the Mini) and is the brain behind it. It attaches to the session's sideband and,
+// whenever the voice delegates, hands Isaac's words since
 // the last delegation to the assistant's normal thread as a voice turn (`voiceTurn`, exactly like
 // a turn on the local call), so they land in the chat and in the one memory thread. Each reply the
 // assistant settles goes back as commentary for the voice to say in its own words.
@@ -65,6 +66,13 @@ export interface LiveCallDeps {
   readonly send: (message: ServerMessage) => void;
   readonly clock: SessionClock;
   readonly log: (line: string) => void;
+  /**
+   * Whether a call that never went live tells the phone to fall back to its local call (default
+   * true). The ChatGPT-plan lane says false: its failure is Isaac's to see, never a quiet switch.
+   */
+  readonly fallback?: boolean;
+  /** The call could not go live: `reason` says why (before `onEnded`). */
+  readonly onUnavailable?: (reason: string) => void;
   /** Called once, after the call has ended. */
   readonly onEnded: () => void;
 }
@@ -172,7 +180,7 @@ export class LiveCall {
     try {
       created = await this.deps.api.create({ instructions, voice: this.deps.voice, input }, offer);
     } catch (error) {
-      this.end(`GPT-Live unavailable: ${error instanceof Error ? error.message : String(error)}`, true);
+      this.unavailable(`GPT-Live unavailable: ${error instanceof Error ? error.message : String(error)}`);
       return;
     }
     this.deps.log(`live ${this.id}: session ${created.sessionId} for ${this.deps.thread.title} created in ${String(this.deps.clock.now() - this.startedAt)} ms (startup context ~${String(estimatedTokens(input.map((message) => message.text)))} tokens, instructions ~${String(estimatedTokens([instructions]))})`);
@@ -189,7 +197,7 @@ export class LiveCall {
         },
       });
     } catch (error) {
-      this.end(`no sideband: ${error instanceof Error ? error.message : String(error)}`, true);
+      this.unavailable(`no sideband: ${error instanceof Error ? error.message : String(error)}`);
       return;
     }
     this.sideband = sideband;
@@ -226,6 +234,13 @@ export class LiveCall {
       }
       this.tick();
     });
+  }
+
+  /** The call never went live: hangs up with `reason`. */
+  private unavailable(reason: string): void {
+    if (this.ended) return;
+    this.deps.onUnavailable?.(reason);
+    this.end(reason, this.deps.fallback ?? true);
   }
 
   /** Hangs up (the phone, its socket gone for good, or a failure with `error`). */

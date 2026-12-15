@@ -826,7 +826,17 @@ function serve(
           log,
         });
   // The one seam both voice engines plug into: host.json `voice.provider` / $RELAY_VOICE_PROVIDER, default GPT-Live.
-  const engines = composeVoiceEngines(config, { agentHome, env: process.env });
+  // GPT-Live's billing lane (`voice.billing`) is read from host.json again for every call.
+  let voiceConfig = config;
+  const currentConfig = (): HostConfig | null => {
+    try {
+      voiceConfig = loadHostConfig();
+    } catch (error) {
+      log(`voice: ${error instanceof Error ? error.message : String(error)}; keeping the last good settings`);
+    }
+    return voiceConfig;
+  };
+  const engines = composeVoiceEngines(config, { agentHome, env: process.env, config: currentConfig, log });
   const calls =
     assistant === null
       ? null
@@ -849,6 +859,7 @@ function serve(
           clock: systemClock,
           log,
           answer: (request, agent) => callMe?.answer(request, agent) ?? undefined,
+          notice: (agent) => live?.takeFailure(agent),
         });
   const live =
     assistant === null
