@@ -4,7 +4,8 @@
 //
 //   { "agentHome": "/Users/jane/Relay", "name": "Jane's Mac Studio", "port": 7817,
 //     "human": "Jane",                       // optional; else the owner in `name`, else the macOS full name
-//     "voice": { "provider": "gpt-live" },   // the engine calls run on; $RELAY_VOICE_PROVIDER overrides
+//     "voice": { "provider": "gpt-live",     // the engine calls run on; $RELAY_VOICE_PROVIDER overrides
+//                "billing": "subscription" }, // GPT-Live on the ChatGPT plan (default) or "api" (the OpenAI key); $RELAY_VOICE_BILLING overrides
 //     "features": { "reviews": false, "voiceLocal": false, "catchup": false, "studio": false },
 //     "releases": { "day": "wednesday", "regression": "tuesday" } }   // the Board Timeline's release cadence
 
@@ -18,6 +19,15 @@ export const ProviderId = z.enum(["gpt-live", "deepgram"]);
 export type ProviderId = z.infer<typeof ProviderId>;
 export const DEFAULT_PROVIDER: ProviderId = "gpt-live";
 
+/**
+ * Who pays for GPT-Live calls: `subscription` runs them on the owner's ChatGPT plan through the
+ * Codex CLI's login (live/codex.ts), `api` on the OpenAI API key (live/openai.ts). Neither lane
+ * falls back to the other.
+ */
+export const VoiceBilling = z.enum(["subscription", "api"]);
+export type VoiceBilling = z.infer<typeof VoiceBilling>;
+export const DEFAULT_VOICE_BILLING: VoiceBilling = "subscription";
+
 /** A weekday by name, as host.json writes it. */
 export const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"] as const;
 export type WeekdayName = (typeof WEEKDAYS)[number];
@@ -30,7 +40,7 @@ const HostConfigFile = z.object({
   features: z.record(z.string(), z.unknown()).optional(),
   /** eCard's release cadence for the Board Timeline (tickets/releases.ts; default Wednesday, regression Tuesday). */
   releases: z.object({ day: z.enum(WEEKDAYS).optional(), regression: z.enum(WEEKDAYS).optional() }).optional(),
-  voice: z.object({ provider: ProviderId }).optional(),
+  voice: z.object({ provider: ProviderId.optional(), billing: VoiceBilling.optional() }).optional(),
   /** Timing of "call me when it's done" requests (`callme/service.ts` DEFAULT_CALL_ME_TIMING fills what is absent). */
   callMe: z
     .object({
@@ -49,7 +59,7 @@ export interface HostConfig {
   /** Only the explicit booleans of `features`. */
   readonly features: Readonly<Record<string, boolean>>;
   readonly releases?: { readonly day?: WeekdayName | undefined; readonly regression?: WeekdayName | undefined };
-  readonly voice?: { readonly provider: ProviderId };
+  readonly voice?: { readonly provider?: ProviderId | undefined; readonly billing?: VoiceBilling | undefined };
   readonly callMe?: { readonly ringMs?: number | undefined; readonly maxWaitMs?: number | undefined; readonly pollMs?: number | undefined };
 }
 
@@ -97,6 +107,20 @@ export function hostConfigPath(): string {
 
 function expandHome(path: string): string {
   return path === "~" ? homedir() : path.startsWith("~/") ? join(homedir(), path.slice(2)) : path;
+}
+
+/**
+ * The billing lane of the next GPT-Live call: `$RELAY_VOICE_BILLING` (an unknown value throws),
+ * else host.json `voice.billing`, else the ChatGPT plan.
+ */
+export function voiceBilling(config: HostConfig | null, env: Readonly<Record<string, string | undefined>> = process.env): VoiceBilling {
+  const fromEnv = env["RELAY_VOICE_BILLING"]?.trim();
+  if (fromEnv !== undefined && fromEnv !== "") {
+    const parsed = VoiceBilling.safeParse(fromEnv);
+    if (!parsed.success) throw new Error(`Unknown RELAY_VOICE_BILLING "${fromEnv}"; known: ${VoiceBilling.options.join(", ")}`);
+    return parsed.data;
+  }
+  return config?.voice?.billing ?? DEFAULT_VOICE_BILLING;
 }
 
 /** The parsed host.json; null when absent. Throws a readable error when it exists but is invalid. */

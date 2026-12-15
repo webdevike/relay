@@ -12,11 +12,22 @@ A phone call to an assistant (Nova, Astra) runs on one engine per host. Two exis
 
 An unknown id stops the host at start with the list of known ids. There is no mid-call switch; the next call uses the host's engine.
 
+## GPT-Live billing
+
+| Where | Value |
+|---|---|
+| `~/.config/relay/host.json` | `{ "voice": { "billing": "subscription" } }` or `"api"`, read again at every call (no restart) |
+| Environment (wins over `host.json`) | `RELAY_VOICE_BILLING=api`; an unknown value stops the host at start |
+| Neither | `subscription` |
+
+`subscription` runs the call on the owner's ChatGPT plan through one `codex app-server` child per call (`live/codex.ts`, the Codex CLI's own login, API-key variables removed, the token never read; a workspace account is refused). `api` runs it on the OpenAI key. Neither lane falls back to the other: a plan call that cannot go live ends with its reason and no `fallback`, and the phone's local fallback call opens by saying why. Details: `apps/linux/README.md` § Live calls.
+
 ## Keys (host only)
 
 | Provider | Key | Where the host looks |
 |---|---|---|
-| GPT-Live | OpenAI | `$OPENAI_API_KEY`, else `<agent home>/secrets/openai.env` |
+| GPT-Live, `subscription` | ChatGPT plan | the Codex CLI's login (`codex login`); `$RELAY_CODEX_BIN`, else `codex` on PATH, else the newest fnm node version's |
+| GPT-Live, `api` | OpenAI | `$OPENAI_API_KEY`, else `<agent home>/secrets/openai.env` |
 | Deepgram | Deepgram | `$DEEPGRAM_API_KEY`, else `<agent home>/secrets/deepgram.env` (`DEEPGRAM_API_KEY=...`) |
 
 Keys never reach the phone, the protocol or the logs. Deepgram's `think` step runs `gpt-4o-mini` on Deepgram's side with the voice prompt; the assistant thread still does the real work.
@@ -37,7 +48,8 @@ Keys never reach the phone, the protocol or the logs. Deepgram's `think` step ru
 
 | Situation | Result |
 |---|---|
-| GPT-Live, no OpenAI key | `live.start` answered `ended` + `fallback`; the phone starts the local `call.*` call |
+| GPT-Live `api`, no OpenAI key | `live.start` answered `ended` + `fallback`; the phone starts the local `call.*` call |
+| GPT-Live `subscription`, Codex missing, signed out, a workspace account or a refused session | `ended` with the reason, no `fallback`; the phone's own fallback local call says why first; never the API key |
 | Deepgram, no key | `call.start` runs the local `VoiceCall` |
 | Deepgram, key rejected or connect failed | the call logs `Deepgram unavailable ... falling back` and the local `VoiceCall` takes its place; the phone sees `connecting` then `listening` |
 | Deepgram selected, phone sends `live.start` | declined at once with `fallback: true` ("This host uses PCM calls") |

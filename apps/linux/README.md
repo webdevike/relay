@@ -524,11 +524,28 @@ tells the phone `connecting` / `listening` / `thinking` (with the words) / `ende
 socket; the phone ends it (`session.close` on its data channel + `live.end`), OpenAI drops it, or it is closed
 after 30 minutes.
 
-The key is `$OPENAI_API_KEY`, else `OPENAI_API_KEY=` in `<agent-home>/secrets/openai.env`; the voice is
-`$RELAY_LIVE_VOICE` (default `marin`). Without a key, or when OpenAI refuses the session, `live.state` `ended`
-carries `fallback: true` and the phone starts the local `call.*` call instead. Prove it end to end from the
-Mac, against the running host's real thread and without a phone: `bun test/live-smoke.ts --agent nova --ask
-"What's on my calendar tomorrow?"` (needs a uv venv with aiortc + numpy, see the file's header).
+Who pays is the voice billing lane, host.json `voice.billing` (`$RELAY_VOICE_BILLING` wins), read again at
+every `live.start`, so switching needs no restart:
+
+- `subscription` (default): the owner's ChatGPT plan. Each call runs one `codex app-server` child
+  (`src/live/codex.ts`) on the Codex CLI's own ChatGPT login, with every API-key variable removed from its
+  environment; the host never reads the token. It refuses a workspace (work) account and logs the plan, the
+  account (masked) and the plan's Codex usage at the start and end of the call. GPT-Live v3 (Codex's default
+  model) gets the same instructions and brief; delegations arrive as `handoff_request` and the Codex turn each
+  one starts is interrupted at once, because the thread answers; replies go back with
+  `thread/realtime/appendSpeech`. This lane has no quiet channel, so the progress and clock notes are not
+  sent. The voice is the account's ChatGPT voice setting (`$RELAY_LIVE_VOICE` does not apply). When the call
+  cannot go live (Codex missing or signed out, a workspace account, a refused session) `live.state` `ended`
+  carries the reason and no `fallback`; the phone's own fallback to the local `call.*` call then opens by
+  saying why (`LiveService.takeFailure`). It never switches to the API key.
+- `api`: the OpenAI key, `$OPENAI_API_KEY`, else `OPENAI_API_KEY=` in `<agent-home>/secrets/openai.env`;
+  the voice is `$RELAY_LIVE_VOICE` (default `marin`). Without a key, or when OpenAI refuses the session,
+  `live.state` `ended` carries `fallback: true` and the phone starts the local `call.*` call instead.
+
+Prove it end to end from the Mac without a phone: `bun test/live-smoke.ts --agent nova --billing subscription
+--scripted "<reply>" --ask "What's on my calendar tomorrow?"` (a scripted thread, nothing reaches the
+installed host), or without `--scripted` against the running host's real thread (needs a uv venv with aiortc
++ numpy, see the file's header).
 
 ## Studio (`studio.list`, `studio.req`, `studio.state`, `studio.job`, `studio.removed`, `studio.library`, `studio.segments`, `studio.res`)
 

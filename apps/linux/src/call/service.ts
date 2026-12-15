@@ -23,6 +23,8 @@ export interface CallServiceDeps {
    * `request`): that call's opener, or undefined when the request is not ringing (an ordinary call).
    */
   readonly answer?: (request: string, agent: string) => CallDeps["opener"];
+  /** What an ordinary call of `agent` says first: why its live call just failed (`LiveService.takeFailure`), else nothing. */
+  readonly notice?: (agent: string) => string | undefined;
 }
 
 export class CallService implements CallRelaying {
@@ -41,9 +43,12 @@ export class CallService implements CallRelaying {
           return;
         }
         this.deps.log(`call ${message.callId}: calling ${thread.title}`);
-        const opener = message.request === undefined ? undefined : this.deps.answer?.(message.request, thread.id);
+        const answered = message.request === undefined ? undefined : this.deps.answer?.(message.request, thread.id);
         if (message.request !== undefined)
-          this.deps.log(`call ${message.callId}: ${opener === undefined ? `${message.request} is not ringing; an ordinary call` : `opens with "${opener.greeting}"`}`);
+          this.deps.log(`call ${message.callId}: ${answered === undefined ? `${message.request} is not ringing; an ordinary call` : `opens with "${answered.greeting}"`}`);
+        const notice = answered === undefined ? this.deps.notice?.(thread.id) : undefined;
+        if (notice !== undefined) this.deps.log(`call ${message.callId}: opens with the live call's failure`);
+        const opener = answered ?? (notice === undefined ? undefined : { greeting: notice, brief: "" });
         const engine = this.deps.engines.select(message.agent);
         const open = engine.transport === "pcm-websocket" ? engine.open : null;
         if (open === null) this.startLocal(sink, message.callId, thread, opener);

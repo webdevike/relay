@@ -86,12 +86,27 @@ function scriptedRegistry(connects: boolean): { registry: Record<string, EngineL
 const SCRIPTED: EngineEnv = { agentHome: null, env: { RELAY_VOICE_PROVIDER: "scripted" } };
 
 describe("voice engine composition", () => {
-  it("defaults to GPT-Live, keyed from the environment or absent", () => {
-    const withKey = composeVoiceEngines(null, WITH_KEY).select("nova");
-    expect(withKey).toMatchObject({ id: "gpt-live", transport: "webrtc-sideband" });
+  it("defaults to GPT-Live on the ChatGPT plan, which needs no key", () => {
+    const plan = composeVoiceEngines(null, NO_KEY).select("nova");
+    expect(plan).toMatchObject({ id: "gpt-live", transport: "webrtc-sideband", billing: "subscription" });
+    expect(plan.transport === "webrtc-sideband" && plan.api !== null).toBe(true);
+  });
+
+  it("puts GPT-Live on the API key when billing says api, keyed from the environment or absent", () => {
+    const withKey = composeVoiceEngines(null, { agentHome: null, env: { ...WITH_KEY.env, RELAY_VOICE_BILLING: "api" } }).select("nova");
+    expect(withKey).toMatchObject({ id: "gpt-live", transport: "webrtc-sideband", billing: "api" });
     expect(withKey.transport === "webrtc-sideband" && withKey.api !== null).toBe(true);
-    const without = composeVoiceEngines(null, NO_KEY).select("nova");
+    const without = composeVoiceEngines(null, { agentHome: null, env: { RELAY_VOICE_BILLING: "api" } }).select("nova");
     expect(without.transport === "webrtc-sideband" && without.api).toBeNull();
+  });
+
+  it("reads the billing lane from host.json for every call, and refuses an unknown $RELAY_VOICE_BILLING", () => {
+    let config: HostConfig = { features: {}, voice: { billing: "api" } };
+    const engines = composeVoiceEngines(null, { ...WITH_KEY, config: () => config });
+    expect(engines.select("nova")).toMatchObject({ billing: "api" });
+    config = { features: {}, voice: { billing: "subscription" } };
+    expect(engines.select("nova")).toMatchObject({ billing: "subscription" });
+    expect(() => composeVoiceEngines(null, { agentHome: null, env: { RELAY_VOICE_BILLING: "credits" } })).toThrow('Unknown RELAY_VOICE_BILLING "credits"');
   });
 
   it("registers a layer for every provider id", () => {
