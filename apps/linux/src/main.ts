@@ -377,8 +377,7 @@ const ServeInfo = z.object({
 });
 
 function serveInfoPath(): string {
-  const base = process.env["XDG_CONFIG_HOME"] ?? join(homedir(), ".config");
-  return join(base, "relay", "serve.json");
+  return join(relayConfigDir(), "serve.json");
 }
 
 /** Where the open pairing's PIN is left for Relay Desktop: `{pin, expiresAt, deviceName}`, 0600. */

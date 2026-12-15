@@ -12,7 +12,7 @@
 
 import { randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { relayConfigDir } from "../host-config";
 import { join } from "node:path";
 import { Drop, MAX_DROP_BYTES, MAX_DROP_TEXT, MAX_DROPS, untagged, type DropFile, type DropOrigin } from "@relay/protocol";
 import { z } from "zod";
@@ -61,8 +61,7 @@ export function dropLimitsFromEnv(env: Readonly<Record<string, string | undefine
 }
 
 export function defaultDropsDir(): string {
-  const base = process.env["XDG_CONFIG_HOME"] ?? join(homedir(), ".config");
-  return join(base, "relay", "drops");
+  return join(relayConfigDir(), "drops");
 }
 
 export interface FileDropStoreOptions {

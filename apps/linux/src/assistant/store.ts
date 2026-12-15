@@ -7,7 +7,7 @@
 // (`omp --resume <file>`) and replay the old ones. Files without `history` read as [].
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { relayConfigDir } from "../host-config";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 
@@ -27,7 +27,7 @@ export interface AssistantStore {
 
 /** Where the store files live: `$XDG_CONFIG_HOME/relay/assistants`. */
 export function defaultAssistantsDir(): string {
-  return join(process.env["XDG_CONFIG_HOME"] ?? join(homedir(), ".config"), "relay", "assistants");
+  return join(relayConfigDir(), "assistants");
 }
 
 /** The store file of registry agent `id`. */

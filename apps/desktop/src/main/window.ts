@@ -31,7 +31,7 @@ export function createMainWindow(
     backgroundColor,
   })
   // titleBarStyle hides it, but Mission Control, the Window menu and screenshots show it.
-  const name = appName(env.instance)
+  const name = appName(env)
   win.setTitle(name)
   // maximize() would show the window before its page loads; both wait for the first show.
   win.once('show', () => {

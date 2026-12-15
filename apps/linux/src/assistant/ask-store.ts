@@ -17,7 +17,7 @@
 // does not flood the badges with the thread's history.
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { relayConfigDir } from "../host-config";
 import { dirname, join } from "node:path";
 import { type AgentAsk, answerExcerpt, answerTagOf, type AssistantMessage, MAX_ASK_LABEL, MAX_ASK_QUESTION, MAX_OPEN_ASKS, OpenAsk } from "@relay/protocol";
 import { z } from "zod";
@@ -62,8 +62,7 @@ type AskRecord = z.infer<typeof AskRecord>;
 
 /** The asks file of registry agent `id`, beside its thread file. */
 export function defaultAsksPath(id: string): string {
-  const base = process.env["XDG_CONFIG_HOME"] ?? join(homedir(), ".config");
-  return join(base, "relay", "assistants", `${id}.asks.json`);
+  return join(relayConfigDir(), "assistants", `${id}.asks.json`);
 }
 
 /** One thread's open asks; `path` null keeps them in memory only (tests). `now` is the clock. */

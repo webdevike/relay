@@ -5,7 +5,7 @@
 // pairedAt.
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { relayConfigDir } from "./host-config";
 import { dirname, join } from "node:path";
 import { fromHex, toHex } from "@relay/protocol";
 import { z } from "zod";
@@ -20,8 +20,7 @@ const DevicesFile = z.record(z.string().min(1), DeviceRecord);
 type DevicesFile = z.infer<typeof DevicesFile>;
 
 export function defaultDevicesPath(): string {
-  const base = process.env["XDG_CONFIG_HOME"] ?? join(homedir(), ".config");
-  return join(base, "relay", "devices.json");
+  return join(relayConfigDir(), "devices.json");
 }
 
 export class FileDeviceStore implements DeviceStore {

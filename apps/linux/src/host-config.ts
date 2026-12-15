@@ -63,7 +63,13 @@ export interface HostConfig {
   readonly callMe?: { readonly ringMs?: number | undefined; readonly maxWaitMs?: number | undefined; readonly pollMs?: number | undefined };
 }
 
+/**
+ * The host's state folder: `$RELAY_CONFIG_DIR` when set (a side-by-side variant such as Relay Fresh
+ * keeps its own), else `$XDG_CONFIG_HOME/relay`, else `~/.config/relay`.
+ */
 export function relayConfigDir(): string {
+  const own = process.env["RELAY_CONFIG_DIR"];
+  if (own !== undefined && own !== "") return own;
   return join(process.env["XDG_CONFIG_HOME"] ?? join(homedir(), ".config"), "relay");
 }
 
@@ -93,6 +99,11 @@ export function defaultServeDirs(
   platform: NodeJS.Platform = process.platform,
   exists: (path: string) => boolean = existsSync,
 ): { canvases: string; boards: string | null } {
+  // A side-by-side variant (Relay Fresh) names its own data folder and never shares the EvaOS boards.
+  const own = process.env["RELAY_SUPPORT_DIR"];
+  if (own !== undefined && own !== "") {
+    return { canvases: join(own, "canvases"), boards: platform === "darwin" ? null : join(own, "boards") };
+  }
   const evaCanvases = join(support, "EvaOS", "canvases");
   const eva = exists(evaCanvases) || (config === null && platform === "darwin");
   return {

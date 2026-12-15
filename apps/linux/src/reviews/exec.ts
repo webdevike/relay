@@ -3,6 +3,7 @@
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
+import { relayConfigDir } from "../host-config";
 import { dirname, join } from "node:path";
 
 export interface ToolResult {
@@ -17,7 +18,7 @@ export interface ToolResult {
 export type ToolRun = (argv: readonly string[], options: { readonly cwd: string; readonly timeoutMs: number; readonly env?: Readonly<Record<string, string>>; readonly stdin?: string }) => Promise<ToolResult>;
 
 export function defaultReviewsDir(): string {
-  return join(process.env["XDG_CONFIG_HOME"] ?? join(homedir(), ".config"), "relay", "reviews");
+  return join(relayConfigDir(), "reviews");
 }
 
 /** `gh` on PATH, else Homebrew's. */

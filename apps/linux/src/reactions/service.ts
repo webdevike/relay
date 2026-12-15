@@ -22,7 +22,7 @@
 // `<agentHome>/work/eva/agents/<id>/reactions.jsonl`, next to the Catch Up notes, for the agent to learn from.
 
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { relayConfigDir } from "../host-config";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { FEEDBACK_REACTIONS, ISAAC_REACTOR, Reaction, ReactionKey, Reactor, reactionRole, type ServerMessage, type ThreadReactions } from "@relay/protocol";
@@ -94,8 +94,7 @@ export interface ReactionFeedback {
 
 /** `$XDG_CONFIG_HOME/relay/reactions.json`. */
 export function defaultReactionsPath(): string {
-  const base = process.env["XDG_CONFIG_HOME"] ?? join(homedir(), ".config");
-  return join(base, "relay", "reactions.json");
+  return join(relayConfigDir(), "reactions.json");
 }
 
 /** Where agent `agent`'s feedback goes: `<agentHome>/work/eva/agents/<agent>/reactions.jsonl`; null without an agent home. */

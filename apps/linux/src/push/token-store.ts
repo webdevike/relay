@@ -5,7 +5,7 @@
 // `push.unregister`.
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { relayConfigDir } from "../host-config";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import type { PushRegistry } from "../seams";
@@ -16,8 +16,7 @@ const PrefsFile = z.record(z.string().min(1), z.array(z.string().min(1)));
 type PrefsFile = z.infer<typeof PrefsFile>;
 
 export function defaultPushTokensPath(): string {
-  const base = process.env["XDG_CONFIG_HOME"] ?? join(homedir(), ".config");
-  return join(base, "relay", "push-tokens.json");
+  return join(relayConfigDir(), "push-tokens.json");
 }
 
 export function defaultPushPrefsPath(): string {

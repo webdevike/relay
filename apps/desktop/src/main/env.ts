@@ -3,6 +3,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { REMOTE_FILE, relayConfigDir, type RelayRemote } from './relay/device'
 import { ownBuild } from './update/packaged'
+import { ownVariant, variantProfile, type VariantProfile } from './variant'
 
 export interface Env {
   evaRoot: string
@@ -31,6 +32,8 @@ export interface Env {
    */
   stable: boolean
   instance: 'stable' | 'dev'
+  /** RELAY_VARIANT (stamped into a packaged build): `standard` Relay or the side-by-side `fresh`. */
+  variant: VariantProfile
   /** EVAOS_BUILD: the build id (short sha) shown in the footer and state.read; null when unset. */
   build: string | null
   e2e: boolean
@@ -128,9 +131,15 @@ function expandHome(p: string, homedir: string): string {
 
 /**
  * `<configDir>/home.json` wins; else ~/Eva when it exists (Isaac, unchanged); else a starter
- * ~/Relay that still needs setup. A malformed file is logged and treated as absent.
+ * ~/Relay that still needs setup. A malformed file is logged and treated as absent. Without
+ * `evaDefaults` (Relay Fresh) ~/Eva is never picked and the starter folder is `starterName`.
  */
-export function resolveHome(configDir: string, homedir: string): HomeConfig {
+export function resolveHome(
+  configDir: string,
+  homedir: string,
+  evaDefaults = true,
+  starterName = 'Relay',
+): HomeConfig {
   const file = path.join(configDir, HOME_FILE)
   if (fs.existsSync(file)) {
     const raw = readJsonFile<Record<string, unknown>>(file)
@@ -153,8 +162,10 @@ export function resolveHome(configDir: string, homedir: string): HomeConfig {
     console.error(`[env] ${file} is malformed; falling back to the default home base`)
   }
   const evaDir = path.join(homedir, 'Eva')
-  if (fs.existsSync(evaDir)) return { root: evaDir, profile: 'eva', setupComplete: true }
-  return { root: path.join(homedir, 'Relay'), profile: 'starter', setupComplete: false }
+  if (evaDefaults && fs.existsSync(evaDir)) {
+    return { root: evaDir, profile: 'eva', setupComplete: true }
+  }
+  return { root: path.join(homedir, starterName), profile: 'starter', setupComplete: false }
 }
 
 /**
@@ -251,6 +262,8 @@ export function resolveEnv(input: ResolveEnvInput): Env {
   const { env, isPackaged, repoRoot, homedir, tmpdir, pid } = input
   const platform = input.platform ?? process.platform
   const stable = isPackaged || env.EVAOS_STABLE === '1'
+  const variant = variantProfile(env.RELAY_VARIANT)
+  const hostEnv = variant.hostEnv(homedir)
   // The stable app is always the live app; Relay Dev may opt into live data with EVAOS_LIVE=1.
   const live = stable || env.EVAOS_LIVE === '1'
   const realRoot = path.join(homedir, 'Eva')
@@ -261,11 +274,11 @@ export function resolveEnv(input: ResolveEnvInput): Env {
   const configDir = env.EVAOS_CONFIG_DIR
     ? env.EVAOS_CONFIG_DIR
     : stable
-      ? stableConfigDir
+      ? path.join(supportDir, variant.configName)
       : live
         ? path.join(supportDir, DEV_CONFIG_NAME)
         : path.join(tmpdir, `evaos-electron-dev-${pid}`)
-  if (!stable && real(configDir) === real(stableConfigDir)) {
+  if ((!stable || !variant.evaDefaults) && real(configDir) === real(stableConfigDir)) {
     throw new Error(
       `Refusing to use the stable app's config folder (${stableConfigDir}) from Relay Dev. Only the stable app (EVAOS_STABLE=1) runs there.`,
     )
@@ -275,14 +288,14 @@ export function resolveEnv(input: ResolveEnvInput): Env {
   // override of Isaac's setup and stays the eva profile.
   const home: HomeConfig =
     live && !env.EVAOS_EVA_ROOT
-      ? resolveHome(configDir, homedir)
+      ? resolveHome(configDir, homedir, variant.evaDefaults, variant.evaDefaults ? 'Relay' : 'RelayFresh')
       : { root: realRoot, profile: 'eva', setupComplete: true }
   const evaRoot = env.EVAOS_EVA_ROOT
     ? env.EVAOS_EVA_ROOT
     : live
       ? home.root
       : path.join(repoRoot, 'fixtures/eva-root')
-  if (!live && real(evaRoot) === real(realRoot)) {
+  if ((!live || !variant.evaDefaults) && real(evaRoot) === real(realRoot)) {
     throw new Error(
       `Refusing to use the real Eva root (${realRoot}) in dev or test. Set EVAOS_LIVE=1 to opt in.`,
     )
@@ -310,7 +323,7 @@ export function resolveEnv(input: ResolveEnvInput): Env {
   const relayDir = env.EVAOS_RELAY_DIR
     ? env.EVAOS_RELAY_DIR
     : live && stable && !e2e
-      ? relayConfigDir(env, homedir)
+      ? (hostEnv.RELAY_CONFIG_DIR ?? relayConfigDir(env, homedir))
       : null
   const sessionsDir = env.EVAOS_SESSIONS_DIR
     ? env.EVAOS_SESSIONS_DIR
@@ -324,13 +337,13 @@ export function resolveEnv(input: ResolveEnvInput): Env {
 
   // The pre-rename folder only ever existed on macOS.
   const legacyConfigDir =
-    stable && !env.EVAOS_CONFIG_DIR && platform === 'darwin'
+    stable && variant.evaDefaults && !env.EVAOS_CONFIG_DIR && platform === 'darwin'
       ? path.join(supportDir, 'EvaOS Electron')
       : null
 
   const cdpPort = parseCdpPort(
     env.EVAOS_CDP_PORT,
-    live && !e2e ? (stable ? STABLE_CDP_PORT : DEV_CDP_PORT) : null,
+    live && !e2e ? (stable ? variant.cdpPort : DEV_CDP_PORT) : null,
   )
   if (!stable && cdpPort === STABLE_CDP_PORT) {
     throw new Error(
@@ -347,7 +360,7 @@ export function resolveEnv(input: ResolveEnvInput): Env {
     ? env.EVAOS_CANVAS_DIR
     : live
       ? home.profile === 'starter'
-        ? path.join(supportDir, 'Relay', 'canvases')
+        ? path.join(hostEnv.RELAY_SUPPORT_DIR ?? path.join(supportDir, 'Relay'), 'canvases')
         : nativeCanvasDir
       : path.join(configDir, 'canvases')
   if (!live && real(canvasDir) === real(nativeCanvasDir)) {
@@ -357,8 +370,9 @@ export function resolveEnv(input: ResolveEnvInput): Env {
   }
   const canvasSeedDir =
     !live && !env.EVAOS_CANVAS_DIR ? path.join(repoRoot, 'fixtures/canvases') : null
-  const nativeCanvasPins = live ? path.join(nativeDir, 'canvas.json') : null
-  const nativeChatSettings = live ? path.join(nativeDir, 'chat.json') : null
+  // Relay Fresh never reads EvaOS's data.
+  const nativeCanvasPins = live && variant.evaDefaults ? path.join(nativeDir, 'canvas.json') : null
+  const nativeChatSettings = live && variant.evaDefaults ? path.join(nativeDir, 'chat.json') : null
 
   const habitGateBin = env.EVAOS_HABIT_GATE_BIN
     ? env.EVAOS_HABIT_GATE_BIN
@@ -375,7 +389,9 @@ export function resolveEnv(input: ResolveEnvInput): Env {
   const habitPhotosDir = env.EVAOS_HABIT_PHOTOS_DIR
     ? env.EVAOS_HABIT_PHOTOS_DIR
     : live
-      ? path.join(homedir, '.config/eva/habit-photos')
+      ? variant.evaDefaults
+        ? path.join(homedir, '.config/eva/habit-photos')
+        : path.join(configDir, 'habit-photos')
       : path.join(tmpdir, 'evaos-fake-gate/photos')
 
   const agentDir = env.EVAOS_AGENT_DIR
@@ -431,6 +447,7 @@ export function resolveEnv(input: ResolveEnvInput): Env {
     live,
     stable,
     instance: stable ? 'stable' : 'dev',
+    variant,
     build: env.EVAOS_BUILD ? env.EVAOS_BUILD : null,
     e2e,
     showInactive: env.EVAOS_SHOW_INACTIVE === '1',
@@ -495,6 +512,12 @@ function parseCdpPort(raw: string | undefined, fallback: number | null): number 
 export function loadEnv(app: { isPackaged: boolean; getAppPath(): string }): Env {
   // A packaged app carries its build in package.json (`relayBuild`, stamped by the deploy).
   const build = process.env.EVAOS_BUILD ?? (app.isPackaged ? ownBuild(app.getAppPath()) : null)
+  const variant =
+    process.env.RELAY_VARIANT ?? (app.isPackaged ? ownVariant(app.getAppPath()) : null)
+  if (variant) process.env.RELAY_VARIANT = variant
+  // A variant's own Relay Host env goes to every child (setup scripts, the host, fallbacks that
+  // read RELAY_CONFIG_DIR), so nothing it starts finds the standard host's folders.
+  Object.assign(process.env, variantProfile(variant ?? undefined).hostEnv(os.homedir()))
   return resolveEnv({
     env: build ? { ...process.env, EVAOS_BUILD: build } : process.env,
     isPackaged: app.isPackaged,

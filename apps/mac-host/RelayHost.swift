@@ -5,7 +5,15 @@ import ServiceManagement
 
 let repo = "webdevike/relay"
 let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
-let logURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/RelayHost.log")
+/// A side-by-side variant (Relay Fresh, build.sh RELAY_VARIANT=fresh) names its own state folder,
+/// data folder and port in Info.plist and never updates itself onto the standard Relay Host.
+let info = Bundle.main.infoDictionary ?? [:]
+let isVariant = info["RelayVariant"] != nil
+let homePath = FileManager.default.homeDirectoryForCurrentUser.path
+let variantConfigDir = (info["RelayConfigDir"] as? String).map { "\(homePath)/\($0)" }
+let supportDir = "\(homePath)/" + ((info["RelaySupportDir"] as? String) ?? "Library/Application Support/Relay")
+let logName = ((info["CFBundleName"] as? String) ?? "Relay Host").replacingOccurrences(of: " ", with: "")
+let logURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/\(logName).log")
 
 /// `~/.config/relay/host.json` (`$XDG_CONFIG_HOME/relay/host.json`), written by the Relay setup wizard:
 /// `{"agentHome": string, "name": string, "port": number, ...}`. Empty when absent or unreadable, so
@@ -13,7 +21,7 @@ let logURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathCompon
 func readHostConfig() -> [String: Any] {
   let home = FileManager.default.homeDirectoryForCurrentUser.path
   let base = ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"] ?? "\(home)/.config"
-  guard let data = FileManager.default.contents(atPath: "\(base)/relay/host.json"),
+  guard let data = FileManager.default.contents(atPath: "\(variantConfigDir ?? "\(base)/relay")/host.json"),
         let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
   return json
 }
@@ -31,7 +39,7 @@ final class App: NSObject, NSApplicationDelegate {
     menu.addItem(NSMenuItem(title: "Version \(appVersion)", action: nil, keyEquivalent: ""))
     menu.addItem(.separator())
     menu.addItem(NSMenuItem(title: "Show Log", action: #selector(showLog), keyEquivalent: "l"))
-    menu.addItem(NSMenuItem(title: "Check for Updates", action: #selector(checkUpdates), keyEquivalent: "u"))
+    if !isVariant { menu.addItem(NSMenuItem(title: "Check for Updates", action: #selector(checkUpdates), keyEquivalent: "u")) }
     login.state = SMAppService.mainApp.status == .enabled ? .on : .off
     menu.addItem(login)
     menu.addItem(.separator())
@@ -40,6 +48,7 @@ final class App: NSObject, NSApplicationDelegate {
     item.menu = menu
     if SMAppService.mainApp.status != .enabled { try? SMAppService.mainApp.register(); login.state = .on }
     start()
+    if isVariant { return }
     checkUpdates()
     Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in self?.checkUpdates() }
   }
@@ -51,10 +60,10 @@ final class App: NSObject, NSApplicationDelegate {
     let config = readHostConfig()
     // host.json first; without it: ~/Eva when it exists, else the home folder.
     let configuredHome = (config["agentHome"] as? String).map { ($0 as NSString).expandingTildeInPath }
-    let agentHome = configuredHome ?? (FileManager.default.fileExists(atPath: "\(home)/Eva") ? "\(home)/Eva" : home)
-    let port = (config["port"] as? Int) ?? 7817
+    let agentHome = configuredHome ?? (!isVariant && FileManager.default.fileExists(atPath: "\(home)/Eva") ? "\(home)/Eva" : home)
+    let port = (config["port"] as? Int) ?? (info["RelayPort"] as? Int) ?? 7817
     let name = (config["name"] as? String) ?? Host.current().localizedName ?? "Mac"
-    let boards = "\(home)/Library/Application Support/Relay/boards"
+    let boards = "\(supportDir)/boards"
     p.arguments = ["serve", "--port", "\(port)", "--name", name, "--agent-home", agentHome, "--no-clipboard", "--boards", boards]
     // A login item starts with a bare PATH: give relay-host the dirs omp, herdr and bun are installed in.
     var env = ProcessInfo.processInfo.environment
@@ -62,6 +71,7 @@ final class App: NSObject, NSApplicationDelegate {
     var parts = (env["PATH"] ?? "").split(separator: ":").map(String.init)
     for dir in toolDirs where !parts.contains(dir) { parts.append(dir) }
     env["PATH"] = parts.joined(separator: ":")
+    if let dir = variantConfigDir { env["RELAY_CONFIG_DIR"] = dir; env["RELAY_SUPPORT_DIR"] = supportDir }
     p.environment = env
     FileManager.default.createFile(atPath: logURL.path, contents: nil)
     let log = try? FileHandle(forWritingTo: logURL)

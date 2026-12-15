@@ -10,8 +10,12 @@ import { z } from 'zod'
 import type { ConfigStore } from '../config-store'
 import { DEVICE_ID, DEVICE_NAME } from './feed'
 
-/** Relay's config folder: `$XDG_CONFIG_HOME/relay`, else `~/.config/relay`. */
+/**
+ * Relay's config folder: `$RELAY_CONFIG_DIR` (a variant's own host, see variant.ts), else
+ * `$XDG_CONFIG_HOME/relay`, else `~/.config/relay`.
+ */
 export function relayConfigDir(env: NodeJS.ProcessEnv, home: string): string {
+  if (env.RELAY_CONFIG_DIR) return env.RELAY_CONFIG_DIR
   const base = env.XDG_CONFIG_HOME ? env.XDG_CONFIG_HOME : path.join(home, '.config')
   return path.join(base, 'relay')
 }

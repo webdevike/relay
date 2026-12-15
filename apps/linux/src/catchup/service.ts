@@ -13,11 +13,10 @@
 // line to Nova, who turns it into the feed's rules). The card's state does not change.
 
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, watch, writeFileSync, type FSWatcher } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { CatchUpFeed, untagged, type CatchUpCard, type CatchUpItem, type CatchUpSignal, type CatchUpSnapshot } from "@relay/protocol";
 import { z } from "zod";
-import { human } from "../host-config";
+import { human, relayConfigDir } from "../host-config";
 
 /** Marks for ids that left the feed are dropped after this long. */
 export const CATCHUP_READ_TTL_MS = 30 * 86_400_000;
@@ -39,8 +38,7 @@ type CatchUpState = z.infer<typeof CatchUpState>;
 const EMPTY_STATE: CatchUpState = { read: {}, handed: {}, bounced: {} };
 
 export function defaultCatchUpStatePath(): string {
-  const base = process.env["XDG_CONFIG_HOME"] ?? join(homedir(), ".config");
-  return join(base, "relay", "catchup-state.json");
+  return join(relayConfigDir(), "catchup-state.json");
 }
 
 /** The hub's feed: `RELAY_CATCHUP_FEED`, else `<agentHome>/work/elysia/catchup.json`. */

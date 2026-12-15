@@ -18,7 +18,7 @@ import {
   writeSync,
   appendFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
+import { relayConfigDir } from "../host-config";
 import { join } from "node:path";
 import {
   KeyMoment,
@@ -38,7 +38,7 @@ export const TRACKS = ["app", "mic"] as const;
 export type TrackName = (typeof TRACKS)[number];
 
 export function defaultMeetingsDir(): string {
-  return join(process.env["XDG_CONFIG_HOME"] ?? join(homedir(), ".config"), "relay", "meetings");
+  return join(relayConfigDir(), "meetings");
 }
 
 /**

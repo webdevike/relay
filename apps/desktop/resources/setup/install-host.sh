@@ -102,21 +102,24 @@ fi
 
 UID_NUM="$(id -u)"
 LA_DIR="$HOME/Library/LaunchAgents"
-HOST_LABEL="dev.relay.host"
-HERDR_LABEL="dev.relay.herdr"
+HOST_LABEL="${RELAY_HOST_LABEL:-dev.relay.host}"
+HERDR_LABEL="${RELAY_HERDR_LABEL:-dev.relay.herdr}"
 HOST_PLIST="$LA_DIR/$HOST_LABEL.plist"
 HERDR_PLIST="$LA_DIR/$HERDR_LABEL.plist"
-APP_DEST="$HOME/Applications/Relay Host.app"
+APP_DEST="$HOME/Applications/$RELAY_HOST_APP_NAME.app"
 STATE_DIR="$(relay_state_dir)"
 SERVE_JSON="$STATE_DIR/serve.json"
 LOG_DIR="$HOME/Library/Logs"
+HOST_LOG="$LOG_DIR/${RELAY_HOST_APP_NAME// /}.log"
+SUPPORT_DIR="${RELAY_SUPPORT_DIR:-$HOME/Library/Application Support/Relay}"
+BOARDS_DIR="$SUPPORT_DIR/boards"
 SAFE_PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 xml_esc() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
 loaded() { launchctl print "gui/$UID_NUM/$1" >/dev/null 2>&1; }
 
-# ---- 0. refuse to touch an existing different setup ----
-if [ -e "$LA_DIR/ai.eva.relay-host.plist" ] || loaded ai.eva.relay-host; then
+# ---- 0. refuse to touch an existing different setup (a variant with its own labels never touches it) ----
+if [ -z "${RELAY_HOST_LABEL:-}" ] && { [ -e "$LA_DIR/ai.eva.relay-host.plist" ] || loaded ai.eva.relay-host; }; then
   fail "an existing Relay Host setup (ai.eva.relay-host) is installed on this Mac; refusing to overwrite it"
 fi
 [ -d "$ROOT" ] || fail "home base folder $ROOT does not exist; create it (scaffold-home.sh) first"
@@ -125,13 +128,13 @@ fi
 progress 5 "Locating Relay Host"
 SRC="$(relay_host_app_source)"
 if [ -z "$SRC" ]; then
-  [ -d "$APP_DEST" ] || fail "Relay Host.app not found (set RELAY_HOST_APP or use the packaged Relay app)"
+  [ -d "$APP_DEST" ] || fail "$RELAY_HOST_APP_NAME.app not found (set RELAY_HOST_APP or use the packaged Relay app)"
   SRC="$APP_DEST"
 fi
 [ -x "$SRC/Contents/MacOS/relay-host" ] || fail "$SRC does not contain Contents/MacOS/relay-host"
 
 # ---- 2. stop our previous instance, then copy the app ----
-progress 15 "Installing Relay Host.app"
+progress 15 "Installing $RELAY_HOST_APP_NAME.app"
 if loaded "$HOST_LABEL"; then launchctl bootout "gui/$UID_NUM/$HOST_LABEL" >>"$SETUP_LOG" 2>&1 || true; fi
 mkdir -p "$HOME/Applications"
 if [ "$SRC" != "$APP_DEST" ]; then
@@ -140,7 +143,7 @@ if [ "$SRC" != "$APP_DEST" ]; then
   xattr -dr com.apple.quarantine "$APP_DEST" 2>/dev/null || true
 fi
 HOST_BIN="$APP_DEST/Contents/MacOS/relay-host"
-[ -x "$HOST_BIN" ] || fail "install of Relay Host.app did not produce $HOST_BIN"
+[ -x "$HOST_BIN" ] || fail "install of $RELAY_HOST_APP_NAME.app did not produce $HOST_BIN"
 VERSION="$(plist_get "$APP_DEST/Contents/Info.plist" CFBundleShortVersionString)"
 
 # ---- 3. a free port ----
@@ -171,7 +174,7 @@ if [ -n "$(tool_path omp)" ] && [ "$(omp config get startup.setupWizard 2>/dev/n
 fi
 
 # ---- 6. herdr server agent (only when nobody keeps one alive already) ----
-mkdir -p "$LOG_DIR" "$HOME/Library/Application Support/Relay/boards"
+mkdir -p "$LOG_DIR" "$BOARDS_DIR"
 HERDR_BIN="$(tool_path herdr)"
 if [ -n "$HERDR_BIN" ] && ! loaded ai.eva.herdr && ! loaded "$HERDR_LABEL" && ! "$HERDR_BIN" workspace list >/dev/null 2>&1; then
   progress 45 "Setting up herdr"
@@ -194,6 +197,16 @@ fi
 
 # ---- 7. Relay Host LaunchAgent ----
 progress 60 "Installing LaunchAgent"
+# A variant's host keeps its own state and data folders (apps/linux host-config.ts reads these).
+VARIANT_ENV=""
+if [ -n "${RELAY_CONFIG_DIR:-}" ]; then
+  VARIANT_ENV="$VARIANT_ENV		<key>RELAY_CONFIG_DIR</key><string>$(xml_esc "$STATE_DIR")</string>
+"
+fi
+if [ -n "${RELAY_SUPPORT_DIR:-}" ]; then
+  VARIANT_ENV="$VARIANT_ENV		<key>RELAY_SUPPORT_DIR</key><string>$(xml_esc "$SUPPORT_DIR")</string>
+"
+fi
 mkdir -p "$LA_DIR"
 cat >"$HOST_PLIST" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -206,6 +219,7 @@ cat >"$HOST_PLIST" <<PLIST
 		<string>$(xml_esc "$HOME")</string>
 		<key>PATH</key>
 		<string>$(xml_esc "$SAFE_PATH")</string>
+$VARIANT_ENV
 	</dict>
 	<key>KeepAlive</key>
 	<true/>
@@ -223,14 +237,14 @@ cat >"$HOST_PLIST" <<PLIST
 		<string>$(xml_esc "$ROOT")</string>
 		<string>--no-clipboard</string>
 		<string>--boards</string>
-		<string>$(xml_esc "$HOME/Library/Application Support/Relay/boards")</string>
+		<string>$(xml_esc "$BOARDS_DIR")</string>
 	</array>
 	<key>RunAtLoad</key>
 	<true/>
 	<key>StandardErrorPath</key>
-	<string>$(xml_esc "$LOG_DIR/RelayHost.log")</string>
+	<string>$(xml_esc "$HOST_LOG")</string>
 	<key>StandardOutPath</key>
-	<string>$(xml_esc "$LOG_DIR/RelayHost.log")</string>
+	<string>$(xml_esc "$HOST_LOG")</string>
 	<key>ThrottleInterval</key>
 	<integer>10</integer>
 </dict>
@@ -253,4 +267,4 @@ while [ "$i" -lt 60 ]; do
   i=$((i + 1))
   [ $((i % 10)) -eq 0 ] && progress $((70 + i / 3)) "Waiting for Relay Host"
 done
-fail "Relay Host did not start within 60s; see $LOG_DIR/RelayHost.log"
+fail "Relay Host did not start within 60s; see $HOST_LOG"

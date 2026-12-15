@@ -5,7 +5,7 @@
 // bookmark never reaches an agent: no note, no turn, no push.
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { relayConfigDir } from "../host-config";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { MAX_BOOKMARKS, ReactionKey, ThreadBookmarks, type ServerMessage } from "@relay/protocol";
@@ -18,8 +18,7 @@ type BookmarkState = z.infer<typeof BookmarkState>;
 
 /** `$XDG_CONFIG_HOME/relay/bookmarks.json`. */
 export function defaultBookmarksPath(): string {
-  const base = process.env["XDG_CONFIG_HOME"] ?? join(homedir(), ".config");
-  return join(base, "relay", "bookmarks.json");
+  return join(relayConfigDir(), "bookmarks.json");
 }
 
 export interface BookmarkServiceDeps {

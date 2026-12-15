@@ -5,7 +5,7 @@
 // each change so a pane drag does not write the file on every step.
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { relayConfigDir } from "../host-config";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { MAX_WORKSPACE_BYTES, WorkspaceEntries, type ServerMessage } from "@relay/protocol";
@@ -18,8 +18,7 @@ type WorkspaceFile = z.infer<typeof WorkspaceFile>;
 
 /** `$XDG_CONFIG_HOME/relay/workspace.json`. */
 export function defaultWorkspacePath(): string {
-  const base = process.env["XDG_CONFIG_HOME"] ?? join(homedir(), ".config");
-  return join(base, "relay", "workspace.json");
+  return join(relayConfigDir(), "workspace.json");
 }
 
 export type WorkspaceChanged = Extract<ServerMessage, { t: "workspace.changed" }>;

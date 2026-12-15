@@ -93,7 +93,7 @@ function bootstrap(): void {
     return
   }
 
-  const name = appName(env.instance)
+  const name = appName(env)
   app.setName(name)
   if (env.instance === 'dev') {
     console.warn(`Relay Dev: config ${env.configDir}, CDP ${env.cdpPort ?? 'off'}`)
@@ -112,8 +112,13 @@ function bootstrap(): void {
   installWriteGuard(env)
   registerWidgetSchemes()
   // relay:// links from outside the app; only the packaged live app claims the scheme.
+  // A side-by-side variant (Relay Fresh) leaves relay:// to the standard app.
   const deepLinks = listenForDeepLinks(
-    app.isPackaged && env.instance === 'stable' && !env.hiddenWindow && !env.e2e,
+    app.isPackaged &&
+      env.instance === 'stable' &&
+      env.variant.selfUpdate &&
+      !env.hiddenWindow &&
+      !env.e2e,
   )
 
   // macOS reports a window as occluded while the screen is locked, on another Space or under
@@ -332,16 +337,19 @@ function bootstrap(): void {
       // The packaged app is a signed macOS bundle: its self-updater swaps the .app, and Relay
       // Assist and Relay Meetings are macOS helper apps. A Linux install (Nix) updates with its
       // package manager and has none of the helpers.
+      // Relay Fresh never updates itself: the feed carries the standard Relay.app.
       if (app.isPackaged && process.platform === 'darwin') {
-        packagedUpdater = createPackagedUpdater({
-          configDir: env.configDir,
-          appPath: app.getAppPath(),
-          execPath: process.execPath,
-          pid: process.pid,
-          offer: (u) => update.offer(u),
-          log: (m) => console.warn(m),
-        })
-        packagedUpdater.start()
+        if (env.variant.selfUpdate) {
+          packagedUpdater = createPackagedUpdater({
+            configDir: env.configDir,
+            appPath: app.getAppPath(),
+            execPath: process.execPath,
+            pid: process.pid,
+            offer: (u) => update.offer(u),
+            log: (m) => console.warn(m),
+          })
+          packagedUpdater.start()
+        }
         // Relay Assist runs as Relay's child so its privacy grants are Relay's (assist.ts).
         const assist = startAssist(assistExecutable(process.resourcesPath), (m) => console.warn(m))
         if (assist) ctx.onBeforeQuit(() => assist.stop())

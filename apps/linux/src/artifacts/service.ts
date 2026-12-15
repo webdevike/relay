@@ -15,9 +15,8 @@
 // `/artifacts/media/<sha>/<token>` (the token, like a drop's, only ever travels to paired devices).
 
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { human } from "../host-config";
+import { human, relayConfigDir } from "../host-config";
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { isSubagentTranscript } from "@relay/protocol/omp-files";
 import {
@@ -118,8 +117,7 @@ export interface ArtifactRelaying {
 }
 
 export function defaultArtifactsRoot(): string {
-  const base = process.env["XDG_CONFIG_HOME"] ?? join(homedir(), ".config");
-  return join(base, "relay", "artifacts");
+  return join(relayConfigDir(), "artifacts");
 }
 
 /** `assistant:nova` -> `assistant-nova`: a directory name per thread. */

@@ -5,7 +5,7 @@
 // dismissal never reaches an agent: no note, no turn, no push.
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { relayConfigDir } from "../host-config";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { DismissedCardId, DismissedCards, MAX_DISMISSED_CARDS, type ServerMessage } from "@relay/protocol";
@@ -18,8 +18,7 @@ type CardState = z.infer<typeof CardState>;
 
 /** `$XDG_CONFIG_HOME/relay/dismissed-cards.json`. */
 export function defaultDismissedCardsPath(): string {
-  const base = process.env["XDG_CONFIG_HOME"] ?? join(homedir(), ".config");
-  return join(base, "relay", "dismissed-cards.json");
+  return join(relayConfigDir(), "dismissed-cards.json");
 }
 
 export interface DismissedCardServiceDeps {

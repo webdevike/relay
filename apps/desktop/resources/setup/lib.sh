@@ -265,8 +265,11 @@ herdr_omp_integration() {
   fi
 }
 
-# Relay Host bookkeeping (matches apps/linux state dir).
-relay_state_dir() { printf '%s' "${XDG_CONFIG_HOME:-$HOME/.config}/relay"; }
+# Relay Host bookkeeping (matches apps/linux state dir). A side-by-side variant (Relay Fresh) sets
+# RELAY_CONFIG_DIR, RELAY_SUPPORT_DIR, RELAY_HOST_APP_NAME, RELAY_HOST_LABEL and RELAY_HERDR_LABEL
+# so nothing it installs shares a name, folder or LaunchAgent with the standard Relay.
+relay_state_dir() { printf '%s' "${RELAY_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/relay}"; }
+RELAY_HOST_APP_NAME="${RELAY_HOST_APP_NAME:-Relay Host}"
 
 # Port + pid from serve.json -> "port pid" when the pid is alive, else empty.
 relay_host_live() {
@@ -287,12 +290,12 @@ relay_host_app_source() {
   here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   if [ -n "${RELAY_HOST_APP:-}" ] && [ -d "$RELAY_HOST_APP" ]; then printf '%s' "$RELAY_HOST_APP"; return; fi
   # here = Relay.app/Contents/Resources/setup -> ../RelayHost/Relay Host.app
-  if [ -d "$here/../RelayHost/Relay Host.app" ]; then (cd "$here/../RelayHost" && printf '%s/Relay Host.app' "$(pwd)"); return; fi
+  if [ -d "$here/../RelayHost/$RELAY_HOST_APP_NAME.app" ]; then (cd "$here/../RelayHost" && printf '%s/%s.app' "$(pwd)" "$RELAY_HOST_APP_NAME"); return; fi
 }
 
 relay_host_app_installed() {
-  if [ -d "$HOME/Applications/Relay Host.app" ]; then printf '%s' "$HOME/Applications/Relay Host.app"
-  elif [ -d "/Applications/Relay Host.app" ]; then printf '%s' "/Applications/Relay Host.app"
+  if [ -d "$HOME/Applications/$RELAY_HOST_APP_NAME.app" ]; then printf '%s' "$HOME/Applications/$RELAY_HOST_APP_NAME.app"
+  elif [ -d "/Applications/$RELAY_HOST_APP_NAME.app" ]; then printf '%s' "/Applications/$RELAY_HOST_APP_NAME.app"
   fi
 }
 

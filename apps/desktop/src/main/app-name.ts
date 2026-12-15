@@ -5,8 +5,9 @@ export const APP_NAME = 'Relay'
 /** Every copy that is not the stable app: agent tests, `pnpm dev`, `pnpm dev:live`, e2e. */
 export const DEV_APP_NAME = 'Relay Dev'
 
-export function appName(instance: 'stable' | 'dev'): string {
-  return instance === 'stable' ? APP_NAME : DEV_APP_NAME
+/** The stable app takes its variant's name ("Relay", "Relay Fresh"); every other copy is Relay Dev. */
+export function appName(env: { instance: 'stable' | 'dev'; variant: { appName: string } }): string {
+  return env.instance === 'stable' ? env.variant.appName : DEV_APP_NAME
 }
 
 /**

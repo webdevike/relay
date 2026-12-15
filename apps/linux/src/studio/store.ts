@@ -12,7 +12,7 @@
 
 import { randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { relayConfigDir } from "../host-config";
 import { join } from "node:path";
 import {
   MAX_STUDIO_JOBS,
@@ -77,8 +77,7 @@ const EXTENSIONS: Readonly<Record<string, string>> = {
 };
 
 export function defaultStudioDir(): string {
-  const base = process.env["XDG_CONFIG_HOME"] ?? join(homedir(), ".config");
-  return join(base, "relay", "studio");
+  return join(relayConfigDir(), "studio");
 }
 
 /** `job` without the fields that only mean something while it waits or runs (`etaMs`, `note`). */
