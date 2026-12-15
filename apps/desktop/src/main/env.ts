@@ -288,7 +288,12 @@ export function resolveEnv(input: ResolveEnvInput): Env {
   // override of Isaac's setup and stays the eva profile.
   const home: HomeConfig =
     live && !env.EVAOS_EVA_ROOT
-      ? resolveHome(configDir, homedir, variant.evaDefaults, variant.evaDefaults ? 'Relay' : 'RelayFresh')
+      ? resolveHome(
+          configDir,
+          homedir,
+          variant.evaDefaults,
+          variant.evaDefaults ? 'Relay' : 'RelayFresh',
+        )
       : { root: realRoot, profile: 'eva', setupComplete: true }
   const evaRoot = env.EVAOS_EVA_ROOT
     ? env.EVAOS_EVA_ROOT

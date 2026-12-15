@@ -164,7 +164,12 @@ EXT_DIR="$HOME/.omp/agent/extensions"
 if [ -f "$EXT_SRC" ]; then
   mkdir -p "$EXT_DIR"
   # A symlink is a developer checkout: leave it. A plain copy came from an earlier install: refresh it.
-  [ -L "$EXT_DIR/relay-bridge.ts" ] || cp "$EXT_SRC" "$EXT_DIR/relay-bridge.ts"
+  # A side-by-side variant (own RELAY_HOST_LABEL) only adds a missing one: the standard Relay owns it.
+  if [ -n "${RELAY_HOST_LABEL:-}" ]; then
+    [ -e "$EXT_DIR/relay-bridge.ts" ] || cp "$EXT_SRC" "$EXT_DIR/relay-bridge.ts"
+  else
+    [ -L "$EXT_DIR/relay-bridge.ts" ] || cp "$EXT_SRC" "$EXT_DIR/relay-bridge.ts"
+  fi
 fi
 
 # Assistants run omp in a hidden herdr pane: omp's own first-run wizard would wait there forever for
