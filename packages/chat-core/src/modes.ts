@@ -30,6 +30,16 @@ export const MODES = [
     ],
     default: 'normal',
   },
+  {
+    id: 'briefs',
+    label: 'Briefs',
+    options: [
+      { value: 'literal', label: 'Literal' },
+      { value: 'expert', label: 'Expert' },
+      { value: 'research', label: 'Research' },
+    ],
+    default: 'expert',
+  },
 ] as const satisfies readonly ModeDef[]
 
 export type ModeId = (typeof MODES)[number]['id']
