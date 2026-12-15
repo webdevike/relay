@@ -192,7 +192,15 @@ export function registerDictation(
       },
     })
     win.setAlwaysOnTop(true, 'screen-saver')
-    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+    // Without skipTransformProcessType, visibleOnFullScreen turns the whole app into a UIElement
+    // (Electron runs TransformProcessType, as app.dock.hide() does): on the first fn press Relay
+    // lost its Dock icon and menu bar, and its main window was hidden and shown again, popping up
+    // over Isaac's current app as if a new window had opened.
+    // A non-activating panel floats over full-screen apps on its collection behaviour alone.
+    win.setVisibleOnAllWorkspaces(true, {
+      visibleOnFullScreen: true,
+      skipTransformProcessType: true,
+    })
     win.setIgnoreMouseEvents(true)
     const dev = process.env.ELECTRON_RENDERER_URL
     void (dev
