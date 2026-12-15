@@ -269,14 +269,18 @@ test('every widget kind renders inline, media loads, and replies send the next t
   await log.getByRole('tab', { name: 'History' }).click()
   await expect(log.locator('[data-testid=widget-timeline]')).toBeAttached()
   await expect(log.getByText('Contract agreed')).toBeAttached()
-  // Exactly the one deliberately bad block falls back; the mermaid fence stays plain code.
+  // Exactly the one deliberately bad block falls back; the mermaid fence draws as a diagram.
   await expect(log.getByText("Widget couldn't render")).toHaveCount(1)
   await expect(log.locator('[data-testid=code-block]').filter({ hasText: 'sparkle' })).toHaveCount(
     1,
   )
+  await expect(log.locator('[data-testid=chat-diagram][data-state=ready]')).toHaveCount(1)
+  await expect(
+    log.locator('[data-testid=chat-diagram][data-state=ready] .eva-diagram-svg > svg'),
+  ).toHaveCount(1)
   await expect(
     log.locator('[data-testid=code-block]').filter({ hasText: 'flowchart TD' }),
-  ).toHaveCount(1)
+  ).toHaveCount(0)
 
   // Media arrives over relay-media: from a local file, an http URL and a Relay drop. It loads at
   // its turn, near the viewport (media-slot.ts), so each widget is brought into view first.
