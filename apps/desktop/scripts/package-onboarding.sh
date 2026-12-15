@@ -36,7 +36,7 @@ pnpm exec electron-vite build
 BUILD="$(git -C "$DESKTOP" rev-parse --short=10 HEAD)"
 STAMP="$DESKTOP/.relay-stamp.builder.json"
 if [ "$VARIANT" = fresh ]; then
-  # Its own bundle id, name, icon and dmg; only a relay-fresh:// URL type (scripts/fresh-after-pack.cjs; relay:// stays the standard app's); `relayVariant`
+  # Its own bundle id, name, icon and dmg; only a relay-fresh:// URL type (scripts/fresh-after-pack.mjs; relay:// stays the standard app's); `relayVariant`
   # turns on src/main/variant.ts (own config folder, host, port, home base; updater off).
   ICONSET="$DESKTOP/.relay-fresh.iconset"; ICON="$DESKTOP/.relay-fresh.icns"
   rm -rf "$ICONSET" && mkdir -p "$ICONSET"
@@ -46,7 +46,7 @@ if [ "$VARIANT" = fresh ]; then
     sips -z $((s * 2)) $((s * 2)) "$ICONSET/icon_512x512@2x.png" --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
   done
   iconutil -c icns "$ICONSET" -o "$ICON"
-  printf '{"extends":"./electron-builder.yml","appId":"ai.relay.fresh","productName":"Relay Fresh","afterPack":"./scripts/fresh-after-pack.cjs","mac":{"icon":".relay-fresh.icns","artifactName":"Relay-Fresh-${version}-${arch}.${ext}"},"dmg":{"title":"Relay Fresh"},"extraMetadata":{"relayBuild":"%s","relayVariant":"fresh"}}' "$BUILD" > "$STAMP"
+  printf '{"extends":"./electron-builder.yml","appId":"ai.relay.fresh","productName":"Relay Fresh","afterPack":"./scripts/fresh-after-pack.mjs","mac":{"icon":".relay-fresh.icns","artifactName":"Relay-Fresh-${version}-${arch}.${ext}"},"dmg":{"title":"Relay Fresh"},"extraMetadata":{"relayBuild":"%s","relayVariant":"fresh"}}' "$BUILD" > "$STAMP"
   trap 'rm -rf "$STAMP" "$ICONSET" "$ICON"' EXIT
 else
   printf '{"extends":"./electron-builder.yml","extraMetadata":{"relayBuild":"%s"}}' "$BUILD" > "$STAMP"

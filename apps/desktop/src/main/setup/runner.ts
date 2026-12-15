@@ -25,8 +25,6 @@ export function resolveSetupDir(
   o: { packaged: boolean; resourcesPath: string; appPath: string; override?: string },
   exists: (p: string) => boolean = (p) => fs.existsSync(p),
 ): string | null {
-  // A variant bundles its own host app (variant.ts RELAY_HOST_APP_NAME).
-  const hostAppName = `${process.env.RELAY_HOST_APP_NAME ?? 'Relay Host'}.app`
   const candidates = [
     ...(o.override ? [o.override] : []),
     o.packaged ? path.join(o.resourcesPath, 'setup') : path.join(o.appPath, 'resources/setup'),
