@@ -305,7 +305,8 @@ public final class LiveCallEngine {
   public func setMuted(_ muted: Bool) {
     guard let run, !run.ending else { return }
     run.track?.isEnabled = !muted
-    sendEvent(["type": muted ? "session.input_audio.mute" : "session.input_audio.unmute"], on: run)
+    // GPT-Live's client events are `input_audio.pause` / `resume`; an unknown type closes the session.
+    sendEvent(["type": muted ? "input_audio.pause" : "input_audio.resume"], on: run)
     update(run) { $0.muted = muted }
   }
 
@@ -568,8 +569,10 @@ public final class LiveCallEngine {
     switch type {
     case "session.started":
       run.started.resolve(())
-    case "session.input_transcript.delta":
-      let delta = event["delta"] as? String ?? ""
+    // The data channel carries the words as `*_transcript.added`, a piece in `item.text` (the
+    // host's sideband calls them `session.*_transcript.delta`).
+    case "input_transcript.added":
+      let delta = (event["item"] as? [String: Any])?["text"] as? String ?? ""
       // A new utterance: the assistant spoke in between, or Isaac paused for over 1.5 s.
       var fresh = run.lastSpeaker != .you
       if let start = event["start_ms"] as? Int, let lastEnd = run.youEndMs, start - lastEnd > 1500 { fresh = true }
@@ -580,8 +583,8 @@ public final class LiveCallEngine {
         $0.you = you
         $0.line = "You: \(you.trimmingCharacters(in: .whitespaces))"
       }
-    case "session.output_transcript.delta":
-      let delta = event["delta"] as? String ?? ""
+    case "output_transcript.added":
+      let delta = (event["item"] as? [String: Any])?["text"] as? String ?? ""
       let fresh = run.lastSpeaker != .assistant
       run.lastSpeaker = .assistant
       update(run) {
