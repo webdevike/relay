@@ -126,6 +126,13 @@ export const liveCallMachine = setup({
     recordHostError: assign({
       error: ({ event }) => (event.type === 'host.state' ? (event.error ?? null) : null),
     }),
+    /** The voice's words: a new caption when Isaac spoke last, else the current one grows. */
+    recordSaid: assign(({ context, event }) => {
+      if (event.type !== 'voice.said') return {}
+      const fresh = context.lastSpeaker !== 'assistant'
+      const assistant = clip((fresh ? '' : context.assistant) + event.delta)
+      return { assistant, line: assistant.trim(), lastSpeaker: 'assistant' as const }
+    }),
   },
   guards: {
     granted: (_, params: { granted: boolean }) => params.granted,
@@ -220,13 +227,6 @@ export const liveCallMachine = setup({
                 }
               }),
             },
-            'voice.said': {
-              actions: assign(({ context, event }) => {
-                const fresh = context.lastSpeaker !== 'assistant'
-                const assistant = clip((fresh ? '' : context.assistant) + event.delta)
-                return { assistant, line: assistant.trim(), lastSpeaker: 'assistant' as const }
-              }),
-            },
           },
           initial: 'offering',
           states: {
@@ -310,9 +310,11 @@ export const liveCallMachine = setup({
                 voice: {
                   initial: 'quiet',
                   states: {
-                    quiet: { on: { 'voice.said': 'speaking' } },
+                    quiet: { on: { 'voice.said': { target: 'speaking', actions: 'recordSaid' } } },
                     speaking: {
-                      on: { 'voice.said': { target: 'speaking', reenter: true } },
+                      on: {
+                        'voice.said': { target: 'speaking', reenter: true, actions: 'recordSaid' },
+                      },
                       after: { speakingGap: 'quiet' },
                     },
                   },

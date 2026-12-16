@@ -29,7 +29,12 @@ function gathered(pc: RTCPeerConnection): Promise<void> {
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error)
 
-/** GPT-Live's data channel event as the machine hears it; null for the ones it ignores. */
+/**
+ * GPT-Live's data channel event as the machine hears it; null for the ones it ignores. The words
+ * arrive as `input_transcript.added` (Isaac's) and `output_transcript.added` (the voice's), each
+ * a piece in `item.text` with its place on the session clock (`start_ms`, `end_ms`); the host's
+ * sideband names the same words `session.*_transcript.delta`, this channel does not.
+ */
 export function peerEvent(raw: unknown, started: boolean): LiveCallEvent | null {
   if (typeof raw !== 'string') return null
   let event: unknown
@@ -44,16 +49,19 @@ export function peerEvent(raw: unknown, started: boolean): LiveCallEvent | null 
     const value = fields.get(key)
     return typeof value === 'number' ? value : null
   }
-  const said = fields.get('delta')
-  const delta = typeof said === 'string' ? said : ''
+  const item = fields.get('item')
+  const delta =
+    typeof item === 'object' && item !== null && 'text' in item && typeof item.text === 'string'
+      ? item.text
+      : ''
   switch (event.type) {
     case 'session.started':
       return { type: 'peer.started' }
     case 'session.closed':
       return { type: 'peer.closed' }
-    case 'session.input_transcript.delta':
+    case 'input_transcript.added':
       return { type: 'voice.heard', delta, startMs: num('start_ms'), endMs: num('end_ms') }
-    case 'session.output_transcript.delta':
+    case 'output_transcript.added':
       return { type: 'voice.said', delta }
     case 'error': {
       if (started) return null
@@ -176,7 +184,8 @@ const peer = fromCallback<PeerCommand, { muted: boolean }>(({ sendBack, receive,
         return
       case 'peer.mute': {
         for (const track of stream?.getAudioTracks() ?? []) track.enabled = !command.muted
-        send({ type: command.muted ? 'session.input_audio.mute' : 'session.input_audio.unmute' })
+        // GPT-Live's client events; an unknown type would close the session.
+        send({ type: command.muted ? 'input_audio.pause' : 'input_audio.resume' })
         return
       }
       case 'peer.close':
