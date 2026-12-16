@@ -413,6 +413,15 @@ describe("live call without its phone", () => {
     expect(h.first.sent.some((message) => message.t === "live.state" && message.state === "ended")).toBe(false);
   });
 
+  it("ends the call on another device when a new call starts, telling that device why", async () => {
+    const h = await calling();
+    const desktop = phone();
+    h.service.receive(desktop.sink, { t: "live.start", callId: "l2", agent: "nova", sdp: "v=0" });
+    await settle();
+    expect(h.first.sent.at(-1)).toEqual({ t: "live.state", callId: "l1", agent: "nova", state: "ended", error: "Call moved to another device" });
+    expect(desktop.sent.some((message) => message.t === "live.state" && message.callId === "l2" && message.state === "ended")).toBe(false);
+  });
+
   it("hangs up from a new socket, and a second drop starts a fresh grace", async () => {
     const h = await calling();
     h.service.drop(h.first.sink);
