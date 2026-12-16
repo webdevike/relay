@@ -47,9 +47,10 @@ export function followLiveCalls(): void {
 }
 
 /**
- * The thread's Call button: a live call, or the legacy call when GPT-Live is unavailable.
- * Throws with a message for the person when neither can start. A tap while a call is starting
- * does nothing.
+ * The thread's Call button: a live call, or the legacy call when GPT-Live is unavailable. The live
+ * call opens as the call bar over that thread (`useLiveCallStore` `view`), so the thread stays in
+ * sight. Throws with a message for the person when neither can start. A tap while a call is
+ * starting does nothing.
  */
 export async function startVoiceCall(agent: string): Promise<void> {
   if (!callStart.getSnapshot().can({ type: "call.start", agent })) return;
@@ -69,11 +70,13 @@ async function startVoiceCallNow(agent: string): Promise<void> {
     return;
   }
   starting.add(agent);
+  useLiveCallStore.getState().expectBar(agent);
   let result;
   try {
     result = await native.start(agent);
   } finally {
     starting.delete(agent);
+    if (useLiveCallStore.getState().barFor === agent) useLiveCallStore.getState().expectBar(null);
   }
   if (result.outcome === "failed") throw new Error(result.message);
   if (result.outcome !== "fallback") return;

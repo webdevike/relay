@@ -132,6 +132,7 @@ import { RenderMessage } from "@/agents/RenderReportContext";
 import { usePasteImage } from "@/lib/pasteImage";
 import { CallScreen } from "@/call/CallScreen";
 import { startVoiceCall } from "@/call/live";
+import { LiveCallBar } from "@/call/LiveCallBar";
 import { useCallStore } from "@/state/call";
 import { useLiveCallStore } from "@/state/liveCall";
 import { ListeningOrb } from "@/dictation/ListeningOrb";
@@ -926,9 +927,17 @@ function Thread({ agent }: { agent: string }) {
     );
   };
 
-  /** The header's voice-call button: a live call, or the legacy call when GPT-Live is unavailable. */
+  /**
+   * The header's voice-call button: a live call, or the legacy call when GPT-Live is unavailable.
+   * With a live call to this assistant already up, it opens that call full screen.
+   */
   const call = (): void => {
     Keyboard.dismiss();
+    const live = useLiveCallStore.getState();
+    if (live.call?.agent === agent && live.call.state !== "ended") {
+      live.setView("full");
+      return;
+    }
     setFailure(null);
     startVoiceCall(agent).catch((error: unknown) => {
       setFailure(
@@ -1325,6 +1334,8 @@ function Thread({ agent }: { agent: string }) {
           {/* The Undo offer after a status card was dismissed; it outlives the card. */}
           <CardUndoToast />
           <View onLayout={onStackLayout}>
+            {/* The live call with this assistant as a slim bar: the thread stays in sight; its caption shows the newest rows. */}
+            <LiveCallBar agent={agent} onCaption={scrollToBottom} />
             {/* A meeting routed to this assistant: one row each, live first; a tap opens the meeting full screen. */}
             <MeetingCards agent={agent} />
             {banner !== null && (

@@ -4,8 +4,13 @@
  * stands, how long it has run, Isaac's latest words and the assistant's, Mute and End. A call
  * that ended on an error stays to say why until Close; one that ended cleanly or handed over to
  * the legacy call (whose own screen takes over on the thread) closes at once.
+ *
+ * The chevron at the top folds it into the call bar over the assistant's thread (`LiveCallBar`),
+ * opening that thread when another screen shows. While the call is a bar and its thread is not on
+ * screen, this draws the bar's return pill instead.
  */
 import { Modal, StyleSheet, View } from "react-native";
+import { useGlobalSearchParams, usePathname, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AvatarRing } from "@/ui/AvatarRing";
 import { Banner } from "@/ui/Banner";
@@ -18,46 +23,69 @@ import { spacing, useColors, useScheme } from "@/theme";
 import { agentPortrait, agentTitle, useAssistantStore } from "@/state/assistant";
 import { useLiveCallStore } from "@/state/liveCall";
 import { useMotionSignals } from "@/state/motion";
-import type { LiveCallPhase, LiveCallSnapshot } from "../../modules/live-call";
+import type { LiveCallSnapshot } from "../../modules/live-call";
 import { endLiveCall, setLiveCallMuted } from "./live";
+import { LIVE_CALL_LABEL, LiveCallReturnPill } from "./LiveCallBar";
 
-const LABEL: Record<LiveCallPhase, string> = {
-  connecting: "Connecting…",
-  listening: "Listening",
-  thinking: "Thinking",
-  speaking: "Speaking",
-  reconnecting: "Reconnecting…",
-  ended: "Call ended",
-};
 const RING = 132;
 /** Dark mode is pure black, like the call screen. */
 const BG_DARK = "#000000";
 
-export function LiveCallScreen() {
-  const call = useLiveCallStore((store) => store.call);
-  if (call === null) return null;
-  return <LiveCall call={call} />;
+/** Whether assistant `agent`'s thread is the screen on top. */
+function useShowingThread(agent: string | null): boolean {
+  const pathname = usePathname();
+  const params = useGlobalSearchParams<{ agent?: string }>();
+  return agent !== null && pathname === "/eva" && params.agent === agent;
 }
 
-function LiveCall({ call }: { call: LiveCallSnapshot }) {
+export function LiveCallScreen() {
+  const call = useLiveCallStore((store) => store.call);
+  const view = useLiveCallStore((store) => store.view);
+  const onThread = useShowingThread(call?.agent ?? null);
+  if (call === null) return null;
+  if (view === "bar") return onThread ? null : <LiveCallReturnPill call={call} />;
+  return <LiveCall call={call} onThread={onThread} />;
+}
+
+function LiveCall({ call, onThread }: { call: LiveCallSnapshot; onThread: boolean }) {
   const colors = useColors();
   const dark = useScheme() === "dark";
   const insets = useSafeAreaInsets();
+  const router = useRouter();
   const title = useAssistantStore((state) => agentTitle(state.agents, call.agent));
   const portrait = useAssistantStore((state) => agentPortrait(state.agents, call.agent));
   const signals = useMotionSignals(call.agent, false);
   const ended = call.state === "ended";
   const now = useSecondClock(!ended);
   const dismiss = useLiveCallStore((store) => store.dismiss);
+  const setView = useLiveCallStore((store) => store.setView);
+
+  /** Folds the call into the bar over its thread, opening the thread first when another screen shows. */
+  const minimize = (): void => {
+    if (!onThread) router.navigate({ pathname: "/eva", params: { agent: call.agent } });
+    setView("bar");
+  };
 
   return (
-    <Modal visible animationType="slide" presentationStyle="fullScreen" onRequestClose={ended ? dismiss : endLiveCall}>
+    <Modal visible animationType="slide" presentationStyle="fullScreen" onRequestClose={ended ? dismiss : minimize}>
       <View style={[styles.root, { backgroundColor: dark ? BG_DARK : colors.bg, paddingTop: insets.top + spacing.xxxl, paddingBottom: insets.bottom + spacing.xxl }]}>
+        {!ended && (
+          <View style={[styles.minimize, { top: insets.top + spacing.sm }]}>
+            <IconButton
+              symbol="chevron.down"
+              size={44}
+              glyphSize={18}
+              backgroundColor="transparent"
+              onPress={minimize}
+              accessibilityLabel={`Show the chat with ${title}`}
+            />
+          </View>
+        )}
         <View style={styles.top}>
           <View style={styles.ring}>
             <AvatarRing name={title} portrait={portrait} size={RING} motion={{ signals, except: call.state === "thinking" ? "is thinking" : null }} />
           </View>
-          <Text variant="title" style={styles.center}>{call.state === "thinking" ? `${title} is thinking…` : LABEL[call.state]}</Text>
+          <Text variant="title" style={styles.center}>{call.state === "thinking" ? `${title} is thinking…` : LIVE_CALL_LABEL[call.state]}</Text>
           <Text variant="label" color="textMuted" tabular style={styles.center}>
             {mediaClock((now - call.startedAt) / 1000)}
             {call.muted ? " · muted" : ""}
@@ -110,6 +138,7 @@ function LiveCall({ call }: { call: LiveCallSnapshot }) {
 
 const styles = StyleSheet.create({
   root: { flex: 1, justifyContent: "space-between", paddingHorizontal: spacing.xxl },
+  minimize: { position: "absolute", left: spacing.sm, zIndex: 1 },
   top: { alignItems: "center", gap: spacing.sm },
   ring: { alignItems: "center", justifyContent: "flex-start", marginBottom: spacing.lg },
   center: { textAlign: "center" },
