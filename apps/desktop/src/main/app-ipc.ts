@@ -1,8 +1,10 @@
+import { fastCu } from './fast-cu'
 import { app } from 'electron'
 import type { MainContext } from './context'
 import { emit, handle } from './ipc/handle'
 
 export function registerAppIpc(ctx: MainContext): void {
+  handle(ctx, 'app.fastCu', ({ toggle }) => fastCu(toggle))
   handle(ctx, 'app.info', () => {
     const state = ctx.config.readJson<{ launchCount?: number }>('app-state.json', {})
     return {

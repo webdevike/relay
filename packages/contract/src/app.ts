@@ -36,6 +36,10 @@ export type AppAbout = z.infer<typeof AppAboutSchema>
 const Empty = z.object({})
 
 export const appInvoke = {
+  'app.fastCu': {
+    input: z.object({ toggle: z.boolean() }).strict(),
+    output: z.object({ available: z.boolean(), active: z.boolean() }),
+  },
   'app.info': { input: z.object({}).strict(), output: AppInfoSchema },
   'app.about': { input: z.object({}).strict(), output: AppAboutSchema },
   'app.setBackground': {
