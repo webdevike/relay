@@ -120,7 +120,7 @@ Focused Electron scenarios: `pages.spec.ts`, `sidebar.spec.ts`, `tabs.spec.ts`, 
 Indexes: `proof/phase-3/README.md`, `proof/phase-4/README.md`, `proof/phase-1/HUMAN-CHECKS.md`, `proof/phase-2/CHECKLIST.md`.
 
 - Phase 1: `proof/phase-1/chat-streaming.png`, `chat-jump-to-latest.png`, `chat-new-reply.png`, `browser-two-tabs.png`, `browser-suggestions.png`, `overlay-open.png`, `import-arc-confirm.png`, `extension-loaded.png`, `live-packaged.png`, `metrics.json`
-- Phase 2: `proof/phase-2/shell-dark-1280x800.png`, `shell-light-1280x800.png`, `shell-wide-dark-1440x900.png`, `shell-folded-dark-760x720.png`, `appearance-live-switch.png`, `settings-theme-light.png`, `tabs-pinned-menu.png`, `sidebar-subpage-chats.png`
+- Phase 2: `proof/phase-2/shell-dark-1280x800.png`, `shell-light-1280x800.png`, `shell-wide-dark-1440x900.png`, `shell-folded-dark-820x720.png`, `appearance-live-switch.png`, `settings-theme-light.png`, `tabs-pinned-menu.png`, `sidebar-subpage-chats.png`
 - Phase 3: `proof/phase-3/dashboard-wide-dark.png`, `dashboard-compact-dark.png`, `workspace-dark.png`, `jobs-list-dark.png`, `job-form-edit.png`, `habits-dark.png`, `gate-locked.png`, `meetings-home.png`, `meeting-detail-dark.png`, `new-todo-modal.png`
 - Phase 4: `proof/phase-4/chat-list.png`, `categories.png`, `composer-toolbar.png`, `composer-model-picker.png`, `composer-images.png`, `question-card.png`, `subagent-chips.png`, `jobs-strip.png`, `settings-chat.png`, `tour-chat-compact.png`
 

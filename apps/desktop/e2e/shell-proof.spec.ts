@@ -107,19 +107,20 @@ test('shell-light-1280x800', async ({ app, shell }) => {
 })
 
 for (const mode of ['dark', 'light'] as const) {
-  test(`shell-folded-${mode}-760x720`, async ({ app, shell }) => {
+  test(`shell-folded-${mode}-820x720`, async ({ app, shell }) => {
     await pickScheme(shell, mode)
     await resolved(shell).toHaveAttribute('data-resolved', mode)
-    await size(app, shell, 760, 720)
+    await size(app, shell, 820, 720)
     await expect(shell.locator(sel('shell'))).toHaveAttribute('data-sidebar-state', 'folded')
     const tool = await box(shell, 'tool-pane')
     const main = await box(shell, 'main-card')
-    // Both panes keep their smallest widths (chat 480, tool pane 240) inside the window.
+    // In the smallest window both panes keep their smallest widths (chat 480, tool pane 240)
+    // beside the assistant rail.
     expect(tool.width).toBeGreaterThanOrEqual(240)
     expect(main.width).toBeGreaterThanOrEqual(480)
-    expect(Math.round(tool.x + tool.width)).toBe(760 - 8)
+    expect(Math.round(tool.x + tool.width)).toBe(820 - 8)
     expect(main.x + main.width).toBeLessThanOrEqual(tool.x)
-    await finish(app, shell, `shell-folded-${mode}-760x720`)
+    await finish(app, shell, `shell-folded-${mode}-820x720`)
   })
 
   test(`shell-wide-${mode}-1440x900`, async ({ app, shell }) => {

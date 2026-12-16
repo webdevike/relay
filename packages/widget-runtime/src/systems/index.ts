@@ -40,7 +40,7 @@ export const FRAME_PRESETS = {
    */
   chips: { label: "Chat chip strip", w: 820, h: 43 },
   /** shell-core TOOL_PANE_SHARE (0.34 of the panes) in the default window: Files, Canvas, Browser. */
-  pane: { label: "Tool pane", w: 331, h: 728 },
+  pane: { label: "Tool pane", w: 311, h: 728 },
   /** shell-core SIDEBAR_DEFAULT, the window's full height. */
   sidebar: { label: "Sidebar", w: 272, h: 800 },
   /** tiling/dock/AddMenu.tsx: the Add tab popover (240 wide, its list at most 360 tall). */

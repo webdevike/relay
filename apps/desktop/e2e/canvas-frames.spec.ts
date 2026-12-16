@@ -374,7 +374,7 @@ test('component card frames are the real surfaces, and designs in them land wher
   await shell.locator(sel('canvas-proto-frame-pick-pane')).click()
   await expect(chipsBody).toHaveAttribute('data-frame', 'pane')
   await expect(chipsBody).not.toHaveAttribute('data-overflow', 'true', { timeout: 5_000 })
-  expect(await box(chipsBody)).toMatchObject({ w: 333, h: 730 })
+  expect(await box(chipsBody)).toMatchObject({ w: 313, h: 730 })
   await shell.locator(sel(`canvas-proto-frame-${chipsId}`)).click()
   await shell.locator(sel(`canvas-proto-frame-w-${chipsId}`)).fill('600')
   await shell.locator(sel(`canvas-proto-frame-h-${chipsId}`)).fill('200')

@@ -109,6 +109,9 @@ test('S5 rooms.create posts a live Room ready card; rooms.update, Open room, and
   configDir,
 }) => {
   host.upsert({ id: THREAD, status: 'idle', kind: 'assistant', assistant: 'nova', title: 'Nova' })
+  // The sidebar on its Rooms list, so the rooms Nova makes show (or not) beside her thread.
+  await shell.getByTestId('nav-rooms').click()
+  await expect(shell.getByTestId('sidebar-sub-rooms')).toBeVisible()
   await shell.getByTestId('rail-agent-nova').click()
   const log = shell.locator(LOG)
 

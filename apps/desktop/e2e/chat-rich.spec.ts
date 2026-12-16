@@ -205,7 +205,6 @@ test('the same rich reply works in an assistant thread, a chat and a subagent tr
   await expectRich(log)
   await shot(app, shell, 'assistant-thread')
 
-  await shell.getByTestId('sidebar-back').click()
   await shell.getByTestId('nav-chat').click()
   await shell
     .getByTestId('chat-tree')

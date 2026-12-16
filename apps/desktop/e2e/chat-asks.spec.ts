@@ -290,7 +290,7 @@ test('the rail never sits on the text: a narrow chat hides it, and the asks stay
   expect(wide.rail!).toBeLessThan(wide.text)
 
   // Every width down to a narrow window: either the rail clears the text or it is gone.
-  for (const w of [1500, 1300, 1150, 1050, 950, 850, 760]) {
+  for (const w of [1500, 1300, 1150, 1050, 950, 850, 820]) {
     await resize(app, w, 1000)
     await shell.waitForTimeout(150)
     const at = await railAndText(shell)

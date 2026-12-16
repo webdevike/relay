@@ -678,9 +678,9 @@ describe('component cards (the design canvas)', () => {
       '<Indicator />',
     ])
     expect(new Set(cards.map((c) => c.data?.group)).size).toBe(1)
-    // Each card is its frame (the tool pane, 331 x 728) plus the card's chrome.
+    // Each card is its frame (the tool pane, 311 x 728) plus the card's chrome.
     expect(
-      cards.every((c) => c.data?.system === 'relay' && c.w === 331 + 28 && c.h === 728 + 56),
+      cards.every((c) => c.data?.system === 'relay' && c.w === 311 + 28 && c.h === 728 + 56),
     ).toBe(true)
     // Side by side, never on top of each other.
     expect(cards[1]!.y).toBe(cards[0]!.y)

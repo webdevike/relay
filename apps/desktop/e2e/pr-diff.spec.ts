@@ -208,8 +208,9 @@ test('PR Diff: file tree, resize, rail hide, wrapped lines and an inline review 
   await expectNoSideScroll(files, 'unified')
   await files.locator(`[data-file="${LONG}"]`).scrollIntoViewIfNeeded()
   await shell.screenshot({ path: test.info().outputPath('long-line-narrow.png') })
-  // At 760px the app chrome leaves a compact PR pane: one file, unified and wrapped.
-  await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]!.setSize(760, 900))
+  // At the smallest window (820px) the app chrome leaves a compact PR pane: one file, unified and
+  // wrapped.
+  await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]!.setSize(820, 900))
   await expect(detail).toHaveAttribute('data-compact', 'true')
   await files.getByTestId('review-file-picker').click()
   await shell.getByTestId('review-file-picker-row').filter({ hasText: 'longline.ts' }).click()

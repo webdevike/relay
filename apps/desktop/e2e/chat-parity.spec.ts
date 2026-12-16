@@ -204,8 +204,6 @@ test("Astra's thread draws a reply exactly like a normal chat; a clicked image o
   await expect(shell.getByAltText('Image 1 of 2')).toHaveCount(0)
 
   // The same reply in a normal chat draws the same row, element for element.
-  // The sidebar shows the Assistants list now; back to the main one.
-  await shell.getByTestId('sidebar-back').click()
   await shell.getByTestId('nav-chat').click()
   await shell
     .getByTestId('chat-tree')

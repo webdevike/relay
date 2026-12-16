@@ -2,6 +2,10 @@
    chrome shows. A pane holding app tabs keeps the main column's look (its tabs on the shell
    background above a bordered card); a tool pane keeps the tool pane's (its tabs in the card's
    header). The focused pane's border is a shade stronger while more than one pane shows. */
+:root {
+  /* A tool tab's smallest width: its icon and close button with their padding. */
+  --eva-pane-tab-min: 44px;
+}
 .eva-tiling {
   position: relative;
   flex: 1;
@@ -105,6 +109,16 @@
 }
 .dockview-theme-relay .dv-tab.dv-active-tab {
   flex-shrink: 0;
+}
+/* The tab part is a flex box, so a squeezed tab truncates its title in place rather than laying
+   out at its full width over the next tab (which then takes its clicks). A tool tab stops
+   shrinking at its own smallest width; past that the strip scrolls. */
+.dockview-theme-relay .dv-tab > .dv-react-part {
+  display: flex;
+  min-width: 0;
+}
+.dockview-theme-relay .dv-tab:has(> .dv-react-part > .eva-pane-tab:not(.eva-pane-tab-pinned)) {
+  min-width: var(--eva-pane-tab-min);
 }
 .eva-dock-prefix,
 .eva-dock-actions {
@@ -231,7 +245,7 @@
 /* Tool tabs: quiet text tabs, the one in front in the foreground color on a soft fill. */
 .eva-pane-tab {
   /* Tabs share a narrow strip, titles truncating; the icon and close always stay. */
-  min-width: 44px;
+  min-width: var(--eva-pane-tab-min);
   max-width: 200px;
   display: inline-flex;
   align-items: center;

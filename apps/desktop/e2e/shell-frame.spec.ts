@@ -92,11 +92,12 @@ const savedToolShare = (dir: string): number | undefined => {
 test('widths at 1280 and the fold vectors', async ({ app, shell }) => {
   await size(app, shell, 1280)
   expect((await box(shell, 'sidebar')).width).toBe(272)
-  // The app pane and the default tool pane share the room right of the sidebar, 8px apart, with
-  // 8px to the window edge; the tool pane's card starts level with the app pane's card.
+  // The app pane and the default tool pane share the room right of the assistant rail (60) and the
+  // sidebar, 8px apart, with 8px to the window edge; the tool pane's card starts level with the app
+  // pane's card.
   const main = await box(shell, 'pane-p1')
   const tool = await box(shell, TOOL)
-  expect(main.x).toBe(272)
+  expect(main.x).toBe(60 + 272)
   expect(Math.round(tool.x - (main.x + main.width))).toBe(8)
   expect(Math.round(tool.x + tool.width)).toBe(1280 - 8)
   const card = await box(shell, 'pane-body-p1')
@@ -105,18 +106,19 @@ test('widths at 1280 and the fold vectors', async ({ app, shell }) => {
   expect(Math.abs(tool.width / (tool.width + main.width) - 0.34)).toBeLessThan(0.01)
   expect((await box(shell, 'footer')).height).toBe(32)
 
-  // The sidebar folds only when it cannot keep 200px beside the panes' smallest width
-  // (chat 480 + gap 8 + tool pane 240).
-  await size(app, shell, 936)
+  // The sidebar folds only when it cannot keep 200px between the rail and the panes' smallest
+  // width (chat 480 + gap 8 + tool pane 240).
+  await size(app, shell, 996)
   await expect.poll(() => state(shell)).toBe('open')
   await expect.poll(async () => (await box(shell, 'sidebar')).width).toBe(200)
 
-  await size(app, shell, 935)
+  await size(app, shell, 995)
   await expect.poll(() => state(shell)).toBe('folded')
   await expect.poll(async () => (await box(shell, 'sidebar')).width).toBe(0)
-  await expect.poll(async () => (await box(shell, 'pane-p1')).x).toBe(8)
+  await expect.poll(async () => (await box(shell, 'pane-p1')).x).toBe(60 + 8)
 
-  for (const w of [800, 760]) {
+  // Down to the smallest window.
+  for (const w of [860, 820]) {
     await size(app, shell, w)
     await expect
       .poll(async () => {
@@ -140,7 +142,7 @@ test('Cmd+B and Cmd+Shift+B go through the router', async ({ app, shell }) => {
   await shell.keyboard.press('Meta+b')
   await expect.poll(() => state(shell)).toBe('open')
 
-  await size(app, shell, 760)
+  await size(app, shell, 820)
   await expect.poll(() => state(shell)).toBe('folded')
   await shell.keyboard.press('Meta+b')
   await expect.poll(() => state(shell)).toBe('hidden')
@@ -199,13 +201,22 @@ test('grips and dividers drag, reset, occlude and keep unknown keys', async ({
   // The sash between the app pane and the tool pane: the browser view hides while it moves.
   // The panes first settle beside the narrower sidebar: the app pane moves left at once, and the
   // tool pane takes its share of the freed room a layout pass later, ending 8px from the edge.
-  await expect.poll(async () => (await box(shell, 'pane-p1')).x).toBe(272)
+  await expect.poll(async () => (await box(shell, 'pane-p1')).x).toBe(60 + 272)
   await expect
     .poll(async () => {
       const t = await box(shell, TOOL)
       return Math.round(t.x + t.width)
     })
     .toBe(1280 - 8)
+  // Wide enough that an even share keeps the app pane over its 480px minimum (beside the rail and
+  // the sidebar, half of what 1280 leaves the panes is under 480).
+  await size(app, shell, 1340)
+  await expect
+    .poll(async () => {
+      const t = await box(shell, TOOL)
+      return Math.round(t.x + t.width)
+    })
+    .toBe(1340 - 8)
   const before = await box(shell, TOOL)
   const p = (await sash(shell)).box
   const px = p.x + p.width / 2

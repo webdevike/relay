@@ -260,8 +260,8 @@ test('sidebar toggle keeps clear of the traffic lights and folds', async ({ app,
   await shell.keyboard.press('Meta+b')
   await expect(toggle).toHaveAttribute('aria-label', 'Hide sidebar')
 
-  await app.evaluate(() => (globalThis as unknown as G).__evaosTest.win.setContentSize(760, 720))
-  await expect.poll(() => shell.evaluate(() => window.innerWidth)).toBe(760)
+  await app.evaluate(() => (globalThis as unknown as G).__evaosTest.win.setContentSize(820, 720))
+  await expect.poll(() => shell.evaluate(() => window.innerWidth)).toBe(820)
   await expect(toggle).toHaveAttribute(
     'aria-label',
     'Sidebar hidden to fit the window. Widen the window or close a pane to bring it back.',

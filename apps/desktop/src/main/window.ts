@@ -5,12 +5,17 @@ import { appName } from './app-name'
 import { reportFatal } from './fatal'
 import { isAppUrl } from './app-url'
 import type { WindowState } from './window-state'
+import { RAIL_W } from '@evaos/shell-core'
 
 export { isAppUrl }
 
 const rendererDir = path.join(__dirname, '../renderer')
 
-export const WINDOW_MIN = { width: 760, height: 720 }
+/**
+ * The smallest window: the assistant rail (which never folds) plus the chat and a tool pane at
+ * their smallest widths (480 + 240) with their gaps, and a little room to spare.
+ */
+export const WINDOW_MIN = { width: 760 + RAIL_W, height: 720 }
 
 /** `saved` is the last run's window (window-state.ts), already checked against the displays. */
 export function createMainWindow(
