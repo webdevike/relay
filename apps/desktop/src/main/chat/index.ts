@@ -19,6 +19,7 @@ import { registerCanvasLiveIpc } from '../relay/canvas-live-ipc'
 import { registerSkillsIpc } from '../relay/skills-ipc'
 import { registerStudioIpc } from '../relay/studio-ipc'
 import { registerStatsIpc } from '../relay/stats-ipc'
+import { registerLiveCallIpc } from '../relay/live-call-ipc'
 import type {
   RelayActivity,
   RelayArtifacts,
@@ -252,6 +253,8 @@ export function registerChat(ctx: MainContext, queue: WriteQueue): ChatHandles {
   const offStudio = registerStudioIpc(ctx, relay)
   // What the host's omp sessions cost, for Settings > Usage.
   const offStats = registerStatsIpc(ctx, relay)
+  // Live (GPT-Live) calls with an assistant, through the host's lane the phone's calls use.
+  const offLiveCall = registerLiveCallIpc(ctx, relay)
 
   watch.start()
   void watch.ready().then(() => {
@@ -302,6 +305,7 @@ export function registerChat(ctx: MainContext, queue: WriteQueue): ChatHandles {
     offCanvasLive()
     offStudio()
     offStats()
+    offLiveCall()
     clearTimeout(statusTimer)
     assistants.close()
     await watch.close()

@@ -8,6 +8,7 @@ import { placeOf, type Place } from '@evaos/shell-core'
 import { appLinkPlace } from '../navigation/open-link'
 import type { ClickMods } from '../navigation/open-target'
 import { UpdateButton } from '../update/UpdateButton'
+import { CallFooterButton } from '../live-call/CallBar'
 
 /** Settings > Usage (`relay://open/settings/usage`). */
 const USAGE_PLACE: Place =
@@ -55,6 +56,7 @@ export function SidebarFooter({ settingsActive, onOpen, onOpenPlace, onSettingsM
         </ActionIcon>
       </Tooltip>
       <FastCuButton />
+      <CallFooterButton onOpenPlace={onOpenPlace} />
       <span className="eva-sb-icons-gap" />
       <UpdateButton />
     </div>

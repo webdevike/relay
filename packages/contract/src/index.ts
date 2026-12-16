@@ -51,6 +51,7 @@ import { ticketsEvents, ticketsInvoke } from './tickets'
 import { mediaInvoke } from './media'
 import { designEvents, designInvoke } from './design'
 import { dictationEvents, dictationInvoke } from './dictation'
+import { liveCallEvents, liveCallInvoke } from './live-call'
 export * from './experiments'
 export * from './canvas'
 export * from './canvas-live'
@@ -94,6 +95,7 @@ export * from './tickets'
 export * from './computer'
 export * from './design'
 export * from './dictation'
+export * from './live-call'
 
 export * from './result'
 export { AppInfoSchema, type AppInfo, AppAboutSchema, type AppAbout } from './app'
@@ -168,6 +170,7 @@ export const invokeContract = {
   ...agentPresenceInvoke,
   ...mediaInvoke,
   ...dictationInvoke,
+  ...liveCallInvoke,
 }
 export const eventContract = {
   ...linksEvents,
@@ -207,6 +210,7 @@ export const eventContract = {
   ...computerEvents,
   ...designEvents,
   ...dictationEvents,
+  ...liveCallEvents,
 }
 
 export type InvokeChannel = keyof typeof invokeContract

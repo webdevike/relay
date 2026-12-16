@@ -4,6 +4,7 @@ import { Tooltip } from '../ui/Tooltip'
 import { IconLayoutSidebar, IconLayoutSidebarRight } from '@tabler/icons-react'
 import { ContextButton } from '../context/ContextButton'
 import { ArtifactsButton } from '../artifacts/ArtifactsButton'
+import { CallBar, CallButton } from '../live-call/CallBar'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChatLog } from './ChatLog'
 import { answerAsk, askAgentOf, resolveAsk, useOpenAsks, useWatchedAsks } from './asks/asks-store'
@@ -407,6 +408,7 @@ function ChatView({
           </h2>
         )}
         {!railOk ? <PinsButton scope={pins} /> : null}
+        {agent !== null ? <CallButton agent={agent} /> : null}
         {agent !== null ? <ArtifactsButton agent={agent} /> : <ContextButton />}
         {lead ? (
           <Tooltip label={panelOpen ? 'Hide tool panes' : 'Show tool panes'} position="bottom">
@@ -498,6 +500,8 @@ function ChatView({
       <StatusStrip paneId={paneId} />
       {/* An assistant's failed turn (or broken sign-in) ends its thread, over the composer. */}
       {agent !== null && current === undefined ? <FailureStrip agent={agent} /> : null}
+      {/* A live call with this assistant: a slim bar over the composer, the thread stays in view. */}
+      {agent !== null && current === undefined ? <CallBar agent={agent} paneId={paneId} /> : null}
       {current === undefined ? (
         <Composer
           ref={composer}

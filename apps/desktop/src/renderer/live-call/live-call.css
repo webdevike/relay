@@ -1,0 +1,27 @@
+/* The live call bar above an assistant's composer: one StatusCard in the chat column. */
+.eva-live-call {
+  flex: none;
+  box-sizing: border-box;
+  width: calc(100% - var(--eva-space-native-lg) * 2);
+  max-width: var(--eva-chat-column-w);
+  margin: calc(var(--mantine-spacing-xs) / 2) auto 0;
+}
+/* Live: a quiet teal edge says the microphone is open; ended on an error, the danger edge. */
+.eva-live-call .eva-status-card {
+  border-color: color-mix(in srgb, var(--mantine-color-teal-6) 50%, var(--eva-border));
+}
+.eva-live-call[data-phase='failed'] .eva-status-card {
+  border-color: color-mix(in srgb, var(--eva-c-danger, #e5484d) 50%, var(--eva-border));
+}
+.eva-live-call-state {
+  font-weight: var(--eva-fw-medium);
+}
+.eva-live-call-caption {
+  color: var(--eva-text-dim);
+}
+.eva-live-call[data-phase='failed'] .eva-live-call-caption {
+  color: var(--eva-c-danger, #e5484d);
+}
+.eva-live-call .eva-status-meta {
+  font-variant-numeric: tabular-nums;
+}

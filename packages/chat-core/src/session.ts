@@ -2,6 +2,7 @@ import { imageSize } from './image-size'
 import { canvasEntryOf } from './canvas-live'
 import { guestEntryOf } from './guest-entry'
 import { makeMessage, type ChatImage, type ChatMessage, type SessionMeta } from './message'
+import { withoutVoiceNote } from './voice'
 
 type Json = Record<string, unknown>
 
@@ -94,8 +95,9 @@ const imagesOf = (content: unknown): ChatImage[] =>
     .map((p, n) => imageFrom(p, n))
 
 /**
- * A prompt Isaac wrote, without decoding its images: the untagged text parts joined and how many
- * images it carries. Null for agent-authored and empty prompts.
+ * A prompt Isaac wrote, without decoding its images: the untagged text parts joined (a call
+ * turn's words without its note to the agent) and how many images it carries. Null for
+ * agent-authored and empty prompts.
  */
 export function promptText(message: Json): { text: string; images: number } | null {
   if (message.role !== 'user') return null
@@ -114,7 +116,7 @@ export function promptText(message: Json): { text: string; images: number } | nu
       .join('\n\n')
     images = parts.filter((p) => p.type === 'image').length
   }
-  text = untagged(text)
+  text = withoutVoiceNote(untagged(text))
   return text.trim() !== '' || images > 0 ? { text, images } : null
 }
 

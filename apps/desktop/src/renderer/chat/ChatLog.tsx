@@ -306,6 +306,10 @@ export function ChatLog({
         const hit = quotedIndex(texts, quote)
         return hit < 0 ? null : reveal(before[hit]!)
       },
+      end: () => {
+        dispatch({ type: 'jump' })
+        toEnd()
+      },
     })
   }, [paneId, rows, items])
   const scrollWatchers = useRef(new Set<() => void>())

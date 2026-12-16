@@ -22,6 +22,7 @@ import { prMergeMachine } from '../renderer/reviews/pr-merge.machine'
 import { reviewSubmitMachine } from '../renderer/reviews/review-submit.machine'
 import { assistantAskMachine } from '../renderer/tickets/assistant-ask.machine'
 import { dictationMachine } from './dictation/dictation.machine'
+import { liveCallMachine } from '../renderer/live-call/live-call.machine'
 
 const MACHINES: readonly { file: string; title: string; machine: AnyStateMachine }[] = [
   {
@@ -75,6 +76,11 @@ const MACHINES: readonly { file: string; title: string; machine: AnyStateMachine
     file: 'desktop-dictation',
     title: 'fn-key dictation on the Mac (desktop)',
     machine: dictationMachine,
+  },
+  {
+    file: 'desktop-live-call',
+    title: 'A live call with an assistant (desktop)',
+    machine: liveCallMachine,
   },
 ]
 
