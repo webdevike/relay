@@ -58,7 +58,7 @@
     display: block;
     width: var(--eva-md-measure);
     border-top: 1px solid var(--md-rule);
-    margin-top: 0.25em;
+    margin-top: calc(var(--mantine-spacing-xs) * 0.325);
   }
 
   .monaco-editor .view-line span.eva-md-quote {
@@ -75,11 +75,23 @@
     }
   }
 
+  /* Monaco repeats the indent on each wrapped line. Only the first visual
+     line contains the marker, which takes the last step of that indent. */
+  .view-line > span:has(> .eva-md-marker) {
+    text-indent: calc(-1 * var(--md-indent));
+  }
+  /* The space after a checkbox is a separate token. Let the box cover it. */
+  .view-line > span:has(> .eva-md-task) {
+    text-indent: calc(-1 * (var(--md-indent) + var(--md-space)));
+  }
+  .eva-md-task {
+    left: var(--md-space);
+  }
   .eva-md-marker,
   .eva-md-task {
     display: inline-block;
     width: var(--md-indent);
-    margin-left: calc(-1 * var(--md-indent));
+    text-indent: 0;
     text-align: center;
     font-variant-numeric: tabular-nums;
   }
@@ -90,9 +102,6 @@
   .eva-md-bullet::before {
     width: 0.32em;
     height: 0.32em;
-  }
-  .eva-md-task {
-    margin-right: calc(-1 * var(--md-space));
   }
   .eva-md-task::before {
     width: 0.94em;
@@ -109,6 +118,13 @@
     font-size: var(--md-code);
     font-family: var(--eva-font-code);
   }
+  /* Match the 13, 14 and 15px code sizes so switching styles preserves text positions. */
+  &[data-markdown-style='clean'] .eva-md-code {
+    padding: calc(var(--mantine-spacing-xs) * 0.104) calc(var(--mantine-spacing-xs) * 0.26);
+  }
+  &[data-markdown-style='writer'] .eva-md-code {
+    padding: calc(var(--mantine-spacing-xs) * 0.12) calc(var(--mantine-spacing-xs) * 0.3);
+  }
   .eva-md-code + .eva-md-code {
     border-start-start-radius: 0;
     border-end-start-radius: 0;
@@ -121,7 +137,7 @@
   }
   .eva-md-code,
   .eva-md-block code {
-    padding: 0.08em 0.2em;
+    padding: calc(var(--mantine-spacing-xs) * 0.112) calc(var(--mantine-spacing-xs) * 0.28);
     background: var(--eva-md-code-bg);
     border-radius: var(--eva-radius-sm);
     box-decoration-break: clone;
@@ -151,7 +167,7 @@
     height: var(--md-leading);
   }
   .eva-md-block {
-    padding: 0.25em 0;
+    padding: calc(var(--mantine-spacing-md) / 4) 0;
     font: var(--md-body)/1.55 var(--md-font);
     overflow-wrap: anywhere;
     .eva-md {
@@ -172,7 +188,7 @@
     th,
     td,
     tr + tr td {
-      padding: 0.6em 0.8em;
+      padding: calc(var(--mantine-spacing-xs) * 0.85) var(--mantine-spacing-sm);
       border-bottom: 1px solid var(--md-rule);
     }
     th {
@@ -182,7 +198,7 @@
     .eva-md-props {
       border-color: var(--md-rule);
       grid-template-columns: fit-content(35%) minmax(0, 1fr);
-      gap: 0.12em 1em;
+      gap: calc(var(--mantine-spacing-xs) * 0.16) var(--mantine-spacing-sm);
       font: 0.82em/1.45 var(--eva-font-ui);
       dd {
         color: var(--eva-md-dim);
