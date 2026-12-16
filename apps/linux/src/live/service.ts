@@ -1,4 +1,6 @@
-// The host's GPT-Live calls, at most one per socket. The session hands it the phone's `live.*`
+// The host's GPT-Live calls, at most one at a time across every device: a `live.start` that goes
+// live ends the call running on any other socket ("Call moved to another device"), so a desktop
+// call replaces a phone call and back. The session hands it the phone's `live.*`
 // frames and the server every provider change. The audio runs phone <-> OpenAI without the host,
 // but a call whose socket closes is not left running: it waits LIVE_RECONNECT_GRACE_MS for the
 // phone to reconnect and claim it (`live.resume`), then ends, closing the GPT-Live session. The
@@ -60,6 +62,7 @@ export class LiveService implements LiveRelaying {
           sink.send({ t: "live.state", callId: message.callId, agent: message.agent, state: "ended", error: "No OpenAI key on this host", fallback: true });
           return;
         }
+        for (const other of [...this.running.values()]) other.call.end("Call moved to another device");
         const id = message.callId;
         const agent = message.agent;
         const subscription = engine.billing === "subscription";
