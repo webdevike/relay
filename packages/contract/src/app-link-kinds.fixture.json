@@ -246,6 +246,13 @@
       "notice": "That settings section is on desktop"
     },
     {
+      "what": "settings section: Files",
+      "params": { "page": "settings", "section": "Files" },
+      "url": "relay://open/settings/files",
+      "phone": "/settings",
+      "notice": "That settings section is on desktop"
+    },
+    {
       "what": "settings section: Links",
       "params": { "page": "settings", "section": "Links" },
       "url": "relay://open/settings/links",

@@ -128,12 +128,16 @@ describe('settings.set validation', () => {
       ['theme.colors.light.text', '#212529'],
       ['chat.showThinking', false],
       ['chat.harness', 'claude'],
+      ['files.markdownStyle', 'classic'],
+      ['files.markdownStyle', 'editorial'],
+      ['files.markdownStyle', 'clean'],
+      ['files.markdownStyle', 'writer'],
       ['meetings.snapshotChange', 25],
     ] as const) {
       expect(set.safeParse({ key, value }).success, key).toBe(true)
       expect(parseSettingValue(key, value)).toEqual({ ok: true, value })
     }
-    expect(AGENT_SETTING_KEYS).toHaveLength(38 + 20)
+    expect(AGENT_SETTING_KEYS).toHaveLength(39 + 20)
   })
 
   it('refuses unknown keys, wrong types, bad colors and extra fields, saying why', () => {
@@ -149,6 +153,7 @@ describe('settings.set validation', () => {
       ['theme.fontFamily', 'Inter; color: red'],
       ['theme.preset', ''],
       ['chat.showTools', 'yes'],
+      ['files.markdownStyle', 'unknown'],
       ['meetings.snapshotChange', 0],
       ['meetings.snapshotChange', 51],
       ['meetings.snapshotChange', 12.5],
