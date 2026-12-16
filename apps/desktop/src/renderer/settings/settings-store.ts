@@ -1,9 +1,10 @@
 import { createStore, useStore } from 'zustand'
 import { notifications } from '@mantine/notifications'
-import { DEFAULT_SNAPSHOT_CHANGE } from '@evaos/contract'
+import { DEFAULT_SNAPSHOT_CHANGE, type MarkdownStyle } from '@evaos/contract'
 import { invoke } from '../ipc'
 
 export interface SettingsState {
+  markdown_style: MarkdownStyle
   show_thinking: boolean
   show_tools: boolean
   harness: Harness
@@ -22,6 +23,7 @@ export const SAVE_ERROR_COPY =
   'Could not save your settings. Check that the Relay config folder is writable, then try again.'
 
 export const settingsStore = createStore<SettingsState>(() => ({
+  markdown_style: 'classic',
   show_thinking: false,
   show_tools: false,
   harness: 'omp',
@@ -39,6 +41,7 @@ export function startSettings(): Promise<void> {
       const r = await invoke('settings.load', {})
       if (r.ok) {
         settingsStore.setState({
+          markdown_style: r.value.markdown_style ?? 'classic',
           show_thinking: r.value.show_thinking,
           show_tools: r.value.show_tools,
           harness: r.value.harness,
@@ -60,9 +63,11 @@ export function startSettings(): Promise<void> {
   return started
 }
 
-type SavedKey = SettingKey | 'harness' | 'favorite_models' | 'meeting_snapshot_change'
+type SavedKey =
+  'markdown_style' | SettingKey | 'harness' | 'favorite_models' | 'meeting_snapshot_change'
 
 const chains: Record<SavedKey, Promise<void>> = {
+  markdown_style: Promise.resolve(),
   show_thinking: Promise.resolve(),
   show_tools: Promise.resolve(),
   harness: Promise.resolve(),
@@ -77,6 +82,10 @@ function fail(): void {
 /** Optimistic: applies at once, saves in order per key, reverts with a toast on failure. */
 export function setSetting(key: SettingKey, value: boolean): Promise<void> {
   return save(key, value)
+}
+
+export function setMarkdownStyle(value: MarkdownStyle): Promise<void> {
+  return save('markdown_style', value)
 }
 
 /** Which harness new chats use. Same optimistic save and rollback as the switches. */
@@ -125,12 +134,14 @@ export function useSettings<T>(selector: (s: SettingsState) => T): T {
 /** Test helper. */
 export function resetSettingsForTest(): void {
   started = null
+  chains.markdown_style = Promise.resolve()
   chains.show_thinking = Promise.resolve()
   chains.show_tools = Promise.resolve()
   chains.harness = Promise.resolve()
   chains.favorite_models = Promise.resolve()
   chains.meeting_snapshot_change = Promise.resolve()
   settingsStore.setState({
+    markdown_style: 'classic',
     show_thinking: false,
     show_tools: false,
     harness: 'omp',

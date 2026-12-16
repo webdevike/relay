@@ -104,6 +104,8 @@ export {
   SavedTabsSchema,
   SavedThemeSchema,
   ChatSettingsSchema,
+  MarkdownStyleSchema,
+  type MarkdownStyle,
   DEFAULT_SNAPSHOT_CHANGE,
 } from './shell'
 export {

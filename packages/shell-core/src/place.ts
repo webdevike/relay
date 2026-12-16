@@ -39,6 +39,7 @@ export const SETTINGS_SECTIONS = [
   'Theme',
   'Assistants',
   'Chat',
+  'Files',
   'Links',
   'Notifications',
   'Meetings',

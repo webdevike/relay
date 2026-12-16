@@ -1,6 +1,6 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { DEFAULT_SNAPSHOT_CHANGE } from '@evaos/contract'
+import { DEFAULT_SNAPSHOT_CHANGE, MarkdownStyleSchema, type MarkdownStyle } from '@evaos/contract'
 import type { ConfigStore } from './config-store'
 import type { MainContext } from './context'
 import { handle } from './ipc/handle'
@@ -12,6 +12,7 @@ const CHAT_FILE = 'chat.json'
 const LEGACY_FILE = 'settings.json'
 
 export interface ChatSettings {
+  markdown_style: MarkdownStyle
   show_thinking: boolean
   show_tools: boolean
   harness: 'omp' | 'claude'
@@ -52,6 +53,7 @@ export function loadSettings(config: ConfigStore): ChatSettings {
   }
   const favorites = files.map((f) => f['favorite_models']).find(Array.isArray) ?? []
   return {
+    markdown_style: MarkdownStyleSchema.safeParse(files[0]?.['markdown_style']).data ?? 'classic',
     show_thinking: pickBool('show_thinking', files, false),
     show_tools: pickBool('show_tools', files, false),
     harness,

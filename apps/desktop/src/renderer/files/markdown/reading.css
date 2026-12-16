@@ -1,0 +1,195 @@
+/* Scoped to the opt-in Files styles. Monaco's view zones inherit the same theme as the lines. */
+.eva-md-prose[data-markdown-style] {
+  /* Some glass Looks set the panel border to transparent. Document rules stay visible. */
+  --md-rule: color-mix(in srgb, var(--eva-c-foreground) 15%, transparent);
+  --eva-md-code-bg: color-mix(in srgb, var(--eva-c-foreground) 6%, transparent);
+  --md-link: color-mix(in srgb, var(--mantine-primary-color-filled) 72%, var(--eva-c-foreground));
+
+  /* Let the Files pane supply the surface, including a Look's glass over wallpaper.
+     Monaco's sampled background can still be from the previous color scheme. */
+  .monaco-editor,
+  .monaco-editor-background,
+  .monaco-editor .margin {
+    background-color: transparent;
+  }
+  .eva-md-block,
+  .eva-md-block .eva-md {
+    color: var(--eva-c-foreground);
+  }
+
+  &[data-markdown-style='writer'] {
+    --eva-md-code-bg: color-mix(in srgb, var(--eva-c-foreground) 4%, transparent);
+    --md-link: color-mix(in srgb, var(--mantine-primary-color-filled) 50%, var(--eva-c-foreground));
+  }
+
+  .eva-md-heading {
+    font-family: var(--md-headings);
+    letter-spacing: -0.02em;
+  }
+  .eva-md-h1 {
+    font-size: var(--md-h1);
+    font-weight: var(--md-h1-weight);
+  }
+  .eva-md-h2 {
+    font-size: var(--md-h2);
+    font-weight: var(--md-h2-weight);
+  }
+  .eva-md-h3 {
+    font-size: var(--md-h3);
+    font-weight: var(--md-h3-weight);
+  }
+  .eva-md-h4 {
+    font-size: var(--md-h4);
+    font-weight: var(--md-h4-weight);
+  }
+  .eva-md-h5 {
+    font-size: var(--md-h5);
+    font-weight: var(--md-h5-weight);
+  }
+  .eva-md-h6 {
+    font-size: var(--md-h6);
+    font-weight: var(--md-h6-weight);
+  }
+  .eva-md-hr {
+    background-image: linear-gradient(var(--md-rule), var(--md-rule));
+  }
+  .eva-md-title-rule::before {
+    content: '';
+    display: block;
+    width: var(--eva-md-measure);
+    border-top: 1px solid var(--md-rule);
+    margin-top: 0.25em;
+  }
+
+  .monaco-editor .view-line span.eva-md-quote {
+    color: color-mix(in srgb, var(--eva-c-foreground) 55%, var(--eva-md-dim));
+    font-style: italic;
+  }
+
+  .monaco-editor .view-line span.eva-md-link,
+  .eva-md-block a {
+    color: var(--md-link);
+    text-decoration: none;
+    &:hover {
+      text-decoration: underline;
+    }
+  }
+
+  .eva-md-marker,
+  .eva-md-task {
+    display: inline-block;
+    width: var(--md-indent);
+    margin-left: calc(-1 * var(--md-indent));
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+  .monaco-editor .view-line span.eva-md-number {
+    font-size: 0.9em;
+    color: var(--eva-md-dim);
+  }
+  .eva-md-bullet::before {
+    width: 0.32em;
+    height: 0.32em;
+  }
+  .eva-md-task {
+    margin-right: calc(-1 * var(--md-space));
+  }
+  .eva-md-task::before {
+    width: 0.94em;
+    height: 0.94em;
+    border-radius: min(0.27em, var(--eva-radius-sm));
+  }
+  .eva-md-task.is-checked::after {
+    width: 0.72em;
+    height: 0.72em;
+  }
+  .eva-md-code,
+  .eva-md-code-text,
+  .eva-md-fence-label {
+    font-size: var(--md-code);
+    font-family: var(--eva-font-code);
+  }
+  .eva-md-code + .eva-md-code {
+    border-start-start-radius: 0;
+    border-end-start-radius: 0;
+    padding-left: 0;
+  }
+  .eva-md-code:has(+ .eva-md-code) {
+    border-start-end-radius: 0;
+    border-end-end-radius: 0;
+    padding-right: 0;
+  }
+  .eva-md-code,
+  .eva-md-block code {
+    padding: 0.08em 0.2em;
+    background: var(--eva-md-code-bg);
+    border-radius: var(--eva-radius-sm);
+    box-decoration-break: clone;
+  }
+  .monaco-editor .view-line span.eva-md-code-text {
+    color: var(--eva-c-foreground);
+  }
+  .eva-md-code-gutter::after {
+    width: calc(0.8 * var(--md-body));
+  }
+  .eva-md-code-gutter.eva-md-first::after {
+    border-top-left-radius: var(--eva-radius);
+  }
+  .eva-md-code-gutter.eva-md-last::after {
+    border-bottom-left-radius: var(--eva-radius);
+  }
+  .eva-md-code-line {
+    max-width: calc(var(--eva-md-measure) + 0.8 * var(--md-body));
+    &.eva-md-first {
+      border-top-right-radius: var(--eva-radius);
+    }
+    &.eva-md-last {
+      border-bottom-right-radius: var(--eva-radius);
+    }
+  }
+  .eva-agent-caret {
+    height: var(--md-leading);
+  }
+  .eva-md-block {
+    padding: 0.25em 0;
+    font: var(--md-body)/1.55 var(--md-font);
+    overflow-wrap: anywhere;
+    .eva-md {
+      font-size: inherit;
+    }
+    img:not(.eva-agent-avatar) {
+      max-width: 100%;
+      border-radius: var(--eva-radius);
+    }
+    .eva-md-table,
+    table {
+      width: 100%;
+    }
+    table {
+      font-size: 0.9em;
+      line-height: 1.5;
+    }
+    th,
+    td,
+    tr + tr td {
+      padding: 0.6em 0.8em;
+      border-bottom: 1px solid var(--md-rule);
+    }
+    th {
+      font-weight: 600;
+      color: var(--eva-c-foreground);
+    }
+    .eva-md-props {
+      border-color: var(--md-rule);
+      grid-template-columns: fit-content(35%) minmax(0, 1fr);
+      gap: 0.12em 1em;
+      font: 0.82em/1.45 var(--eva-font-ui);
+      dd {
+        color: var(--eva-md-dim);
+      }
+      dt {
+        font-weight: 600;
+      }
+    }
+  }
+}

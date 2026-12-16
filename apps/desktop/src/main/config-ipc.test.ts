@@ -132,6 +132,7 @@ describe('settings', () => {
       show_tools: false,
       harness: 'omp',
       favorite_models: [],
+      markdown_style: 'classic',
       meeting_snapshot_change: 6,
     })
   })
@@ -146,6 +147,7 @@ describe('settings', () => {
       show_tools: false,
       harness: 'omp',
       favorite_models: ['a/b'],
+      markdown_style: 'classic',
       meeting_snapshot_change: 6,
     })
   })
@@ -158,6 +160,7 @@ describe('settings', () => {
       show_tools: false,
       harness: 'claude',
       favorite_models: [],
+      markdown_style: 'classic',
       meeting_snapshot_change: 6,
     })
     expect(read('chat.json')).toEqual({ chat_categories: ['X'], zoom: 2, harness: 'claude' })
@@ -171,6 +174,7 @@ describe('settings', () => {
       show_tools: false,
       harness: 'omp',
       favorite_models: [],
+      markdown_style: 'classic',
       meeting_snapshot_change: 6,
     })
   })

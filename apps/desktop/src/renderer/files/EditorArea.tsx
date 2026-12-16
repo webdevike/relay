@@ -13,6 +13,8 @@ import {
   IconX,
 } from '@tabler/icons-react'
 import { EvaMenu, EvaModal } from '../overlay'
+import { useAppliedConfig } from '../theme/theme-config'
+import { startSettings, useSettings } from '../settings/settings-store'
 import { FileIcon } from './FileIcon'
 import {
   activateTab,
@@ -101,6 +103,11 @@ function Notice({ icon, children }: { icon: ReactNode; children: ReactNode }) {
 }
 
 function Body({ root, tab }: { root: string; tab: EditorTab }) {
+  const { scale, fontFamily } = useAppliedConfig()
+  const markdownStyle = useSettings((s) => s.markdown_style)
+  useEffect(() => {
+    if (isMarkdownPath(tab.path)) void startSettings()
+  }, [tab.path])
   if (tab.error) return <Notice icon={<IconFileOff size={20} stroke={1.5} />}>{tab.error}</Notice>
   const c = tab.content
   if (c === null) return <div className="eva-files-monaco" />
@@ -110,7 +117,14 @@ function Body({ root, tab }: { root: string; tab: EditorTab }) {
     return (
       <Suspense fallback={<div className="eva-files-monaco" />}>
         <CodeEditor
-          key={rendered ? 'rendered' : 'code'}
+          key={
+            rendered && markdownStyle !== 'classic'
+              ? `${markdownStyle}:${scale}:${fontFamily}`
+              : rendered
+                ? 'rendered'
+                : 'code'
+          }
+          markdownStyle={rendered ? markdownStyle : 'classic'}
           root={root}
           tab={{ ...tab, content: c }}
           rendered={rendered}

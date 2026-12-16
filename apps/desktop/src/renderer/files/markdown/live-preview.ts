@@ -1,3 +1,5 @@
+import { readingLayout, type ReadingStyle } from './reading-style'
+import './reading.css'
 import { monaco } from '../monaco-setup'
 import type { AgentMark } from '../presence-store'
 import {
@@ -30,6 +32,7 @@ export interface BlockSlot {
 }
 
 export interface LivePreviewOptions {
+  reading?: ReadingStyle
   /** The rendered blocks changed (React portals into their elements). */
   onBlocks(slots: BlockSlot[]): void
   /** Cmd+click on a link. */
@@ -104,6 +107,14 @@ const LINE_CLASS: Partial<Record<LineKind, string>> = {
   html: 'eva-md-code-line',
 }
 
+function codeClass(layout: MdLayout, line: number, base: string | undefined) {
+  const codeAt = (l: number) =>
+    layout.lines.get(l)?.some((k) => k === 'code' || k === 'fence' || k === 'html')
+  return [base, !codeAt(line - 1) && 'eva-md-first', !codeAt(line + 1) && 'eva-md-last']
+    .filter(Boolean)
+    .join(' ')
+}
+
 /** `[start, end]` overlaps any selection (offsets, inclusive at both ends). */
 function touches(sel: ReadonlyArray<[number, number]>, start: number, end: number): boolean {
   return sel.some(([a, b]) => start <= b && a <= end)
@@ -118,20 +129,23 @@ export function previewDecorations(
   model: monaco.editor.ITextModel,
   layout: MdLayout,
   sel: ReadonlyArray<[number, number]>,
+  reading?: ReadingStyle,
 ): Decoration[] {
   const out: Decoration[] = []
   for (const [line, kinds] of layout.lines) {
     if (line > model.getLineCount()) continue
     const full = new monaco.Range(line, 1, line, model.getLineMaxColumn(line))
     for (const k of kinds) {
-      const heading = HEADING[k]
+      const level = reading?.levels.get(k)
+      const heading = level ?? HEADING[k]
       if (heading)
         out.push({
           range: full,
           options: {
             fontSize: `${heading.size}px`,
             lineHeight: heading.lineHeight,
-            fontWeight: '650',
+            fontWeight: level?.weight ?? '650',
+            fontFamily: reading?.headings,
             inlineClassName: `eva-md-heading eva-md-${k}`,
           },
         })
@@ -141,15 +155,17 @@ export function previewDecorations(
           range: full,
           options: {
             isWholeLine: true,
-            className: LINE_CLASS[k],
-            linesDecorationsClassName: 'eva-md-code-gutter',
+            className: reading ? codeClass(layout, line, LINE_CLASS[k]) : LINE_CLASS[k],
+            linesDecorationsClassName: reading
+              ? codeClass(layout, line, 'eva-md-code-gutter')
+              : 'eva-md-code-gutter',
           },
         })
         out.push({
           range: full,
           options: {
             fontFamily: 'var(--eva-font-code)',
-            fontSize: '13px',
+            fontSize: reading ? `${reading.codeSize}px` : '13px',
             inlineClassName: k === 'fence' ? 'eva-md-fence-label' : 'eva-md-code-text',
           },
         })
@@ -157,7 +173,8 @@ export function previewDecorations(
         out.push({
           range: full,
           options: {
-            linesDecorationsClassName: 'eva-md-quote-bar',
+            linesDecorationsClassName: reading ? undefined : 'eva-md-quote-bar',
+            fontStyle: reading ? 'italic' : undefined,
             inlineClassName: 'eva-md-quote',
           },
         })
@@ -169,18 +186,39 @@ export function previewDecorations(
     }
   }
   for (const s of layout.spans)
-    out.push({ range: rangeOf(model, s.start, s.end), options: SPAN[s.kind] })
+    out.push({
+      range: rangeOf(model, s.start, s.end),
+      options:
+        reading && s.kind === 'code'
+          ? { ...SPAN.code, fontSize: `${reading.codeSize}px` }
+          : SPAN[s.kind],
+    })
   for (const l of layout.links)
     out.push({
       range: rangeOf(model, l.start, l.end),
       options: { hoverMessage: { value: `${l.url}  \nCmd+click to open` } },
     })
-  for (const at of layout.bullets)
-    out.push({ range: rangeOf(model, at, at + 1), options: { inlineClassName: 'eva-md-bullet' } })
+  if (reading) {
+    for (const m of layout.markers) {
+      const cls = m.ordered ? 'eva-md-number' : 'eva-md-bullet'
+      out.push({
+        range: rangeOf(model, m.start, m.end),
+        options: {
+          inlineClassName: 'eva-md-marker ' + cls,
+          inlineClassNameAffectsLetterSpacing: true,
+        },
+      })
+    }
+  } else
+    for (const at of layout.bullets)
+      out.push({ range: rangeOf(model, at, at + 1), options: { inlineClassName: 'eva-md-bullet' } })
   for (const t of layout.tasks)
     out.push({
       range: rangeOf(model, t.start, t.start + 3),
-      options: { inlineClassName: `eva-md-task${t.checked ? ' is-checked' : ''}` },
+      options: {
+        inlineClassNameAffectsLetterSpacing: !!reading,
+        inlineClassName: `eva-md-task${t.checked ? ' is-checked' : ''}`,
+      },
     })
   for (const s of layout.syntax) {
     const shown = touches(sel, s.scope.start, s.scope.end)
@@ -201,6 +239,10 @@ const blockKey = (b: Block): string => `${b.kind}:${b.startLine}`
 export function attachLivePreview(editor: Editor, opts: LivePreviewOptions): LivePreview {
   const host = editor.getContainerDomNode()
   const decorations = editor.createDecorationsCollection()
+  const { reading } = opts
+  const typography = editor.createDecorationsCollection()
+  let gaps: string[] = []
+  let measuredColumn = 0
   // The editor has setHiddenAreas at runtime (folding hides lines with it); monaco.d.ts omits it.
   const hiding = editor as Editor & {
     setHiddenAreas(ranges: monaco.IRange[], source?: unknown): void
@@ -213,6 +255,8 @@ export function attachLivePreview(editor: Editor, opts: LivePreviewOptions): Liv
     links: [],
     tasks: [],
     bullets: [],
+    markers: [],
+    listDepth: new Map(),
     blocks: [],
   }
   let agents: readonly AgentMark[] = []
@@ -335,7 +379,12 @@ export function attachLivePreview(editor: Editor, opts: LivePreviewOptions): Liv
     frame = 0
     const model = editor.getModel()
     if (disposed || !model) return
-    decorations.set(previewDecorations(model, layout, selections()))
+    const column = editor.getOption(monaco.editor.EditorOption.wordWrapColumn)
+    if (reading && column !== measuredColumn) {
+      measuredColumn = column
+      typography.set(readingLayout(editor, layout, reading))
+    }
+    decorations.set(previewDecorations(model, layout, selections(), reading))
     syncBlocks()
   }
   const schedule = (): void => {
@@ -344,6 +393,25 @@ export function attachLivePreview(editor: Editor, opts: LivePreviewOptions): Liv
   const relayout = (): void => {
     const model = editor.getModel()
     layout = model ? layoutMarkdown(model.getValue()) : { ...layout, blocks: [] }
+    if (reading && model) {
+      measuredColumn = 0
+      editor.changeViewZones((acc) => {
+        for (const id of gaps) acc.removeZone(id)
+        gaps = []
+        for (const [line, kinds] of layout.lines) {
+          const heading = kinds.find((k) => reading.levels.has(k))
+          if (!heading) continue
+          const gap = (afterLineNumber: number, heightInPx: number, rule = false) => {
+            const domNode = document.createElement('div')
+            if (rule) domNode.className = 'eva-md-title-rule'
+            gaps.push(acc.addZone({ afterLineNumber, heightInPx, domNode }))
+          }
+          if (line > 1 && model.getLineContent(line - 1).trim()) gap(line - 1, reading.gap)
+          const rule = heading === 'h1' && reading.name === 'clean'
+          gap(line, Math.round(reading.fontSize * (rule ? 0.85 : 0.4)), rule)
+        }
+      })
+    }
     schedule()
   }
 
@@ -358,19 +426,25 @@ export function attachLivePreview(editor: Editor, opts: LivePreviewOptions): Liv
   /** Centers a column at most MEASURE wide: the side margins are line-decoration space. */
   const fitColumn = (): void => {
     const box = editor.getLayoutInfo()
+    const info = editor.getOption(monaco.editor.EditorOption.fontInfo)
+    const measure = reading
+      ? Math.round(reading.measure * Math.min(info.maxDigitWidth, info.fontSize * 0.57))
+      : MEASURE
     const side = Math.max(
       MIN_SIDE,
-      Math.floor((box.width - box.verticalScrollbarWidth - MEASURE) / 2),
+      Math.floor((box.width - box.verticalScrollbarWidth - measure) / 2),
     )
-    const content = box.width - box.verticalScrollbarWidth - side * 2
-    const ch = editor.getOption(monaco.editor.EditorOption.fontInfo).typicalHalfwidthCharacterWidth
-    const column = Math.max(20, Math.floor(content / Math.max(1, ch)))
+    const content = Math.max(1, box.width - box.verticalScrollbarWidth - side * 2)
+    const ch = info.typicalHalfwidthCharacterWidth
+    const column = Math.max(reading ? 8 : 20, Math.floor(content / Math.max(1, ch)))
     host.style.setProperty('--eva-md-measure', `${String(content)}px`)
     if (
       editor.getOption(monaco.editor.EditorOption.lineDecorationsWidth) !== side ||
       editor.getOption(monaco.editor.EditorOption.wordWrapColumn) !== column
-    )
+    ) {
       editor.updateOptions({ lineDecorationsWidth: side, wordWrapColumn: column })
+      if (reading) schedule()
+    }
   }
 
   /**
@@ -387,6 +461,18 @@ export function attachLivePreview(editor: Editor, opts: LivePreviewOptions): Liv
     })
   }
 
+  if (reading) {
+    host.dataset.markdownStyle = reading.name
+    host.style.setProperty('--md-body', `${reading.fontSize}px`)
+    host.style.setProperty('--md-font', reading.body)
+    host.style.setProperty('--md-headings', reading.headings)
+    host.style.setProperty('--md-code', `${reading.codeSize}px`)
+    host.style.setProperty('--md-leading', `${reading.lineHeight}px`)
+    for (const [level, h] of reading.levels) {
+      host.style.setProperty('--md-' + level, `${h.size}px`)
+      host.style.setProperty('--md-' + level + '-weight', h.weight)
+    }
+  }
   host.classList.add('eva-md-prose')
   fitColumn()
   relayout()
@@ -441,8 +527,10 @@ export function attachLivePreview(editor: Editor, opts: LivePreviewOptions): Liv
       cancelAnimationFrame(frame)
       for (const s of subs) s.dispose()
       decorations.clear()
+      typography.clear()
       hideLines([])
       editor.changeViewZones((acc) => {
+        for (const id of gaps) acc.removeZone(id)
         for (const z of zones.values()) {
           acc.removeZone(z.id)
           z.seen.disconnect()
@@ -450,6 +538,7 @@ export function attachLivePreview(editor: Editor, opts: LivePreviewOptions): Liv
       })
       zones.clear()
       opts.onBlocks([])
+      delete host.dataset.markdownStyle
       host.classList.remove('eva-md-prose')
       host.style.removeProperty('--eva-md-measure')
     },

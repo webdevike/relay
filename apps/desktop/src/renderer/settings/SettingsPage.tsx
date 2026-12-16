@@ -5,6 +5,7 @@ import { AssistantsSection } from './AssistantsSection'
 import { ChangelogSection } from './ChangelogSection'
 import { ChatSection } from './ChatSection'
 import { ConnectionsSection } from './ConnectionsSection'
+import { FilesSection } from './FilesSection'
 import { LinksSection } from './LinksSection'
 import { MeetingsSection } from './MeetingsSection'
 import { DictationSection } from './DictationSection'
@@ -22,6 +23,7 @@ const SECTIONS = {
     desc: "Always-on agents, each with its own thread and a head on the rail at the window's left edge. Right click a head for its model, avatar and instructions.",
   },
   Chat: { Body: ChatSection, desc: "What conversations show besides Eva's replies." },
+  Files: { Body: FilesSection, desc: 'How documents appear in the Files tab.' },
   Links: { Body: LinksSection, desc: 'Where clicked links open, by site.' },
   Notifications: {
     Body: NotificationsSection,

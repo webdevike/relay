@@ -21,6 +21,7 @@ import {
   agentSettings,
   appLinkFor,
   parseSettingValue,
+  type MarkdownStyle,
   type AgentParams,
   type AgentRunners,
   type AgentSettingKey,
@@ -54,6 +55,7 @@ import {
   setHarness,
   setSetting,
   setSnapshotChange,
+  setMarkdownStyle,
   settingsStore,
   startSettings,
 } from '../settings/settings-store'
@@ -303,6 +305,8 @@ function currentValue(key: AgentSettingKey): unknown {
       return s.show_tools
     case 'chat.harness':
       return s.harness
+    case 'files.markdownStyle':
+      return s.markdown_style
     case 'meetings.snapshotChange':
       return s.meeting_snapshot_change
     default: {
@@ -377,6 +381,9 @@ async function writeValue(key: AgentSettingKey, value: unknown): Promise<void> {
       return
     case 'chat.harness':
       await setHarness(value as 'omp' | 'claude')
+      return
+    case 'files.markdownStyle':
+      await setMarkdownStyle(value as MarkdownStyle)
       return
     case 'meetings.snapshotChange':
       await setSnapshotChange(value as number)

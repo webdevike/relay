@@ -59,7 +59,11 @@ export type SavedTheme = z.infer<typeof SavedThemeSchema>
  */
 export const DEFAULT_SNAPSHOT_CHANGE = 6
 
+export const MarkdownStyleSchema = z.enum(['classic', 'editorial', 'clean', 'writer'])
+export type MarkdownStyle = z.infer<typeof MarkdownStyleSchema>
+
 export const ChatSettingsSchema = z.object({
+  markdown_style: MarkdownStyleSchema,
   show_thinking: z.boolean(),
   show_tools: z.boolean(),
   harness: z.enum(['omp', 'claude']),

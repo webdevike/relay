@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { MarkdownStyleSchema } from './shell'
 import { buildAppLink, parseAppLink, type AppLink } from '@evaos/chat-core/widget'
 
 /**
@@ -33,6 +34,7 @@ export const AGENT_SETTINGS_SECTIONS = [
   'Theme',
   'Assistants',
   'Chat',
+  'Files',
   'Links',
   'Notifications',
   'Meetings',
@@ -207,7 +209,7 @@ export const AGENT_PAGES: readonly AgentPageInfo[] = [
     key: 'settings',
     title: 'Settings',
     description:
-      'Theme (presets, colors, light or dark), Assistants (every assistant as a card, New assistant), Chat, Links, Notifications, Meetings, Dictation, Connections, Setup, About, Changelog.',
+      'Theme (presets, colors, light or dark), Assistants (every assistant as a card, New assistant), Chat, Files, Links, Notifications, Meetings, Dictation, Connections, Setup, About, Changelog.',
     link: 'relay://open/settings/<section>?setting=<key>',
     sections: AGENT_SETTINGS_SECTIONS,
     read: [...PANES, 'settings.get', 'connections.list'],
@@ -550,6 +552,12 @@ const FIXED_SETTINGS = {
     description: 'omp or claude for new chats.',
     section: 'Chat',
     value: z.enum(['omp', 'claude']),
+  },
+  'files.markdownStyle': {
+    title: 'Markdown style',
+    description: 'How rendered Markdown reads in Files.',
+    section: 'Files',
+    value: MarkdownStyleSchema,
   },
   'meetings.snapshotChange': {
     title: 'Screen snapshot change',

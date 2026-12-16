@@ -1,3 +1,5 @@
+import type { MarkdownStyle } from '@evaos/contract'
+import { readingStyle } from './markdown/reading-style'
 import { useEffect, useRef, useState } from 'react'
 import { changedRanges } from '@relay/protocol/text-diff'
 import { useAppliedConfig, useColorScheme } from '../theme/theme-config'
@@ -194,6 +196,7 @@ export interface CodeEditorProps {
    * editor (EditorArea keys it by mode); the buffer, its undo and its dirty state stay.
    */
   rendered: boolean
+  markdownStyle: MarkdownStyle
 }
 
 const NO_MARKS: readonly AgentMark[] = []
@@ -215,7 +218,7 @@ function followLink(root: string, path: string, url: string): void {
 }
 
 /** One Monaco editor for the active text tab; switching tabs swaps models and view state. */
-export function CodeEditor({ root, tab, rendered }: CodeEditorProps) {
+export function CodeEditor({ root, tab, rendered, markdownStyle }: CodeEditorProps) {
   const host = useRef<HTMLDivElement>(null)
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null)
   const current = useRef<string | null>(null)
@@ -238,6 +241,7 @@ export function CodeEditor({ root, tab, rendered }: CodeEditorProps) {
     if (!el) return
     const style = getComputedStyle(el)
     const font = style.getPropertyValue(rendered ? '--eva-font-ui' : '--eva-font-code').trim()
+    const reading = readingStyle(markdownStyle, config.scale, config.fontFamily)
     const editor = monaco.editor.create(el, {
       model: null,
       automaticLayout: true,
@@ -264,6 +268,7 @@ export function CodeEditor({ root, tab, rendered }: CodeEditorProps) {
       hideCursorInOverviewRuler: true,
       find: { addExtraSpaceOnTop: false, seedSearchStringFromSelection: 'selection' },
       ...(rendered ? PROSE_OPTIONS : {}),
+      ...reading?.options,
     })
     editorRef.current = editor
     setEditorOn(editor)
@@ -291,6 +296,7 @@ export function CodeEditor({ root, tab, rendered }: CodeEditorProps) {
     })
     if (rendered)
       preview.current = attachLivePreview(editor, {
+        reading,
         onBlocks: setSlots,
         openLink: (url) => {
           const key = current.current

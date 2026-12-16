@@ -59,6 +59,8 @@ export interface MdLayout {
   tasks: TaskBox[]
   /** Unordered list markers (`-`, `*`, `+`), drawn as bullets. */
   bullets: number[]
+  listDepth: Map<number, number>
+  markers: Array<Span & { ordered: boolean }>
   blocks: Block[]
 }
 
@@ -91,6 +93,8 @@ export function layoutMarkdown(text: string): MdLayout {
     links: [],
     tasks: [],
     bullets: [],
+    listDepth: new Map(),
+    markers: [],
     blocks: [],
   }
   const starts = lineStarts(text)
@@ -211,7 +215,7 @@ export function layoutMarkdown(text: string): MdLayout {
     return only?.type === 'image' ? { src: only.url, alt: only.alt ?? '' } : null
   }
 
-  const block = (n: RootContent, top: boolean): void => {
+  const block = (n: RootContent, top: boolean, depth = 0): void => {
     const s = startLine(n)
     const e = endLine(n)
     const source = text.slice(startOf(n), endOf(n))
@@ -256,13 +260,17 @@ export function layoutMarkdown(text: string): MdLayout {
           const marks = /^[ \t]*(?:>[ \t]?)+/.exec(lineText(l))?.[0].length ?? 0
           hide(start, start + marks, lineSpan(l))
         }
-        for (const c of n.children) block(c, false)
+        for (const c of n.children) block(c, false, depth)
         return
       case 'list':
         for (const item of n.children) {
           const at = startOf(item)
-          const head = text.slice(at, at + 12)
+          const head = text.slice(at, at + 20)
+          for (let l = startLine(item); l <= endLine(item); l++) out.listDepth.set(l, depth + 1)
+          const prefix = /^(?:[-*+]|\d{1,9}[.)])[ \t]+/.exec(head)?.[0]
           const task = item.checked !== null && item.checked !== undefined
+          if (prefix && !task)
+            out.markers.push({ start: at, end: at + prefix.length, ordered: !!n.ordered })
           // A task's box stands in for its bullet.
           if (!n.ordered && !task && /^[-*+]/.test(head)) out.bullets.push(at)
           if (task) {
@@ -276,7 +284,7 @@ export function layoutMarkdown(text: string): MdLayout {
             if (item.checked)
               for (let l = startLine(item); l <= endLine(item); l++) kind(l, 'task-done')
           }
-          for (const c of item.children) block(c, false)
+          for (const c of item.children) block(c, false, depth + 1)
         }
         return
       case 'code': {
@@ -312,7 +320,7 @@ export function layoutMarkdown(text: string): MdLayout {
         style(startOf(n), endOf(n), 'syntax-dim')
         return
       case 'footnoteDefinition':
-        for (const c of n.children) block(c, false)
+        for (const c of n.children) block(c, false, depth)
         return
       default:
         return
