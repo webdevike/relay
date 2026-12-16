@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Dialog } from '@evaos/chat-core/message'
 import type { DialogResponse } from '@evaos/contract'
+import { mayAutoFocus } from '../../agent/focus-safety'
 
 type Free = Extract<Dialog, { kind: 'confirm' | 'input' | 'editor' }>
 
@@ -22,7 +23,9 @@ export function ExtensionUiCard({
   const textRef = useRef<HTMLTextAreaElement | HTMLInputElement>(null)
   const sent = useRef(false)
 
+  // The card arrives while Isaac may be typing: it takes focus only from nothing in particular.
   useEffect(() => {
+    if (!mayAutoFocus()) return
     if (dialog.kind === 'confirm') declineRef.current?.focus()
     else if (dialog.kind === 'editor') textRef.current?.focus()
   }, [dialog.kind])

@@ -8,7 +8,12 @@ import {
   type WebContents,
   type WindowOpenHandlerResponse,
 } from 'electron'
-import { BLOCKED_URL_CODE, PAGE_GONE_CODE, loadableUrl } from '@evaos/browser-core/address'
+import {
+  BLOCKED_URL_CODE,
+  PAGE_GONE_CODE,
+  RELOAD_LOOP_CODE,
+  loadableUrl,
+} from '@evaos/browser-core/address'
 import { isAppSwitchUrl } from '@evaos/browser-core/app-switch'
 import { matchesAppChord } from '@evaos/browser-core/hotkeys'
 import { FORWARD_FROM_GUEST, PINNED_SCOPE, chordOfInput } from '@evaos/shell-core'
@@ -51,6 +56,11 @@ interface Tab {
    * until the page itself navigates on, so a redirect of that load never echoes back.
    */
   mirrorUrl?: string
+  /**
+   * When the page started its last documents loading on its own (reloads, script redirects),
+   * since Isaac or an agent last sent it somewhere or used it (see RELOAD_LOOP).
+   */
+  loads?: number[]
 }
 
 export interface NavigateOptions {
@@ -79,6 +89,12 @@ export interface ScopedTab {
 
 /** The viewport a driven page gets while it is not on screen, when no slot has set one yet. */
 const DRIVE_SIZE = { width: 1280, height: 800 }
+
+/**
+ * A page that starts more than `max` documents in `ms` on its own (a dev server's reload loop, a
+ * redirect loop) is stopped: its view closes and the tab shows a card until Isaac loads it again.
+ */
+export const RELOAD_LOOP = { max: 5, ms: 10_000 }
 
 /** Upper bound on live tab views; each one is a full renderer process a guest page could spawn. */
 export const MAX_TABS = 32
@@ -446,6 +462,9 @@ export class BrowserHost {
         contextIsolation: true,
         nodeIntegration: false,
         webSecurity: true,
+        // Electron focuses a view on every load it commits (reloads too), taking the keyboard
+        // from the composer; a page gets focus only from Isaac's click (or the address bar).
+        focusOnNavigation: false,
       },
     })
     tab.view = view
@@ -463,7 +482,14 @@ export class BrowserHost {
     t.state.canGoBack = false
     t.state.canGoForward = false
     const url = t.state.url
-    if (loadSaved && !t.state.blank && loadableUrl(url, { fromExtension: t.fromExtension })) {
+    // A page stopped for reloading in a loop waits for Isaac's Load again (reload()).
+    const looped = t.state.error?.code === RELOAD_LOOP_CODE
+    if (
+      loadSaved &&
+      !looped &&
+      !t.state.blank &&
+      loadableUrl(url, { fromExtension: t.fromExtension })
+    ) {
       t.state.error = null
       t.restoring = url
       view.webContents.loadURL(url).catch(() => {
@@ -507,10 +533,16 @@ export class BrowserHost {
     // Isaac's own input in a tab (not the drive's CDP input): an agent driving it pauses, also
     // when the interceptor (Design Mode) keeps a key from the page.
     wc.on('before-mouse-event', (_e, mouse) => {
-      if (mouse.type === 'mouseDown' || mouse.type === 'mouseWheel') this.userInput(tab, view)
+      if (mouse.type === 'mouseDown' || mouse.type === 'mouseWheel') {
+        tab.loads = undefined
+        this.userInput(tab, view)
+      }
     })
     wc.on('before-input-event', (event, input) => {
-      if (input.type === 'keyDown') this.userInput(tab, view)
+      if (input.type === 'keyDown') {
+        tab.loads = undefined
+        this.userInput(tab, view)
+      }
       if (this.interceptor?.(s.id, input)) {
         event.preventDefault()
         return
@@ -537,6 +569,19 @@ export class BrowserHost {
     // window mirror reports, not the one another Mac sent it to.
     wc.on('will-navigate', () => {
       tab.mirrorUrl = undefined
+    })
+    wc.on('did-start-navigation', (details) => {
+      if (!details.isMainFrame || details.isSameDocument || tab.view !== view) return
+      // The drive's own clicks and keys are its use of the page, not the page looping.
+      if (this.actingIn.has(s.id)) {
+        tab.loads = undefined
+        return
+      }
+      const now = Date.now()
+      const loads = (tab.loads ?? []).filter((at) => now - at < RELOAD_LOOP.ms)
+      loads.push(now)
+      tab.loads = loads
+      if (loads.length > RELOAD_LOOP.max) setImmediate(() => this.stopLoop(tab, view))
     })
     wc.on('page-title-updated', (_e, title) => {
       s.title = title
@@ -593,6 +638,15 @@ export class BrowserHost {
       s.favicon = favicons[0] ?? null
       this.changed()
     })
+  }
+
+  /** Ends a reload loop: the page's view closes (no script keeps reloading it) behind the card. */
+  private stopLoop(tab: Tab, view: WebContentsView): void {
+    if (tab.view !== view || !this.tabs.has(tab.state.id)) return
+    tab.loads = undefined
+    tab.state.error = { host: hostOf(tab.state.url), code: RELOAD_LOOP_CODE }
+    this.discard(tab)
+    this.changed()
   }
 
   /**
@@ -741,6 +795,7 @@ export class BrowserHost {
   navigate(tabId: string, url: string, opts: NavigateOptions = {}): void {
     const t = this.tab(tabId)
     t.mirrorUrl = undefined
+    t.loads = undefined
     if (opts.fromExtension) t.fromExtension = true
     if (!loadableUrl(url, opts)) {
       // The view still shows the previous page, so `url`, `blank` and the history flags keep
@@ -770,6 +825,7 @@ export class BrowserHost {
   }
   reload(id: string): void {
     const t = this.tab(id)
+    t.loads = undefined
     // A retry keeps the tab's extension status, so an errored chrome-extension: page can load.
     if (t.state.error) this.navigate(id, t.state.url, { fromExtension: t.fromExtension })
     else if (t.view) t.view.webContents.reload()
@@ -981,12 +1037,25 @@ export class BrowserHost {
       const bounds = clipAround(rect, this.holes)
       t.view.setBounds(bounds)
       const show = this.shows(t, bounds)
+      // Keys must not go on into a page that left the screen; only a page that had them.
+      if (was && !show && t.view.webContents.isFocused()) hidden = true
       t.view.setVisible(show)
       // A page an agent drove off screen lays out at its view again.
       if (show) t.control?.viewport(null).catch(() => undefined)
-      if (was && !show) hidden = true
     }
-    if (hidden && !this.ctx.shell.webContents.isDestroyed()) this.ctx.shell.webContents.focus()
+    // webContents.focus() also raises the window on macOS: never while Isaac is in another app.
+    if (hidden && this.ctx.win.isFocused() && !this.ctx.shell.webContents.isDestroyed()) {
+      this.ctx.shell.webContents.focus()
+    }
+  }
+
+  /**
+   * Page `id` takes the keys (Isaac's address bar sent it somewhere and it loaded), as a browser
+   * does; pages never focus themselves on load (see spawnView). Only on screen, window in front.
+   */
+  focusPage(id: string): void {
+    const wc = this.tabs.get(id)?.view?.webContents
+    if (wc && !wc.isDestroyed() && this.ctx.win.isFocused() && this.isShown(id)) wc.focus()
   }
 
   // Agents ------------------------------------------------------------------------------------

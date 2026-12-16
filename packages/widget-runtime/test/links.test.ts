@@ -103,6 +103,30 @@ describe("relay.reply", () => {
   });
 });
 
+describe("focus in a widget page", () => {
+  it("is taken only from Isaac's own click or key in the frame, never by the widget's code", () => {
+    const field = document.createElement("input");
+    document.body.replaceChildren(field);
+    const setActive = (isActive: boolean) =>
+      Object.defineProperty(navigator, "userActivation", {
+        value: { isActive, hasBeenActive: isActive },
+        configurable: true,
+      });
+    try {
+      // A widget focusing its field on load (autoFocus, a timer) while he types in the composer.
+      setActive(false);
+      field.focus();
+      expect(document.activeElement).not.toBe(field);
+      // His click into the frame: the widget's own focus moves go through.
+      setActive(true);
+      field.focus();
+      expect(document.activeElement).toBe(field);
+    } finally {
+      Reflect.deleteProperty(navigator, "userActivation");
+    }
+  });
+});
+
 describe("parseFrameMessage open", () => {
   it("accepts http(s) and relay:// urls only", () => {
     expect(parseFrameMessage('{"type":"open","url":"https://x.test/a"}')).toEqual({

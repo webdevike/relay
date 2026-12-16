@@ -1,6 +1,6 @@
 import { Button, Text, UnstyledButton } from '@mantine/core'
 import { IconGlobe } from '@tabler/icons-react'
-import { BLOCKED_URL_CODE, PAGE_GONE_CODE } from '@evaos/browser-core/address'
+import { BLOCKED_URL_CODE, PAGE_GONE_CODE, RELOAD_LOOP_CODE } from '@evaos/browser-core/address'
 import type { TabState } from '@evaos/contract'
 import { invoke } from '../ipc'
 import { useRecent } from '../tiling/recent'
@@ -64,6 +64,20 @@ export function PageStateCard({ tabId, tab }: { tabId: string; tab: TabState | u
         </p>
         <Button variant="default" onClick={() => void invoke('browser.reload', { tabId: tab.id })}>
           Try again
+        </Button>
+      </div>
+    )
+  }
+  if (tab?.error?.code === RELOAD_LOOP_CODE) {
+    return (
+      <div className="eva-page-card" data-testid="page-error" data-reason="reload-loop">
+        <h2 className="eva-heading">This page kept reloading</h2>
+        <p className="eva-dim">
+          {tab.error.host} reloaded itself over and over, so Relay stopped it. Load it again once it
+          settles.
+        </p>
+        <Button variant="default" onClick={() => void invoke('browser.reload', { tabId: tab.id })}>
+          Load again
         </Button>
       </div>
     )

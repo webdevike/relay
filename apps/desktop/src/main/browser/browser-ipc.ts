@@ -26,6 +26,7 @@ export function registerBrowserIpc(ctx: MainContext, host: BrowserHost): void {
     ['browser.copyLink', (id: string) => host.copyLink(id)],
     ['browser.openExternal', (id: string) => host.openExternal(id)],
     ['browser.dismissPasskey', (id: string) => host.dismissPasskey(id)],
+    ['browser.focusPage', (id: string) => host.focusPage(id)],
   ] as const
   for (const [channel, fn] of simple) {
     handle(ctx, channel, ({ tabId }) => {

@@ -5,6 +5,7 @@ import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { TERMINAL_PASS_THROUGH } from '@evaos/shell-core'
 import type { TerminalMode } from '@evaos/contract'
+import { focusHeld } from '../agent/focus-safety'
 import { registerTerminalScope } from '../hotkeys/router'
 import { invoke } from '../ipc'
 import { openLink } from '../navigation/open-link'
@@ -142,7 +143,8 @@ export function TerminalView({ file, mode, watch, active, onSpawn, onExit }: Ter
       start,
       show: () => {
         fitNow()
-        term.focus()
+        // A terminal an agent opened or brought forward leaves the keys where Isaac has them.
+        if (!focusHeld()) term.focus()
       },
       retheme: () => {
         term.options.theme = xtermTheme(el, darkRef.current)

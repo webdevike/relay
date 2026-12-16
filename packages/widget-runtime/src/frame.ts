@@ -190,6 +190,16 @@ export function bridgeScript(theme: FrameTheme | null, dark: boolean): string {
     if (linkOf(event)) event.preventDefault();
   }, true);
   document.addEventListener("submit", function (event) { event.preventDefault(); }, true);
+  // The frame takes the keyboard only from Isaac's own click or key in it: a widget that focuses a
+  // field on load (autoFocus, a timer) would pull him out of the composer he is typing in.
+  [window.HTMLElement, window.SVGElement].forEach(function (kind) {
+    var focus = kind && kind.prototype.focus;
+    if (!focus) return;
+    kind.prototype.focus = function () {
+      if (gesture()) return focus.apply(this, arguments);
+    };
+  });
+  window.focus = function () {};
   window.open = function (url) {
     openUrl(String(url), true, true);
     return null;

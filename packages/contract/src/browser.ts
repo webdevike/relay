@@ -114,6 +114,8 @@ export const browserInvoke = {
   'browser.openExternal': { input: tabOnly, output: okOut },
   /** Hides the tab's passkey bar. */
   'browser.dismissPasskey': { input: tabOnly, output: okOut },
+  /** The page takes the keys (on screen, window in front); pages never take them on load. */
+  'browser.focusPage': { input: tabOnly, output: okOut },
   /** The macOS default browser's name (`Dia`), for "Open in Dia"; null when unknown. */
   'browser.systemBrowser': {
     input: z.object({}).strict(),

@@ -12,6 +12,12 @@ export const BLOCKED_URL_CODE = -20
 export const PAGE_GONE_CODE = 1
 
 /**
+ * The page kept starting new documents on its own (a reload or redirect loop), so the host closed
+ * it (browser-host RELOAD_LOOP); the tab shows a card with Load again.
+ */
+export const RELOAD_LOOP_CODE = 2
+
+/**
  * Whether the guest view may load `url`. `file:`, `chrome:` and friends are refused at this
  * single choke point so the address bar cannot bypass the page-navigation guard. Extension
  * pages (`chrome-extension:`) open only when the extension host itself asks.

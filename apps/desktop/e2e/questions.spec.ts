@@ -191,10 +191,12 @@ test.describe('question cards and extension UI', () => {
     await expect(logOf(shell)).toContainText('Answered: Epsilon')
   })
 
-  test('[confirm] focuses Decline and Decline cancels', async ({ app, shell }) => {
+  test('[confirm] leaves the keys in the composer; Decline cancels', async ({ app, shell }) => {
     await ask(shell, '[confirm] q')
     const decline = card(shell).getByRole('button', { name: 'Decline' })
-    await expect(decline).toBeFocused()
+    await expect(decline).toBeVisible()
+    // The card arrives while Isaac may still be typing: it never takes the composer's focus.
+    await expect(composer(shell)).toBeFocused()
     await expect(card(shell).getByRole('button', { name: 'Confirm' })).toBeVisible()
     await proofShot(app, shell, 'question-confirm', { phase: 'phase-4' })
     await decline.click()
@@ -220,7 +222,8 @@ test.describe('question cards and extension UI', () => {
 
   test('[editor] Discard input cancels', async ({ shell }) => {
     await ask(shell, '[editor] q')
-    await expect(card(shell).getByRole('textbox')).toBeFocused()
+    await expect(card(shell).getByRole('textbox')).toBeVisible()
+    await expect(composer(shell)).toBeFocused()
     await card(shell).getByRole('button', { name: 'Discard input' }).click()
     await expect.poll(() => uiResponses().length).toBe(1)
     expect(uiResponses()[0]).toMatchObject({ cancelled: true })

@@ -25,6 +25,9 @@ const { FakeView, FakeWebContents, views, gesture } = vi.hoisted(() => {
     close = (): void => {
       this.destroyed = true
     }
+    /** Whether the page holds the keyboard (Electron: the view is first responder). */
+    focused = false
+    isFocused = (): boolean => this.focused
     getURL = (): string => ''
     setWindowOpenHandler(h: OpenHandler): void {
       this.openHandler = h
@@ -48,7 +51,7 @@ const { FakeView, FakeWebContents, views, gesture } = vi.hoisted(() => {
   class FakeView {
     webContents = new FakeWebContents()
     visible = true
-    constructor() {
+    constructor(readonly options?: { webPreferences?: Record<string, unknown> }) {
       views.push(this)
     }
     setVisible(v: boolean): void {
@@ -100,14 +103,17 @@ vi.mock('./guest-session', () => ({
 }))
 
 import { setImmediate as nextTick } from 'node:timers/promises'
-import { PAGE_GONE_CODE } from '@evaos/browser-core/address'
+import { PAGE_GONE_CODE, RELOAD_LOOP_CODE } from '@evaos/browser-core/address'
 import type { TabsSnapshot } from '@evaos/contract'
 import type { MainContext } from '../context'
-import { BrowserHost, LIVE_SCOPES, MAX_TABS } from './browser-host'
+import { BrowserHost, LIVE_SCOPES, MAX_TABS, RELOAD_LOOP } from './browser-host'
 import { parseSavedTabs } from './saved-tabs'
 
 const sent: Array<[string, unknown]> = []
 const children = new Set<unknown>()
+/** The app window is the key window (Isaac is in Relay), and the shell's webContents.focus(). */
+const win = { focused: true }
+const shellFocus = vi.fn()
 
 /** A config dir in memory: what one host writes, the next one reads (an app restart). */
 function memoryConfig(files = new Map<string, unknown>()) {
@@ -123,6 +129,7 @@ function makeHost(config = memoryConfig(), env = { hiddenWindow: false }): Brows
     env,
     win: {
       isDestroyed: () => false,
+      isFocused: () => win.focused,
       contentView: {
         addChildView: (v: unknown) => children.add(v),
         removeChildView: (v: unknown) => children.delete(v),
@@ -132,7 +139,7 @@ function makeHost(config = memoryConfig(), env = { hiddenWindow: false }): Brows
       webContents: {
         isDestroyed: () => false,
         send: (ch: string, p: unknown) => sent.push([ch, p]),
-        focus: () => {},
+        focus: shellFocus,
       },
     },
     config,
@@ -150,6 +157,8 @@ beforeEach(() => {
   sent.length = 0
   children.clear()
   gesture.clear()
+  win.focused = true
+  shellFocus.mockClear()
   host = makeHost()
 })
 
@@ -797,5 +806,74 @@ describe('BrowserHost slots', () => {
     expect(view.webContents.loadURL).toHaveBeenLastCalledWith('http://proto.test:4380/')
     expect(host.snapshot().tabs[0]!.error).toBeNull()
     expect(view.visible).toBe(true)
+  })
+
+  it('pages never take the keyboard on load; one leaving the screen hands back only keys it had', () => {
+    host.setScope('A')
+    const a = host.createTab('https://a.test/', true)!
+    const b = host.createTab('https://b.test/', true)!
+    // Electron focuses a view on every load it commits (a reload loop: every second).
+    expect(viewOf(host, a.id)!.options?.webPreferences).toMatchObject({ focusOnNavigation: false })
+    host.setSlots([
+      { tabId: a.id, ...R1 },
+      { tabId: b.id, ...R2 },
+    ])
+    // A page without the keys goes under an overlay: the composer keeps them, nothing refocuses.
+    host.setOccluded([a.id])
+    expect(viewOf(host, a.id)!.visible).toBe(false)
+    expect(shellFocus).not.toHaveBeenCalled()
+    // Isaac typed in b, then switched to another app: hiding b must not raise the window.
+    viewOf(host, b.id)!.webContents.focused = true
+    win.focused = false
+    host.setOccluded([b.id])
+    expect(shellFocus).not.toHaveBeenCalled()
+    // In Relay, the keys come back from a page that had them and left.
+    host.setOccluded([])
+    win.focused = true
+    host.setOccluded([b.id])
+    expect(shellFocus).toHaveBeenCalledTimes(1)
+  })
+
+  it('a page reloading itself in a loop stops behind its card until Load again', async () => {
+    host.setScope('A')
+    const a = host.createTab('https://localhost:3001/partner-management', true)!
+    host.setSlots([{ tabId: a.id, ...R1 }])
+    const view = viewOf(host, a.id)!
+    const load = (): void =>
+      view.webContents.fire('did-start-navigation', {
+        isMainFrame: true,
+        isSameDocument: false,
+        url: 'https://localhost:3001/partner-management',
+      })
+    for (let i = 0; i < RELOAD_LOOP.max; i++) load()
+    // Hash changes and frames are not new documents of the page.
+    view.webContents.fire('did-start-navigation', { isMainFrame: true, isSameDocument: true })
+    view.webContents.fire('did-start-navigation', { isMainFrame: false, isSameDocument: false })
+    await nextTick()
+    expect(host.snapshot().tabs[0]!.error).toBeNull()
+    // Isaac clicking around in the page is him using it, not the page looping.
+    view.webContents.fire('before-mouse-event', {}, { type: 'mouseDown' })
+    for (let i = 0; i < RELOAD_LOOP.max; i++) load()
+    await nextTick()
+    expect(host.snapshot().tabs[0]!.error).toBeNull()
+    load()
+    await nextTick()
+    expect(host.snapshot().tabs[0]!.error).toEqual({
+      host: 'localhost:3001',
+      code: RELOAD_LOOP_CODE,
+    })
+    // Its view closed, so no script of the page keeps reloading it.
+    expect(view.webContents.destroyed).toBe(true)
+    // Shown again, it stays stopped behind the card.
+    host.setSlots([{ tabId: a.id, ...R1 }])
+    const revived = viewOf(host, a.id)!
+    expect(revived.webContents.loadURL).not.toHaveBeenCalled()
+    expect(revived.visible).toBe(false)
+    host.reload(a.id)
+    expect(revived.webContents.loadURL).toHaveBeenLastCalledWith(
+      'https://localhost:3001/partner-management',
+    )
+    expect(host.snapshot().tabs[0]!.error).toBeNull()
+    expect(revived.visible).toBe(true)
   })
 })

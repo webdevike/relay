@@ -15,6 +15,7 @@ import {
   IconX,
 } from '@tabler/icons-react'
 import { NOTE_MARK_COLOR, type AnnotateMark, type TabState } from '@evaos/contract'
+import { focusHeld } from '../agent/focus-safety'
 import { invoke, on } from '../ipc'
 import { addressDisplay } from './address-display'
 import { ImportDiaModal } from './ImportDiaModal'
@@ -96,11 +97,26 @@ export function AddressRow({
       })
     }, 60)
   }
+  // Sent somewhere from this field: the page takes the keys once it has loaded (see below).
+  const focusPage = useRef(false)
   const go = (value: string): void => {
     close()
-    if (value.trim()) void invoke('browser.navigate', { tabId, input: value })
+    if (value.trim()) {
+      focusPage.current = true
+      void invoke('browser.navigate', { tabId, input: value })
+    }
     input.current?.blur()
   }
+  const loading = tab?.loading ?? false
+  useEffect(() => {
+    if (loading || !focusPage.current) return
+    focusPage.current = false
+    // Unless Isaac moved on to another field meanwhile: the keys stay with him there.
+    const el = document.activeElement
+    if (document.hasFocus() && (el === null || el === document.body)) {
+      void invoke('browser.focusPage', { tabId })
+    }
+  }, [loading, tabId])
   const runImport = async (): Promise<void> => {
     setImportOpen(false)
     setImporting(true)
@@ -127,11 +143,12 @@ export function AddressRow({
   // Not editing: host first, the rest dimmed (the input's own text hides under it).
   const display = addressDisplay(url)
   const shown = !editing && text === url ? display : null
-  // A new blank page: its address field takes the focus once its tab shows.
+  // A new blank page: its address field takes the focus once its tab shows (not one an agent
+  // opened: the keys stay where Isaac has them).
   useEffect(() => {
     if (!wantFocus || !visible) return
     const frame = requestAnimationFrame(() => {
-      input.current?.focus()
+      if (!focusHeld()) input.current?.focus()
       browserStore.setState({ wantAddress: null })
     })
     return () => cancelAnimationFrame(frame)

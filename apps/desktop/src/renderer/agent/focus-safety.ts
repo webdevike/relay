@@ -66,6 +66,14 @@ export function focusHeld(): boolean {
 }
 
 /**
+ * Whether something that appeared on its own (a card an agent sent, a tab an action opened) may
+ * take focus: not under an agent's focus hold, and not from a text field Isaac's caret is in.
+ */
+export function mayAutoFocus(doc: Document = document): boolean {
+  return !focusHeld() && !isEditable(doc.activeElement)
+}
+
+/**
  * Runs `fn` under a focus hold. The hold lasts `tailMs` past the action, so effects that focus
  * after the next render still see it; then a text field that lost focus gets it back.
  */
