@@ -40,9 +40,13 @@
 .eva-vault-rail {
   display: flex;
   flex-direction: column;
-  padding: var(--mantine-spacing-xs);
+  padding: var(--mantine-spacing-xs) calc(var(--mantine-spacing-xs) / 2);
   border: 1px solid var(--eva-c-border);
   border-radius: var(--eva-radius);
+}
+/* In the chat's rail the panel sits out in the rail's left inset, so its title and keys line up with the pins. */
+.eva-pins-rail .eva-vault-rail {
+  margin-left: calc(-1 * var(--mantine-spacing-xs));
 }
 .eva-pins-list + .eva-vault-rail {
   margin-top: var(--mantine-spacing-md);
@@ -67,7 +71,7 @@
   display: flex;
   align-items: center;
   gap: calc(var(--mantine-spacing-xs) / 2);
-  padding: calc(var(--mantine-spacing-xs) / 2);
+  padding: calc(var(--mantine-spacing-xs) / 1.25) calc(var(--mantine-spacing-xs) / 2);
   border-radius: var(--eva-radius-sm);
   transition: background-color var(--eva-dur-fast) ease;
 }
@@ -103,25 +107,10 @@
   outline-offset: 2px;
   border-radius: var(--eva-radius-sm);
 }
-/* The key, its current stage beside it (dim), the stage dots on the line under them. */
-.eva-vault-ticket-head {
-  display: flex;
-  align-items: baseline;
-  gap: calc(var(--mantine-spacing-xs) / 1.5);
-  min-width: 0;
-}
+/* The key, the stage dots on the line under it. */
 .eva-vault-ticket-key {
-  flex: none;
   font-family: var(--eva-font-mono);
   font-size: 0.92em;
-}
-.eva-vault-ticket-stage-name {
-  min-width: 0;
-  color: var(--eva-text-dim);
-  font-size: 0.92em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 /* Quick links: muted at rest, full on the row's hover; an unknown link keeps an empty slot. */
 .eva-vault-links {

@@ -530,7 +530,13 @@ export function cardTicket(
 
 type PrRef = { repo: string; number: number; url: string }
 type AutoEntry = { a: AutoWork; watch: Watch | null; kickoff: Kickoff | null }
-type Issue = Pick<LinearIssue, 'title' | 'url' | 'state' | 'stateType' | 'updatedAt'>
+/** Linear's priority as a number: 0 none, 1 urgent .. 4 low. */
+type Issue = Pick<LinearIssue, 'title' | 'url' | 'state' | 'stateType' | 'updatedAt'> & {
+  priority: number
+}
+
+/** A local Linear read's priority label as Linear's number (`No priority` and unknown are 0). */
+const PRIORITY_RANK: Readonly<Record<string, number>> = { Urgent: 1, High: 2, Medium: 3, Low: 4 }
 
 interface Ctx {
   input: BoardInput
@@ -623,11 +629,12 @@ function assignRuns(runs: readonly Run[], ix: RunIndex): Map<string, Run[]> {
 function issueOf(key: string, ctx: Ctx): Issue | null {
   const t = ctx.synced.get(key)
   if (t) {
-    const { title, url, updatedAt } = t
-    return { title, url, updatedAt, state: t.state.name, stateType: t.state.type }
+    const { title, url, updatedAt, priority } = t
+    return { title, url, updatedAt, priority, state: t.state.name, stateType: t.state.type }
   }
   const lin = ENG_KEY.test(key) ? ctx.input.linear(key) : null
-  return lin ?? ctx.input.linearStarted.find((l) => l.identifier === key) ?? null
+  const l = lin ?? ctx.input.linearStarted.find((x) => x.identifier === key)
+  return l ? { ...l, priority: PRIORITY_RANK[l.priority] ?? 0 } : null
 }
 
 const isLive = (run: Run | null): boolean => run?.status === 'working' || run?.status === 'waiting'
@@ -802,6 +809,7 @@ function itemCard(key: string, ctx: Ctx): AgentCard | null {
       url: issue.url || null,
       state: cut(issue.state, 80),
       stateType: issue.stateType,
+      priority: issue.priority,
     },
     activityAt: f.activityAt,
     stale: f.stale,
@@ -860,6 +868,7 @@ function syncedCard(t: TicketBoardFacts, ctx: Ctx, s: SyncedTickets): AgentCard 
       url: t.url || null,
       state: cut(t.state.name, 80),
       stateType: t.state.type,
+      priority: t.priority,
     },
     activityAt: t.updatedAt,
     stale: false,

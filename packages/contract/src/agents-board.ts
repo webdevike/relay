@@ -212,6 +212,8 @@ export const AgentCardSchema = z.object({
       url: z.string().url().max(2048).nullable(),
       state: z.string().max(80),
       stateType: z.string().max(40),
+      /** Linear's priority: 0 none, 1 urgent .. 4 low (the host's synced one, else this Mac's read). */
+      priority: z.number().int().min(0).max(4).optional(),
     })
     .nullable(),
   /** Epoch ms of the newest thing that happened on it. */

@@ -12,13 +12,17 @@
 /*
  * Fixed beside the log (not inside its scroller): aligned with the message column, RAIL_GAP right of
  * it. Only the rail scrolls when the pins outgrow the height. Keep the numbers in PinsRail.tsx.
+ * The left inset gives the bordered Currently tracking panel room to sit outside the pins' edge,
+ * so its rows' text lines up with the pins.
  */
 .eva-pins-rail {
   position: absolute;
   top: var(--eva-space-md);
   bottom: var(--eva-space-md);
   left: calc(50% + var(--eva-chat-column-w) / 2 + 48px);
-  width: 232px;
+  box-sizing: border-box;
+  width: 300px;
+  padding-left: var(--mantine-spacing-xs);
   display: flex;
   flex-direction: column;
   overflow-y: auto;

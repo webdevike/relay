@@ -32,7 +32,8 @@ const TICKET_KEY = /^[A-Z][A-Z0-9]*-\d+$/
 
 /**
  * The tickets assistant `agent` is on, as the Agents board places them (derive.ts): its cards
- * with a ticket key, not done and not stale, most recently active first.
+ * with a ticket key, not done and not stale, by Linear priority (urgent first, no priority last),
+ * then most recently active first.
  */
 export function useAssistantTickets(agent: string | null): AgentCard[] {
   const cards = useAgentsBoard((s) => s.board?.cards)
@@ -48,8 +49,16 @@ export function useAssistantTickets(agent: string | null): AgentCard[] {
           c.column !== 'done' &&
           !c.stale,
       )
-      .sort((a, b) => (b.activityAt ?? 0) - (a.activityAt ?? 0))
+      .sort(
+        (a, b) => priorityRank(a) - priorityRank(b) || (b.activityAt ?? 0) - (a.activityAt ?? 0),
+      )
   }, [agent, cards])
+}
+
+/** Linear priority order: urgent 1 .. low 4, then no priority last. */
+function priorityRank(c: AgentCard): number {
+  const p = c.ticket?.priority ?? c.linear?.priority ?? 0
+  return p === 0 ? 5 : p
 }
 
 /** Keeps the Agents board current while an assistant's thread shows its rail. */
@@ -203,10 +212,7 @@ function TicketKey({
               onOpened?.()
             }}
           >
-            <span className="eva-vault-ticket-head">
-              <span className="eva-vault-ticket-key">{card.key}</span>
-              {stage ? <span className="eva-vault-ticket-stage-name">{stage}</span> : null}
-            </span>
+            <span className="eva-vault-ticket-key">{card.key}</span>
             {strip ? <StageStrip summary={summary} live={card.running} /> : null}
           </UnstyledButton>
           <QuickLinks ticketKey={card.key} pr={pr} linear={linear} />
