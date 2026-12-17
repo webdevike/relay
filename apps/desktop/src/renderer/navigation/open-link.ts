@@ -16,6 +16,7 @@ import { focusConnection } from '../settings/connections-store'
 import { showPath } from '../files/files-store'
 import { chatStore } from '../chat/chat-store'
 import { frontChatPaneOf } from '../chat/front-chat'
+import { floatAgent, openInMain } from '../float/float-mode'
 import { linkPrefsStore } from './link-prefs'
 import { inBackground, openInApp } from './open-in-app'
 import type { OpenTarget } from './open-target'
@@ -41,6 +42,10 @@ const isWeb = (href: string): boolean => /^https?:\/\//i.test(href)
  */
 export function openLink(href: string, opts: OpenLinkOptions = {}): void {
   const target = opts.target ?? 'here'
+  if (floatAgent !== null && target !== 'external' && /^(?:relay|https?):\/\//i.test(href)) {
+    openInMain(href)
+    return
+  }
   if (href.startsWith('relay://')) {
     const gesture = opts.gesture ?? navigator.userActivation?.isActive ?? false
     if (!openAppLink(href, target, gesture)) {
@@ -120,6 +125,10 @@ function openFileAt(path: string, at: { line?: number; end?: number }, target: O
 export function openAppLink(href: string, target: OpenTarget = 'here', gesture = false): boolean {
   const address = parseAddress(href)
   if (address === null) return false
+  if (floatAgent !== null) {
+    openInMain(href)
+    return true
+  }
   const opened = openAddress(address, target)
   const link = address.kind === 'assistant' ? parseAppLink(href) : null
   if (link?.kind !== 'assistant') return opened

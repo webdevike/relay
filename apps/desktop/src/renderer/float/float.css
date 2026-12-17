@@ -1,0 +1,28 @@
+/*
+ * A floating assistant's window (FloatApp.tsx): the thread fills it. Its header drags the window
+ * (chat.css); the panel's own controls end the header.
+ */
+.eva-float {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--eva-bg);
+}
+.eva-float > .eva-chat {
+  flex: 1;
+  min-height: 0;
+}
+.eva-float-controls {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: calc(var(--mantine-spacing-xs) / 2);
+  margin-left: auto;
+  -webkit-app-region: no-drag;
+}
+.eva-float-start {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}

@@ -60,6 +60,7 @@ import { assistExecutable, startAssist } from './assist'
 import { registerMeetingsIpc } from './eva/meetings-ipc'
 import { meetingsExecutable, startMeetingsCapture, type MeetingsCapture } from './meetings-capture'
 import { registerDictation } from './dictation'
+import { registerFloat } from './float'
 import { dictationExecutable } from './dictation/helper'
 import { openAppLink, showNotice } from './notice'
 import { registerSetup } from './setup'
@@ -393,6 +394,8 @@ function bootstrap(): void {
         notes,
         roomsRunners(rooms, roomsAgentDeps(ctx)),
       )
+      // Assistants popped out into their own floating panels (the rail head's Pop out).
+      registerFloat(ctx)
       installTestHooks(ctx)
     } catch (e) {
       // A half-started app (no window, no IPC) is worse than a clear failure.

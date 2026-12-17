@@ -8,6 +8,8 @@ import '@mantine/notifications/styles.css'
 import './styles/tokens.css'
 import './styles/motion.css'
 import { App } from './app/App'
+import { FloatApp } from './float/FloatApp'
+import { floatAgent } from './float/float-mode'
 import { startLinks } from './navigation/link-prefs'
 import { startToastHoles } from './overlay/toast-holes'
 import { bootstrapTheme } from './theme/bootstrap'
@@ -25,7 +27,8 @@ async function start(): Promise<void> {
     <StrictMode>
       <ThemeProvider>
         <Notifications position="top-right" layout="stacked" className="eva-toasts" />
-        <App />
+        {/* A floating assistant's window (main/float) shows only that assistant's thread. */}
+        {floatAgent === null ? <App /> : <FloatApp agent={floatAgent} />}
       </ThemeProvider>
     </StrictMode>,
   )

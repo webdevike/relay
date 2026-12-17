@@ -19,7 +19,9 @@ extraResources:
     to: setup
   - from: resources/RelayHost
     to: RelayHost
+# resources/native: Node addons built by scripts/build-native.mjs (the floating assistants' panel fix).
 asarUnpack:
+  - 'resources/native/**'
   - '**/node_modules/node-pty/**'
   - '**/node_modules/electron-chrome-extensions/**'
 npmRebuild: false

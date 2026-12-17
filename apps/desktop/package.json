@@ -6,9 +6,9 @@
   "main": "./out/main/index.js",
   "scripts": {
     "postinstall": "node scripts/fix-pty-helper.mjs",
-    "dev": "electron-vite dev",
-    "dev:live": "node -e \"console.warn('RELAY DEV (live data): real Eva root and real omp, config ~/Library/Application Support/Relay Dev, CDP 9340. The stable app is never touched.')\" && EVAOS_LIVE=1 EVAOS_EVA_ROOT=$HOME/Eva EVAOS_OMP_BIN=omp electron-vite dev",
-    "build": "electron-vite build",
+    "dev": "node scripts/build-native.mjs && electron-vite dev",
+    "dev:live": "node -e \"console.warn('RELAY DEV (live data): real Eva root and real omp, config ~/Library/Application Support/Relay Dev, CDP 9340. The stable app is never touched.')\" && node scripts/build-native.mjs && EVAOS_LIVE=1 EVAOS_EVA_ROOT=$HOME/Eva EVAOS_OMP_BIN=omp electron-vite dev",
+    "build": "node scripts/build-native.mjs && electron-vite build",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
     "test:setup": "node --test scripts/setup-json.test.mjs",

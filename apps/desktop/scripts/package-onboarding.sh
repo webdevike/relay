@@ -30,7 +30,7 @@ ditto "$HOST_SRC" "$DEST/$HOST_NAME.app"
 
 echo "==> Building desktop and packaging dmg"
 cd "$DESKTOP"
-pnpm exec electron-vite build
+pnpm build
 # The updater (src/main/update/packaged.ts) only runs for a build that carries its commit as a string in
 # package.json (`relayBuild`); a config file keeps the CLI from parsing an all-digit sha as a number.
 BUILD="$(git -C "$DESKTOP" rev-parse --short=10 HEAD)"

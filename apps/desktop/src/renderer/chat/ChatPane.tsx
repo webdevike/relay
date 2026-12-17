@@ -5,7 +5,7 @@ import { IconLayoutSidebar, IconLayoutSidebarRight } from '@tabler/icons-react'
 import { ContextButton } from '../context/ContextButton'
 import { ArtifactsButton } from '../artifacts/ArtifactsButton'
 import { CallBar, CallButton } from '../live-call/CallBar'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ChatLog } from './ChatLog'
 import { answerAsk, askAgentOf, resolveAsk, useOpenAsks, useWatchedAsks } from './asks/asks-store'
 import { useProfile } from '../pages/profile'
@@ -164,16 +164,23 @@ export function TabChat({ tab, place, lead }: { tab: number; place: Place; lead:
   return paneId === null ? null : <ChatView paneId={paneId} place={place} tab={tab} lead={lead} />
 }
 
-function ChatView({
+/**
+ * A chat pane's chat (a chat, or an assistant's thread) in pane `paneId`. `floatBar`: it fills a
+ * floating assistant's window (float/FloatApp.tsx), whose controls end its header in place of the
+ * Artifacts and context buttons (their panes live in the main window).
+ */
+export function ChatView({
   paneId,
   place,
   tab,
   lead,
+  floatBar,
 }: {
   paneId: string
   place: Place
   tab: number
   lead: boolean
+  floatBar?: ReactNode
 }) {
   const pane = useChatStore((s) => s.panes[paneId])
   const starter = useProfile() === 'starter'
@@ -409,7 +416,7 @@ function ChatView({
         )}
         {!railOk ? <PinsButton scope={pins} /> : null}
         {agent !== null ? <CallButton agent={agent} /> : null}
-        {agent !== null ? <ArtifactsButton agent={agent} /> : <ContextButton />}
+        {floatBar ?? (agent !== null ? <ArtifactsButton agent={agent} /> : <ContextButton />)}
         {lead ? (
           <Tooltip label={panelOpen ? 'Hide tool panes' : 'Show tool panes'} position="bottom">
             <ActionIcon

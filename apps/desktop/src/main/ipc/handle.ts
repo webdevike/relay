@@ -1,4 +1,4 @@
-import { app, ipcMain, type IpcMainInvokeEvent } from 'electron'
+import { app, ipcMain, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import {
   err,
   eventContract,
@@ -45,6 +45,15 @@ export function handle<K extends InvokeChannel>(
   })
 }
 
+/** Pages other than the shell that run the app's own page (floating assistants, main/float). */
+const satellites = new Set<WebContents>()
+
+/** `contents` gets every event the shell gets until it is destroyed. */
+export function addEventTarget(contents: WebContents): void {
+  satellites.add(contents)
+  contents.once('destroyed', () => satellites.delete(contents))
+}
+
 export function emit<K extends EventChannel>(
   ctx: MainContext,
   channel: K,
@@ -52,4 +61,5 @@ export function emit<K extends EventChannel>(
 ): void {
   void eventContract[channel]
   if (!ctx.shell.webContents.isDestroyed()) ctx.shell.webContents.send(channel, payload)
+  for (const contents of satellites) contents.send(channel, payload)
 }

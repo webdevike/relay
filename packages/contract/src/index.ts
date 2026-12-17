@@ -51,6 +51,7 @@ import { ticketsEvents, ticketsInvoke } from './tickets'
 import { mediaInvoke } from './media'
 import { designEvents, designInvoke } from './design'
 import { dictationEvents, dictationInvoke } from './dictation'
+import { floatEvents, floatInvoke } from './float'
 import { liveCallEvents, liveCallInvoke } from './live-call'
 export * from './experiments'
 export * from './canvas'
@@ -95,6 +96,7 @@ export * from './tickets'
 export * from './computer'
 export * from './design'
 export * from './dictation'
+export * from './float'
 export * from './live-call'
 
 export * from './result'
@@ -170,6 +172,7 @@ export const invokeContract = {
   ...agentPresenceInvoke,
   ...mediaInvoke,
   ...dictationInvoke,
+  ...floatInvoke,
   ...liveCallInvoke,
 }
 export const eventContract = {
@@ -210,6 +213,7 @@ export const eventContract = {
   ...computerEvents,
   ...designEvents,
   ...dictationEvents,
+  ...floatEvents,
   ...liveCallEvents,
 }
 

@@ -7,6 +7,7 @@ import {
   IconFileText,
   IconLayoutColumns,
   IconMoodSmile,
+  IconPictureInPictureOn,
   IconPlus,
   IconSettings,
   IconSquarePlus,
@@ -14,6 +15,7 @@ import {
 import { ASSISTANT_CHORDS, keyLabel, placeOf } from '@evaos/shell-core'
 import type { Assistant } from '@evaos/contract'
 import { useScopeBadges } from '../agent/scope'
+import { invoke } from '../ipc'
 import { frontChatPaneOf } from '../chat/front-chat'
 import { registerPageChord } from '../hotkeys/router'
 import { openFromNav, openPlaceAt } from '../navigation/open-in-app'
@@ -260,6 +262,18 @@ export function AssistantRail({ preview = false }: { preview?: boolean } = {}) {
                   data-testid="rail-menu-split"
                 >
                   Open beside
+                </EvaMenu.Item>
+                <EvaMenu.Item
+                  leftSection={<IconPictureInPictureOn size={16} stroke={1.5} />}
+                  onClick={() => {
+                    // Its thread in a panel of its own over every app (main/float).
+                    void invoke('float.open', { agent: menuAgent.id }).then((r) => {
+                      if (!r.ok) notifications.show({ message: r.error.message, color: 'red' })
+                    })
+                  }}
+                  data-testid="rail-menu-popout"
+                >
+                  Pop out
                 </EvaMenu.Item>
                 <EvaMenu.Divider />
                 <AgentModelSettings id={menuAgent.id} />
