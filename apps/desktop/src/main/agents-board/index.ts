@@ -18,6 +18,7 @@ import { clockFor } from '../eva/runtime'
 import { emit, handle } from '../ipc/handle'
 import { relayConfigDir } from '../relay/device'
 import type { RelayFeatures } from '../relay/client'
+import { ECARD_DIR, ITEMS_DIR, ecardLedgerChange } from '@evaos/chat-core/ledgers'
 import { ItemReader } from '../context-popover/items'
 import type { PrSource } from '../context-popover/pr-source'
 import {
@@ -263,19 +264,24 @@ export function registerAgentsBoard(
     }, CHANGED_DEBOUNCE_MS)
   }
 
-  // Ledgers and the assistants' state files: watched once the board was first asked for.
-  let files: TreeWatch | null = null
+  // Ledgers and the assistants' state files: watched once the board was first asked for. eCard
+  // ticket folders also hold worktrees and proof, so only their ledgers count there.
+  let files: TreeWatch[] | null = null
   const watchFiles = (): void => {
-    files ??= watchTrees(
-      [path.join(evaRoot, 'work/items'), path.join(evaRoot, 'work/eva/agents')],
-      changed,
-      {
+    const ecard = path.join(evaRoot, ECARD_DIR)
+    files ??= [
+      watchTrees([path.join(evaRoot, ITEMS_DIR), path.join(evaRoot, 'work/eva/agents')], changed, {
         depth: 1,
         ignored: (p: string) =>
           /(^|\/)\.[^/]*\.tmp$/.test(p) || /\.(png|jpe?g|webm|mp4|log)$/i.test(p),
         label: 'agents-board',
-      },
-    )
+      }),
+      watchTrees([ecard], changed, {
+        depth: 1,
+        ignored: (p: string) => !ecardLedgerChange(ecard, p),
+        label: 'agents-board',
+      }),
+    ]
   }
 
   handle(ctx, 'agents.board', () => {
@@ -364,6 +370,6 @@ export function registerAgentsBoard(
   ctx.onBeforeQuit(async () => {
     for (const off of offs) off()
     clearTimeout(timer)
-    files?.close()
+    for (const f of files ?? []) f.close()
   })
 }

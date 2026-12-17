@@ -1,7 +1,7 @@
 // One Board card's timeline (`tickets.req {kind:"timeline", key}`), read-only and kept a minute per
 // key: the Linear issue with its history and comments, the GitHub PRs linked on it (timeline,
 // reviews, merge, checks), the release it shipped in (`releases.ts`), and Astra's own work from
-// Eva's records on this Mac (the ledger work/items/<key>.md, auto-work state and job.log, her
+// Eva's records on this Mac (the ledger work/ecard/<key>/<key>.md or work/items/<key>.md, auto-work state and job.log, her
 // registered sessions, self-review reports). Every Mac asks here, so a thin client sees the same.
 //
 // The agent acts on Linear and GitHub with Isaac's credentials, so an Isaac-credited action counts
@@ -11,6 +11,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { CardTimeline, CardTimelineEvent, CardTimelinePr, CardTimelineRelease, TicketReleases, TicketStateType } from "@relay/protocol";
+import { ledgerFile } from "../ledgers";
 import type { GhGraphql } from "../reviews/github";
 import type { LinearGql } from "../reviews/linear";
 import type { HostIdentity } from "./identity";
@@ -222,8 +223,8 @@ export class EvaRecords {
   constructor(private readonly root: string) {}
 
   ledger(key: string): Ledger | null {
-    const f = join(this.root, "work", "items", `${key}.md`);
-    return existsSync(f) ? parseLedger(readFileSync(f, "utf8")) : null;
+    const f = ledgerFile(this.root, key);
+    return f === null ? null : parseLedger(readFileSync(f, "utf8"));
   }
 
   jobLines(key: string): JobLine[] {

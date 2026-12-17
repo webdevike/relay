@@ -1,7 +1,9 @@
-// Work items for the context popover: the frontmatter of every ledger under `<eva>/work/items`
-// (stage, whose move, next step, PR). Read only; each file is parsed again only when it changes.
+// Work items for the context popover: the frontmatter of every ledger (`<eva>/work/items/<key>.md`
+// and `<eva>/work/ecard/ENG-n/ENG-n.md`; stage, whose move, next step, PR). Read only; each file is
+// parsed again only when it changes.
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { ITEMS_DIR, ledgerFiles } from '@evaos/chat-core/ledgers'
 import { frontmatter, joinPath, prFromUrl } from '@evaos/chat-core/work'
 
 export interface Item {
@@ -38,7 +40,13 @@ export function itemReady(item: Pick<Item, 'stage'>): boolean {
   return REVIEW.test(item.stage?.trim() ?? '')
 }
 
-export function parseItem(stem: string, text: string, root: string, mtimeMs: number): Item {
+export function parseItem(
+  stem: string,
+  text: string,
+  root: string,
+  mtimeMs: number,
+  file = path.join(root, ITEMS_DIR, `${stem}.md`),
+): Item {
   const f = frontmatter(text)
   const field = (name: string): string | null => {
     const v = f.get(name)?.trim()
@@ -52,7 +60,7 @@ export function parseItem(stem: string, text: string, root: string, mtimeMs: num
   const worktree = field('worktree')
   return {
     key: field('key') ?? stem,
-    file: path.join(root, 'work/items', `${stem}.md`),
+    file,
     title: title === null ? null : title.replace(/^\[[^\]]*\]\s*/, '').trim(),
     stage: field('stage'),
     move: field('move')?.toLowerCase() ?? null,
@@ -66,10 +74,7 @@ export function parseItem(stem: string, text: string, root: string, mtimeMs: num
   }
 }
 
-/**
- * Every ledger (`<key>.md`; companions like `ENG-1.pr.md` and the generated `_index.md` are not
- * ledgers), cached by mtime and size.
- */
+/** Every ledger (`ledgerFiles`: work/items and work/ecard), cached by mtime and size. */
 export class ItemReader {
   private readonly seen = new Map<string, { mtimeMs: number; size: number; item: Item }>()
   /** The last answer: answered again (same array) when nothing changed or within `ttlMs`. */
@@ -84,22 +89,9 @@ export class ItemReader {
   all(): Item[] {
     const now = Date.now()
     if (this.last !== null && now - this.last.at < this.ttlMs) return this.last.items
-    const dir = path.join(this.root, 'work/items')
-    let names: string[]
-    try {
-      names = fs.readdirSync(dir)
-    } catch {
-      this.seen.clear()
-      this.last = null
-      return []
-    }
     const out: Item[] = []
     const present = new Set<string>()
-    for (const name of names) {
-      if (!name.endsWith('.md')) continue
-      const stem = name.slice(0, -3)
-      if (stem === '' || stem.includes('.') || stem.startsWith('_')) continue
-      const file = path.join(dir, name)
+    for (const [stem, file] of ledgerFiles(this.root)) {
       let st: fs.Stats
       try {
         st = fs.statSync(file)
@@ -119,7 +111,7 @@ export class ItemReader {
         hit = {
           mtimeMs: st.mtimeMs,
           size: st.size,
-          item: parseItem(stem, text, this.root, st.mtimeMs),
+          item: parseItem(stem, text, this.root, st.mtimeMs, file),
         }
         this.seen.set(file, hit)
       }

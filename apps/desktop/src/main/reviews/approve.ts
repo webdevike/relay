@@ -1,8 +1,9 @@
 // Approve on an eCard auto-work draft PR: the button shows only while the ticket's ledger
-// (work/items/ENG-*.md) is at "9 PR (draft)" with move isaac, and tapping it hands one line to
+// (work/ecard/ENG-n/ENG-n.md, or legacy work/items/ENG-n.md) is at "9 PR (draft)" with move isaac, and tapping it hands one line to
 // Astra's main thread. Astra runs ready.ts; the desktop never does.
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { ledgerFiles } from '@evaos/chat-core/ledgers'
 import type { ReviewApprove, ReviewWork } from '@evaos/contract'
 
 /** Written by jobs/astra-auto-work when it opens a ledger (ledgerField / Decisions line). */
@@ -60,19 +61,11 @@ export function sendLine(key: string, title: string, url: string, note: string):
 }
 
 export function readLedgers(evaRoot: string): Array<{ key: string; text: string }> {
-  const dir = path.join(evaRoot, 'work/items')
-  let names: string[]
-  try {
-    names = fs.readdirSync(dir)
-  } catch {
-    return []
-  }
   const out: Array<{ key: string; text: string }> = []
-  for (const n of names) {
-    const m = /^(ENG-\d+)\.md$/.exec(n)
-    if (!m) continue
+  for (const [key, file] of ledgerFiles(evaRoot)) {
+    if (!/^ENG-\d+$/.test(key)) continue
     try {
-      out.push({ key: m[1]!, text: fs.readFileSync(path.join(dir, n), 'utf8') })
+      out.push({ key, text: fs.readFileSync(file, 'utf8') })
     } catch {
       /* a ledger mid-write: skip it this read */
     }

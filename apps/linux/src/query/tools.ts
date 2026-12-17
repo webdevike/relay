@@ -9,6 +9,7 @@ import { join } from "node:path";
 import type { AgentSession, AssistantAgent, QueryArgs, QueryToolName } from "@relay/protocol";
 import { z } from "zod";
 import type { ToolRun } from "../reviews/exec";
+import { ledgerFiles } from "../ledgers";
 import { goodopsCollections, type GoodOpsSource } from "./goodops";
 
 export type QueryTools = { readonly [K in QueryToolName]: (args: QueryArgs<K>) => Promise<unknown> };
@@ -91,13 +92,10 @@ function workspaceName(evaRoot: string, slug: string, cache: Map<string, string>
 
 function workItems(deps: QueryToolDeps, args: QueryArgs<"work_items">): unknown {
   const evaRoot = root(deps);
-  const dir = join(evaRoot, "work", "items");
   const names = new Map<string, string>();
   const all = [];
-  for (const file of readdirSync(dir)) {
-    // Ledgers are <KEY>.md; <KEY>.pr-body.md, <KEY>.plan.md and friends are not.
-    if (!/^[A-Za-z0-9-]+\.md$/.test(file) || file.startsWith("_")) continue;
-    const fm = frontmatter(readFileSync(join(dir, file), "utf8"));
+  for (const file of ledgerFiles(evaRoot).values()) {
+    const fm = frontmatter(readFileSync(file, "utf8"));
     const key = fm["key"];
     if (key === undefined || key === "") continue;
     const slug = fm["workspace"] ?? "";

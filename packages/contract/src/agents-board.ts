@@ -233,7 +233,7 @@ export const AgentBoardSchema = z.object({
   cards: z.array(AgentCardSchema),
   /** Where the cards came from, so an empty column can say why. */
   sources: z.object({
-    /** Ledgers read under work/items. */
+    /** Ledgers read under work/items and work/ecard. */
     items: z.number().int().nonnegative(),
     /** Astra's auto-work state was readable. */
     autoWork: z.boolean(),

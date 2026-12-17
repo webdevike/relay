@@ -57,6 +57,7 @@ export const WORK_PATHS: ReadonlyArray<readonly [string, readonly string[]]> = [
       'platform-db-flyway',
       'ecard-platform',
       'work/items/eng-',
+      'work/ecard/',
     ],
   ],
   ['EvaOS', ['apps/evaos', 'work/evaos-']],

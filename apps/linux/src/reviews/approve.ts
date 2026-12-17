@@ -1,12 +1,13 @@
 // Approve on an eCard auto-work draft PR (ports Relay Desktop's main/reviews/approve.ts, which cannot
 // see these files on a laptop): the button shows only while the ticket's ledger on this host
-// (<agentHome>/work/items/ENG-*.md) is at "9 PR (draft)" with move isaac, and tapping it hands one
+// (<agentHome>/work/ecard/ENG-n/ENG-n.md or legacy work/items/ENG-n.md) is at "9 PR (draft)" with move isaac, and tapping it hands one
 // line to Astra's main thread. Astra runs ready.ts; the host never does.
 
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ReviewApprove, ReviewWork } from "@relay/protocol";
 import { human } from "../host-config";
+import { ledgerFiles } from "../ledgers";
 
 /** Written by jobs/astra-auto-work when it opens a ledger (ledgerField / Decisions line). */
 const AUTO_WORK_MARK = "auto-work: opened by jobs/astra-auto-work";
@@ -54,19 +55,11 @@ export function approveLine(key: string, root: string): string {
 }
 
 export function readLedgers(evaRoot: string): { key: string; text: string }[] {
-  const dir = join(evaRoot, "work", "items");
-  let names: string[];
-  try {
-    names = readdirSync(dir);
-  } catch {
-    return [];
-  }
   const out: { key: string; text: string }[] = [];
-  for (const name of names) {
-    const key = /^(ENG-\d+)\.md$/.exec(name)?.[1];
-    if (key === undefined) continue;
+  for (const [key, file] of ledgerFiles(evaRoot)) {
+    if (!/^ENG-\d+$/.test(key)) continue;
     try {
-      out.push({ key, text: readFileSync(join(dir, name), "utf8") });
+      out.push({ key, text: readFileSync(file, "utf8") });
     } catch {
       // A ledger mid-write: skip it this read.
     }

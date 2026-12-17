@@ -26,6 +26,7 @@ import type {
   WaitingMention,
 } from '@relay/protocol'
 import type { PrFacts } from '../context-popover/gh'
+import { ledgerLabel } from '@evaos/chat-core/ledgers'
 import { sessionId } from '@evaos/chat-core/session-id'
 import { itemFinished, itemReady, type Item } from '../context-popover/items'
 
@@ -713,11 +714,11 @@ function sessionLinks(key: string, f: ItemFacts): AgentLink[] {
     .map(runLink)
 }
 
-function ledgerLinks(key: string, item: Item | null): AgentLink[] {
+function ledgerLinks(item: Item | null): AgentLink[] {
   if (!item) return []
   const ledger: AgentLink = {
     kind: 'ledger',
-    label: `work/items/${key}.md`,
+    label: ledgerLabel(item.file),
     sub: item.stage,
     open: { kind: 'files', path: item.file },
   }
@@ -805,7 +806,7 @@ function itemCard(key: string, ctx: Ctx): AgentCard | null {
     activityAt: f.activityAt,
     stale: f.stale,
     running: step === 'working',
-    links: [...links.flat(), ...ledgerLinks(key, f.facts.item)].slice(0, 12),
+    links: [...links.flat(), ...ledgerLinks(f.facts.item)].slice(0, 12),
     // Waiting on Isaac is no column of its own: the card's Needs you chip says it.
     ticket: t
       ? cardTicket(

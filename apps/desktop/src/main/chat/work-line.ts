@@ -1,15 +1,16 @@
-// Where a chat works, for its third line: the ledgers under `<evaRoot>/work/items`, the git
+// Where a chat works, for its third line: the ledgers (`ledgerFiles`: work/items, work/ecard), the git
 // branch of a folder (read from `.git/HEAD`, never the git CLI) and the worktree folders its tool
 // calls touched. Ported from the native app's inbox/links.rs scan and chat_view/look.rs.
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { ledgerFiles } from '@evaos/chat-core/ledgers'
 import { ledgerFor, parseWorkLink, pathWithin, type WorkLink } from '@evaos/chat-core/work'
 
 type Json = Record<string, unknown>
 const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v)
 
 /**
- * Every ledger under `root/work/items` (companions like `ENG-1.pr.md` are not ledgers), by key.
+ * Every ledger (`ledgerFiles`: work/items and work/ecard), by key.
  * Each file is parsed again only when its mtime or size changes; with nothing changed the same
  * array comes back, so callers can key memos on its identity.
  */
@@ -23,22 +24,9 @@ export class WorkLedgers {
   constructor(private readonly root: string) {}
 
   current(): WorkLink[] {
-    const dir = path.join(this.root, 'work/items')
-    let names: string[]
-    try {
-      names = fs.readdirSync(dir)
-    } catch {
-      this.seen.clear()
-      this.last = []
-      return this.last
-    }
     const present = new Set<string>()
     let changed = false
-    for (const name of names) {
-      if (!name.endsWith('.md')) continue
-      const stem = name.slice(0, -'.md'.length)
-      if (stem === '' || stem.includes('.')) continue
-      const file = path.join(dir, name)
+    for (const [stem, file] of ledgerFiles(this.root)) {
       let st: fs.Stats
       try {
         st = fs.statSync(file)
