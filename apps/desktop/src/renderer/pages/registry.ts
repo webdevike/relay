@@ -23,6 +23,7 @@ import { TestBenchPage } from '../test-bench/TestBenchPage'
 import { SetupPage } from '../setup/SetupPage'
 import { FeedPage } from '../feed/FeedPage'
 import { TicketPage } from '../tickets/TicketPage'
+import { TicketDetailPage } from '../vault/TicketDetail'
 
 export type PageRegistryKind =
   | 'page'
@@ -35,6 +36,7 @@ export type PageRegistryKind =
   | 'review'
   | 'room'
   | 'ticket'
+  | 'vault'
 
 const PAGE_BY_SLUG: Record<string, ComponentType<{ place: Place }>> = {
   board: AgentBoardPage,
@@ -69,4 +71,5 @@ export const pageRegistry: Record<PageRegistryKind, ComponentType<{ place: Place
   review: ReviewPage,
   room: RoomPage,
   ticket: TicketPage,
+  vault: TicketDetailPage,
 }

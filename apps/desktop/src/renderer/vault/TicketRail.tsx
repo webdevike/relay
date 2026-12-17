@@ -9,11 +9,13 @@ import {
   IconTicket,
 } from '@tabler/icons-react'
 import type { AgentCard, VaultSummary } from '@evaos/contract'
+import { placeOf } from '@evaos/shell-core'
 import { LinearMark } from '../chat/widgets/blocks/table'
 import { startAgentsBoard, useAgentsBoard } from '../agents-board/agents-store'
 import { agentTitle } from '../eva/names-store'
 import { useMountEffect } from '../lib/use-mount-effect'
-import { openAddress, openLink } from '../navigation/open-link'
+import { openLink } from '../navigation/open-link'
+import { openInApp } from '../navigation/open-in-app'
 import { openTargetOf } from '../navigation/open-target'
 import { EvaPopover } from '../overlay'
 import { COPIED_MS, copyText } from '../pins/PinsList'
@@ -64,7 +66,7 @@ function FollowSummaries({ keys }: { keys: readonly string[] }) {
 const ICON = { size: 13, stroke: 1.5 } as const
 
 /** A ledger field that is a link (`linear: In Progress` is not). */
-const webUrl = (s: string | null | undefined): string | null =>
+export const webUrl = (s: string | null | undefined): string | null =>
   s && /^https?:\/\//i.test(s) ? s : null
 
 /** The PR's host, for its icon and words: eCard's Gitea, GitHub, else any. */
@@ -78,8 +80,9 @@ function prHost(url: string): { name: string; Icon: typeof IconBrandGit } {
 /**
  * A row's quick links: the PR (the ledger's `pr:`, on Gitea for eCard), the Linear ticket, and
  * Copy, which copies only the Linear URL. An unknown link keeps its slot, empty, so rows align.
+ * The rail's rows and the ticket detail's header share them.
  */
-function QuickLinks({
+export function QuickLinks({
   ticketKey,
   pr,
   linear,
@@ -162,7 +165,7 @@ function QuickLinks({
 /**
  * One ticket in the rail: its key with the stage dots under it, and quick links (PR, Linear, copy
  * the Linear link) on the right. Hovering the row shows the preview to its right (title, stage,
- * strip, PR and Linear); a click on the row opens its ledger in Files, where the overview shows.
+ * strip, PR and Linear); a click on the row opens the ticket's detail view beside the chat.
  */
 function TicketKey({
   card,
@@ -178,9 +181,6 @@ function TicketKey({
   const strip =
     summary !== null &&
     (summary.current !== null || summary.stages.some((s) => s.status !== 'none'))
-  // Under the vault's root: on a thin client the Mini's, which Files reads through the host.
-  const root = useVault((s) => s.root)
-  const ledger = summary?.ledger ?? `work/ecard/${card.key}`
   const pr = webUrl(summary?.pr) ?? card.ticket?.prs[0]?.url ?? card.pr?.url ?? null
   const linear = webUrl(summary?.linear) ?? card.linear?.url ?? null
   return (
@@ -197,13 +197,9 @@ function TicketKey({
           <UnstyledButton
             className="eva-vault-ticket"
             data-testid={`ticket-key-${card.key}`}
-            aria-label={`Open ${card.key} in Files: ${card.title}`}
+            aria-label={`Open ${card.key}: ${card.title}`}
             onClick={(e) => {
-              // No ledger read yet (or none): the ticket folder itself.
-              openAddress(
-                { kind: 'file', path: root === null ? ledger : `${root}/${ledger}` },
-                openTargetOf(e),
-              )
+              openInApp(placeOf(`vault:${card.key}`), openTargetOf(e))
               onOpened?.()
             }}
           >
@@ -229,7 +225,7 @@ function TicketKey({
   )
 }
 
-/** The rail's "Currently tracking" panel: one row per ticket; a click opens it in Files beside the chat. */
+/** The rail's "Currently tracking" panel: one row per ticket; a click opens its detail view beside the chat. */
 export function TicketCards({
   cards,
   onOpened,

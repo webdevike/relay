@@ -189,7 +189,7 @@ describe('CompareWidget', () => {
     expect(frame.style.getPropertyValue('--eva-w-pos')).toBe('80%')
   })
 
-  it('labels the corners and takes the after image aspect', async () => {
+  it('labels the corners and takes the wider image aspect', async () => {
     show(<CompareWidget spec={spec} />)
     expect(screen.getByText('Before')).toBeInTheDocument()
     expect(screen.getByText('After · local')).toBeInTheDocument()
@@ -199,6 +199,12 @@ describe('CompareWidget', () => {
     Object.defineProperty(after, 'naturalHeight', { value: 900 })
     fireEvent.load(after)
     expect(screen.getByTestId('compare-frame').style.aspectRatio).toBe(`${16 / 9} / 1`)
+    // A before of another size letterboxes into the shared frame: the wider aspect wins.
+    const before = (await screen.findByAltText('Before')) as HTMLImageElement
+    Object.defineProperty(before, 'naturalWidth', { value: 2000 })
+    Object.defineProperty(before, 'naturalHeight', { value: 500 })
+    fireEvent.load(before)
+    expect(screen.getByTestId('compare-frame').style.aspectRatio).toBe('4 / 1')
   })
 })
 

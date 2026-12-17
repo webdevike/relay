@@ -25,6 +25,8 @@ export type FixedPage =
  * under Rooms (`rooms` is the New room page). `ticket:<KEY>` is one Linear ticket's
  * page (`ticket:item/<id>` a ledger-only work item, `ticket:<KEY>/pr/<owner>/<repo>/<n>` one of
  * its pull requests, `#comment-<id>` a comment to show); the app defines the id after `ticket:`.
+ * `vault:<KEY>` is one ticket's build flow as its ticket folder records it (summary, stages,
+ * timeline, proof).
  */
 export type PageKey =
   | FixedPage
@@ -34,6 +36,7 @@ export type PageKey =
   | `review:${string}`
   | `room:${string}`
   | `ticket:${string}`
+  | `vault:${string}`
 
 export const SETTINGS_SECTIONS = [
   'Theme',
@@ -85,7 +88,7 @@ export function pageKey(page: PageKey): string {
 }
 
 /** Pages that carry an id after their prefix; an empty id is no page. */
-const ID_PREFIXES = ['agent:', 'board:', 'review:', 'room:', 'ticket:'] as const
+const ID_PREFIXES = ['agent:', 'board:', 'review:', 'room:', 'ticket:', 'vault:'] as const
 
 export function pageFromKey(key: string): PageKey | null {
   if (key.startsWith('workspace:')) return key as PageKey

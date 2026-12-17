@@ -194,6 +194,8 @@ export function appLinkPlace(link: AppLink): Place | null {
   if (link.kind === 'assistant') return placeOf(`agent:${link.id}`)
   const params = link.params ?? {}
   // `board/<slug>` is a dashboard board; a bare `board` is the Board page (the agents' work).
+  // `vault/<key>` is a ticket's detail view; links carry the key lowercase (`vault/eng-12`).
+  if (link.page === 'vault') return link.sub ? placeOf(`vault:${link.sub.toUpperCase()}`) : null
   if (link.page === 'workspace' || link.page === 'board' || link.page === 'room') {
     if (link.sub !== undefined) return placeOf(`${link.page}:${link.sub}`)
     if (link.page !== 'board') return null

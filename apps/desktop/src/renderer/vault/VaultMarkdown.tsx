@@ -3,6 +3,7 @@ import '../files/files.css'
 import '../files/markdown/reading.css'
 import {
   memo,
+  useContext,
   useRef,
   useState,
   type CSSProperties,
@@ -23,6 +24,8 @@ import { useAppliedConfig } from '../theme/theme-config'
 
 const PLUGINS = [remarkGfm]
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i
+/** An inline code span that is an Eva path (`work/ecard/ENG-1/proof/a.png`): a Files link. */
+const EVA_PATH = /^(?:\/Users\/[^/\s]+\/Eva\/)?(work\/\S+)$/
 
 /** Relative `href` from the file at `from` (Eva-relative) as an Eva-relative path; null above Eva. */
 export function resolvePath(from: string, href: string): string | null {
@@ -57,6 +60,33 @@ export interface VaultLinks {
   open(path: string, e: MouseEvent): boolean
   /** A path outside the vault (Eva-relative, or absolute): shown in Files. */
   reveal(path: string): void
+}
+
+/** Inline code; one naming an Eva path (outside a link) opens it in Files. */
+function CodeSpan({
+  className,
+  links,
+  children,
+}: {
+  className: string | undefined
+  links: RefObject<VaultLinks>
+  children?: ReactNode
+}) {
+  const linked = useContext(InLink)
+  const path = className || linked ? null : (EVA_PATH.exec(String(children))?.[1] ?? null)
+  if (path === null) return <code className={className}>{children}</code>
+  return (
+    <a
+      href={path}
+      title={`Open ${path} in Files`}
+      onClick={(e: MouseEvent) => {
+        e.preventDefault()
+        if (!links.current.open(path, e)) links.current.reveal(path)
+      }}
+    >
+      <code>{children}</code>
+    </a>
+  )
 }
 
 /** Built once per document (stable component types keep images from reloading); links read live. */
@@ -108,6 +138,11 @@ function components(ref: RefObject<VaultLinks>): Components {
       >
         <InLink.Provider value={true}>{children}</InLink.Provider>
       </a>
+    ),
+    code: ({ children, className }) => (
+      <CodeSpan className={className} links={ref}>
+        {children}
+      </CodeSpan>
     ),
     table: ({ children }) => (
       <div className="eva-md-table">

@@ -111,6 +111,7 @@ export type PageKind =
   | 'review'
   | 'room'
   | 'ticket'
+  | 'vault'
 
 export interface PageMeta {
   kind: PageKind
@@ -153,6 +154,15 @@ const PREFIXED: ReadonlyArray<readonly [string, (id: string) => PageMeta]> = [
       kind: 'ticket',
       slug: 'ticket',
       title: ticketTabTitle(`ticket:${id}`),
+      description: '',
+    }),
+  ],
+  [
+    'vault:',
+    (key) => ({
+      kind: 'vault',
+      slug: 'vault',
+      title: reviewTitle(`linear:${key}`) ?? key,
       description: '',
     }),
   ],

@@ -112,6 +112,10 @@ export function addressOfPlace(place: Place): TabAddress | null {
   }
   if (place.page.startsWith('agent:')) return { kind: 'assistant', id: place.page.slice(6) }
   if (place.page.startsWith('review:')) return { kind: 'review', item: place.page.slice(7) }
+  if (place.page.startsWith('vault:')) {
+    const link = parseAppLink(`relay://open/vault/${place.page.slice(6).toLowerCase()}`)
+    return link?.kind === 'open' ? { kind: 'page', link } : null
+  }
   if (place.page === 'canvas' && place.canvas !== null) {
     return { kind: 'canvas', board: place.canvas }
   }

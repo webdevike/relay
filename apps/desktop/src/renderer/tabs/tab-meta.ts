@@ -59,6 +59,7 @@ const PREFIXED_TITLE: ReadonlyArray<readonly [string, (id: string) => string]> =
   ['board:', (slug) => boardTitle(slug) ?? slug],
   ['review:', (id) => reviewTitle(id) ?? reviewFallbackTitle(id)],
   ['ticket:', (id) => ticketTabTitle(`ticket:${id}`)],
+  ['vault:', (key) => reviewTitle(`linear:${key}`) ?? key],
   ['room:', (id) => roomTitle(id) ?? UNTITLED_ROOM],
 ]
 
@@ -83,6 +84,6 @@ export function tabIconName(place: Place): string {
   if (place.page.startsWith('board:')) return 'IconLayoutDashboard'
   if (place.page.startsWith('review:')) return reviewIconOf(place.page.slice('review:'.length))
   if (place.page.startsWith('room:')) return 'IconUsersGroup'
-  if (place.page.startsWith('ticket:')) return 'IconTicket'
+  if (place.page.startsWith('ticket:') || place.page.startsWith('vault:')) return 'IconTicket'
   return ICONS[place.page] ?? 'IconFile'
 }

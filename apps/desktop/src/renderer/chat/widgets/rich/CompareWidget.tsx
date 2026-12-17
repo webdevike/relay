@@ -14,11 +14,13 @@ const DEFAULT_ASPECT = 4 / 3
 /**
  * Before/after slider: the after image fills the frame, the before image is clipped over it up to
  * the divider. Drag (or click) anywhere in the frame, or focus the divider and use the arrows.
- * The frame takes the after image's aspect ratio.
+ * The frame takes the wider of the two images' aspect ratios, so when their sizes differ both
+ * letterbox into one shared frame.
  */
 export function CompareWidget({ spec }: { spec: CompareSpec }) {
   const [pos, setPos] = useState(50)
-  const [aspect, setAspect] = useState(DEFAULT_ASPECT)
+  const [aspects, setAspects] = useState<{ before?: number; after?: number }>({})
+  const aspect = Math.max(aspects.before ?? 0, aspects.after ?? 0) || DEFAULT_ASPECT
   const frame = useRef<HTMLDivElement>(null)
   const dragging = useRef(false)
 
@@ -58,12 +60,13 @@ export function CompareWidget({ spec }: { spec: CompareSpec }) {
         <MediaImage
           src={mediaUrl(spec.after.src)}
           alt={afterLabel}
-          onAspect={setAspect}
+          onAspect={(after) => setAspects((a) => ({ ...a, after }))}
           origin={{ kind: 'compare', src: spec.after.src }}
         />
         <MediaImage
           src={mediaUrl(spec.before.src)}
           alt={beforeLabel}
+          onAspect={(before) => setAspects((a) => ({ ...a, before }))}
           className="eva-w-compare-before"
           origin={{ kind: 'compare', src: spec.before.src }}
         />
