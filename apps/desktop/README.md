@@ -25,7 +25,7 @@ pnpm lint       # eslint, prettier, em-dash and spacing lints, run from the repo
 ```
 
 `pnpm dev`, `pnpm dev:live`, `pnpm e2e` and `pnpm gate` also work from the repo root. How to
-install a packaged copy is in `TRY.md` next to this file.
+test a packaged copy ("Relay Test", never a second `Relay.app`) is in `TRY.md` next to this file.
 
 ## Stable app and Relay Dev
 

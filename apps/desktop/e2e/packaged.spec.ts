@@ -14,9 +14,10 @@ import {
   SESSIONS_FIXTURE_DIR,
 } from './helpers/paths'
 
-const EXE = path.join(APP_DIR, 'release/mac-arm64/Relay.app/Contents/MacOS/Relay')
+// "Relay Test" (dev.eva.relay-desktop.test, electron-builder.test.yml), never a second "Relay".
+const EXE = path.join(APP_DIR, 'release/test/mac-arm64/Relay Test.app/Contents/MacOS/Relay Test')
 
-test.skip(process.env.EVAOS_PACKAGED !== '1', 'set EVAOS_PACKAGED=1 after pnpm package')
+test.skip(process.env.EVAOS_PACKAGED !== '1', 'set EVAOS_PACKAGED=1 after pnpm package:test')
 
 const freePort = (): Promise<number> =>
   new Promise((resolve, reject) => {

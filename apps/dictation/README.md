@@ -24,9 +24,11 @@ Timing (tap, hold, double tap) is not here: Relay's machine (`docs/state-machine
 
 ## Protocol (JSON lines)
 
-Commands on stdin: `{"cmd":"monitor","on":true}`, `{"cmd":"start"}`, `{"cmd":"stop"}` (answers
+Commands on stdin: `{"cmd":"monitor","on":true}` (never prompts), `{"cmd":"start"}`, `{"cmd":"stop"}` (answers
 `transcript`), `{"cmd":"cancel"}`, `{"cmd":"paste","text":"...","submit":false}` (answers `pasted`),
-`{"cmd":"permissions","prompt":true}` (system prompts where not granted; answers `permissions`).
+`{"cmd":"permissions","prompt":true}` (system prompts where not granted; answers `permissions`). Relay
+sends it only when Isaac turns fn on or clicks Allow in Settings > Dictation: macOS queues every prompt
+from an untrusted process and shows them one by one, long after the process is gone.
 
 Events on stdout: `fn {down}`, `chord`, `level {value 0..1}`, `partial {text}` (live words while
 recording), `transcript {text}`, `pasted` (as soon as the keys are posted),

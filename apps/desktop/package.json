@@ -18,6 +18,7 @@
     "e2e:run": "node scripts/e2e.mjs",
     "e2e:smoke": "electron-vite build && node scripts/e2e.mjs --grep @smoke",
     "package": "electron-vite build && electron-builder --dir --publish never",
+    "package:test": "electron-vite build && electron-builder --dir --publish never --config electron-builder.test.yml",
     "package:onboarding": "bash scripts/package-onboarding.sh"
   },
   "dependencies": {

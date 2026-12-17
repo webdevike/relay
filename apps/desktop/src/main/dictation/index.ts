@@ -288,6 +288,10 @@ export function registerDictation(
     settings = { ...settings, ...patch }
     ctx.config.writeJson(FILE, settings)
     if (patch.fn !== undefined) helper?.send({ cmd: 'monitor', on: settings.fn })
+    // Turning fn dictation on is the moment to ask for Accessibility (the helper never asks on its own).
+    if (patch.fn === true && !status.accessibility) {
+      helper?.send({ cmd: 'permissions', prompt: true })
+    }
     return settings
   })
   handle(ctx, 'dictation.status', () => status)

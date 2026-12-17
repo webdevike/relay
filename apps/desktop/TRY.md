@@ -4,23 +4,16 @@ An Electron + React + TypeScript port of EvaOS, named Relay. It stops after phas
 
 ## How to open it
 
-Installed copy (unsigned, built from this repo):
+The installed app is `/Applications/Relay.app`, built, signed and shipped only by `bun .omp/tools/relay-desktop-deploy.ts` (see `README.md`). Never install or launch a second `Relay.app` (from `release/`, `~/Applications` or `.stable/app/`): it has the same name and bundle id, and every macOS privacy prompt it causes reaches Isaac as "Relay would like to control this Mac", queued until he dismisses each one.
 
-```
-open ~/"Applications/Relay.app"
-```
+The packaged app runs in live mode. It reads the real Eva checkout at `~/Eva` and finds the real `omp` binary. It writes only what current EvaOS writes (todos, jobs, habits, meeting accept and dismiss, chat.json, layout). Its own state lives in `~/Library/Application Support/Relay Desktop`; the first launch moves an older `EvaOS Electron` folder there.
 
-First launch may need right-click, Open, or `xattr -dr com.apple.quarantine ~/"Applications/Relay.app"`.
-
-Important: the packaged app runs in live mode. It reads the real Eva checkout at `~/Eva` and finds the real `omp` binary. It writes only what current EvaOS writes (todos, jobs, habits, meeting accept and dismiss, chat.json, layout). Its own state lives in `~/Library/Application Support/Relay Desktop`; the first launch moves an older `EvaOS Electron` folder there.
-
-To rebuild and reinstall after changes:
+To test a packaged build, package the test copy ("Relay Test", `dev.eva.relay-desktop.test`) and run the packaged smoke, which starts it hidden on fixtures with its own config dir:
 
 ```
 pnpm install
-pnpm -C apps/desktop package
-ditto "apps/desktop/release/mac-arm64/Relay.app" ~/"Applications/Relay.app"
-rm -rf ~/"Applications/EvaOS Electron.app"  # once, after the rename
+pnpm -C apps/desktop package:test   # release/test/mac-arm64/Relay Test.app
+EVAOS_PACKAGED=1 pnpm -C apps/desktop e2e:run e2e/packaged.spec.ts
 ```
 
 ### Install Relay.dmg (testers, new Mac)

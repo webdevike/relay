@@ -1,0 +1,10 @@
+# `pnpm package:test`: the packaged copy for tests (e2e/packaged.spec.ts), release/test/mac-arm64/Relay Test.app.
+# macOS names a privacy prompt after the asking app's bundle and queues each one until someone dismisses it,
+# so a test copy that were also "Relay" (dev.eva.relay-desktop) would ask Isaac as Relay. Ad-hoc signed.
+extends: ./electron-builder.yml
+appId: dev.eva.relay-desktop.test
+productName: Relay Test
+directories:
+  output: release/test
+mac:
+  identity: '-'

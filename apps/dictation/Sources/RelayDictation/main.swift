@@ -12,10 +12,10 @@ let paster = Paster()
 Channel.listen { command in
   switch command["cmd"] as? String {
   case "monitor":
-    let on = command["on"] as? Bool ?? false
-    fn.setOn(on)
-    // Turning fn dictation on is the moment to ask for Accessibility, through the system prompt.
-    if on && !AXIsProcessTrusted() { Permissions.request() }
+    // Never prompts: Relay sends this at every helper start, and each prompt from an untrusted copy
+    // (a re-signed build, a test copy) waits in macOS's queue as one more "Relay would like to
+    // control this Mac" until someone dismisses it. Only `permissions` with `prompt` asks.
+    fn.setOn(command["on"] as? Bool ?? false)
   case "start":
     recorder.start(feed: speech.begin())
   case "stop":
