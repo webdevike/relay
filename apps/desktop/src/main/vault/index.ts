@@ -1,5 +1,5 @@
 // The ticket vault (`vault.summaries`, `vault.ticket`, `vault.changed`): one eCard ticket's folder
-// for the chat rail's ticket cards and the vault tool tab (read.ts). Ticket folders and legacy
+// for the chat rail's ticket keys and Files' ticket overview (read.ts). Ticket folders and legacy
 // ledgers are watched once first asked for; a change to a ledger, stage or proof file pushes the
 // keys it touched.
 import * as path from 'node:path'

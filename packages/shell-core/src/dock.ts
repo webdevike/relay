@@ -70,12 +70,6 @@ export type ToolTab =
       id: string
     }
   | {
-      /** One eCard ticket's folder read like a small vault: ledger, build stages, proof. */
-      kind: 'vault'
-      /** The ticket key (`ENG-8316`). */
-      key: string
-    }
-  | {
       /**
        * The retired Browser panel, as layouts saved before page tabs hold it. Only read, so the
        * load can replace it with one `web` tab per page it showed; nothing opens it.
@@ -87,7 +81,6 @@ export type ExperimentArmTab = Extract<ToolTab, { kind: 'experiment-arm' }>
 export type MeetingTab = Extract<ToolTab, { kind: 'meeting' }>
 export type PageTab = Extract<ToolTab, { kind: 'page' }>
 export type WebTab = Extract<ToolTab, { kind: 'web' }>
-export type VaultTab = Extract<ToolTab, { kind: 'vault' }>
 
 /** A page as a tool tab, named by its place's key. */
 export function pageTab(place: Place): PageTab {
@@ -112,8 +105,6 @@ export function toolTabId(tab: ToolTab): string {
       return `view:${tab.key}`
     case 'web':
       return `web:${tab.id}`
-    case 'vault':
-      return `vault:${tab.key}`
     default:
       return tab.kind
   }
@@ -140,7 +131,6 @@ export function toolTabFromJson(v: unknown): ToolTab | null {
   }
   if (kind === 'web' && str(v['id'])) return { kind, id: v['id'] }
   if (kind === 'meeting' && str(v['id'])) return { kind, id: v['id'] }
-  if (kind === 'vault' && str(v['key'])) return { kind, key: v['key'] }
   return null
 }
 

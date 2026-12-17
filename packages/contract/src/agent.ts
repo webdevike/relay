@@ -10,7 +10,6 @@ import {
   TabRule,
 } from '@evaos/chat-core/artifacts'
 import { CanvasLiveSlugSchema } from '@evaos/chat-core/canvas-live'
-import { VaultKeySchema } from './vault'
 import {
   CanvasNodeDataSchema,
   CanvasNodeKindSchema,
@@ -181,7 +180,6 @@ export const PaneTabSpecSchema = z.discriminatedUnion('kind', [
     })
     .strict(),
   z.object({ kind: z.literal('page'), args: PageTabArgs }).strict(),
-  z.object({ kind: z.literal('vault'), args: z.object({ key: VaultKeySchema }).strict() }).strict(),
 ])
 export type PaneTabSpec = z.output<typeof PaneTabSpecSchema>
 
@@ -371,18 +369,10 @@ export const agentActions = {
   'tab.open': {
     title: 'Open a tool tab',
     description:
-      "Shows a tool tab: `browser` (a new web page as its own page tab, args.url loaded in it; a blank page without one), `files` (args.path shows a file or folder, at args.line), `terminal` (a shell in the chat folder, or the herdr session of the chat), `subagent` (args: session file, subagent .jsonl, name), `experiment-arm` (args: experiment, arm), `vault` (args.key: an eCard ticket's folder, ledger, build stages and proof, read-only) or `page` (args.page: test-bench, canvas with args.canvas, studio, jobs, a workspace:<slug>...; not chats). Already open: it comes to the front (moved to `pane` when one is named). Else it opens in `pane`, the focused or last tool pane, or a new pane right of the chat; a `browser` page goes to `pane`, else the pane holding the workspace's pages, else a new pane right of the chat. Answers the pane and tab ids (a page also its `tabId`).",
+      "Shows a tool tab: `browser` (a new web page as its own page tab, args.url loaded in it; a blank page without one), `files` (args.path shows a file or folder, at args.line), `terminal` (a shell in the chat folder, or the herdr session of the chat), `subagent` (args: session file, subagent .jsonl, name), `experiment-arm` (args: experiment, arm) or `page` (args.page: test-bench, canvas with args.canvas, studio, jobs, a workspace:<slug>...; not chats). Already open: it comes to the front (moved to `pane` when one is named). Else it opens in `pane`, the focused or last tool pane, or a new pane right of the chat; a `browser` page goes to `pane`, else the pane holding the workspace's pages, else a new pane right of the chat. Answers the pane and tab ids (a page also its `tabId`).",
     params: z
       .object({
-        kind: z.enum([
-          'browser',
-          'files',
-          'terminal',
-          'subagent',
-          'experiment-arm',
-          'vault',
-          'page',
-        ]),
+        kind: z.enum(['browser', 'files', 'terminal', 'subagent', 'experiment-arm', 'page']),
         args: z.record(z.string(), z.unknown()).optional(),
         pane: PaneId.optional(),
         scope,

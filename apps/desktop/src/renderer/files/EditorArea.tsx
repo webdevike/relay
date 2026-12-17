@@ -37,6 +37,11 @@ import { keyLabel } from '@evaos/shell-core'
 
 // Monaco is large; it loads the first time a text file opens.
 const CodeEditor = lazy(() => import('./CodeEditor').then((m) => ({ default: m.CodeEditor })))
+// A ticket's ledger (work/ecard/ENG-n/ENG-n.md) opens as its overview: ledger, stages, proof.
+const TicketOverview = lazy(() =>
+  import('../vault/TicketOverview').then((m) => ({ default: m.TicketOverview })),
+)
+const TICKET_LEDGER = /^work\/ecard\/([A-Z][A-Z0-9]*-\d+)\/\1\.md$/
 
 function formatSize(n: number): string {
   if (n < 1024) return `${n} B`
@@ -114,6 +119,19 @@ function Body({ root, tab }: { root: string; tab: EditorTab }) {
   if (c.kind === 'text') {
     // Markdown opens rendered; the editor remounts per view on the same buffer.
     const rendered = isMarkdownPath(tab.path) && !tab.source
+    const ticket = rendered ? TICKET_LEDGER.exec(tab.path)?.[1] : undefined
+    if (ticket !== undefined)
+      return (
+        <Suspense fallback={<div className="eva-files-monaco" />}>
+          <TicketOverview
+            key={ticket}
+            root={root}
+            ticketKey={ticket}
+            ledger={tab.path}
+            text={c.text}
+          />
+        </Suspense>
+      )
     return (
       <Suspense fallback={<div className="eva-files-monaco" />}>
         <CodeEditor

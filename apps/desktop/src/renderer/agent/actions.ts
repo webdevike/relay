@@ -233,8 +233,6 @@ function tabArgs(tab: ToolTab): Record<string, unknown> | undefined {
       return placeArgs(pageTabPlace(tab))
     case 'web':
       return { tabId: tab.id }
-    case 'vault':
-      return { key: tab.key }
     default:
       return undefined
   }
@@ -345,8 +343,6 @@ async function paneTabOf(spec: PaneTabSpec, scope?: string): Promise<ToolTab | P
       if (!found) fail('not-found', `No arm ${arm} in ${experiment}`)
       return { kind: 'experiment-arm', experiment, arm, label: found.label }
     }
-    case 'vault':
-      return { kind: 'vault', key: spec.args.key }
     case 'page': {
       const { page, item, ...extra } = spec.args
       const key = pageFromKey(page)

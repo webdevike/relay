@@ -244,7 +244,7 @@ function bootstrap(): void {
               : localBatch(() => apiKey(ctx.env.evaRoot, ctx.env.configDir)),
         ),
       )
-      // The ticket vault: the chat rail's ticket cards and the vault tool tab.
+      // The ticket vault: the chat rail's ticket keys and Files' ticket overview.
       registerVault(ctx)
       // Linear and PR status polling is Isaac's eCard workflow; a starter home never starts it.
       if (ctx.env.profile === 'eva') {

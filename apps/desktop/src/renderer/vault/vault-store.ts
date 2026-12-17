@@ -4,8 +4,8 @@ import type { FileContent, VaultSummary, VaultTicket } from '@evaos/contract'
 import { invoke, on } from '../ipc'
 
 /**
- * The ticket vault's reads: stage strips for the rail's ticket cards, whole tickets for open vault
- * tabs and the files a vault tab shows (through Files' `files.read` on the Eva root). Each is
+ * The ticket vault's reads: stage strips for the rail's ticket keys, whole tickets for Files'
+ * ticket overviews and the stage files they show (through `files.read` on the Eva root). Each is
  * loaded while something follows it and again when main says its ticket changed (`vault.changed`).
  */
 export interface VaultState {

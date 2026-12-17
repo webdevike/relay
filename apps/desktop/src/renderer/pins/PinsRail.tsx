@@ -42,7 +42,7 @@ export function useRailFits(
 
 /**
  * The pinned column in the chat's right gutter, aligned with the message column, with an
- * assistant's ticket cards (`tickets`) under the pins. It is not part of the scrolling log:
+ * assistant's ticket keys (`tickets`) under the pins. It is not part of the scrolling log:
  * scrolling the chat never moves it, and when it outgrows the height only the rail scrolls. Shown
  * only while there is something pinned or a ticket to show.
  */

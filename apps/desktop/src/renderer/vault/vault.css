@@ -1,4 +1,4 @@
-/* Ticket vault: the chat rail's ticket cards and the vault tool tab (TicketRail.tsx, VaultPanel.tsx). */
+/* Ticket vault: the chat rail's ticket keys (TicketRail.tsx) and Files' ticket overview (TicketOverview.tsx). */
 
 /* Stage dots: pass, fail, not run, running (the ledger's stage while its check has not passed). */
 .eva-vault-dot {
@@ -32,7 +32,7 @@
   gap: calc(var(--mantine-spacing-xs) / 2.5);
 }
 
-/* The rail's Tickets section, under Pinned: small quiet cards, no border, no shadow. */
+/* The rail's Tickets section, under Pinned: one quiet key per ticket, rows like the pins. */
 .eva-vault-rail {
   display: flex;
   flex-direction: column;
@@ -40,58 +40,26 @@
 .eva-pins-list + .eva-vault-rail {
   margin-top: var(--mantine-spacing-md);
 }
-.eva-vault-cards {
+.eva-vault-tickets {
   display: flex;
   flex-direction: column;
-  gap: calc(var(--mantine-spacing-xs) / 2);
 }
-.eva-vault-card {
-  display: flex;
-  flex-direction: column;
-  gap: calc(var(--mantine-spacing-xs) / 2.5);
-  padding: calc(var(--mantine-spacing-xs) / 1.5) calc(var(--mantine-spacing-xs) * 0.8);
-  border-radius: var(--eva-radius);
-  background: color-mix(in srgb, var(--eva-c-foreground) 4%, transparent);
+.eva-vault-ticket {
+  padding: calc(var(--mantine-spacing-xs) / 2) 0;
+  border-top: 1px solid var(--eva-c-border);
   color: var(--eva-text);
-  font-size: inherit;
-  line-height: inherit;
-  text-align: left;
-  transition: background var(--eva-dur-fast) ease;
-}
-.eva-vault-card:hover {
-  background: color-mix(in srgb, var(--eva-c-foreground) 7%, transparent);
-}
-.eva-vault-card:focus-visible {
-  outline: 2px solid var(--eva-c-ring);
-  outline-offset: 1px;
-}
-.eva-vault-card-head {
-  display: flex;
-  align-items: baseline;
-  gap: calc(var(--mantine-spacing-xs) / 1.5);
-  min-width: 0;
-}
-.eva-vault-card-key {
-  flex: none;
-  color: var(--eva-text-dim);
   font-family: var(--eva-font-mono);
   font-size: 0.92em;
+  line-height: inherit;
+  text-align: left;
+  transition: color var(--eva-dur-fast) ease;
 }
-.eva-vault-card-stage {
-  flex: 1;
-  min-width: 0;
-  color: var(--eva-text-dim);
-  text-align: right;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.eva-vault-ticket:hover {
+  color: var(--mantine-primary-color-filled);
 }
-.eva-vault-card-title {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  overflow-wrap: anywhere;
+.eva-vault-ticket:focus-visible {
+  outline: 2px solid var(--eva-c-ring);
+  outline-offset: 1px;
 }
 .eva-vault-more {
   align-self: flex-start;
@@ -103,34 +71,38 @@
   color: var(--eva-text);
 }
 
-/* The vault tab. */
-.eva-vault {
-  height: 100%;
-  min-height: 0;
+/* The hover preview of a rail ticket. */
+.eva-vault-preview {
   display: flex;
   flex-direction: column;
-  container-type: inline-size;
-  color: var(--eva-text);
-}
-.eva-vault-head {
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: calc(var(--mantine-spacing-xs) / 2.5);
-  padding: var(--mantine-spacing-sm) var(--mantine-spacing-md);
-  border-bottom: 1px solid var(--eva-c-border);
-}
-.eva-vault-key {
-  color: var(--eva-text-dim);
-  font-family: var(--eva-font-mono);
+  gap: calc(var(--mantine-spacing-xs) / 1.5);
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-sm);
   font-size: var(--eva-fz-label);
+  line-height: var(--eva-lh-label);
 }
-.eva-vault-title {
-  margin: 0;
+.eva-vault-preview-head {
+  display: flex;
+  align-items: baseline;
+  gap: calc(var(--mantine-spacing-xs) / 1.5);
+}
+.eva-vault-preview-stage {
+  flex: 1;
+  min-width: 0;
+  color: var(--eva-text-dim);
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.eva-vault-preview-title {
+  color: var(--eva-text);
   font-size: var(--eva-fz-body);
   font-weight: var(--eva-fw-medium);
   line-height: 1.35;
+  overflow-wrap: anywhere;
 }
+
+/* PR and Linear chips (the preview and the overview's header). */
 .eva-vault-chips {
   display: flex;
   flex-wrap: wrap;
@@ -176,135 +148,107 @@
   background: var(--eva-c-warning);
 }
 
-/* Nav beside the view when the pane is wide enough, above it when narrow. */
-.eva-vault-body {
+/* Files' ticket overview: header, the ledger, then the stages. */
+.eva-vault-files {
   flex: 1;
   min-height: 0;
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-}
-@container (min-width: 560px) {
-  .eva-vault-body {
-    grid-template-columns: 200px minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr);
-  }
-  .eva-vault-nav {
-    max-height: none;
-    border-right: 1px solid var(--eva-c-border);
-    border-bottom: 0;
-  }
-}
-.eva-vault-nav {
-  display: flex;
-  flex-direction: column;
-  gap: calc(var(--mantine-spacing-xs) / 10);
-  max-height: 40vh;
-  overflow-y: auto;
-  padding: var(--mantine-spacing-xs);
-  border-bottom: 1px solid var(--eva-c-border);
-  font-size: var(--eva-fz-label);
-}
-.eva-vault-nav-head {
-  padding: calc(var(--mantine-spacing-xs) * 0.8) calc(var(--mantine-spacing-xs) / 1.5)
-    calc(var(--mantine-spacing-xs) / 4);
-  color: var(--eva-text-dim);
-  font-weight: var(--eva-fw-medium);
-}
-.eva-vault-nav-group {
-  display: flex;
-  flex-direction: column;
-  gap: calc(var(--mantine-spacing-xs) / 10);
-}
-.eva-vault-nav-row,
-.eva-vault-nav-file {
-  display: flex;
-  align-items: center;
-  gap: calc(var(--mantine-spacing-xs) / 1.5);
   min-width: 0;
-  padding: calc(var(--mantine-spacing-xs) / 3) calc(var(--mantine-spacing-xs) / 1.5);
-  border-radius: var(--eva-radius-sm);
-  color: var(--eva-text);
-  font-size: inherit;
-}
-.eva-vault-nav-file {
-  padding-left: calc(var(--mantine-spacing-xs) * 1.9);
-  color: var(--eva-text-dim);
-}
-.eva-vault-nav-row svg,
-.eva-vault-nav-file svg {
-  flex: none;
-  color: var(--eva-text-dim);
-}
-.eva-vault-nav-row:hover,
-.eva-vault-nav-file:hover {
-  background: color-mix(in srgb, var(--eva-c-foreground) 5%, transparent);
-}
-.eva-vault-nav-row[data-selected],
-.eva-vault-nav-file[data-selected] {
-  background: color-mix(in srgb, var(--eva-c-foreground) 8%, transparent);
   color: var(--eva-text);
 }
-.eva-vault-nav-name {
-  flex: 1;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.eva-vault-nav-state {
-  flex: none;
-  color: var(--eva-text-dim);
-}
-.eva-vault-nav-state[data-state='fail'] {
-  color: var(--eva-c-danger);
-}
-.eva-vault-nav-state[data-state='running'] {
-  color: var(--eva-c-warning);
-}
-.eva-vault-nav-reason {
-  padding: 0 calc(var(--mantine-spacing-xs) / 1.5) calc(var(--mantine-spacing-xs) / 3)
-    calc(var(--mantine-spacing-xs) * 1.9);
-  color: var(--eva-c-danger);
-  overflow-wrap: anywhere;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  overflow: hidden;
-}
-
-.eva-vault-view {
-  min-height: 0;
-  min-width: 0;
-}
-.eva-vault-crumb {
+.eva-vault-head {
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: calc(var(--mantine-spacing-xs) / 2.5);
-  padding: var(--mantine-spacing-sm) var(--mantine-spacing-lg) 0;
+  max-width: 760px;
+  padding: var(--mantine-spacing-md) var(--mantine-spacing-lg) var(--mantine-spacing-xs);
+}
+.eva-vault-key {
   color: var(--eva-text-dim);
+  font-family: var(--eva-font-mono);
   font-size: var(--eva-fz-label);
 }
-.eva-vault-crumb-link {
-  color: var(--eva-text-dim);
-  font-size: inherit;
-}
-.eva-vault-crumb-link:hover {
-  color: var(--eva-text);
+.eva-vault-title {
+  margin: 0;
+  font-size: var(--eva-fz-body);
+  font-weight: var(--eva-fw-medium);
+  line-height: 1.35;
 }
 .eva-vault-note {
   padding: var(--mantine-spacing-sm) var(--mantine-spacing-lg);
   color: var(--eva-text-dim);
   font-size: var(--eva-fz-label);
 }
-.eva-vault-nav .eva-vault-note {
-  padding: calc(var(--mantine-spacing-xs) / 2) calc(var(--mantine-spacing-xs) / 1.5);
+
+.eva-vault-stages {
+  max-width: 760px;
+  padding: 0 var(--mantine-spacing-lg) var(--mantine-spacing-xl);
+}
+.eva-vault-stages .mantine-Accordion-control {
+  padding-inline: 0;
+}
+.eva-vault-stages .mantine-Accordion-content {
+  padding: 0 0 var(--mantine-spacing-sm);
+}
+.eva-vault-stages .eva-vault-note,
+.eva-vault-stages .eva-vault-doc,
+.eva-vault-stages .eva-vault-image {
+  padding-inline: 0;
+}
+.eva-vault-stage-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--mantine-spacing-xs);
+  row-gap: calc(var(--mantine-spacing-xs) / 4);
+  min-width: 0;
+}
+.eva-vault-stage-name {
+  font-weight: var(--eva-fw-medium);
+}
+.eva-vault-stage-state {
+  color: var(--eva-text-dim);
+  font-size: var(--eva-fz-label);
+}
+.eva-vault-stage-state[data-state='pass'] {
+  color: var(--eva-c-success);
+}
+.eva-vault-stage-state[data-state='fail'] {
+  color: var(--eva-c-danger);
+}
+.eva-vault-stage-state[data-state='running'] {
+  color: var(--eva-c-warning);
+}
+.eva-vault-stage-reason {
+  flex-basis: 100%;
+  padding-left: calc(7px + var(--mantine-spacing-xs));
+  color: var(--eva-text-dim);
+  font-size: var(--eva-fz-label);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.eva-vault-file + .eva-vault-file {
+  margin-top: var(--mantine-spacing-sm);
+  padding-top: var(--mantine-spacing-sm);
+  border-top: 1px solid var(--eva-c-border);
+}
+.eva-vault-file-name {
+  color: var(--eva-text-dim);
+  font-family: var(--eva-font-mono);
+  font-size: var(--eva-fz-label);
+}
+.eva-vault-file-name:hover {
+  color: var(--eva-text);
+  text-decoration: underline;
 }
 
 /* A rendered file: the Files reading style's type (VaultMarkdown sets its --md-* scale). */
 .eva-vault-doc {
   --md-link: color-mix(in srgb, var(--mantine-primary-color-filled) 72%, var(--eva-c-foreground));
   max-width: 760px;
-  padding: var(--mantine-spacing-sm) var(--mantine-spacing-lg) var(--mantine-spacing-xl);
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-lg) var(--mantine-spacing-lg);
   overflow-wrap: anywhere;
 }
 .eva-vault-doc .eva-md {
@@ -336,50 +280,6 @@
 }
 .eva-vault-image img {
   max-width: 100%;
-}
-
-/* A stage's (or the proof's) overview. */
-.eva-vault-overview {
-  display: flex;
-  flex-direction: column;
-  gap: var(--mantine-spacing-sm);
-  padding: var(--mantine-spacing-md) var(--mantine-spacing-lg) var(--mantine-spacing-xl);
-}
-.eva-vault-overview .eva-vault-note {
-  padding: 0;
-}
-.eva-vault-overview-title {
-  margin: 0;
-  font-size: var(--eva-fz-body);
-  font-weight: var(--eva-fw-medium);
-}
-.eva-vault-verdict {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: calc(var(--mantine-spacing-xs) / 1.5);
-  color: var(--eva-text-dim);
-  font-size: var(--eva-fz-label);
-}
-.eva-vault-verdict[data-state='fail'] {
-  color: var(--eva-c-danger);
-}
-.eva-vault-verdict[data-state='pass'] {
-  color: var(--eva-c-success);
-}
-.eva-vault-reason {
-  flex-basis: 100%;
-  color: var(--eva-text);
-}
-.eva-vault-list {
-  display: flex;
-  flex-direction: column;
-  gap: calc(var(--mantine-spacing-xs) / 10);
-  font-size: var(--eva-fz-label);
-}
-.eva-vault-list .eva-vault-nav-file {
-  padding-left: calc(var(--mantine-spacing-xs) / 1.5);
-  color: var(--eva-text);
 }
 .eva-vault-grid {
   display: grid;

@@ -16,7 +16,6 @@ import { PageView } from '../pages/PageRouter'
 import { MainHeader } from '../shell/MainHeader'
 import { ExperimentArmPanel } from '../test-bench/ExperimentArmPanel'
 import { MeetingTab } from '../meetings/MeetingTab'
-import { VaultPanel } from '../vault/VaultPanel'
 import { mountedToolTabs, replacePageTab, tabVisible, useTiling } from './tiling-store'
 
 // The files editor (and Monaco behind it) loads the first time Files opens.
@@ -157,8 +156,6 @@ function TabContent({ tab, visible }: { tab: ToolTab; visible: boolean }) {
       return <MeetingTab key={toolTabId(tab)} id={tab.id} />
     case 'page':
       return <PageContent tab={tab} />
-    case 'vault':
-      return <VaultPanel key={tab.key} ticket={tab.key} />
     case 'browser':
       // The retired Browser panel, until the load turns it into page tabs (web-tabs.ts).
       return null

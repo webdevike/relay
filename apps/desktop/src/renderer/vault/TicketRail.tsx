@@ -1,18 +1,20 @@
 import { useMemo, useState } from 'react'
-import { UnstyledButton } from '@mantine/core'
+import { HoverCard, UnstyledButton } from '@mantine/core'
 import { IconTicket } from '@tabler/icons-react'
 import type { AgentCard, VaultSummary } from '@evaos/contract'
 import { startAgentsBoard, useAgentsBoard } from '../agents-board/agents-store'
 import { agentTitle } from '../eva/names-store'
 import { useMountEffect } from '../lib/use-mount-effect'
+import { openAddress } from '../navigation/open-link'
+import { openTargetOf } from '../navigation/open-target'
 import { EvaPopover } from '../overlay'
-import { openTab } from '../tiling/tiling-store'
 import { Tooltip } from '../ui/Tooltip'
 import { STAGE_LABEL, StageStrip } from './StageStrip'
+import { TicketChips } from './TicketChips'
 import { followSummaries, useVault } from './vault-store'
 import './vault.css'
 
-/** Cards the rail shows before "N more". */
+/** Tickets the rail shows before "N more". */
 export const RAIL_TICKETS = 5
 
 const TICKET_KEY = /^[A-Z][A-Z0-9]*-\d+$/
@@ -50,7 +52,11 @@ function FollowSummaries({ keys }: { keys: readonly string[] }) {
   return null
 }
 
-function TicketCard({
+/**
+ * One ticket in the rail: just its key. Hovering shows a preview (title, stage, stage strip, PR
+ * and Linear); a click opens its ledger in Files, where the ticket's overview shows.
+ */
+function TicketKey({
   card,
   summary,
   onOpened,
@@ -65,26 +71,38 @@ function TicketCard({
     summary !== null &&
     (summary.current !== null || summary.stages.some((s) => s.status !== 'none'))
   return (
-    <UnstyledButton
-      className="eva-vault-card"
-      data-testid={`ticket-card-${card.key}`}
-      aria-label={`Open ${card.key} ${card.title}`}
-      onClick={() => {
-        openTab({ kind: 'vault', key: card.key })
-        onOpened?.()
-      }}
-    >
-      <span className="eva-vault-card-head">
-        <span className="eva-vault-card-key">{card.key}</span>
-        {stage ? <span className="eva-vault-card-stage">{stage}</span> : null}
-      </span>
-      <span className="eva-vault-card-title">{card.title}</span>
-      {strip ? <StageStrip summary={summary} live={card.running} /> : null}
-    </UnstyledButton>
+    <HoverCard position="left-start" width={260} openDelay={350} closeDelay={120} withinPortal>
+      <HoverCard.Target>
+        <UnstyledButton
+          className="eva-vault-ticket"
+          data-testid={`ticket-key-${card.key}`}
+          aria-label={`Open ${card.key} in Files: ${card.title}`}
+          onClick={(e) => {
+            // No ledger read yet (or none): the ticket folder itself.
+            openAddress(
+              { kind: 'file', path: summary?.ledger ?? `work/ecard/${card.key}` },
+              openTargetOf(e),
+            )
+            onOpened?.()
+          }}
+        >
+          {card.key}
+        </UnstyledButton>
+      </HoverCard.Target>
+      <HoverCard.Dropdown className="eva-vault-preview" data-testid={`ticket-preview-${card.key}`}>
+        <div className="eva-vault-preview-head">
+          <span className="eva-vault-key">{card.key}</span>
+          {stage ? <span className="eva-vault-preview-stage">{stage}</span> : null}
+        </div>
+        <div className="eva-vault-preview-title">{card.title}</div>
+        {strip ? <StageStrip summary={summary} live={card.running} /> : null}
+        <TicketChips card={card} pr={summary?.pr ?? null} linear={summary?.linear ?? null} />
+      </HoverCard.Dropdown>
+    </HoverCard>
   )
 }
 
-/** The rail's Tickets section: one small card per ticket; a click opens its vault beside the chat. */
+/** The rail's Tickets section: one key per ticket; a click opens it in Files beside the chat. */
 export function TicketCards({
   cards,
   onOpened,
@@ -101,9 +119,9 @@ export function TicketCards({
     <section className="eva-vault-rail" aria-label="Tickets" data-testid="ticket-rail">
       <FollowSummaries key={keys.join(',')} keys={keys} />
       <div className="eva-pins-title">Tickets</div>
-      <div className="eva-vault-cards">
+      <div className="eva-vault-tickets">
         {shown.map((c) => (
-          <TicketCard key={c.id} card={c} summary={summaries[c.key] ?? null} onOpened={onOpened} />
+          <TicketKey key={c.id} card={c} summary={summaries[c.key] ?? null} onOpened={onOpened} />
         ))}
       </div>
       {more > 0 ? (
@@ -119,7 +137,7 @@ export function TicketCards({
   )
 }
 
-/** The chat header's ticket count: where the rail does not fit, it opens the same cards in a popover. */
+/** The chat header's ticket count: where the rail does not fit, it opens the same keys in a popover. */
 export function TicketsButton({ cards }: { cards: readonly AgentCard[] }) {
   const [open, setOpen] = useState(false)
   return (

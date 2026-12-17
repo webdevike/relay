@@ -126,33 +126,35 @@ function stageStates(
   }))
 }
 
-export function readSummary(root: string, key: string): VaultSummary | null {
-  const w = locate(root, key)
-  if (w === null) return null
+/** The summary's fields from a located ledger, and its `title:` for the vault. */
+function summaryOf(root: string, w: Where): VaultSummary & { title: string | null } {
   const fields = frontmatter(readText(w.ledger) ?? '')
+  const field = (name: string): string | null => fields.get(name)?.trim() || null
   return {
-    key,
+    key: w.key,
     layout: w.layout,
     current: currentStage(fields.get('stage')),
     stages: stageStates(w),
+    ledger: path.relative(root, w.ledger).split(path.sep).join('/'),
+    linear: field('linear'),
+    pr: field('pr'),
+    title: field('title')?.slice(0, 400) ?? null,
   }
+}
+
+export function readSummary(root: string, key: string): VaultSummary | null {
+  const w = locate(root, key)
+  if (w === null) return null
+  const { title: _, ...summary } = summaryOf(root, w)
+  return summary
 }
 
 export function readTicket(root: string, key: string): VaultTicket | null {
   const w = locate(root, key)
   if (w === null) return null
-  const fields = frontmatter(readText(w.ledger) ?? '')
-  const field = (name: string): string | null => fields.get(name)?.trim() || null
-  const rel = (p: string): string => path.relative(root, p).split(path.sep).join('/')
   return {
-    key,
-    layout: w.layout,
-    current: currentStage(fields.get('stage')),
-    title: field('title')?.slice(0, 400) ?? null,
-    dir: rel(w.dir),
-    ledger: rel(w.ledger),
-    linear: field('linear'),
-    pr: field('pr'),
+    ...summaryOf(root, w),
+    dir: path.relative(root, w.dir).split(path.sep).join('/'),
     stages: stageStates(w).map((s) => ({ ...s, files: folderFiles(root, path.join(w.dir, s.id)) })),
     proof: w.layout === 'ecard' ? folderFiles(root, path.join(w.dir, 'proof')) : [],
   }

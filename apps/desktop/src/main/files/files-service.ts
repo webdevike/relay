@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { FileContent, FileEntry, FileVersion, GitStatus, SearchResult } from '@evaos/contract'
+import { ECARD_DIR } from '@evaos/chat-core/ledgers'
 import type { Place } from '@evaos/chat-core/work'
 import { createPathQueue, withEvaFsWrite } from '@evaos/eva-core'
 import { CodedError } from '../chat/session-ops'
@@ -16,6 +17,9 @@ import {
 import { createGitStatusCache, type ChildEnv } from './files-git'
 import { allFiles, createSearch, type SearchQuery } from './files-search'
 import { createFilesWatch, type WatchTarget } from './files-watch'
+
+/** An eCard ticket folder under Eva's root (`work/ecard/ENG-n`). */
+const TICKET_DIR = new RegExp(`^${ECARD_DIR}/[A-Z][A-Z0-9]*-\\d+$`)
 
 /** Images up to this open as a picture; larger ones are too large. */
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024
@@ -127,6 +131,7 @@ export function createFilesService(deps: FilesServiceDeps): FilesService {
   const status = createGitStatusCache(deps.env)
   const searcher = createSearch(deps.env, deps.rgPath)
   const watcher = createFilesWatch(deps.emitChanged, { debounceMs: deps.watchDebounceMs })
+  const evaReal = fs.promises.realpath(deps.evaRoot).catch(() => null)
 
   const known = async (root: string): Promise<string> => {
     let real: string
@@ -183,7 +188,21 @@ export function createFilesService(deps: FilesServiceDeps): FilesService {
       const all = await Promise.all(
         dirents.filter((d) => d.name !== '.git').map((d) => entryOf(r, t.real, t.rel, d)),
       )
-      const entries = all.filter((e): e is FileEntry => e !== null)
+      let entries = all.filter((e): e is FileEntry => e !== null)
+      // A ticket folder lists its ledger, stages and proof; its git worktrees stay out of the tree.
+      if (TICKET_DIR.test(t.rel) && r === (await evaReal)) {
+        const repo = await Promise.all(
+          entries.map((e) =>
+            e.kind === 'dir'
+              ? fs.promises.access(path.join(t.real, e.name, '.git')).then(
+                  () => true,
+                  () => false,
+                )
+              : false,
+          ),
+        )
+        entries = entries.filter((_, i) => !repo[i])
+      }
       entries.sort((a, b) =>
         a.kind !== b.kind ? (a.kind === 'dir' ? -1 : 1) : byName.compare(a.name, b.name),
       )

@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
 // The ticket vault: one eCard ticket's folder (`work/ecard/ENG-n/`, Eva's ticket-paths.ts) read
-// for the chat rail's ticket cards and the vault tool tab: the ledger, the build flow's seven
+// for the chat rail's ticket keys and Files' ticket overview: the ledger, the build flow's seven
 // stages with their check verdicts and files, and the proof. The git worktrees inside the folder
 // are never listed. A ticket opened before the folders (`work/items/ENG-n.md`) has its ledger only.
 
@@ -52,6 +52,11 @@ export const VaultSummarySchema = z.object({
   current: VaultStageIdSchema.nullable(),
   /** Empty for a legacy ticket. */
   stages: z.array(StageStateSchema).max(7),
+  /** The ledger, from Eva's root (what the rail's ticket key opens in Files). */
+  ledger: z.string().max(4096),
+  /** The ledger's `linear:` and `pr:` URLs. */
+  linear: z.string().max(2048).nullable(),
+  pr: z.string().max(2048).nullable(),
 })
 export type VaultSummary = z.infer<typeof VaultSummarySchema>
 
@@ -65,11 +70,6 @@ export const VaultTicketSchema = VaultSummarySchema.extend({
   title: z.string().max(400).nullable(),
   /** The ticket folder (or, legacy, work/items), from Eva's root. */
   dir: z.string().max(4096),
-  /** The ledger, from Eva's root. */
-  ledger: z.string().max(4096),
-  /** The ledger's `linear:` and `pr:` URLs. */
-  linear: z.string().max(2048).nullable(),
-  pr: z.string().max(2048).nullable(),
   stages: z.array(VaultStageSchema).max(7),
   proof: z.array(VaultFileSchema).max(500),
 })
