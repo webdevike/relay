@@ -10,6 +10,7 @@ import {
 } from 'dockview-react'
 import { GAP } from '@evaos/shell-core'
 import { useBrowserHotkeys } from '../../browser/useBrowserHotkeys'
+import { followSlots } from '../../browser/useSlotSync'
 import { ChatRuntime } from '../../chat/ChatPane'
 import { useFilesHotkeys } from '../../files/files-hotkeys'
 import { useTerminalHotkeys } from '../../terminal/terminal-hotkeys'
@@ -39,7 +40,6 @@ const RELAY_THEME: DockviewTheme = {
 const COMPONENTS = { app: AppPanel, tool: ToolPanel }
 const TAB_COMPONENTS = { app: AppTab, tool: ToolTabView }
 const DRAG_OVERLAY = 'tab-drag'
-const SASH_OVERLAY = 'sash-drag'
 
 /**
  * The sash's two neighbors in its split, as dockview lays them out: the views (a pane, or a split
@@ -139,18 +139,19 @@ export function DockRoot() {
       window.addEventListener('dragend', end, true)
       window.addEventListener('drop', end, true)
     })
-    // A sash drag hides the browser's native view too (it would cover the panes as they move);
-    // a double-click shares the two sides evenly.
+    // A sash drag keeps the pages live: their views follow their slots every frame, so a page
+    // reflows as its pane resizes, as in a browser's split view. A double-click shares the two
+    // sides evenly.
     const sashAt = (t: EventTarget | null): HTMLElement | null =>
       t instanceof Element ? t.closest<HTMLElement>('.dv-sash') : null
     const onSashDown = (ev: PointerEvent): void => {
       const sash = sashAt(ev.target)
       if (!sash || ev.button !== 0) return
       const row = sash.closest('.dv-split-view-container')?.classList.contains('dv-horizontal')
-      addOverlay(SASH_OVERLAY, 'all')
+      const unfollow = followSlots()
       document.body.classList.add(row ? 'eva-resizing' : 'eva-resizing-rows')
       const end = (): void => {
-        removeOverlay(SASH_OVERLAY)
+        unfollow()
         document.body.classList.remove('eva-resizing', 'eva-resizing-rows')
         window.removeEventListener('pointerup', end, true)
         window.removeEventListener('pointercancel', end, true)

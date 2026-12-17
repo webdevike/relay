@@ -6,8 +6,9 @@ import { invoke } from '../ipc'
 
 /**
  * How an open overlay covers the native page views, which paint over the shell: by the rects of
- * what the shell draws (`drawn`: menus, popovers, modals, tooltips), or every page (`all`: drags,
- * where the pointer must not fall into a page).
+ * what the shell draws (`drawn`: menus, popovers, modals, tooltips), or every page (`all`: a tab
+ * drag's drop targets, the habit gate). Divider drags cover nothing: the live pages follow their
+ * slots (useSlotSync followSlots).
  */
 export type Cover = 'drawn' | 'all'
 

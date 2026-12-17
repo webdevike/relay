@@ -29,7 +29,8 @@ describe('Grip', () => {
     const grip = screen.getByTestId('grip-sidebar')
     fireEvent.pointerDown(grip, { clientX: 272, button: 0 })
     expect(document.body.style.userSelect).toBe('none')
-    expect(overlayStore.getState().ids.size).toBe(1)
+    // The pages stay live while the sidebar resizes: no overlay puts stills in their place.
+    expect(overlayStore.getState().ids.size).toBe(0)
     await act(async () => {
       fireEvent.pointerMove(window, { clientX: 332, buttons: 1 })
       await frame()
@@ -41,7 +42,6 @@ describe('Grip', () => {
     })
     expect(saves()).toEqual([['layout.save', { sidebarWidth: 332 }]])
     expect(document.body.style.userSelect).toBe('')
-    expect(overlayStore.getState().ids.size).toBe(0)
   })
 
   it('unmounting mid-drag commits the pending position and restores drag state', () => {
@@ -54,7 +54,6 @@ describe('Grip', () => {
     expect(document.body.classList.contains('eva-resizing')).toBe(false)
     expect(layoutStore.getState().sidebarWidth).toBe(350)
     expect(saves()).toEqual([['layout.save', { sidebarWidth: 350 }]])
-    expect(overlayStore.getState().ids.size).toBe(0)
   })
 
   it('tracks successive frames from the original grab without accumulating deltas', async () => {
@@ -99,7 +98,6 @@ describe('Grip', () => {
       expect(saves()).toEqual([['layout.save', { sidebarWidth: 330 }]])
       expect(document.body.style.userSelect).toBe('text')
       expect(document.body.classList.contains('eva-resizing')).toBe(false)
-      expect(overlayStore.getState().ids.size).toBe(0)
       fireEvent.pointerUp(window, { clientX: 400 })
       fireEvent.pointerMove(window, { clientX: 400, buttons: 1 })
       expect(saves()).toHaveLength(1)
@@ -115,7 +113,6 @@ describe('Grip', () => {
     fireEvent.pointerMove(window, { clientX: 400, buttons: 0 })
     expect(saves()).toEqual([['layout.save', { sidebarWidth: 310 }]])
     expect(document.body.classList.contains('eva-resizing')).toBe(false)
-    expect(overlayStore.getState().ids.size).toBe(0)
   })
 
   it('ignores another pointer moving or releasing while the grabbed pointer is active', () => {

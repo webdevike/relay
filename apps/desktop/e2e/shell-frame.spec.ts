@@ -170,11 +170,7 @@ test('Cmd+B and Cmd+Shift+B go through the router', async ({ app, shell }) => {
   expect(actions).toContain('toggle-panel')
 })
 
-test('grips and dividers drag, reset, occlude and keep unknown keys', async ({
-  app,
-  shell,
-  configDir,
-}) => {
+test('grips and dividers drag, reset and keep unknown keys', async ({ app, shell, configDir }) => {
   await size(app, shell, 1280)
   // Let the app write its first layout, then add an unknown key.
   const file = path.join(configDir, 'layout.json')
@@ -198,7 +194,7 @@ test('grips and dividers drag, reset, occlude and keep unknown keys', async ({
   await expect.poll(() => layoutFile(configDir)['sidebar_width']).toBe(272)
   expect((await box(shell, 'sidebar')).width).toBe(272)
 
-  // The sash between the app pane and the tool pane: the browser view hides while it moves.
+  // The sash between the app pane and the tool pane.
   // The panes first settle beside the narrower sidebar: the app pane moves left at once, and the
   // tool pane takes its share of the freed room a layout pass later, ending 8px from the edge.
   await expect.poll(async () => (await box(shell, 'pane-p1')).x).toBe(60 + 272)
@@ -225,15 +221,6 @@ test('grips and dividers drag, reset, occlude and keep unknown keys', async ({
   await shell.mouse.down()
   await shell.mouse.move(px - 40, py, { steps: 3 })
   await shell.mouse.move(px - 80, py, { steps: 3 })
-  await expect
-    .poll(() =>
-      app.evaluate(
-        () =>
-          (globalThis as unknown as G).__evaosTest.hooks.browser.host.activeView()?.getVisible() ??
-          false,
-      ),
-    )
-    .toBe(false)
   await shell.mouse.up()
   const want = Math.round(before.width + 80)
   await expect.poll(async () => Math.round((await box(shell, TOOL)).width)).toBe(want)

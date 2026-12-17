@@ -14,6 +14,8 @@ export interface PageSlot {
 export interface Slots {
   /** Puts page `tabId`'s view over `el` until the returned function takes it off screen. */
   add(tabId: string, el: HTMLElement): () => void
+  /** Measures the slots every frame until the returned function ends it (a divider drag). */
+  follow(): () => void
   dispose(): void
 }
 
@@ -58,10 +60,12 @@ export function createSlots(send: (slots: PageSlot[]) => void): Slots {
   let moving = 0
   let follow = 0
   let stopAt = 0
+  // Divider drags in progress: their panes move and resize every frame, some without resizing.
+  let held = 0
   const track = (): void => {
     flush()
     if (moving > 0 && performance.now() > stopAt) moving = 0
-    follow = moving > 0 ? requestAnimationFrame(track) : 0
+    follow = moving > 0 || held > 0 ? requestAnimationFrame(track) : 0
   }
   const isShellColumn = (e: Event): boolean =>
     e.target instanceof Element && e.target.matches('.eva-sidebar, .eva-tiling')
@@ -91,6 +95,17 @@ export function createSlots(send: (slots: PageSlot[]) => void): Slots {
         schedule()
       }
     },
+    follow() {
+      held += 1
+      if (!follow) follow = requestAnimationFrame(track)
+      let ended = false
+      return () => {
+        if (ended) return
+        ended = true
+        held -= 1
+        schedule()
+      }
+    },
     dispose() {
       ro.disconnect()
       window.removeEventListener('resize', schedule)
@@ -114,6 +129,34 @@ export function pageSlots(): readonly PageSlot[] {
   return current
 }
 
+/**
+ * While a divider drags, the live page views follow their slots every frame, the way a browser's
+ * split view reflows as it resizes (no still of the page scaled in its place). Call on pointer
+ * down; the returned function ends it on release.
+ */
+export function followSlots(): () => void {
+  return shared?.follow() ?? (() => {})
+}
+
+// One setSlots in flight at a time: rects measured meanwhile replace each other, and only the
+// latest goes when it lands, so a slow host never works through a backlog of stale rects.
+let sending = false
+let queued: PageSlot[] | null = null
+function sendSlots(slots: PageSlot[]): void {
+  current = slots
+  if (sending) {
+    queued = slots
+    return
+  }
+  sending = true
+  void invoke('browser.setSlots', { slots }).finally(() => {
+    sending = false
+    const next = queued
+    queued = null
+    if (next) sendSlots(next)
+  })
+}
+
 /** While `visible`, page `tabId`'s view sits over the element `ref` holds; else it parks. */
 export function useWebSlot(
   ref: RefObject<HTMLElement | null>,
@@ -123,10 +166,7 @@ export function useWebSlot(
   useEffect(() => {
     const el = ref.current
     if (!el || !visible) return
-    shared ??= createSlots((slots) => {
-      current = slots
-      void invoke('browser.setSlots', { slots })
-    })
+    shared ??= createSlots(sendSlots)
     return shared.add(tabId, el)
   }, [ref, tabId, visible])
 }

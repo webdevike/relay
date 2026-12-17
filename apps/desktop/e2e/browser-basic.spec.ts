@@ -88,7 +88,7 @@ test('a web page: navigate, history, bounds, overlay, hardening, errors', async 
     .toBe(url)
 
   // Window resize and a drag of the sash between the chat and the page's pane keep the view
-  // glued to the slot.
+  // glued to the slot, mid-drag too: the live page follows its pane (no still in its place).
   await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]!.setSize(1100, 760))
   await frames(shell)
   maxDelta = Math.max(maxDelta, await expectViewOnSlot(app, shell, id))
@@ -102,6 +102,9 @@ test('a web page: navigate, history, bounds, overlay, hardening, errors', async 
   await shell.mouse.move(cx, cy)
   await shell.mouse.down()
   await shell.mouse.move(cx - 60, cy, { steps: 4 })
+  await frames(shell)
+  maxDelta = Math.max(maxDelta, await expectViewOnSlot(app, shell, id))
+  expect((await viewOf(app, id))?.visible).toBe(true)
   await shell.mouse.move(cx - 120, cy, { steps: 4 })
   await shell.mouse.up()
   await frames(shell)

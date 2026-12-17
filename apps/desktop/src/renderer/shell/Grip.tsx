@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { SIDEBAR_MAX, SIDEBAR_MIN } from '@evaos/shell-core'
-import { useOccludeBrowser } from '../overlay/overlay-store'
+import { followSlots } from '../browser/useSlotSync'
 import {
   commitSidebarWidth,
   previewSidebarWidth,
@@ -18,8 +18,6 @@ export function Grip() {
   widthRef.current = width
   const [dragging, setDragging] = useState(false)
   const finishDrag = useRef<((updateState?: boolean) => void) | null>(null)
-  useOccludeBrowser(dragging, 'all')
-
   useEffect(() => () => finishDrag.current?.(false), [])
 
   return (
@@ -42,6 +40,8 @@ export function Grip() {
         const startX = e.clientX
         const startWidth = widthRef.current
         const previousUserSelect = document.body.style.userSelect
+        // Pages beside the tiling stay live and reflow as the sidebar resizes.
+        const unfollow = followSlots()
         let frame = 0
         let pending: number | null = null
         const flush = (): void => {
@@ -67,6 +67,7 @@ export function Grip() {
           if (target.hasPointerCapture?.(pointerId)) target.releasePointerCapture(pointerId)
           document.body.style.userSelect = previousUserSelect
           document.body.classList.remove('eva-resizing')
+          unfollow()
           commitSidebarWidth()
           if (updateState) setDragging(false)
         }
