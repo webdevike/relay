@@ -194,9 +194,11 @@
 .eva-vault-stages .eva-vault-image {
   padding-inline: 0;
 }
+/* Dot, name, state; a fail's reason on its own row under the name (grid column 2 onward). */
 .eva-vault-stage-head {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: auto auto auto minmax(0, 1fr);
+  justify-content: start;
   align-items: center;
   column-gap: var(--mantine-spacing-xs);
   row-gap: calc(var(--mantine-spacing-xs) / 4);
@@ -219,8 +221,7 @@
   color: var(--eva-c-warning);
 }
 .eva-vault-stage-reason {
-  flex-basis: 100%;
-  padding-left: calc(7px + var(--mantine-spacing-xs));
+  grid-column: 2 / -1;
   color: var(--eva-text-dim);
   font-size: var(--eva-fz-label);
   overflow-wrap: anywhere;

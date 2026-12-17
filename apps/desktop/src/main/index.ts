@@ -55,6 +55,8 @@ import { registerUpdate } from './update'
 import { registerContext } from './context-popover'
 import { registerAgentsBoard } from './agents-board'
 import { registerVault } from './vault'
+import { createHostVault } from './vault/host'
+import { vaultMedia } from './vault/host-files'
 import { createLinearStates, hostBatch, localBatch } from './agents-board/linear-states'
 import { createPackagedUpdater, type PackagedUpdater } from './update/packaged'
 import { assistExecutable, startAssist } from './assist'
@@ -225,6 +227,10 @@ function bootstrap(): void {
       // A thin client (remote mode) has no gh login or Linear key: the Mini's Relay Host reads
       // GitHub, Linear and the rest of Reviews for it.
       const host = ctx.env.relayRemote ? createHostReviews(chat.frames) : null
+      // Ticket folders, ledgers and the assistants' state files: the Mini's Relay Host reads them
+      // for a thin client (vault/host.ts).
+      const vault = ctx.env.relayRemote ? createHostVault(chat.frames) : null
+      if (vault) ctx.onBeforeQuit(async () => vault.close())
       // One PR cache for the context popover and the Artifacts status reader.
       const prs = createPrSource(ctx, host ? hostPrFacts(host) : localPrFacts(ctx, run))
       const linear = linearReader(
@@ -243,9 +249,10 @@ function bootstrap(): void {
               ? hostBatch(linear)
               : localBatch(() => apiKey(ctx.env.evaRoot, ctx.env.configDir)),
         ),
+        vault,
       )
       // The ticket vault: the chat rail's ticket keys and Files' ticket overview.
-      registerVault(ctx)
+      registerVault(ctx, vault)
       // Linear and PR status polling is Isaac's eCard workflow; a starter home never starts it.
       if (ctx.env.profile === 'eva') {
         const stopStatuses = startStatusReader({
@@ -258,7 +265,11 @@ function bootstrap(): void {
       }
       registerMediaIpc(
         ctx,
-        registerWidgetMedia(ctx, () => chat.canvas.canvasOrigin()),
+        registerWidgetMedia(
+          ctx,
+          () => chat.canvas.canvasOrigin(),
+          vault ? vaultMedia(vault, join(ctx.env.configDir, 'vault-media')) : undefined,
+        ),
       )
       registerWidgetFrames()
       const evaWatch = startEvaWatch(ctx)
@@ -302,7 +313,7 @@ function bootstrap(): void {
         () => chat.canvas.canvasOrigin(),
         (root, rel) => files?.hostPathOf(root, rel) ?? null,
       )
-      const filesIpc = registerFilesIpc(ctx, chat, presence.noteSave)
+      const filesIpc = registerFilesIpc(ctx, chat, presence.noteSave, vault)
       files = filesIpc
       registerTerminalIpc(ctx, chat)
       const browser = registerBrowser(ctx)

@@ -37,7 +37,11 @@ export function registerWidgetSchemes(): void {
  * without one use `<configDir>/relay` so a test never touches it. Answers the deps it serves
  * with, so saving and copying media (media/media-ipc.ts) resolve a src exactly as it was shown.
  */
-export function registerWidgetMedia(ctx: MainContext, hostOrigin?: () => string | null): MediaDeps {
+export function registerWidgetMedia(
+  ctx: MainContext,
+  hostOrigin?: () => string | null,
+  hostFile?: MediaDeps['hostFile'],
+): MediaDeps {
   const relayDir =
     ctx.env.relayDir ??
     (ctx.env.live
@@ -49,6 +53,7 @@ export function registerWidgetMedia(ctx: MainContext, hostOrigin?: () => string 
     home: os.homedir(),
     reviewsDir: path.join(ctx.env.configDir, REVIEWS_MEDIA_DIR),
     ...(hostOrigin === undefined ? {} : { hostOrigin }),
+    ...(hostFile === undefined ? {} : { hostFile }),
   }
   protocol.handle(MEDIA_SCHEME, (request) => handleMediaRequest(request, deps))
   return deps

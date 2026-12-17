@@ -75,7 +75,18 @@ export const VaultTicketSchema = VaultSummarySchema.extend({
 })
 export type VaultTicket = z.infer<typeof VaultTicketSchema>
 
+/**
+ * On a thin client the ticket folders are the Mini's: Files shows them under this virtual root
+ * (Eva-relative paths below it, `work/ecard/ENG-n/...`), read through the Mini's Relay Host.
+ */
+export const VAULT_HOST_ROOT = '/relay-host-eva'
+
 export const vaultInvoke = {
+  /** The Files root the vault's Eva-relative paths are under: Eva's root, or VAULT_HOST_ROOT on a thin client. */
+  'vault.root': {
+    input: z.object({}).strict(),
+    output: z.object({ root: z.string() }),
+  },
   /** Each ticket's stage strip; keys with no ledger are left out. */
   'vault.summaries': {
     input: z.object({ keys: z.array(VaultKeySchema).max(100) }).strict(),

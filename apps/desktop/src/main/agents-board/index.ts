@@ -2,7 +2,9 @@
 // auto-work state and registered sessions, the host's activity list, PR facts and the host's
 // synced Linear tickets (or, without them, local Linear states), and derive.ts places the cards.
 // Slow facts come from background caches; a change in any source pushes `agents.changed` so an
-// open board refreshes.
+// open board refreshes. On a thin client the ledgers and the assistants' files are the Mini's: the
+// board reads a copy kept through the host (vault/board-mirror.ts) and its ledger links open them
+// in Files under VAULT_HOST_ROOT.
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
@@ -10,7 +12,12 @@ import { watchTrees, type TreeWatch } from '../tree-watch'
 import { z } from 'zod'
 import type { ActivityItem } from '@evaos/chat-core/activity'
 import { sessionId } from '@evaos/chat-core/session-id'
-import type { AgentBoard, Assistant, TicketsFallback } from '@evaos/contract'
+import {
+  VAULT_HOST_ROOT,
+  type AgentBoard,
+  type Assistant,
+  type TicketsFallback,
+} from '@evaos/contract'
 import { TICKETS_FEATURE, TICKETS_WRITES_FEATURE } from '@relay/protocol'
 import type { ChatHandles } from '../chat'
 import type { MainContext } from '../context'
@@ -42,6 +49,8 @@ import {
 } from './derive'
 import type { LinearStates } from './linear-states'
 import { agentHandled } from './agent-handled'
+import type { HostVault } from '../vault/host'
+import { startBoardMirror } from '../vault/board-mirror'
 
 /** File and source bursts become one `agents.changed`. */
 const CHANGED_DEBOUNCE_MS = 400
@@ -244,8 +253,9 @@ export function registerAgentsBoard(
   >,
   prs: PrSource,
   linear: LinearStates,
+  vault: HostVault | null,
 ): void {
-  const evaRoot = ctx.env.evaRoot
+  const evaRoot = vault ? path.join(ctx.env.configDir, 'host-eva') : ctx.env.evaRoot
   const clock = clockFor(ctx)
   const hostDir = prs.allowed
     ? (ctx.env.relayDir ?? relayConfigDir(process.env, os.homedir()))
@@ -265,9 +275,15 @@ export function registerAgentsBoard(
   }
 
   // Ledgers and the assistants' state files: watched once the board was first asked for. eCard
-  // ticket folders also hold worktrees and proof, so only their ledgers count there.
+  // ticket folders also hold worktrees and proof, so only their ledgers count there. A thin
+  // client's copy says itself when it changed.
   let files: TreeWatch[] | null = null
+  let mirror: { close(): void } | null = null
   const watchFiles = (): void => {
+    if (vault) {
+      mirror ??= startBoardMirror(vault, evaRoot, changed)
+      return
+    }
     const ecard = path.join(evaRoot, ECARD_DIR)
     files ??= [
       watchTrees([path.join(evaRoot, ITEMS_DIR), path.join(evaRoot, 'work/eva/agents')], changed, {
@@ -317,7 +333,14 @@ export function registerAgentsBoard(
       if (!seen || rank(run) > rank(seen)) runs.set(run.id, run)
     }
 
-    const all = items.all()
+    // The copy's ledgers are the Mini's: they open from its vault, and their worktrees are not here.
+    const all = vault
+      ? items.all().map((i) => ({
+          ...i,
+          file: VAULT_HOST_ROOT + i.file.slice(evaRoot.length),
+          worktree: null,
+        }))
+      : items.all()
     const notes = agents.map((a) => ({
       id: a.id,
       scope: a.scope,
@@ -371,5 +394,6 @@ export function registerAgentsBoard(
     for (const off of offs) off()
     clearTimeout(timer)
     for (const f of files ?? []) f.close()
+    mirror?.close()
   })
 }

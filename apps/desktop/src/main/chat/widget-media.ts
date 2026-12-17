@@ -23,6 +23,11 @@ export interface MediaDeps {
    * snapshots live only on the host that recorded the call.
    */
   hostOrigin?(): string | null
+  /**
+   * A file the connected host serves by path (on a thin client, the Mini's ticket folders under
+   * VAULT_HOST_ROOT): a local copy of it, or null for any other src.
+   */
+  hostFile?(src: string): Promise<string> | null
   home: string
   /** Reviews' downloaded images (`<config>/reviews-media`), served as `/reviews/media/<file>`. */
   reviewsDir?: string
@@ -186,6 +191,8 @@ export async function resolveMedia(src: string, deps: MediaDeps): Promise<string
     if (!fs.existsSync(file)) throw new MediaError(404, `Not found: ${src}`)
     return file
   }
+  const hosted = deps.hostFile?.(src) ?? null
+  if (hosted !== null) return hosted
   const local = localMedia(src, deps)
   try {
     if (fs.statSync(local).isFile()) return local

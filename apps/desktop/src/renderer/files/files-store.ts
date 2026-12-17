@@ -9,14 +9,15 @@ import {
   type Parse,
 } from '../ui-prefs'
 import { createStore } from 'zustand/vanilla'
-import type {
-  FileContent,
-  FileEntry,
-  FileVersion,
-  GitStatus,
-  PresenceEdit,
-  PresenceRange,
-  SearchResult,
+import {
+  VAULT_HOST_ROOT,
+  type FileContent,
+  type FileEntry,
+  type FileVersion,
+  type GitStatus,
+  type PresenceEdit,
+  type PresenceRange,
+  type SearchResult,
 } from '@evaos/contract'
 import { registerDirty } from '../dirty/dirty-store'
 import { invoke, on } from '../ipc'
@@ -175,8 +176,9 @@ let rootSeq = 0
 /** The chat whose Files panel shows the Eva root instead of its worktree (`showPath`). */
 let evaRootFor: string | null | undefined
 /**
- * The chat whose Files panel shows an assistant's instruction files (`openAgentFiles`): its root
- * is the Eva root, or on a thin client the Mini's virtual root, instead of the chat's worktree.
+ * The chat whose Files panel shows an assistant's instruction files (`openAgentFiles`), or on a
+ * thin client the Mini's ticket folders (`showPath` under VAULT_HOST_ROOT): its root is the Eva
+ * root, or the Mini's virtual root, instead of the chat's worktree.
  */
 let agentRootFor: { file: string | null; root: string; name: string } | undefined
 
@@ -301,7 +303,8 @@ async function locate(
 ): Promise<ShownPath & { evaRoot: string }> {
   const eva = await invoke('files.root', { file: null })
   if (!eva.ok) throw Object.assign(new Error(eva.error.message), { code: eva.error.code })
-  const evaRoot = eva.value.root
+  // The Mini's ticket folders on a thin client (the rail's ticket keys, the board's ledgers).
+  const evaRoot = within(VAULT_HOST_ROOT, target) ? VAULT_HOST_ROOT : eva.value.root
   const abs = (target.startsWith('/') ? target : `${evaRoot}/${target}`)
     .replace(/\/+$/, '')
     .replace(/\/\.(?=\/|$)/g, '')
@@ -337,8 +340,9 @@ export async function showPath(
   opts: { line?: number; column?: number; endLine?: number } = {},
 ): Promise<ShownPath> {
   const { root, path: rel, kind, evaRoot } = await locate(target, chatFile)
-  evaRootFor = root === evaRoot && chatFile !== null ? chatFile : undefined
-  agentRootFor = undefined
+  const hosted = root === VAULT_HOST_ROOT
+  evaRootFor = !hosted && root === evaRoot && chatFile !== null ? chatFile : undefined
+  agentRootFor = hosted ? { file: chatFile, root, name: 'Tickets on the Mini' } : undefined
   await followChat(chatFile)
   // The tree's autoReveal effect runs for the new root first; reveal after it. (The renderer's
   // lib is ES2023, without Promise.withResolvers.)

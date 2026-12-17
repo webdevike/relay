@@ -5,15 +5,16 @@ import { invoke, on } from '../ipc'
 
 /**
  * The ticket vault's reads: stage strips for the rail's ticket keys, whole tickets for Files'
- * ticket overviews and the stage files they show (through `files.read` on the Eva root). Each is
- * loaded while something follows it and again when main says its ticket changed (`vault.changed`).
+ * ticket overviews and the stage files they show (through `files.read` on the vault's root: Eva's,
+ * or on a thin client the Mini's behind VAULT_HOST_ROOT). Each is loaded while something follows
+ * it and again when main says its ticket changed (`vault.changed`).
  */
 export interface VaultState {
   summaries: Record<string, VaultSummary>
   tickets: Record<string, VaultTicket | { error: string }>
   /** By Eva-relative path. */
   files: Record<string, FileContent | { kind: 'error'; message: string }>
-  /** Eva's root as Files serves it (`files.root`), for absolute paths (images). */
+  /** The Files root of the vault's Eva-relative paths (`vault.root`), for images and the rail's links. */
   root: string | null
 }
 
@@ -53,9 +54,9 @@ async function loadTicket(key: string): Promise<void> {
 
 let rootAsk: Promise<string | null> | null = null
 
-/** Eva's root, asked of Files once (it then serves `files.read` on it). */
+/** The vault's root, asked of main once (Files then serves `files.read` on it). */
 function evaRoot(): Promise<string | null> {
-  rootAsk ??= invoke('files.root', { file: null }).then((r) => {
+  rootAsk ??= invoke('vault.root', {}).then((r) => {
     const root = r.ok ? r.value.root : null
     if (root === null) rootAsk = null
     else vaultStore.setState({ root })
@@ -104,6 +105,7 @@ function follow(follows: Map<string, number>, key: string): () => void {
 export function followSummaries(keys: readonly string[]): () => void {
   const stops = keys.map((k) => follow(summaryFollows, k))
   void loadSummaries([...keys])
+  void evaRoot()
   return () => {
     for (const stop of stops) stop()
   }

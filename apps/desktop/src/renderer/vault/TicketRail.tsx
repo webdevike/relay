@@ -70,6 +70,9 @@ function TicketKey({
   const strip =
     summary !== null &&
     (summary.current !== null || summary.stages.some((s) => s.status !== 'none'))
+  // Under the vault's root: on a thin client the Mini's, which Files reads through the host.
+  const root = useVault((s) => s.root)
+  const ledger = summary?.ledger ?? `work/ecard/${card.key}`
   return (
     <HoverCard position="left-start" width={260} openDelay={350} closeDelay={120} withinPortal>
       <HoverCard.Target>
@@ -80,7 +83,7 @@ function TicketKey({
           onClick={(e) => {
             // No ledger read yet (or none): the ticket folder itself.
             openAddress(
-              { kind: 'file', path: summary?.ledger ?? `work/ecard/${card.key}` },
+              { kind: 'file', path: root === null ? ledger : `${root}/${ledger}` },
               openTargetOf(e),
             )
             onOpened?.()
