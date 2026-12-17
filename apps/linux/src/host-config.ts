@@ -5,7 +5,9 @@
 //   { "agentHome": "/Users/jane/Relay", "name": "Jane's Mac Studio", "port": 7817,
 //     "human": "Jane",                       // optional; else the owner in `name`, else the macOS full name
 //     "voice": { "provider": "gpt-live",     // the engine calls run on; $RELAY_VOICE_PROVIDER overrides
-//                "billing": "subscription" }, // GPT-Live on the ChatGPT plan (default) or "api" (the OpenAI key); $RELAY_VOICE_BILLING overrides
+//                "billing": "subscription", // GPT-Live on the ChatGPT plan (default) or "api" (the OpenAI key); $RELAY_VOICE_BILLING overrides
+//                "codexLogins": { "astra": { "home": "~/.codex-work", "workDomain": "ecardsystems.com" } } },
+//                                           // an assistant's own Codex login for plan calls; the rest use ~/.codex
 //     "features": { "reviews": false, "voiceLocal": false, "catchup": false, "studio": false },
 //     "releases": { "day": "wednesday", "regression": "tuesday" } }   // the Board Timeline's release cadence
 
@@ -28,6 +30,20 @@ export const VoiceBilling = z.enum(["subscription", "api"]);
 export type VoiceBilling = z.infer<typeof VoiceBilling>;
 export const DEFAULT_VOICE_BILLING: VoiceBilling = "subscription";
 
+/**
+ * One assistant's own Codex login for GPT-Live on a ChatGPT plan (`voice.codexLogins.<agent>`):
+ * its `CODEX_HOME`, and for a work login the email domain the account must have (a workspace plan
+ * is allowed only there). Assistants without one use the Codex CLI's default login, personal plans only.
+ */
+const CodexLoginFile = z.object({ home: z.string().min(1), workDomain: z.string().min(1).optional() });
+export interface CodexLogin {
+  /** CODEX_HOME, `~` expanded. */
+  readonly home: string;
+  /** `home` as host.json writes it, for messages. */
+  readonly shown: string;
+  readonly workDomain?: string | undefined;
+}
+
 /** A weekday by name, as host.json writes it. */
 export const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"] as const;
 export type WeekdayName = (typeof WEEKDAYS)[number];
@@ -40,7 +56,9 @@ const HostConfigFile = z.object({
   features: z.record(z.string(), z.unknown()).optional(),
   /** eCard's release cadence for the Board Timeline (tickets/releases.ts; default Wednesday, regression Tuesday). */
   releases: z.object({ day: z.enum(WEEKDAYS).optional(), regression: z.enum(WEEKDAYS).optional() }).optional(),
-  voice: z.object({ provider: ProviderId.optional(), billing: VoiceBilling.optional() }).optional(),
+  voice: z
+    .object({ provider: ProviderId.optional(), billing: VoiceBilling.optional(), codexLogins: z.record(z.string(), CodexLoginFile).optional() })
+    .optional(),
   /** Timing of "call me when it's done" requests (`callme/service.ts` DEFAULT_CALL_ME_TIMING fills what is absent). */
   callMe: z
     .object({
@@ -59,7 +77,11 @@ export interface HostConfig {
   /** Only the explicit booleans of `features`. */
   readonly features: Readonly<Record<string, boolean>>;
   readonly releases?: { readonly day?: WeekdayName | undefined; readonly regression?: WeekdayName | undefined };
-  readonly voice?: { readonly provider?: ProviderId | undefined; readonly billing?: VoiceBilling | undefined };
+  readonly voice?: {
+    readonly provider?: ProviderId | undefined;
+    readonly billing?: VoiceBilling | undefined;
+    readonly codexLogins?: Readonly<Record<string, z.infer<typeof CodexLoginFile>>> | undefined;
+  };
   readonly callMe?: { readonly ringMs?: number | undefined; readonly maxWaitMs?: number | undefined; readonly pollMs?: number | undefined };
 }
 
@@ -132,6 +154,14 @@ export function voiceBilling(config: HostConfig | null, env: Readonly<Record<str
     return parsed.data;
   }
   return config?.voice?.billing ?? DEFAULT_VOICE_BILLING;
+}
+
+/** Assistant `agent`'s own Codex login (host.json `voice.codexLogins`); null: the Codex CLI's default login. */
+export function codexLogin(config: HostConfig | null, agent: string): CodexLogin | null {
+  const logins = config?.voice?.codexLogins;
+  const login = logins !== undefined && Object.hasOwn(logins, agent) ? logins[agent] : undefined;
+  if (login === undefined) return null;
+  return { home: expandHome(login.home), shown: login.home, ...(login.workDomain === undefined ? {} : { workDomain: login.workDomain.replace(/^@/, "").toLowerCase() }) };
 }
 
 /** The parsed host.json; null when absent. Throws a readable error when it exists but is invalid. */

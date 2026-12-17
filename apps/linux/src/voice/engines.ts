@@ -9,7 +9,7 @@ import { Context, Effect, Layer } from "effect";
 import type { AgentProviderChange } from "../seams";
 import type { CallDeps } from "../call/call";
 import { deepgramLayer } from "../call/deepgramCall";
-import { type HostConfig, type ProviderId, type VoiceBilling, DEFAULT_PROVIDER, voiceBilling } from "../host-config";
+import { type CodexLogin, type HostConfig, type ProviderId, type VoiceBilling, DEFAULT_PROVIDER, codexLogin, voiceBilling } from "../host-config";
 import { CodexLive } from "../live/codex";
 import { type LiveApi, OpenAiLive, openAiKey } from "../live/openai";
 
@@ -79,15 +79,34 @@ export function engineLayer(engine: VoiceEngine): Layer.Layer<VoiceEngines> {
 /**
  * GPT-Live, on the billing lane host.json names when each call starts (`voiceBilling`; an unknown
  * `$RELAY_VOICE_BILLING` stops the host at start): the ChatGPT plan through Codex, or the API key.
+ * On the plan, the calling assistant's own Codex login (`voice.codexLogins`) when it has one, else
+ * the default login; never the other.
  */
 export function gptLiveLayer(env: EngineEnv): Layer.Layer<VoiceEngines> {
   voiceBilling(null, env.env); // throws on an unknown $RELAY_VOICE_BILLING
   const key = openAiKey(env.agentHome, env.env);
-  const lanes: Readonly<Record<VoiceBilling, WebrtcSidebandEngine>> = {
-    subscription: { id: "gpt-live", transport: "webrtc-sideband", billing: "subscription", api: new CodexLive({ env: env.env, log: env.log ?? (() => undefined) }) },
-    api: { id: "gpt-live", transport: "webrtc-sideband", billing: "api", api: key === null ? null : new OpenAiLive(key) },
+  const log = env.log ?? (() => undefined);
+  const api: WebrtcSidebandEngine = { id: "gpt-live", transport: "webrtc-sideband", billing: "api", api: key === null ? null : new OpenAiLive(key) };
+  /** One plan lane per Codex login ("" = the default), so a call's attach finds the login that created it. */
+  const plans = new Map<string, WebrtcSidebandEngine>();
+  const plan = (login: CodexLogin | null): WebrtcSidebandEngine => {
+    const id = login === null ? "" : `${login.home}\n${login.workDomain ?? ""}`;
+    let lane = plans.get(id);
+    if (lane === undefined) {
+      lane = { id: "gpt-live", transport: "webrtc-sideband", billing: "subscription", api: new CodexLive({ env: env.env, log, ...(login === null ? {} : { login }) }) };
+      plans.set(id, lane);
+    }
+    return lane;
   };
-  return Layer.succeed(VoiceEngines, VoiceEngines.of({ select: () => lanes[voiceBilling(env.config?.() ?? null, env.env)] }));
+  return Layer.succeed(
+    VoiceEngines,
+    VoiceEngines.of({
+      select: (agent) => {
+        const config = env.config?.() ?? null;
+        return voiceBilling(config, env.env) === "api" ? api : plan(codexLogin(config, agent));
+      },
+    }),
+  );
 }
 
 /** Total over `ProviderId`: a provider without an entry is a type error. */

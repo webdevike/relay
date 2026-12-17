@@ -533,9 +533,16 @@ every `live.start`, so switching needs no restart:
   account (masked) and the plan's Codex usage at the start and end of the call. GPT-Live v3 (Codex's default
   model) gets the same instructions and brief; delegations arrive as `handoff_request` and the Codex turn each
   one starts is interrupted at once, because the thread answers; replies go back with
-  `thread/realtime/appendSpeech`. This lane has no quiet channel, so the progress and clock notes are not
+  `thread/realtime/appendSpeech`. An assistant can have its own Codex login: host.json
+  `"voice": { "codexLogins": { "astra": { "home": "~/.codex-work", "workDomain": "ecardsystems.com" } } }`
+  runs Astra's calls with `CODEX_HOME=~/.codex-work` (read again at every call). A login with `workDomain` is a
+  work login: it must be signed in with an `@<workDomain>` email, on any plan (a workspace plan only there);
+  without it the personal rule applies. Everyone else keeps the default login. A missing home, a signed-out
+  one or the wrong account ends the call with the reason and the sign-in command
+  (`mkdir -p ~/.codex-work && CODEX_HOME=~/.codex-work codex login --device-auth`); it never tries the other
+  login or the API key. This lane has no quiet channel, so the progress and clock notes are not
   sent. The voice is the account's ChatGPT voice setting (`$RELAY_LIVE_VOICE` does not apply). When the call
-  cannot go live (Codex missing or signed out, a workspace account, a refused session) `live.state` `ended`
+  cannot go live (Codex missing or signed out, the wrong account, a refused session) `live.state` `ended`
   carries the reason and no `fallback`; the phone's own fallback to the local `call.*` call then opens by
   saying why (`LiveService.takeFailure`). It never switches to the API key.
 - `api`: the OpenAI key, `$OPENAI_API_KEY`, else `OPENAI_API_KEY=` in `<agent-home>/secrets/openai.env`;

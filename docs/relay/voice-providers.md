@@ -20,13 +20,13 @@ An unknown id stops the host at start with the list of known ids. There is no mi
 | Environment (wins over `host.json`) | `RELAY_VOICE_BILLING=api`; an unknown value stops the host at start |
 | Neither | `subscription` |
 
-`subscription` runs the call on the owner's ChatGPT plan through one `codex app-server` child per call (`live/codex.ts`, the Codex CLI's own login, API-key variables removed, the token never read; a workspace account is refused). `api` runs it on the OpenAI key. Neither lane falls back to the other: a plan call that cannot go live ends with its reason and no `fallback`, and the phone's local fallback call opens by saying why. Details: `apps/linux/README.md` § Live calls.
+`subscription` runs the call on the owner's ChatGPT plan through one `codex app-server` child per call (`live/codex.ts`, the Codex CLI's own login, API-key variables removed, the token never read; a workspace account is refused). An assistant with its own login in `host.json` (`"voice": { "codexLogins": { "astra": { "home": "~/.codex-work", "workDomain": "ecardsystems.com" } } }`) runs on that `CODEX_HOME` instead; a `workDomain` login must be signed in with that domain's email and may be a workspace plan, and a mismatch ends the call with the reason (never the other login). `api` runs it on the OpenAI key. Neither lane falls back to the other: a plan call that cannot go live ends with its reason and no `fallback`, and the phone's local fallback call opens by saying why. Details: `apps/linux/README.md` § Live calls.
 
 ## Keys (host only)
 
 | Provider | Key | Where the host looks |
 |---|---|---|
-| GPT-Live, `subscription` | ChatGPT plan | the Codex CLI's login (`codex login`); `$RELAY_CODEX_BIN`, else `codex` on PATH, else the newest fnm node version's |
+| GPT-Live, `subscription` | ChatGPT plan | the Codex CLI's login (`codex login`), or the assistant's own `CODEX_HOME` (`CODEX_HOME=<home> codex login --device-auth`); `$RELAY_CODEX_BIN`, else `codex` on PATH, else the newest fnm node version's |
 | GPT-Live, `api` | OpenAI | `$OPENAI_API_KEY`, else `<agent home>/secrets/openai.env` |
 | Deepgram | Deepgram | `$DEEPGRAM_API_KEY`, else `<agent home>/secrets/deepgram.env` (`DEEPGRAM_API_KEY=...`) |
 
