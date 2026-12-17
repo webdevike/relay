@@ -59,6 +59,7 @@ import {
 import { PinsScope, usePinsFor } from '../pins/pins-scope'
 import { PinsButton, PinsRail, useRailFits } from '../pins/PinsRail'
 import { PinHoverLayer } from '../pins/PinHoverLayer'
+import { FollowBoard, TicketCards, TicketsButton, useAssistantTickets } from '../vault/TicketRail'
 import type { OpenAsk } from '@evaos/contract'
 import type { ChatMessage } from '@evaos/chat-core/message'
 import { untagged } from '@evaos/chat-core/session'
@@ -341,6 +342,7 @@ export function ChatView({
   const sectionRef = useRef<HTMLElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
   const railOk = useRailFits(sectionRef)
+  const tickets = useAssistantTickets(agent)
   const pins = usePinsFor(paneId, pane?.file ?? '', agent, true)
 
   // An error is a banner, not a lock: the next send retries (and restarts omp if it exited).
@@ -415,6 +417,8 @@ export function ChatView({
           </h2>
         )}
         {!railOk ? <PinsButton scope={pins} /> : null}
+        {agent !== null ? <FollowBoard /> : null}
+        {!railOk && tickets.length > 0 ? <TicketsButton cards={tickets} /> : null}
         {agent !== null ? <CallButton agent={agent} /> : null}
         {floatBar ?? (agent !== null ? <ArtifactsButton agent={agent} /> : <ContextButton />)}
         {lead ? (
@@ -473,7 +477,12 @@ export function ChatView({
                 />
               </ReactionScope.Provider>
             </WidgetActions.Provider>
-            {railOk ? <PinsRail scope={pins} /> : null}
+            {railOk ? (
+              <PinsRail
+                scope={pins}
+                tickets={tickets.length > 0 ? <TicketCards cards={tickets} /> : null}
+              />
+            ) : null}
             <PinHoverLayer bodyRef={bodyRef} />
           </PinsScope.Provider>
         </div>

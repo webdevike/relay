@@ -3,6 +3,7 @@ import {
   IconFiles,
   IconFlask,
   IconGlobe,
+  IconNotebook,
   IconRobot,
   IconTerminal2,
   IconUsers,
@@ -37,6 +38,8 @@ export function paneTabTitle(tab: ToolTab): string {
       return tabTitle(pageTabPlace(tab))
     case 'web':
       return webPageTitle(browserStore.getState().byId[tab.id])
+    case 'vault':
+      return tab.key
     default:
       return TOOL_TITLES[tab.kind]
   }
@@ -54,6 +57,8 @@ export function paneTabIcon(tab: ToolTab): Icon {
       return PAGE_ICONS[tabIconName(pageTabPlace(tab))] ?? IconAsterisk
     case 'web':
       return IconGlobe
+    case 'vault':
+      return IconNotebook
     default:
       return TOOL_ICONS[tab.kind]
   }

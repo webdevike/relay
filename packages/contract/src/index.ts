@@ -53,6 +53,7 @@ import { designEvents, designInvoke } from './design'
 import { dictationEvents, dictationInvoke } from './dictation'
 import { floatEvents, floatInvoke } from './float'
 import { liveCallEvents, liveCallInvoke } from './live-call'
+import { vaultEvents, vaultInvoke } from './vault'
 export * from './experiments'
 export * from './canvas'
 export * from './canvas-live'
@@ -98,6 +99,7 @@ export * from './design'
 export * from './dictation'
 export * from './float'
 export * from './live-call'
+export * from './vault'
 
 export * from './result'
 export { AppInfoSchema, type AppInfo, AppAboutSchema, type AppAbout } from './app'
@@ -174,6 +176,7 @@ export const invokeContract = {
   ...dictationInvoke,
   ...floatInvoke,
   ...liveCallInvoke,
+  ...vaultInvoke,
 }
 export const eventContract = {
   ...linksEvents,
@@ -215,6 +218,7 @@ export const eventContract = {
   ...dictationEvents,
   ...floatEvents,
   ...liveCallEvents,
+  ...vaultEvents,
 }
 
 export type InvokeChannel = keyof typeof invokeContract

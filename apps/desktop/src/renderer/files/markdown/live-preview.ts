@@ -1,4 +1,5 @@
-import { readingLayout, type ReadingStyle } from './reading-style'
+import { readingLayout } from './reading-style'
+import type { ReadingStyle } from './reading-type'
 import './reading.css'
 import { monaco } from '../monaco-setup'
 import type { AgentMark } from '../presence-store'

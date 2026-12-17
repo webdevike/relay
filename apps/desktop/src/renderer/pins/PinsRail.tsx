@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from 'react'
+import { useEffect, useState, type ReactNode, type RefObject } from 'react'
 import { UnstyledButton } from '@mantine/core'
 import { Tooltip } from '../ui/Tooltip'
 import { IconPin } from '@tabler/icons-react'
@@ -41,16 +41,33 @@ export function useRailFits(
 }
 
 /**
- * The pinned column in the chat's right gutter, aligned with the message column. It is not part of
- * the scrolling log: scrolling the chat never moves it, and when the pins outgrow the height only
- * the rail scrolls. Shown only while there is something pinned.
+ * The pinned column in the chat's right gutter, aligned with the message column, with an
+ * assistant's ticket cards (`tickets`) under the pins. It is not part of the scrolling log:
+ * scrolling the chat never moves it, and when it outgrows the height only the rail scrolls. Shown
+ * only while there is something pinned or a ticket to show.
  */
-export function PinsRail({ scope }: { scope: PinsScopeValue }) {
-  if (scope.pins.length === 0) return null
+export function PinsRail({
+  scope,
+  tickets = null,
+}: {
+  scope: PinsScopeValue
+  tickets?: ReactNode
+}) {
+  const pinned = scope.pins.length > 0
+  if (!pinned && tickets === null) return null
   return (
-    <aside className="eva-pins-rail" aria-label="Pinned" data-testid="pins-rail">
-      <div className="eva-pins-title">Pinned</div>
-      <PinsList scope={scope} />
+    <aside
+      className="eva-pins-rail"
+      aria-label={pinned ? 'Pinned' : 'Tickets'}
+      data-testid="pins-rail"
+    >
+      {pinned ? (
+        <>
+          <div className="eva-pins-title">Pinned</div>
+          <PinsList scope={scope} />
+        </>
+      ) : null}
+      {tickets}
     </aside>
   )
 }

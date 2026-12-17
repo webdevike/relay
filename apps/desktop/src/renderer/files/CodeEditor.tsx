@@ -1,5 +1,5 @@
 import type { MarkdownStyle } from '@evaos/contract'
-import { readingStyle } from './markdown/reading-style'
+import { readingStyle } from './markdown/reading-type'
 import { useEffect, useRef, useState } from 'react'
 import { changedRanges } from '@relay/protocol/text-diff'
 import { useAppliedConfig, useColorScheme } from '../theme/theme-config'

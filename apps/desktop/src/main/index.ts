@@ -54,6 +54,7 @@ import { reportFatal } from './fatal'
 import { registerUpdate } from './update'
 import { registerContext } from './context-popover'
 import { registerAgentsBoard } from './agents-board'
+import { registerVault } from './vault'
 import { createLinearStates, hostBatch, localBatch } from './agents-board/linear-states'
 import { createPackagedUpdater, type PackagedUpdater } from './update/packaged'
 import { assistExecutable, startAssist } from './assist'
@@ -243,6 +244,8 @@ function bootstrap(): void {
               : localBatch(() => apiKey(ctx.env.evaRoot, ctx.env.configDir)),
         ),
       )
+      // The ticket vault: the chat rail's ticket cards and the vault tool tab.
+      registerVault(ctx)
       // Linear and PR status polling is Isaac's eCard workflow; a starter home never starts it.
       if (ctx.env.profile === 'eva') {
         const stopStatuses = startStatusReader({

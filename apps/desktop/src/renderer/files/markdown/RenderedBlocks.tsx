@@ -40,7 +40,8 @@ function Image({ block, file }: { block: Extract<Block, { kind: 'image' }>; file
   return <img src={imageSrc(block.src, file)} alt={block.alt} onError={() => setFailed(true)} />
 }
 
-function Properties({ source }: { source: string }) {
+/** Frontmatter as a property list (`key` and value per line). */
+export function Properties({ source }: { source: string }) {
   return (
     <dl className="eva-md-props">
       {frontmatterRows(source).map((row, i) => (
