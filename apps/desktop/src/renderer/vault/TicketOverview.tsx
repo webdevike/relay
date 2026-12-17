@@ -137,6 +137,7 @@ function Stages({
       onChange={setOpen}
       chevronPosition="left"
       className="eva-vault-stages"
+      classNames={{ control: 'eva-vault-stage-control', content: 'eva-vault-stage-content' }}
       data-testid="ticket-stages"
     >
       {ticket.stages.map((s) => {

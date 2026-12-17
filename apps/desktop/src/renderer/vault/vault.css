@@ -183,10 +183,10 @@
   max-width: 760px;
   padding: 0 var(--mantine-spacing-lg) var(--mantine-spacing-xl);
 }
-.eva-vault-stages .mantine-Accordion-control {
+.eva-vault-stages .eva-vault-stage-control {
   padding-inline: 0;
 }
-.eva-vault-stages .mantine-Accordion-content {
+.eva-vault-stages .eva-vault-stage-content {
   padding: 0 0 var(--mantine-spacing-sm);
 }
 .eva-vault-stages .eva-vault-note,
