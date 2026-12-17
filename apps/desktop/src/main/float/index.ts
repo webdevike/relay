@@ -16,11 +16,14 @@ import { preventActivation } from './native'
  * It drags anywhere on any display and resizes; its place and size are kept per assistant in
  * float.json, with whether it was open, so it comes back after a restart.
  *
- * Hidden, it slides into the nearest left or right edge of its display and a small tab with the
- * assistant's head stays there at its height. Resting the cursor on the tab slides it back out
- * (peek) until the cursor has been off it for a moment, unless its composer has the keyboard. The
- * header's pin keeps a peek out; the shortcut (Control+Option+E) toggles every float in and out.
- * Isaac's pick from the prototype (work/relay-floating-assistant, 2026-12-17): head tab, Snappy.
+ * Docked, it slides into the nearest left or right edge of its display and a small tab with the
+ * assistant's head stays there at its height. Resting the cursor on the tab slides it out of that
+ * edge, attached to it at the same height (peek), until the cursor has been off it for a moment,
+ * unless its composer has the keyboard. Its floating place is only for popping out: the peek's Pop
+ * out (or dragging it off the edge) floats it again; the shortcut (Control+Option+E) docks every
+ * float, or pops them all out when all are docked.
+ * Isaac's pick from the prototype (work/relay-floating-assistant, 2026-12-17): head tab, Snappy;
+ * docked as its own place is his fix round 1 (BRIEF.md).
  */
 
 const FILE = 'float.json'
@@ -31,6 +34,8 @@ const SIZE = { width: 400, height: 620 }
 const MIN = { width: 320, height: 380 }
 /** How far off the panel the cursor may stray before a peek counts it gone. */
 const SLACK = 12
+/** How far a peek may be dragged sideways off its edge before it floats free. */
+const DETACH = 24
 const FRAME_MS = 8
 const WATCH_MS = 16
 /** Programmatic moves report back as `moved` a little later; those are not Isaac's drags. */
@@ -42,9 +47,14 @@ const HEAD = /^data:image\/[a-z+]+[;,][^"<>\s]*$/
 type Side = 'left' | 'right'
 
 interface Saved {
+  /** Its floating place and size. */
   bounds: Rectangle
   open: boolean
+  /** Docked into an edge. */
   hidden: boolean
+  /** The edge it docks into and its top there. */
+  side: Side
+  dockY: number
   head: string
   title: string
 }
@@ -59,8 +69,10 @@ interface Float {
   win: BrowserWindow
   tab: BrowserWindow | null
   mode: FloatMode
+  /** The edge of rest's display it docks into, and its top there. */
   side: Side
-  /** Where the panel sits while out: its remembered place and size. */
+  dockY: number
+  /** Where the panel sits while floating, and its size everywhere. */
   rest: Rectangle
   head: string
   title: string
@@ -80,15 +92,24 @@ function readStored(raw: unknown): Stored {
   for (const [id, s] of Object.entries(r.agents ?? {})) {
     const b = s?.bounds
     if (!s || !b || ![b.x, b.y, b.width, b.height].every((n) => Number.isFinite(n))) continue
+    const bounds = { x: b.x, y: b.y, width: b.width, height: b.height }
     agents[id] = {
-      bounds: { x: b.x, y: b.y, width: b.width, height: b.height },
+      bounds,
       open: s.open === true,
       hidden: s.hidden === true,
+      side: s.side === 'left' || s.side === 'right' ? s.side : sideOf(bounds),
+      dockY: typeof s.dockY === 'number' && Number.isFinite(s.dockY) ? s.dockY : b.y,
       head: typeof s.head === 'string' && HEAD.test(s.head) ? s.head : '',
       title: typeof s.title === 'string' ? s.title : id,
     }
   }
   return { agents, ...(typeof r.shortcut === 'string' ? { shortcut: r.shortcut } : {}) }
+}
+
+/** The side edge of its display nearest `r`. */
+function sideOf(r: Rectangle): Side {
+  const d = screen.getDisplayMatching(r).bounds
+  return r.x + r.width / 2 >= d.x + d.width / 2 ? 'right' : 'left'
 }
 
 export function registerFloat(ctx: MainContext): void {
@@ -112,7 +133,9 @@ export function registerFloat(ctx: MainContext): void {
     stored.agents[f.agent] = {
       bounds: f.rest,
       open: true,
-      hidden: f.mode !== 'pinned',
+      hidden: f.mode !== 'floating',
+      side: f.side,
+      dockY: f.dockY,
       head: f.head,
       title: f.title,
     }
@@ -149,9 +172,17 @@ export function registerFloat(ctx: MainContext): void {
       y: clamp(r.y, wa.y, wa.y + wa.height - height),
     }
   }
-  const sideOf = (r: Rectangle): Side => {
-    const d = screen.getDisplayMatching(r).bounds
-    return r.x + r.width / 2 >= d.x + d.width / 2 ? 'right' : 'left'
+  /** The peeking panel: against its edge of rest's display, at its docked height. */
+  const dockRect = (f: Float): Rectangle => {
+    const d = screen.getDisplayMatching(f.rest)
+    const wa = d.workArea
+    const { width, height } = f.rest
+    return {
+      width,
+      height,
+      x: f.side === 'right' ? d.bounds.x + d.bounds.width - width : d.bounds.x,
+      y: Math.round(clamp(f.dockY, wa.y, wa.y + wa.height - height)),
+    }
   }
   /** The panel's x once it has slid past its edge. */
   const offX = (f: Float): number => {
@@ -159,11 +190,10 @@ export function registerFloat(ctx: MainContext): void {
     return f.side === 'right' ? d.x + d.width : d.x - f.rest.width
   }
   const tabRect = (f: Float): Rectangle => {
-    const d = screen.getDisplayMatching(f.rest)
-    const wa = d.workArea
+    const d = screen.getDisplayMatching(f.rest).bounds
     return {
-      x: f.side === 'right' ? d.bounds.x + d.bounds.width - TAB.w : d.bounds.x,
-      y: Math.round(clamp(f.rest.y + TAB.top, wa.y, wa.y + wa.height - TAB.h)),
+      x: f.side === 'right' ? d.x + d.width - TAB.w : d.x,
+      y: dockRect(f).y + TAB.top,
       width: TAB.w,
       height: TAB.h,
     }
@@ -230,7 +260,7 @@ img{width:24px;height:24px;border-radius:50%}
     tab
       .loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(tabHtml(f))}`)
       .then(() => {
-        if (f.mode === 'hidden' && f.tab === tab && !tab.isDestroyed()) tab.showInactive()
+        if (f.mode === 'docked' && f.tab === tab && !tab.isDestroyed()) tab.showInactive()
       })
       .catch(() => {
         // A newer load took over.
@@ -242,26 +272,34 @@ img{width:24px;height:24px;border-radius:50%}
     clearInterval(f.anim)
     f.anim = null
   }
-  /** Moves the panel sideways to `to` over `ms`, fading toward the edge it hides in. */
+  /**
+   * Moves the panel to `to` over `ms`, fading out toward the edge it docks in (`out`) or back in
+   * (`in`, never dimmer than it already is).
+   */
   const slide = (
     f: Float,
-    to: number,
+    to: { x: number; y: number },
     ms: number,
     ease: (t: number) => number,
-    reveal: boolean,
+    fade: 'in' | 'out',
     done?: () => void,
   ): void => {
     stop(f)
-    const from = f.win.getPosition()[0] ?? to
-    const y = f.rest.y
+    const [fromX = to.x, fromY = to.y] = f.win.getPosition()
+    const fromOpacity = f.win.getOpacity()
     const start = Date.now()
     const step = (): void => {
       if (f.win.isDestroyed()) return stop(f)
       const t = Math.min(1, (Date.now() - start) / ms)
       const k = ease(t)
       f.quietUntil = Date.now() + QUIET_MS
-      f.win.setPosition(Math.round(from + (to - from) * k), y)
-      if (!ctx.env.hiddenWindow) f.win.setOpacity(reveal ? Math.min(1, 0.4 + k) : 1 - 0.6 * k)
+      f.win.setPosition(
+        Math.round(fromX + (to.x - fromX) * k),
+        Math.round(fromY + (to.y - fromY) * k),
+      )
+      if (!ctx.env.hiddenWindow) {
+        f.win.setOpacity(fade === 'in' ? Math.max(fromOpacity, Math.min(1, 0.4 + k)) : 1 - 0.6 * k)
+      }
       if (t < 1) return
       stop(f)
       done?.()
@@ -269,43 +307,62 @@ img{width:24px;height:24px;border-radius:50%}
     f.anim = setInterval(step, FRAME_MS)
     step()
   }
-
-  const hide = (f: Float): void => {
-    if (f.mode === 'hidden') return
-    f.mode = 'hidden'
-    f.zoneSince = 0
-    f.side = sideOf(f.rest)
-    persist(f)
-    announce(f)
-    syncWatch()
-    if (!f.win.isVisible()) return showTab(f)
-    slide(f, offX(f), TIMING.outMs, easeIn, false, () => {
-      if (f.mode !== 'hidden') return
-      // Ordering it out also hands the keyboard back to the app Isaac is in.
-      f.win.hide()
-      showTab(f)
-    })
+  /** A tucked panel ordered back in at its edge, ready to slide to wherever it goes. */
+  const showAtEdge = (f: Float): void => {
+    if (f.tab && !f.tab.isDestroyed()) f.tab.hide()
+    if (f.win.isVisible()) return
+    const off = { ...dockRect(f), x: offX(f) }
+    f.quietUntil = Date.now() + QUIET_MS
+    if (!ctx.env.hiddenWindow) f.win.setOpacity(0)
+    f.win.setBounds(off)
+    f.win.showInactive()
+    // Ordering in may pull a window back onto its screen; it starts at the edge.
+    f.win.setPosition(off.x, off.y)
   }
-
-  const reveal = (f: Float, mode: 'pinned' | 'peek'): void => {
-    const was = f.mode
+  const setMode = (f: Float, mode: FloatMode): void => {
     f.mode = mode
     f.zoneSince = 0
     f.outSince = 0
     persist(f)
     announce(f)
     syncWatch()
-    if (was !== 'hidden' && f.anim === null) return
-    if (f.tab && !f.tab.isDestroyed()) f.tab.hide()
-    if (!f.win.isVisible()) {
-      f.quietUntil = Date.now() + QUIET_MS
-      if (!ctx.env.hiddenWindow) f.win.setOpacity(0)
-      f.win.setBounds({ ...f.rest, x: offX(f) })
-      f.win.showInactive()
-      // Ordering in may pull a window back onto its screen; it starts at the edge.
-      f.win.setPosition(offX(f), f.rest.y)
+  }
+
+  /** Tucks it into its edge; a floating panel docks at the edge nearest it, at its height. */
+  const dock = (f: Float): void => {
+    if (f.mode === 'docked') return
+    if (f.mode === 'floating') {
+      f.side = sideOf(f.rest)
+      f.dockY = f.rest.y
     }
-    slide(f, f.rest.x, TIMING.inMs, easeOut, true)
+    setMode(f, 'docked')
+    if (!f.win.isVisible()) return showTab(f)
+    slide(f, { x: offX(f), y: dockRect(f).y }, TIMING.outMs, easeIn, 'out', () => {
+      if (f.mode !== 'docked') return
+      // Ordering it out also hands the keyboard back to the app Isaac is in.
+      f.win.hide()
+      showTab(f)
+    })
+  }
+
+  /** The docked panel slides out of its edge, attached to it, for as long as the cursor stays. */
+  const peek = (f: Float): void => {
+    setMode(f, 'peek')
+    showAtEdge(f)
+    const to = dockRect(f)
+    slide(f, { x: to.x, y: to.y }, TIMING.inMs, easeOut, 'in')
+  }
+
+  /** Floats it again at its own place, from wherever it is. */
+  const popOut = (f: Float): void => {
+    if (f.mode === 'floating') {
+      if (f.anim === null) f.win.showInactive()
+      return
+    }
+    f.rest = fit(f.rest)
+    setMode(f, 'floating')
+    showAtEdge(f)
+    slide(f, { x: f.rest.x, y: f.rest.y }, TIMING.inMs, easeOut, 'in')
   }
 
   /** The cursor, while any float is tucked away or peeking (cheap, and only then). */
@@ -314,14 +371,14 @@ img{width:24px;height:24px;border-radius:50%}
     const now = Date.now()
     for (const f of floats.values()) {
       if (f.anim !== null) continue
-      if (f.mode === 'hidden') {
+      if (f.mode === 'docked') {
         if (!f.tab || f.tab.isDestroyed() || !f.tab.isVisible()) continue
         const t = f.tab.getBounds()
         const hot =
           p.x >= t.x - 2 && p.x <= t.x + t.width + 2 && p.y >= t.y - 2 && p.y <= t.y + t.height + 2
         if (!hot) f.zoneSince = 0
         else if (f.zoneSince === 0) f.zoneSince = now
-        else if (now - f.zoneSince >= TIMING.dwell) reveal(f, 'peek')
+        else if (now - f.zoneSince >= TIMING.dwell) peek(f)
       } else if (f.mode === 'peek') {
         const b = f.win.getBounds()
         const over =
@@ -331,12 +388,12 @@ img{width:24px;height:24px;border-radius:50%}
           p.y <= b.y + b.height + SLACK
         if (over || f.win.isFocused()) f.outSince = 0
         else if (f.outSince === 0) f.outSince = now
-        else if (now - f.outSince >= TIMING.grace) hide(f)
+        else if (now - f.outSince >= TIMING.grace) dock(f)
       }
     }
   }
   function syncWatch(): void {
-    const need = [...floats.values()].some((f) => f.mode !== 'pinned')
+    const need = [...floats.values()].some((f) => f.mode !== 'floating')
     if (need && watch === null) watch = setInterval(tick, WATCH_MS)
     else if (!need && watch !== null) {
       clearInterval(watch)
@@ -344,13 +401,13 @@ img{width:24px;height:24px;border-radius:50%}
     }
   }
 
-  /** Every float out, or every float in when any is out. */
+  /** Every float docked, or every float popped out when all are docked. */
   const toggleAll = (): void => {
     const all = [...floats.values()]
-    const out = all.some((f) => f.mode !== 'hidden')
+    const out = all.some((f) => f.mode !== 'docked')
     for (const f of all) {
-      if (out) hide(f)
-      else reveal(f, 'pinned')
+      if (out) dock(f)
+      else popOut(f)
     }
   }
   /** The shortcut is Relay's only while a float is open; test instances never take it. */
@@ -405,8 +462,9 @@ img{width:24px;height:24px;border-radius:50%}
       agent,
       win,
       tab: null,
-      mode: 'hidden',
-      side: sideOf(rest),
+      mode: 'docked',
+      side: saved?.side ?? sideOf(rest),
+      dockY: saved?.dockY ?? rest.y,
       rest,
       head: saved?.head ?? '',
       title: saved?.title ?? agent,
@@ -423,13 +481,29 @@ img{width:24px;height:24px;border-radius:50%}
       if (!isAppUrl(url)) event.preventDefault()
     })
     // Isaac's drags and resizes; the app's own moves are quiet.
-    const keep = (): void => {
-      if (Date.now() < f.quietUntil || f.mode === 'hidden' || f.anim !== null) return
-      f.rest = win.getBounds()
+    win.on('moved', () => {
+      if (Date.now() < f.quietUntil || f.anim !== null) return
+      const b = win.getBounds()
+      if (f.mode === 'floating') f.rest = b
+      else if (f.mode !== 'peek') return
+      else if (Math.abs(b.x - dockRect(f).x) > DETACH) {
+        // Dragged off its edge: it floats where he lets go.
+        f.rest = b
+        setMode(f, 'floating')
+      } else f.dockY = b.y
       persist(f)
-    }
-    win.on('moved', keep)
-    win.on('resized', keep)
+    })
+    win.on('resized', () => {
+      if (Date.now() < f.quietUntil || f.anim !== null) return
+      const b = win.getBounds()
+      if (f.mode === 'floating') f.rest = b
+      else if (f.mode !== 'peek') return
+      else {
+        f.rest = { ...f.rest, width: b.width, height: b.height }
+        f.dockY = b.y
+      }
+      persist(f)
+    })
     win.on('closed', () => {
       stop(f)
       if (f.tab && !f.tab.isDestroyed()) f.tab.destroy()
@@ -445,7 +519,7 @@ img{width:24px;height:24px;border-radius:50%}
     if (hidden) {
       showTab(f)
       syncWatch()
-    } else win.once('ready-to-show', () => reveal(f, 'pinned'))
+    } else win.once('ready-to-show', () => popOut(f))
     const dev = process.env.ELECTRON_RENDERER_URL
     if (dev) {
       const url = new URL(dev)
@@ -469,8 +543,7 @@ img{width:24px;height:24px;border-radius:50%}
   handle(ctx, 'float.open', ({ agent }) => {
     const f = floats.get(agent)
     if (!f) open(agent, stored.agents[agent], false)
-    else if (f.mode !== 'pinned') reveal(f, 'pinned')
-    else f.win.showInactive()
+    else popOut(f)
     return {}
   })
   handle(ctx, 'float.close', ({ agent }) => {
@@ -479,13 +552,13 @@ img{width:24px;height:24px;border-radius:50%}
   })
   handle(ctx, 'float.mode', ({ agent, mode }) => {
     const f = need(agent)
-    if (mode === 'hidden') hide(f)
-    else reveal(f, 'pinned')
+    if (mode === 'docked') dock(f)
+    else popOut(f)
     return stateOf(f)
   })
   handle(ctx, 'float.ready', ({ agent, head, title }) => {
     const f = need(agent)
-    const redraw = head !== f.head && f.mode === 'hidden'
+    const redraw = head !== f.head && f.mode === 'docked'
     f.head = head
     f.title = title
     f.win.setTitle(title)
@@ -502,11 +575,11 @@ img{width:24px;height:24px;border-radius:50%}
   const refit = (): void => {
     for (const f of floats.values()) {
       f.rest = fit(f.rest)
-      if (f.mode === 'hidden') {
+      if (f.mode === 'docked') {
         if (f.tab && !f.tab.isDestroyed()) f.tab.setBounds(tabRect(f))
       } else if (f.anim === null) {
         f.quietUntil = Date.now() + QUIET_MS
-        f.win.setBounds(f.rest)
+        f.win.setBounds(f.mode === 'peek' ? dockRect(f) : f.rest)
       }
       persist(f)
     }

@@ -3,7 +3,7 @@ import { UnstyledButton } from '@mantine/core'
 import {
   IconLayoutSidebarLeftCollapse,
   IconLayoutSidebarRightCollapse,
-  IconPin,
+  IconPictureInPictureOn,
   IconX,
 } from '@tabler/icons-react'
 import { placeOf } from '@evaos/shell-core'
@@ -43,8 +43,8 @@ function keysOf(accelerator: string): string {
 
 /**
  * A floating assistant's window (main/float): the assistant's thread as the main window shows it,
- * with the panel's own controls at the end of its header (keep a peek out, hide into the edge,
- * close). The header drags the window. Its own chat pane id keeps it apart from the main window's
+ * with the panel's own controls at the end of its header (pop a peek out of its edge, dock into the
+ * edge, close). The header drags the window. Its own chat pane id keeps it apart from the main window's
  * panes, and anything that opens a place goes to the main window.
  */
 export function FloatApp({ agent }: { agent: string }) {
@@ -122,14 +122,14 @@ function FloatControls({
   return (
     <div className="eva-float-controls">
       {state?.mode === 'peek' ? (
-        <Tooltip label="Keep it out" position="bottom" openDelay={400}>
+        <Tooltip label="Pop out" position="bottom" openDelay={400}>
           <UnstyledButton
             className="eva-header-btn eva-ctx-btn"
-            data-testid="float-pin"
-            aria-label="Keep it out"
-            onClick={() => void invoke('float.mode', { agent, mode: 'pinned' })}
+            data-testid="float-popout"
+            aria-label="Pop out"
+            onClick={() => void invoke('float.mode', { agent, mode: 'floating' })}
           >
-            <IconPin size={15} stroke={1.5} aria-hidden />
+            <IconPictureInPictureOn size={15} stroke={1.5} aria-hidden />
           </UnstyledButton>
         </Tooltip>
       ) : null}
@@ -138,7 +138,7 @@ function FloatControls({
           className="eva-header-btn eva-ctx-btn"
           data-testid="float-hide"
           aria-label={hideLabel}
-          onClick={() => void invoke('float.mode', { agent, mode: 'hidden' })}
+          onClick={() => void invoke('float.mode', { agent, mode: 'docked' })}
         >
           {side === 'left' ? (
             <IconLayoutSidebarLeftCollapse size={15} stroke={1.5} aria-hidden />

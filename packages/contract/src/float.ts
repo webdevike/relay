@@ -2,17 +2,18 @@ import { z } from 'zod'
 
 /**
  * Floating assistants (apps/desktop/src/main/float): an assistant's thread popped out of the main
- * window into its own small panel over every app and Space. Hidden, it tucks into the nearest side
- * edge of its display and leaves a tab with the assistant's head there; resting the cursor on the
- * tab slides it back out (`peek`) until the cursor leaves it. `pinned` stays out.
+ * window into its own small panel over every app and Space. `floating` sits at its own place.
+ * `docked` tucks it into the nearest side edge of its display and leaves a tab with the assistant's
+ * head there; resting the cursor on the tab slides it out of that edge, attached to it (`peek`),
+ * until the cursor leaves it.
  */
-export const FloatModeSchema = z.enum(['pinned', 'peek', 'hidden'])
+export const FloatModeSchema = z.enum(['floating', 'peek', 'docked'])
 export type FloatMode = z.infer<typeof FloatModeSchema>
 
 export const FloatStateSchema = z.object({
   agent: z.string(),
   mode: FloatModeSchema,
-  /** The display edge it tucks into. */
+  /** The display edge it docks into. */
   side: z.enum(['left', 'right']),
   /** The show/hide shortcut as Electron names it (`Control+Alt+E`); null when none registered. */
   shortcut: z.string().nullable(),
@@ -25,9 +26,9 @@ export const floatInvoke = {
   /** Pops `agent` out, or brings its floating panel back out when it has one. */
   'float.open': { input: z.object({ agent: FloatAgent }).strict(), output: z.object({}) },
   'float.close': { input: z.object({ agent: FloatAgent }).strict(), output: z.object({}) },
-  /** `pinned` slides it out to stay, `hidden` tucks it into the edge. */
+  /** `floating` pops it out to its own place, `docked` tucks it into the edge. */
   'float.mode': {
-    input: z.object({ agent: FloatAgent, mode: z.enum(['pinned', 'hidden']) }).strict(),
+    input: z.object({ agent: FloatAgent, mode: z.enum(['floating', 'docked']) }).strict(),
     output: FloatStateSchema,
   },
   /** The panel's page knows its assistant: its head (an image data URI) for the edge tab, its title. */
