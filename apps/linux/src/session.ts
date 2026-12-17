@@ -26,6 +26,7 @@ import {
   ASSISTANT_WORK_FEATURE,
   WORKSPACE_FEATURE,
   CANVAS_FILES_FEATURE,
+  VAULT_FEATURE,
   TICKETS_FEATURE,
   TICKETS_DISCUSSION_FEATURE,
   TICKETS_RELEASES_FEATURE,
@@ -62,6 +63,7 @@ import type { ActivityRelaying } from "./activity/service";
 import type { RenderFailureReporting } from "./render-failures/service";
 import type { WorkspaceRelaying } from "./workspace/service";
 import type { CanvasFilesRelaying } from "./canvas/files";
+import type { VaultRelaying } from "./vault/service";
 import type { CommandDedupStore } from "./dedup";
 import type { PairingCoordinator } from "./pairing";
 import type { UsageService } from "./usage/service";
@@ -168,6 +170,8 @@ export interface SessionDeps {
   readonly shareWorkspace?: (message: ServerMessage, from: ClientSession) => void;
   /** The boards folder for desktops on other Macs (`canvas/files.ts`); absent or null refuses `canvas.file.req` and leaves CANVAS_FILES_FEATURE out of `welcome.features`. */
   readonly canvasFiles?: CanvasFilesRelaying | null;
+  /** Eva's ticket vault for desktops on other Macs (`vault/service.ts`); absent or null refuses `vault.req` and leaves VAULT_FEATURE out of `welcome.features`. */
+  readonly vault?: VaultRelaying | null;
   /** Isaac's synced Linear tickets (host.json `features.tickets`); absent or null refuses `tickets.req` and leaves TICKETS_FEATURE out of `welcome.features`. */
   readonly tickets?: TicketsRelaying | null;
 }
@@ -257,6 +261,8 @@ export class ClientSession {
   private workspaceWanted = false;
   /** Set by `canvas.files.watch`: this desktop gets `canvas.files.changed`. */
   private canvasFilesWanted = false;
+  /** Set by `vault.watch`: this desktop gets `vault.changed`. */
+  private vaultWanted = false;
   /** Set by `tickets.req subscribe {on}`: this device gets `tickets.snapshot`/`delta`/`status`. */
   private ticketsWanted = false;
 
@@ -332,6 +338,11 @@ export class ClientSession {
   /** Whether this socket follows the host's boards (`canvas.files.watch`). */
   wantsCanvasFiles(): boolean {
     return this.phase.kind === "authenticated" && this.canvasFilesWanted;
+  }
+
+  /** Whether this socket follows the ticket vault (`vault.watch`). */
+  wantsVault(): boolean {
+    return this.phase.kind === "authenticated" && this.vaultWanted;
   }
 
   /** Whether this socket subscribed to the tickets board (`tickets.req subscribe {on: true}`). */
@@ -827,6 +838,26 @@ export class ClientSession {
         }
         void files.handle(message).then((result) => {
           if (!this.closed) this.sink.send({ t: "canvas.file.res", rid: message.rid, ...result });
+        });
+        break;
+      }
+      case "vault.watch":
+        if ((this.deps.vault ?? null) !== null) this.vaultWanted = true;
+        break;
+      case "vault.req": {
+        const vault = this.deps.vault ?? null;
+        if (vault === null) {
+          this.sink.send({
+            t: "vault.res",
+            rid: message.rid,
+            ok: false,
+            code: "invalid",
+            error: "This host serves no ticket vault.",
+          });
+          break;
+        }
+        void vault.handle(message).then((result) => {
+          if (!this.closed) this.sink.send({ t: "vault.res", rid: message.rid, ...result });
         });
         break;
       }
@@ -1522,6 +1553,7 @@ export class ClientSession {
       ...(this.deps.assistant?.work === undefined ? [] : [ASSISTANT_WORK_FEATURE]),
       ...((this.deps.workspace ?? null) === null ? [] : [WORKSPACE_FEATURE]),
       ...((this.deps.canvasFiles ?? null) === null ? [] : [CANVAS_FILES_FEATURE]),
+      ...((this.deps.vault ?? null) === null ? [] : [VAULT_FEATURE]),
       ...this.ticketsFeatures(),
       // `reviews.req` `astraAsk`/`astra` take an `agent`: each assistant's own item session.
       ...(this.deps.reviews === null ? [] : [REVIEWS_ASSISTANTS_FEATURE]),

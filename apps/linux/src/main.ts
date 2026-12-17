@@ -109,6 +109,7 @@ import { BookmarkService, defaultBookmarksPath } from "./bookmarks/service";
 import { DismissedCardService, defaultDismissedCardsPath } from "./cards/service";
 import { WorkspaceService, defaultWorkspacePath } from "./workspace/service";
 import { CanvasFilesService } from "./canvas/files";
+import { VaultService } from "./vault/service";
 import { ArtifactService, defaultArtifactsRoot } from "./artifacts/service";
 import { ActivityService } from "./activity/service";
 import { CalibrationLog } from "./eta/calibration";
@@ -893,6 +894,9 @@ function serve(
   // Desktops on other Macs open the same boards through the host (`canvas.file.req`).
   const canvasFiles = canvasDir === null ? null : new CanvasFilesService({ dir: canvasDir, log });
   void canvasFiles?.start();
+  // Desktops on other Macs read Eva's ticket folders and ledgers through the host (`vault.req`).
+  const vault = agentHome === null ? null : new VaultService({ root: agentHome, log });
+  vault?.start();
   const workspace = new WorkspaceService({ path: defaultWorkspacePath(), log });
   const eta = new EtaService({
     history: new RunHistory(
@@ -1149,6 +1153,7 @@ function serve(
       renderFailures,
       workspace,
       canvasFiles,
+      vault,
       hostToken,
       skills,
       canvasPage: () => CANVAS_PAGE,
@@ -1262,6 +1267,7 @@ function serve(
     advertiser.stop();
     canvas?.stop();
     canvasFiles?.stop();
+    vault?.stop();
     workspace.flush();
     activity?.stop();
     subagentMirrors.stop();

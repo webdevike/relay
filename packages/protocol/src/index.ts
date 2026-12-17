@@ -43,6 +43,7 @@ import { MeetingsClientFrames, MeetingsServerFrames } from "./meetings";
 import { RoomsClientFrames, RoomsServerFrames } from "./rooms";
 import { WorkspaceClientFrames, WorkspaceServerFrames } from "./workspace";
 import { CanvasFilesClientFrames, CanvasFilesServerFrames } from "./canvas-files";
+import { VaultClientFrames, VaultServerFrames } from "./vault";
 import { TicketsClientFrames, TicketsServerFrames } from "./tickets";
 import { AstraItem, ReviewQueue, ReviewsOp, ReviewsResult, ReviewsRid } from "./reviews";
 import { ActivityItem, MAX_ACTIVITY } from "./activity";
@@ -2240,6 +2241,7 @@ export const ClientMessage = z.discriminatedUnion("t", [
   ControlPresence,
   ...WorkspaceClientFrames,
   ...CanvasFilesClientFrames,
+  ...VaultClientFrames,
   ...TicketsClientFrames,
   /** The answer to `control.req` with the same rid. */
   z.object({ t: z.literal("control.res"), rid: ControlRid, result: ControlResult }),
@@ -2543,6 +2545,7 @@ export const ServerMessage = z.discriminatedUnion("t", [
   ...RoomsServerFrames,
   ...WorkspaceServerFrames,
   ...CanvasFilesServerFrames,
+  ...VaultServerFrames,
   ...TicketsServerFrames,
 ]);
 export type ServerMessage = z.infer<typeof ServerMessage>;
@@ -2597,6 +2600,7 @@ export * from "./query";
 export * from "./stats";
 export * from "./workspace";
 export * from "./canvas-files";
+export * from "./vault";
 export * from "./answer-context";
 export * from "./signin";
 export * from "./room-card";
