@@ -10,7 +10,9 @@
 // `--billing subscription` (the default) runs the session on the ChatGPT plan through Codex
 // (live/codex.ts), `--billing api` on the OpenAI key. `--scripted "<reply>"` replaces the running
 // host's thread with a stand-in that answers every turn with that reply, so nothing reaches a
-// real thread or the installed host.
+// real thread or the installed host. The lane is picked the way the host picks it for `--agent`
+// (voice/engines.ts with host.json, `$RELAY_CONFIG_DIR` to try another), so on the plan an
+// assistant with its own Codex login (`voice.codexLogins`, e.g. Astra's work one) uses that login.
 //
 //   uv venv /tmp/live-e2e-venv && VIRTUAL_ENV=/tmp/live-e2e-venv uv pip install aiortc numpy
 //   bun test/live-smoke.ts --agent nova --ask "What time is it?" --ask "What's on my calendar tomorrow?"
@@ -25,12 +27,12 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import type { AgentSession } from "@relay/protocol";
-import { VoiceBilling } from "../src/host-config";
+import { loadHostConfig, VoiceBilling } from "../src/host-config";
 import { LiveCall, type LiveThread } from "../src/live/call";
-import { CodexLive } from "../src/live/codex";
-import { type LiveApi, openAiKey, OpenAiLive } from "../src/live/openai";
+import type { LiveApi } from "../src/live/openai";
 import type { AgentProviderChange } from "../src/seams";
 import { systemClock } from "../src/session";
+import { gptLiveLayer, resolveVoiceEngines } from "../src/voice/engines";
 import { connectRemoteThread, type RemoteThread } from "./live-remote";
 
 const { values } = parseArgs({
@@ -195,10 +197,17 @@ const logLine = (line: string): void => {
   console.error(`+${String(rel(at))}ms ${line}`);
 };
 function liveApi(): LiveApi {
-  if (billing === "subscription") return new CodexLive({ env: process.env, log: logLine });
-  const key = openAiKey(process.env["RELAY_AGENT_HOME"] ?? join(process.env["HOME"] ?? "", "Eva"));
-  if (key === null) throw new Error("no OpenAI key ($OPENAI_API_KEY or ~/Eva/secrets/openai.env)");
-  return new OpenAiLive(key);
+  const engines = resolveVoiceEngines(
+    gptLiveLayer({
+      agentHome: process.env["RELAY_AGENT_HOME"] ?? join(process.env["HOME"] ?? "", "Eva"),
+      env: { ...process.env, RELAY_VOICE_BILLING: billing },
+      config: () => loadHostConfig(),
+      log: logLine,
+    }),
+  );
+  const engine = engines.select(values.agent);
+  if (engine.transport !== "webrtc-sideband" || engine.api === null) throw new Error("no OpenAI key ($OPENAI_API_KEY or ~/Eva/secrets/openai.env)");
+  return engine.api;
 }
 const pressAt = Date.now();
 mark(`press (live.start, ${billing})`);

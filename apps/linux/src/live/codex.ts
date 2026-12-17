@@ -2,8 +2,10 @@
 // The same `LiveApi` as `openai.ts`, but the session belongs to the Codex CLI's own ChatGPT login:
 // each call runs one `codex app-server` child (JSON-RPC over stdio) with every API-key variable
 // removed from its environment, so it can only use that login. The host never reads or stores the
-// token; `~/.codex/auth.json` stays Codex's.
-//   - `create`: `account/read` (a personal plan, never a workspace one), an ephemeral Codex thread
+// token; `auth.json` stays Codex's. The login is the Codex CLI's default one (`~/.codex`, personal
+// plans only), or the calling assistant's own (host.json `voice.codexLogins`, its `CODEX_HOME`): a
+// work login must be signed in with its `workDomain` email and may be on a workspace plan.
+//   - `create`: `account/read` (the account that login allows), an ephemeral Codex thread
 //     that can do nothing, then `thread/realtime/start` (GPT-Live v3 over WebRTC with the phone's
 //     offer); `thread/realtime/sdp` carries the answer.
 //   - `attach`: the child's realtime notifications become the sideband events `LiveCall` reads, and
@@ -18,9 +20,10 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSyn
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { z } from "zod";
+import type { CodexLogin } from "../host-config";
 import type { LiveApi, LiveEvent, LiveSessionConfig, Sideband, SidebandEvents } from "./openai";
 
-/** Plans of a personal ChatGPT account. Any other plan is a workspace (work) account: calls never use it. */
+/** Plans of a personal ChatGPT account. Any other plan is a workspace (work) account: only a work login (`workDomain`) uses it. */
 export const PERSONAL_PLANS: Readonly<Record<string, true>> = { free: true, go: true, plus: true, pro: true, prolite: true, promax: true };
 /** Longest wait for one app-server answer while the call starts. */
 const REQUEST_TIMEOUT_MS = 15_000;
@@ -134,6 +137,45 @@ const Message = z.object({
 const AccountRead = z.object({
   account: z.object({ type: z.string(), email: z.string().nullable().optional(), planType: z.string().optional() }).nullable(),
 });
+export type CodexAccount = z.infer<typeof AccountRead>["account"];
+
+/** Which account a call's Codex login must have. */
+export interface AccountRule {
+  /** The login, for messages: "Codex on this Mac", "The work Codex login ~/.codex-work". */
+  readonly which: string;
+  /** What signs it in, and with which account ("your personal ChatGPT account"). */
+  readonly signIn: string;
+  readonly wanted: string;
+  /** A work login: the account's email domain ("ecardsystems.com"); any ChatGPT plan. Absent: a personal plan. */
+  readonly workDomain?: string | undefined;
+}
+
+/** The rule of `login` (the calling assistant's own Codex login), else of the default one. */
+export function accountRule(login: CodexLogin | null): AccountRule {
+  const personal = "your personal ChatGPT account";
+  if (login === null) return { which: "Codex on this Mac", signIn: "`codex login`", wanted: personal };
+  return {
+    which: `${login.workDomain === undefined ? "The Codex login" : "The work Codex login"} ${login.shown}`,
+    signIn: `\`mkdir -p ${login.shown} && CODEX_HOME=${login.shown} codex login --device-auth\``,
+    ...(login.workDomain === undefined ? { wanted: personal } : { wanted: `your @${login.workDomain} work account`, workDomain: login.workDomain }),
+  };
+}
+
+/** Why `account` may not carry a call under `rule`, or null when it may. Never a reason to try another login. */
+export function accountRefusal(account: CodexAccount, rule: AccountRule): string | null {
+  const wanted = rule.wanted;
+  if (account === null) return `${rule.which} is not signed in (run ${rule.signIn} with ${wanted})`;
+  if (account.type !== "chatgpt")
+    return `${rule.which} is signed in with ${account.type === "apiKey" ? "an API key" : account.type}, not a ChatGPT plan (run ${rule.signIn} with ${wanted})`;
+  if (rule.workDomain !== undefined)
+    return (account.email ?? "").toLowerCase().endsWith(`@${rule.workDomain}`)
+      ? null
+      : `${rule.which} is signed in as ${masked(account.email)}, not an @${rule.workDomain} account; calls on it only use the work account (run ${rule.signIn} with ${wanted})`;
+  const plan = account.planType ?? "unknown";
+  return PERSONAL_PLANS[plan] === true
+    ? null
+    : `${rule.which} is signed in to a ${plan} workspace account; calls on it only use a personal plan (run ${rule.signIn} with ${wanted})`;
+}
 const ThreadStarted = z.object({ thread: z.object({ id: z.string().min(1) }) });
 const RateLimits = z.object({
   rateLimits: z.object({ primary: z.object({ usedPercent: z.number(), windowDurationMins: z.number().nullable().optional() }).nullable().optional() }),
@@ -278,6 +320,7 @@ class CodexCall {
     bin: string,
     env: Record<string, string>,
     private readonly codexHome: string,
+    private readonly rule: AccountRule,
     private readonly log: (line: string) => void,
     private readonly onGone: () => void,
   ) {
@@ -296,12 +339,11 @@ class CodexCall {
     await this.server.request("initialize", { clientInfo: { name: "relay-host", title: "Relay", version: "1" }, capabilities: { experimentalApi: true, requestAttestation: false } });
     this.server.notify("initialized");
     const { account } = AccountRead.parse(await this.server.request("account/read", {}));
-    if (account === null) throw new Error("Codex on this Mac is not signed in (run `codex login` with your personal ChatGPT account)");
-    if (account.type !== "chatgpt") throw new Error(`Codex on this Mac is signed in with ${account.type === "apiKey" ? "an API key" : account.type}, not a ChatGPT plan (run \`codex login\`)`);
+    const refusal = accountRefusal(account, this.rule);
+    if (refusal !== null || account === null) throw new Error(refusal ?? "no account");
     const plan = account.planType ?? "unknown";
-    if (PERSONAL_PLANS[plan] !== true) throw new Error(`Codex on this Mac is signed in to a ${plan} workspace account; calls only use a personal plan (run \`codex login\` with your personal account)`);
     void this.usage().then((usage) => {
-      this.log(`live: ChatGPT plan ${plan} (${masked(account.email)}) via Codex${usage}`);
+      this.log(`live: ChatGPT plan ${plan} (${masked(account.email)}) via Codex at ${this.codexHome}${usage}`);
     });
     const mcpOff: Record<string, boolean> = {};
     for (const name of this.mcpServers()) mcpOff[`mcp_servers.${name}.enabled`] = false;
@@ -498,6 +540,8 @@ export interface CodexLiveDeps {
   readonly env: NodeJS.ProcessEnv;
   readonly log: (line: string) => void;
   readonly home?: string;
+  /** The calling assistant's own Codex login (`codexLogin`); absent: the default one. */
+  readonly login?: CodexLogin;
 }
 
 export class CodexLive implements LiveApi {
@@ -509,12 +553,17 @@ export class CodexLive implements LiveApi {
     const home = this.deps.home ?? homedir();
     const bin = codexBinary(this.deps.env, home);
     if (bin === null) throw new Error("the Codex CLI is not on this Mac (npm i -g @openai/codex, then codex login)");
+    const login = this.deps.login ?? null;
+    const rule = accountRule(login);
     const named = this.deps.env["CODEX_HOME"]?.trim();
-    const codexHome = named === undefined || named === "" ? join(home, ".codex") : named;
+    const codexHome = login?.home ?? (named === undefined || named === "" ? join(home, ".codex") : named);
+    const env = login === null ? codexEnv(this.deps.env) : { ...codexEnv(this.deps.env), CODEX_HOME: login.home };
     let id: string | null = null;
     let call: CodexCall | null = null;
     try {
-      const next: CodexCall = new CodexCall(bin, codexEnv(this.deps.env), codexHome, this.deps.log, () => {
+      // Codex refuses a CODEX_HOME that does not exist; say how to make and sign it in.
+      if (login !== null && !existsSync(login.home)) throw new Error(`${rule.which} does not exist yet (run ${rule.signIn} with ${rule.wanted})`);
+      const next: CodexCall = new CodexCall(bin, env, codexHome, rule, this.deps.log, () => {
         if (id !== null && this.calls.get(id) === next) this.calls.delete(id);
       });
       call = next;
