@@ -49,6 +49,7 @@ import type { BookmarkRelaying } from "./bookmarks/service";
 import type { DismissedCardRelaying } from "./cards/service";
 import type { WorkspaceRelaying } from "./workspace/service";
 import type { CanvasFilesRelaying } from "./canvas/files";
+import type { VaultRelaying } from "./vault/service";
 import { handleAgentReaction } from "./reactions/http";
 import type { ArtifactRelaying } from "./artifacts/service";
 import type { ActivityRelaying } from "./activity/service";
@@ -199,6 +200,8 @@ export interface ServerDeps {
   readonly workspace?: WorkspaceRelaying | null;
   /** The boards folder for desktops on other Macs; absent or null leaves CANVAS_FILES_FEATURE out of `welcome.features`. */
   readonly canvasFiles?: CanvasFilesRelaying | null;
+  /** Eva's ticket vault for desktops on other Macs; absent or null leaves VAULT_FEATURE out of `welcome.features`. */
+  readonly vault?: VaultRelaying | null;
   /** Isaac's synced Linear tickets; absent or null refuses `tickets.req`. Pushes reach subscribed sockets only. */
   readonly tickets?: TicketsRelaying | null;
   /** The bearer token every state-changing loopback route requires (`controlToken` in serve.json, 0600). */
@@ -336,6 +339,15 @@ export class RelayServer {
         for (const ws of this.sockets) {
           if (ws.data.session?.wantsCanvasFiles() === true)
             ws.data.session.broadcast({ t: "canvas.files.changed", slug, origin });
+        }
+      };
+    }
+    const vault = this.deps.vault ?? null;
+    if (vault !== null) {
+      vault.onChange = (keys, board) => {
+        for (const ws of this.sockets) {
+          if (ws.data.session?.wantsVault() === true)
+            ws.data.session.broadcast({ t: "vault.changed", keys, board });
         }
       };
     }
@@ -984,6 +996,7 @@ export class RelayServer {
           }
         },
         canvasFiles: this.deps.canvasFiles ?? null,
+        vault: this.deps.vault ?? null,
         tickets: this.deps.tickets ?? null,
       },
       (closed) => {
