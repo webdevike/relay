@@ -87,7 +87,9 @@ export function registerAgentControl(
   })
 
   const renderer = (action: string, params: unknown): Promise<AgentResult> => {
-    if (ctx.shell.webContents.isDestroyed() || ctx.shell.webContents.isLoading()) {
+    // The main frame only: isLoading() also counts iframes, and a widget frame in the transcript
+    // loading would turn every renderer action away while the app page itself is up.
+    if (ctx.shell.webContents.isDestroyed() || ctx.shell.webContents.isLoadingMainFrame()) {
       return Promise.resolve({
         ok: false,
         code: 'renderer-unavailable',

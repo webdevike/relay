@@ -137,7 +137,8 @@ test('wide light', async ({ app, shell }) => {
 for (const mode of ['dark', 'light'] as const) {
   test(`compact ${mode}`, async ({ app, shell }) => {
     await setScheme(shell, mode)
-    await size(app, shell, 800, 900)
+    // The window's narrowest: 760 plus the 60px assistant rail (WINDOW_MIN).
+    await size(app, shell, 820, 900)
     await expect(shell.locator(sel('page-dashboard'))).toHaveAttribute('data-compact', 'true')
     const cards = shell.locator(sel('dash-chart-card'))
     const a = (await cards.nth(0).boundingBox())!

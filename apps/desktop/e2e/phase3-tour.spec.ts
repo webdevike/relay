@@ -73,8 +73,9 @@ test('one session visits every Phase 3 page at wide and compact widths', async (
   await expect(shell.locator(sel('dash-hero'))).toBeVisible()
   await visitAll(app, shell, '')
 
-  await app.evaluate(() => (globalThis as unknown as Win).__evaosTest.win.setContentSize(800, 720))
-  await expect.poll(() => shell.evaluate(() => window.innerWidth)).toBeLessThanOrEqual(800)
+  // The window's narrowest: 760 plus the 60px assistant rail (WINDOW_MIN).
+  await app.evaluate(() => (globalThis as unknown as Win).__evaosTest.win.setContentSize(820, 720))
+  await expect.poll(() => shell.evaluate(() => window.innerWidth)).toBeLessThanOrEqual(820)
   await visitAll(app, shell, 'compact')
 
   const log = await app.evaluate(

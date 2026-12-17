@@ -161,14 +161,19 @@ const rewrite = (frame, ctx) => {
 
 async function playFrames(frames, ctx, glue) {
   const lines = []
+  // The turn is over at agent_end: what follows it (prompt_result, session_settled) comes at once,
+  // as from omp, so a prompt sent as soon as the app shows the turn over starts a new turn instead
+  // of landing as a steer while the fake sleeps out its delay.
+  let ended = false
   for (const raw of frames) {
     if (ctx.aborted) return false
     const f = rewrite(raw, ctx)
     if (glue) lines.push(JSON.stringify(f) + '\n')
     else {
       await emit(f)
+      if (f.type === 'agent_end') ended = true
       const d = ctx.delay ?? DELAY
-      if (d) await sleep(d)
+      if (d && !ended) await sleep(d)
     }
   }
   if (glue) await writeLines(lines)

@@ -158,9 +158,10 @@ test('one session: question, image, live settings and a new chat', async ({ app,
       globalThis as unknown as {
         __evaosTest: { win: { setContentSize(w: number, h: number): void } }
       }
-    ).__evaosTest.win.setContentSize(800, 720),
+    ).__evaosTest.win.setContentSize(820, 720),
   )
-  await expect.poll(() => shell.evaluate(() => window.innerWidth)).toBeLessThanOrEqual(800)
+  // The window's narrowest: 760 plus the 60px assistant rail (WINDOW_MIN).
+  await expect.poll(() => shell.evaluate(() => window.innerWidth)).toBeLessThanOrEqual(820)
   await expect(log).toBeVisible()
   await proofShot(app, shell, 'tour-chat-compact', PHASE)
   expect(errors).toEqual([])

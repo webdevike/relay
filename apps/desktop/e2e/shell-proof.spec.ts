@@ -179,9 +179,9 @@ test('sidebar-subpage-settings', async ({ app, shell }) => {
   const sb = shell.locator(sel('sidebar'))
   await expect(sb).toHaveAttribute('data-sidebar-level', 'settings')
   await expect(shell.locator(sel('sidebar-back'))).toBeVisible()
-  // Theme, Assistants, Chat, Links, Notifications, Meetings, Dictation, Connections, Usage, About,
-  // Changelog (Setup is for starter hosts only).
-  await expect(shell.locator('[data-testid^=settings-item-]')).toHaveCount(11)
+  // Theme, Assistants, Chat, Files, Links, Notifications, Meetings, Dictation, Connections, Usage,
+  // About, Changelog (Setup is for starter hosts only).
+  await expect(shell.locator('[data-testid^=settings-item-]')).toHaveCount(12)
   await expect
     .poll(() =>
       shell
