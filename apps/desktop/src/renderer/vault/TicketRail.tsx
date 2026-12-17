@@ -1,13 +1,22 @@
-import { useMemo, useState } from 'react'
-import { HoverCard, UnstyledButton } from '@mantine/core'
-import { IconTicket } from '@tabler/icons-react'
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { ActionIcon, HoverCard, UnstyledButton } from '@mantine/core'
+import {
+  IconBrandGit,
+  IconBrandGithub,
+  IconCheck,
+  IconCopy,
+  IconGitPullRequest,
+  IconTicket,
+} from '@tabler/icons-react'
 import type { AgentCard, VaultSummary } from '@evaos/contract'
+import { LinearMark } from '../chat/widgets/blocks/table'
 import { startAgentsBoard, useAgentsBoard } from '../agents-board/agents-store'
 import { agentTitle } from '../eva/names-store'
 import { useMountEffect } from '../lib/use-mount-effect'
-import { openAddress } from '../navigation/open-link'
+import { openAddress, openLink } from '../navigation/open-link'
 import { openTargetOf } from '../navigation/open-target'
 import { EvaPopover } from '../overlay'
+import { COPIED_MS, copyText } from '../pins/PinsList'
 import { Tooltip } from '../ui/Tooltip'
 import { STAGE_LABEL, StageStrip } from './StageStrip'
 import { TicketChips } from './TicketChips'
@@ -52,9 +61,108 @@ function FollowSummaries({ keys }: { keys: readonly string[] }) {
   return null
 }
 
+const ICON = { size: 13, stroke: 1.5 } as const
+
+/** A ledger field that is a link (`linear: In Progress` is not). */
+const webUrl = (s: string | null | undefined): string | null =>
+  s && /^https?:\/\//i.test(s) ? s : null
+
+/** The PR's host, for its icon and words: eCard's Gitea, GitHub, else any. */
+function prHost(url: string): { name: string; Icon: typeof IconBrandGit } {
+  const host = URL.canParse(url) ? new URL(url).hostname : ''
+  if (host === 'git.dev.platform.ecardsystems.com') return { name: 'Gitea', Icon: IconBrandGit }
+  if (host === 'github.com') return { name: 'GitHub', Icon: IconBrandGithub }
+  return { name: 'its host', Icon: IconGitPullRequest }
+}
+
 /**
- * One ticket in the rail: just its key. Hovering shows a preview (title, stage, stage strip, PR
- * and Linear); a click opens its ledger in Files, where the ticket's overview shows.
+ * A row's quick links: the PR (the ledger's `pr:`, on Gitea for eCard), the Linear ticket, and
+ * Copy, which copies only the Linear URL. An unknown link keeps its slot, empty, so rows align.
+ */
+function QuickLinks({
+  ticketKey,
+  pr,
+  linear,
+}: {
+  ticketKey: string
+  pr: string | null
+  linear: string | null
+}) {
+  const [copied, setCopied] = useState(false)
+  const timer = useRef<number | undefined>(undefined)
+  useEffect(() => () => clearTimeout(timer.current), [])
+  const open = (url: string) => (e: MouseEvent) => openLink(url, { target: openTargetOf(e) })
+  const host = pr === null ? null : prHost(pr)
+  return (
+    <div className="eva-vault-links" data-copied={copied || undefined}>
+      {pr !== null && host !== null ? (
+        <Tooltip label={`Open the PR on ${host.name}`} openDelay={300} position="top">
+          <ActionIcon
+            variant="subtle"
+            color="gray"
+            size="xs"
+            aria-label={`Open ${ticketKey}'s PR on ${host.name}`}
+            data-testid={`ticket-pr-${ticketKey}`}
+            onClick={open(pr)}
+          >
+            <host.Icon {...ICON} />
+          </ActionIcon>
+        </Tooltip>
+      ) : (
+        <span className="eva-vault-link-slot" aria-hidden />
+      )}
+      {linear !== null ? (
+        <>
+          <Tooltip label="Open in Linear" openDelay={300} position="top">
+            <ActionIcon
+              variant="subtle"
+              color="gray"
+              size="xs"
+              aria-label={`Open ${ticketKey} in Linear`}
+              data-testid={`ticket-linear-${ticketKey}`}
+              onClick={open(linear)}
+            >
+              <LinearMark size={12} />
+            </ActionIcon>
+          </Tooltip>
+          <Tooltip
+            label={copied ? 'Copied' : 'Copy the Linear link'}
+            openDelay={300}
+            position="top"
+          >
+            <ActionIcon
+              variant="subtle"
+              color="gray"
+              size="xs"
+              aria-label={copied ? 'Copied' : `Copy ${ticketKey}'s Linear link`}
+              data-testid={`ticket-copy-${ticketKey}`}
+              onClick={() =>
+                void copyText(linear).then((ok) => {
+                  if (!ok) return
+                  setCopied(true)
+                  clearTimeout(timer.current)
+                  timer.current = window.setTimeout(() => setCopied(false), COPIED_MS)
+                })
+              }
+            >
+              {copied ? <IconCheck {...ICON} /> : <IconCopy {...ICON} />}
+            </ActionIcon>
+          </Tooltip>
+        </>
+      ) : (
+        <>
+          <span className="eva-vault-link-slot" aria-hidden />
+          <span className="eva-vault-link-slot" aria-hidden />
+        </>
+      )}
+    </div>
+  )
+}
+
+/**
+ * One ticket in the rail: its key with the stage dots under it, and quick links (PR, Linear, copy
+ * the Linear link) on the right. Hovering the row shows the preview to its right (title, stage,
+ * strip, PR and Linear); a click on the row opens its ledger in Files, where the overview shows.
  */
 function TicketKey({
   card,
@@ -73,24 +181,40 @@ function TicketKey({
   // Under the vault's root: on a thin client the Mini's, which Files reads through the host.
   const root = useVault((s) => s.root)
   const ledger = summary?.ledger ?? `work/ecard/${card.key}`
+  const pr = webUrl(summary?.pr) ?? card.ticket?.prs[0]?.url ?? card.pr?.url ?? null
+  const linear = webUrl(summary?.linear) ?? card.linear?.url ?? null
   return (
-    <HoverCard position="left-start" width={260} openDelay={350} closeDelay={120} withinPortal>
+    <HoverCard
+      position="right-start"
+      offset={20}
+      width={260}
+      openDelay={350}
+      closeDelay={120}
+      withinPortal
+    >
       <HoverCard.Target>
-        <UnstyledButton
-          className="eva-vault-ticket"
-          data-testid={`ticket-key-${card.key}`}
-          aria-label={`Open ${card.key} in Files: ${card.title}`}
-          onClick={(e) => {
-            // No ledger read yet (or none): the ticket folder itself.
-            openAddress(
-              { kind: 'file', path: root === null ? ledger : `${root}/${ledger}` },
-              openTargetOf(e),
-            )
-            onOpened?.()
-          }}
-        >
-          {card.key}
-        </UnstyledButton>
+        <div className="eva-vault-row" data-testid={`ticket-row-${card.key}`}>
+          <UnstyledButton
+            className="eva-vault-ticket"
+            data-testid={`ticket-key-${card.key}`}
+            aria-label={`Open ${card.key} in Files: ${card.title}`}
+            onClick={(e) => {
+              // No ledger read yet (or none): the ticket folder itself.
+              openAddress(
+                { kind: 'file', path: root === null ? ledger : `${root}/${ledger}` },
+                openTargetOf(e),
+              )
+              onOpened?.()
+            }}
+          >
+            <span className="eva-vault-ticket-head">
+              <span className="eva-vault-ticket-key">{card.key}</span>
+              {stage ? <span className="eva-vault-ticket-stage-name">{stage}</span> : null}
+            </span>
+            {strip ? <StageStrip summary={summary} live={card.running} /> : null}
+          </UnstyledButton>
+          <QuickLinks ticketKey={card.key} pr={pr} linear={linear} />
+        </div>
       </HoverCard.Target>
       <HoverCard.Dropdown className="eva-vault-preview" data-testid={`ticket-preview-${card.key}`}>
         <div className="eva-vault-preview-head">
@@ -105,7 +229,7 @@ function TicketKey({
   )
 }
 
-/** The rail's Tickets section: one key per ticket; a click opens it in Files beside the chat. */
+/** The rail's "Currently tracking" panel: one row per ticket; a click opens it in Files beside the chat. */
 export function TicketCards({
   cards,
   onOpened,
@@ -119,9 +243,9 @@ export function TicketCards({
   const shown = all ? cards : cards.slice(0, RAIL_TICKETS)
   const more = cards.length - RAIL_TICKETS
   return (
-    <section className="eva-vault-rail" aria-label="Tickets" data-testid="ticket-rail">
+    <section className="eva-vault-rail" aria-label="Currently tracking" data-testid="ticket-rail">
       <FollowSummaries key={keys.join(',')} keys={keys} />
-      <div className="eva-pins-title">Tickets</div>
+      <div className="eva-vault-rail-title">Currently tracking</div>
       <div className="eva-vault-tickets">
         {shown.map((c) => (
           <TicketKey key={c.id} card={c} summary={summaries[c.key] ?? null} onOpened={onOpened} />
