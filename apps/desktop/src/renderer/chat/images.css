@@ -36,7 +36,7 @@
   height: calc(90vh - 96px);
 }
 /*
- * Centered by auto margins, not a transform: Mantine's press feedback (.mantine-active:active) sets
+ * Centered by auto margins, not a transform: Mantine's press feedback (its active-state class) sets
  * its own transform, and whichever stylesheet loads last wins, so a centering transform could
  * jump the button half its height on press and the release would miss it.
  */
