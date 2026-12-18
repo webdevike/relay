@@ -3,7 +3,7 @@ import { SymbolView } from "expo-symbols";
 import type { OpenAsk } from "@relay/protocol";
 import { ReplyChips } from "@/ui/ReplyChips";
 import { Text } from "@/ui/Text";
-import { WaitingMark } from "@/ui/WaitingMark";
+import { WaitingMark, WaitingTag } from "@/ui/WaitingMark";
 import { defaultNote } from "@/lib/openAsks";
 import { spacing, useColors } from "@/theme";
 
@@ -13,9 +13,8 @@ export interface AskInlineCardProps {
   ask: OpenAsk;
   /** Who asks: the session's title, else the assistant's. */
   source: string;
-  /** The bubble fill and the page colour, as the thread's bubbles use. */
+  /** The bubble fill, as the thread's bubbles use. */
   fill: string;
-  page: string;
   /** Tap an answer; null while offline, where the answers are left out. */
   onPick: ((reply: string) => void) | null;
 }
@@ -24,13 +23,14 @@ export interface AskInlineCardProps {
  * An open ask that has no bubble in the thread (a session's `asks add`, an `ask` card nobody
  * answered) drawn in the chat where it was asked: who asks, the question, its answers as chips (the
  * default one selected) and, for a session's ask, what it goes with unless Isaac says otherwise.
- * It wears the same `WaitingMark` as a bubble that waits.
+ * It wears the same `WaitingTag` and `WaitingMark` as a bubble that waits.
  */
-export function AskInlineCard({ ask, source, fill, page, onPick }: AskInlineCardProps) {
+export function AskInlineCard({ ask, source, fill, onPick }: AskInlineCardProps) {
   const colors = useColors();
   const note = defaultNote(ask);
   return (
     <View style={styles.row}>
+      <WaitingTag />
       <View style={[styles.card, { backgroundColor: fill }]} testID="ask-inline-card">
         <View style={styles.from}>
           <SymbolView name="questionmark.bubble" size={13} tintColor={colors.accent} />
@@ -49,7 +49,7 @@ export function AskInlineCard({ ask, source, fill, page, onPick }: AskInlineCard
             <ReplyChips replies={ask.replies} selected={ask.default} onPick={onPick} />
           </View>
         )}
-        <WaitingMark radius={RADIUS} page={page} />
+        <WaitingMark radius={RADIUS} />
       </View>
     </View>
   );
@@ -58,7 +58,7 @@ export function AskInlineCard({ ask, source, fill, page, onPick }: AskInlineCard
 const styles = StyleSheet.create({
   row: { paddingHorizontal: spacing.lg },
   card: { alignSelf: "flex-start", maxWidth: "88%", borderRadius: RADIUS, paddingVertical: 12, paddingHorizontal: 17, gap: spacing.xs },
-  from: { flexDirection: "row", alignItems: "center", gap: spacing.xs, paddingRight: 96 },
+  from: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
   fromText: { flexShrink: 1 },
   question: { fontSize: 17, lineHeight: 23 },
   note: { marginTop: 2 },

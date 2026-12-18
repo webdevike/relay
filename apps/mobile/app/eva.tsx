@@ -167,7 +167,7 @@ import {
 } from "@evaos/chat-core/question-card";
 import { RunningChips } from "@/agents/RunningChips";
 import { AskInlineCard } from "@/agents/AskInlineCard";
-import { WaitingMark } from "@/ui/WaitingMark";
+import { WaitingMark, WaitingTag } from "@/ui/WaitingMark";
 import {
   askCards,
   defaultNote,
@@ -1224,7 +1224,6 @@ function Thread({ agent }: { agent: string }) {
                               ask={card}
                               source={card.from ?? title}
                               fill={dark ? BUBBLE_DARK : colors.surface}
-                              page={bg}
                               onPick={
                                 connected
                                   ? (reply) => {
@@ -1619,7 +1618,7 @@ interface RowProps {
   replies: readonly string[] | null;
   /** A reply chip under `message` was tapped: send its words as Isaac's turn. */
   onReply: (message: AssistantMessage, reply: string) => void;
-  /** An open ask sits on this bubble: it keeps its accent edge and "Waiting on you" tag. */
+  /** An open ask sits on this bubble: it keeps its accent edge and the "Waiting on you" tag above it. */
   waiting: boolean;
   /** The echo's ack is overdue: Try again or take it away. Null for every other row. */
   onEcho: ((messageId: string, action: "retry" | "dismiss") => void) | null;
@@ -1799,6 +1798,7 @@ function RowView({
                 <MarkdownImages images={tiles} />
               </View>
             )}
+            {showBubble && waiting && <WaitingTag />}
             {showBubble && (
               <ChatBubble
                 messageKey={reactionKey}
@@ -1838,7 +1838,7 @@ function RowView({
                     <MessageText text={text} large skipImages streaming={streaming} />
                   </View>
                 )}
-                {waiting && <WaitingMark radius={EVA_RADIUS} page={page} />}
+                {waiting && <WaitingMark radius={EVA_RADIUS} />}
               </ChatBubble>
             )}
             {roomed.rooms.map((r) => (
