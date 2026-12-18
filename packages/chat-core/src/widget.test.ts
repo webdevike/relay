@@ -47,6 +47,7 @@ const EVERY_NODE: Record<WidgetSpec['widget'], object> = {
     ],
   },
   model: { widget: 'model', src: '/drops/a/b', autoRotate: true },
+  files: { widget: 'files', src: '/drops/a/b', title: 'texo-solid' },
   diagram: { widget: 'diagram', src: '/tmp/flow.png', title: 'Flow', caption: 'c' },
   recipe: {
     widget: 'recipe',

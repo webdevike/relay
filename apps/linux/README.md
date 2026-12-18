@@ -378,6 +378,15 @@ for images, video and audio, an openui `Model(...)` block for `.glb`/`.gltf` (st
 non-GLB 3D. The drop box keeps up to 1000 drops and 2 GB of blobs (`$RELAY_MAX_DROPS`, `$RELAY_MAX_DROPS_MB`) so old
 embeds keep loading; devices' Drops lists show the newest 100.
 
+`share <folder>` (`src/drops/folder.ts`) snapshots a folder under `~/Eva/work` (after symlinks resolve) into one
+ordinary blob drop, `<name>.relayfolder` (`application/vnd.relay.folder`, layout in
+`packages/protocol/src/folder-drop.ts`): git's files (`ls-files --cached --others --exclude-standard`, a walk with
+nested repos handed to git when the folder is ignored), never `secrets/`, `.git/`, `node_modules/`, `.env*`, `*.pem`,
+`*.key`, `id_*`, `*.p12`, `*.pfx` or a file whose real path leaves `~/Eva/work`; text and png/jpeg/gif/webp images up
+to 512 KB each and 20 MB in all, at most 5000 files (the rest are listed as too large, binary or left out). It prints
+an openui `Files("/drops/<id>/<token>", "<name>")` block. The cards read the manifest, then one file per open, by
+byte range; nothing on the host changes and the card never reads the disk.
+
 ## Artifacts (`artifacts.get`, `artifacts.act`)
 
 What a thread holds, one row per thing however often it comes up: Linear tickets, GitHub PRs and issues,

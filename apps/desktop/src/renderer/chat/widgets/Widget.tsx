@@ -54,6 +54,7 @@ import { CompareWidget } from './rich/CompareWidget'
 import { DiagramWidget } from './rich/DiagramWidget'
 import { DiffWidget } from './rich/DiffWidget'
 import { EmailsWidget } from './rich/EmailsWidget'
+import { FilesWidget } from './rich/FilesWidget'
 import { GalleryWidget } from './rich/GalleryWidget'
 import { ImageWidget } from './rich/ImageWidget'
 import { ModelWidget } from './rich/ModelWidget'
@@ -75,6 +76,7 @@ const REGISTRY: { [K in WidgetKind]: ComponentType<{ spec: SpecOf<K> }> } = {
   video: VideoWidget,
   gallery: GalleryWidget,
   model: ModelWidget,
+  files: FilesWidget,
   avatarEditor: AvatarEditorWidget,
   diagram: DiagramWidget,
   recipe: RecipeWidget,
@@ -114,6 +116,7 @@ export function WidgetNode({ spec }: { spec: WidgetSpec }) {
  * structure, or are a card, which is the frame itself. Every other root gets one frame. */
 const BARE_AT_ROOT: Partial<Record<WidgetKind, true>> = {
   card: true,
+  files: true,
   chart: true,
   emails: true,
   compare: true,

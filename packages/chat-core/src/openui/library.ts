@@ -384,6 +384,10 @@ const WIDGET_DEFS: Record<WidgetKind, [props: z.ZodObject, description: string]>
     }),
     'An interactive 3D model (GLB, or glTF with embedded buffers): drag orbits, pinch zooms; autoRotate spins it until touched.',
   ],
+  files: [
+    z.object({ src: z.string(), title: z.string().optional() }),
+    'A read-only folder: a collapsible file tree; a tap opens a file highlighted with line numbers. src: the folder drop "/drops/<id>/<token>" that `share <folder>` prints (only folders under ~/Eva/work); paste its Files(...) line as is.',
+  ],
   avatarEditor: [
     z.object({
       agent: z.string(),
@@ -518,6 +522,7 @@ export const relayLibrary = createLibrary({
         'Audio',
         'Video',
         'Model',
+        'Files',
       ],
       notes: [
         '- Media src is a host drop path "/drops/<id>/<token>" (share the file first: `cd ~/Code/relay/apps/linux && bun run src/main.ts share <path>`) or an absolute https URL; local file paths are rejected.',

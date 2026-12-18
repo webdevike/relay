@@ -20,6 +20,7 @@ export {
   type DiffSpec,
   type EmailSpec,
   type EmailsSpec,
+  type FilesSpec,
   type Gap,
   type GridSpec,
   type ImageSpec,

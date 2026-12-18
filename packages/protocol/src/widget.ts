@@ -120,6 +120,15 @@ const Model = z.object({
   autoRotate: z.boolean().optional().catch(undefined),
 });
 
+/** A read-only snapshot of a folder (`share <dir>` prints it): a collapsible tree, folders first;
+ * tapping a file opens it highlighted with line numbers (images drawn, markdown also rendered).
+ * `src` is the folder drop (`/drops/<id>/<token>`, see ./folder-drop.ts). */
+const Files = z.object({
+  widget: z.literal("files"),
+  src: z.string().regex(/^\/drops\/[^/]+\/[^/]+$/),
+  title: z.string().optional(),
+});
+
 /** The portrait the avatar editor starts from and Save sends back; the shape of the registry's
  * `avatar` (`AssistantPortrait` in `./index`, whose schema this file cannot import). */
 const EditorPortrait = z.object({
@@ -585,6 +594,7 @@ type Leaf =
   | z.infer<typeof Video>
   | z.infer<typeof Gallery>
   | z.infer<typeof Model>
+  | z.infer<typeof Files>
   | z.infer<typeof AvatarEditor>
   | z.infer<typeof Recipe>
   | z.infer<typeof TextNode>
@@ -715,6 +725,7 @@ const Node: z.ZodType<WidgetSpec, z.ZodTypeDef, unknown> = z.preprocess(
       Video,
       Gallery,
       Model,
+      Files,
       AvatarEditor,
       Recipe,
       TextNode,
@@ -775,6 +786,7 @@ export type AudioSpec = z.infer<typeof Audio>;
 export type VideoSpec = z.infer<typeof Video>;
 export type GallerySpec = z.infer<typeof Gallery>;
 export type ModelSpec = z.infer<typeof Model>;
+export type FilesSpec = z.infer<typeof Files>;
 export type AvatarEditorSpec = z.infer<typeof AvatarEditor>;
 export type RecipeIngredient = z.infer<typeof RecipeIngredient>;
 export type RecipeSpec = z.infer<typeof Recipe>;

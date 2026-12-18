@@ -33,6 +33,7 @@ import { CompareSlider } from "./CompareSlider";
 import { DiffView } from "./DiffView";
 import { PrCard } from "./PrCard";
 import { EmailList } from "./EmailList";
+import { FilesCard } from "./FilesCard";
 import { Gallery } from "./Gallery";
 import { ImageBlock } from "./ImageBlock";
 import { Recipe } from "./Recipe";
@@ -133,6 +134,8 @@ function Node({ spec }: { spec: WidgetSpec }) {
       return <Gallery spec={spec} />;
     case "model":
       return <ModelViewer spec={spec} />;
+    case "files":
+      return <FilesCard spec={spec} />;
     case "avatarEditor":
       return <AvatarEditor spec={spec} />;
     case "recipe":

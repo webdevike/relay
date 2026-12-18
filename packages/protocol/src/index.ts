@@ -2597,6 +2597,7 @@ export function encode(message: ClientMessage | ServerMessage): string {
 
 export * from "./hmac";
 export * from "./widget";
+export * from "./folder-drop";
 export * from "./openui";
 export * from "./surface";
 export * from "./artifacts";

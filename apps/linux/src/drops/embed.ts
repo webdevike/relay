@@ -36,6 +36,16 @@ export interface Embed {
   readonly warnings: readonly string[];
 }
 
+/** What to paste for a folder drop: it only renders in an openui `Files(...)` block. */
+export function folderEmbedLines(path: string, title: string): readonly string[] {
+  return [
+    "embed (a folder only renders in an openui Files block; paste it as is):",
+    "```openui",
+    `root = Files(${JSON.stringify(path)}, ${JSON.stringify(title)})`,
+    "```",
+  ];
+}
+
 export function embedFor(file: EmbedInput): Embed {
   const caption = file.name.replace(/\.[^.]+$/, "").replace(/[[\]]/g, "");
   if (isModel(file.name, file.mimeType)) {

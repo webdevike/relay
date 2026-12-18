@@ -57,6 +57,7 @@ const EVERY_TYPE: Record<WidgetSpec["widget"], unknown> = {
     ],
   },
   model: { widget: "model", src: DROP, title: "Mug", caption: "54 KB", autoRotate: true },
+  files: { widget: "files", src: DROP, title: "texo-solid" },
   avatarEditor: {
     widget: "avatarEditor",
     agent: "nova",

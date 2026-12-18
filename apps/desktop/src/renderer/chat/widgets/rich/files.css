@@ -1,0 +1,159 @@
+/* Files widget: a folder snapshot as a quiet card, tree or one file, names never wrap. */
+
+.eva-w-files {
+  min-width: 0;
+  border: 1px solid var(--eva-c-border);
+  border-radius: var(--eva-radius);
+  padding: calc(var(--mantine-spacing-xs) * 0.8);
+}
+.eva-w-files-head {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--mantine-spacing-xs) * 0.8);
+  min-width: 0;
+  padding: 0 calc(var(--mantine-spacing-xs) * 0.6) calc(var(--mantine-spacing-xs) * 0.8);
+  margin-bottom: calc(var(--mantine-spacing-xs) / 2);
+  border-bottom: 1px solid var(--eva-c-border);
+}
+.eva-w-files-one {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.eva-w-files-meta {
+  flex: 1;
+}
+.eva-w-files-folder {
+  flex: none;
+  color: var(--mantine-color-blue-5);
+}
+.eva-w-files-icon {
+  flex: none;
+  color: var(--eva-c-muted-foreground);
+}
+.eva-w-files-status {
+  padding: var(--mantine-spacing-sm) calc(var(--mantine-spacing-xs) * 0.6);
+}
+
+.eva-w-files-tree {
+  max-height: 440px;
+  overflow-y: auto;
+}
+.eva-w-files-row {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--mantine-spacing-xs) * 0.6);
+  width: 100%;
+  min-width: 0;
+  padding-top: calc(var(--mantine-spacing-xs) / 2);
+  padding-bottom: calc(var(--mantine-spacing-xs) / 2);
+  padding-right: calc(var(--mantine-spacing-xs) * 0.6);
+  border-radius: 6px;
+  font-size: var(--eva-fz-body);
+}
+.eva-w-files-row:hover {
+  background: var(--eva-hover);
+}
+.eva-w-files-chevron {
+  display: flex;
+  flex: none;
+  width: 12px;
+  color: var(--eva-c-muted-foreground);
+}
+.eva-w-files-chevron svg {
+  transition: transform var(--eva-dur-fast) ease;
+}
+.eva-w-files-chevron svg[data-open] {
+  transform: rotate(90deg);
+}
+.eva-w-files-name[data-dir] {
+  font-weight: var(--eva-fw-semibold);
+}
+.eva-w-files-more {
+  padding: calc(var(--mantine-spacing-xs) / 2) calc(var(--mantine-spacing-xs) * 0.6)
+    calc(var(--mantine-spacing-xs) / 2) calc(var(--mantine-spacing-sm) * 2);
+}
+
+.eva-w-files-bar {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--mantine-spacing-xs) * 0.8);
+  min-width: 0;
+  padding: calc(var(--mantine-spacing-xs) / 5) calc(var(--mantine-spacing-xs) / 5)
+    calc(var(--mantine-spacing-xs) * 0.8);
+}
+.eva-w-files-back {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: calc(var(--mantine-spacing-xs) / 2);
+  padding: calc(var(--mantine-spacing-xs) / 5) calc(var(--mantine-spacing-xs) * 0.8);
+  border-radius: 6px;
+  font-size: var(--eva-fz-label);
+  color: var(--eva-c-muted-foreground);
+}
+.eva-w-files-back:hover {
+  color: var(--eva-c-foreground);
+  background: var(--eva-hover);
+}
+.eva-w-files-path {
+  flex: 1;
+  font-family: var(--eva-font-mono);
+  font-size: var(--eva-fz-label);
+}
+.eva-w-files-size {
+  flex: none;
+}
+
+.eva-w-files-code {
+  display: flex;
+  max-height: 520px;
+  overflow: auto;
+  border-top: 1px solid var(--eva-c-border);
+  font-family: var(--eva-font-mono);
+  font-size: calc(var(--eva-font-size) * 13 / 14);
+  line-height: 1.55;
+}
+.eva-w-files-code pre {
+  margin: 0;
+  padding: calc(var(--mantine-spacing-xs) * 0.8) 0;
+  font: inherit;
+  white-space: pre;
+}
+.eva-w-files-code code {
+  font: inherit;
+}
+.eva-w-files-gutter {
+  position: sticky;
+  left: 0;
+  flex: none;
+  padding-left: calc(var(--mantine-spacing-xs) * 0.6) !important;
+  padding-right: var(--mantine-spacing-sm) !important;
+  text-align: right;
+  color: var(--eva-c-muted-foreground);
+  opacity: 0.6;
+  background: var(--eva-c-background);
+  user-select: none;
+}
+.eva-w-files-text {
+  flex: 1;
+  padding-right: calc(var(--mantine-spacing-xs) * 0.8) !important;
+}
+.eva-w-files-preview {
+  max-height: 520px;
+  overflow: auto;
+  padding: calc(var(--mantine-spacing-xs) * 0.8) calc(var(--mantine-spacing-xs) * 0.6);
+  border-top: 1px solid var(--eva-c-border);
+}
+.eva-w-files-image {
+  display: flex;
+  justify-content: center;
+  padding: calc(var(--mantine-spacing-xs) * 0.8);
+  border-top: 1px solid var(--eva-c-border);
+}
+.eva-w-files-image img {
+  max-width: 100%;
+  max-height: 480px;
+  object-fit: contain;
+}
