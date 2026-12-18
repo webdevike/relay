@@ -19,7 +19,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { type AgentAsk, answerExcerpt, answerTagOf, type AssistantMessage, MAX_ASK_LABEL, MAX_ASK_QUESTION, MAX_OPEN_ASKS, OpenAsk } from "@relay/protocol";
+import { type AgentAsk, answerExcerpt, answerTagOf, type AssistantMessage, bubbleGist, MAX_ASK_LABEL, MAX_ASK_QUESTION, MAX_OPEN_ASKS, OpenAsk, splitBubbles } from "@relay/protocol";
 import { z } from "zod";
 import { askId, askKey, askLabel, askQuestion, clipAt, withoutLeadIn } from "./asks";
 
@@ -59,6 +59,17 @@ export interface SessionAskInput {
 
 const AskRecord = z.object({ since: z.number().int().nonnegative(), asks: z.array(StoredAsk) });
 type AskRecord = z.infer<typeof AskRecord>;
+
+/**
+ * The question an asking row puts to Isaac: in a reply of several bubbles, the whole text of the
+ * bubble its answers belong to (`repliesBubble`, else the last) as plain text (`bubbleGist`, cut to
+ * `MAX_ASK_QUESTION`); else the reply's question sentence (`askQuestion`).
+ */
+function rowQuestion(row: AssistantMessage): string {
+  const bubbles = splitBubbles(row.text, false);
+  if (bubbles.length < 2) return askQuestion(row.text);
+  return bubbleGist(bubbles[row.repliesBubble ?? bubbles.length - 1] ?? "");
+}
 
 /** The asks file of registry agent `id`, beside its thread file. */
 export function defaultAsksPath(id: string): string {
@@ -104,7 +115,7 @@ export class AskStore {
         return;
       }
       if (row.role !== "assistant" || !asking.has(row.id) || row.at < record.since) return;
-      const question = askQuestion(row.text);
+      const question = rowQuestion(row);
       if (question === "") return;
       const key = `${row.at}:${askKey(question)}`;
       const known = byKey.get(key);

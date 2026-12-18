@@ -33,7 +33,7 @@ import {
   statusPrefix,
   toAssistantMessages,
 } from "../src/assistant/service";
-import { MAX_REPLIES, MAX_REPLY_CHARS, splitReplies } from "../src/assistant/replies";
+import { MAX_REPLIES, MAX_REPLY_CHARS, splitBubbleReplies, splitReplies } from "../src/assistant/replies";
 import type { FillSpawn } from "../src/assistant/signin";
 import { AskStore } from "../src/assistant/ask-store";
 import {
@@ -1851,6 +1851,37 @@ describe("replies token", () => {
     });
     await flush();
     expect(h.pushes.map((push) => push.body)).toEqual(["Push it now?", "Push it now?"]);
+  });
+
+  it("keeps a reply's bubbles in its row, with the replies on the bubble their token ended, and pushes it once with its first bubble", async () => {
+    const rows: AgentMessage[] = [
+      { id: "a1", role: "assistant", text: "Done with X.\n[[bubble]]\nDetail Y.\n[[bubble]]\nShip it?\n[[replies: Yes | No]]", at: 1 },
+      { id: "a2", role: "assistant", text: "Two things.\n[[bubble]]\nFirst one?\n[[replies: A | B]]\n[[bubble]]\nFYI: more.", at: 2 },
+    ];
+    expect(toAssistantMessages(rows, null, STATUS_PREFIX)).toEqual([
+      { id: "a1", role: "assistant", text: "Done with X.\n[[bubble]]\nDetail Y.\n[[bubble]]\nShip it?", at: 1, replies: ["Yes", "No"], repliesBubble: 2 },
+      { id: "a2", role: "assistant", text: "Two things.\n[[bubble]]\nFirst one?\n[[bubble]]\nFYI: more.", at: 2, replies: ["A", "B"], repliesBubble: 1 },
+    ]);
+    const h = harness();
+    h.register("working");
+    h.service.observe({ kind: "conversation", sessionId: "eva-1", appended: [rows[0]!] });
+    await flush();
+    expect(h.pushes.map((push) => push.body)).toEqual(["Done with X.", "Done with X."]);
+  });
+
+  it("splits replies per bubble: the last bubble with answers asks, and a bubble of only the token gives them to the one before", () => {
+    expect(splitBubbleReplies("A?\n[[replies: Yes | No]]\n[[bubble]]\nB?\n[[ask-label: Bee]]\n[[replies: X | Y]]", false)).toEqual({
+      text: "A?\n[[bubble]]\nB?",
+      replies: ["X", "Y"],
+      label: "Bee",
+      bubble: 1,
+      bubbles: 2,
+    });
+    expect(splitBubbleReplies("Q?\n[[bubble]]\n[[replies: Yes | No]]", false)).toEqual({ text: "Q?", replies: ["Yes", "No"], bubble: 0, bubbles: 1 });
+    expect(splitBubbleReplies("One.\n[[bubble]]\nTwo.", false)).toEqual({ text: "One.\n[[bubble]]\nTwo.", bubbles: 2 });
+    // One bubble is exactly `splitReplies`; a token still streaming in never shows.
+    expect(splitBubbleReplies("Ok?\n[[replies: A | B]]", false)).toEqual({ ...splitReplies("Ok?\n[[replies: A | B]]", false), bubbles: 1 });
+    expect(splitBubbleReplies("One.\n[[bubble]]\nTwo?\n[[repl", true)).toEqual({ text: "One.\n[[bubble]]\nTwo?", bubbles: 2 });
   });
 
   it("cuts an ask-label line before the token and returns its label, clipped", () => {

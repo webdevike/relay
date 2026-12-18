@@ -36,3 +36,42 @@ export function answerTagOf(text: string): { question: string; answer: string } 
   const match = TAG.exec(text);
   return match === null ? null : { question: match[1] ?? "", answer: text.slice(match[0].length) };
 }
+
+/** Code fences (widgets too), `[[token: ...]]` lines, images, html tags: nothing a preview reads. */
+const UNREAD = [
+  /```[\s\S]*?(?:```|$)/g,
+  /\[\[[a-z-]+:[^\]\n]*\]\]/gi,
+  /!\[[^\]]*\]\([^)]*\)/g,
+  /<[^>\n]+>/g,
+];
+
+/** `markdown` as plain lines: links keep their words, markers and emphasis go, empty lines drop. */
+function plainLines(markdown: string): string[] {
+  let text = markdown;
+  for (const re of UNREAD) text = text.replace(re, " ");
+  return text
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/^[ \t]{0,3}(?:#{1,6}|>|[-*+]|\d+[.)])[ \t]+/gm, "")
+    .replace(/\*\*|__|~~|[*`]/g, "")
+    .split("\n")
+    .map((line) => line.replace(/\s+/g, " ").trim())
+    .filter((line) => line !== "");
+}
+
+/** `markdown` as one line of plain text: links keep their words, markers and emphasis go. */
+export function plainOf(markdown: string): string {
+  return plainLines(markdown).join(" ");
+}
+
+/** Longest message gist, in characters (the host's `MAX_ASK_QUESTION`). */
+const MAX_GIST = 280;
+
+/**
+ * What a reply to one bubble of a reply in several bubbles (`splitBubbles`) quotes, and the question
+ * of an open ask on it: the bubble's whole plain text, cut to 280 characters, since the bubble
+ * already is the question.
+ */
+export function bubbleGist(text: string): string {
+  const plain = plainOf(text);
+  return plain.length <= MAX_GIST ? plain : `${plain.slice(0, MAX_GIST - 1).trimEnd()}…`;
+}

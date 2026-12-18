@@ -27,6 +27,7 @@ import {
   OpenAsk,
   roomCardFallback,
   signinHost,
+  splitBubbles,
   splitPins,
   splitRoomCards,
   splitSignin,
@@ -72,7 +73,7 @@ import type { SessionClock } from "../session";
 import { type AskStore, MAX_ASK_FROM, MAX_ASK_REPLIES, MAX_ASK_REPLY } from "./ask-store";
 import { type AssistantAgentConfig, RegistryError } from "./registry";
 import { CONSULT_TURN, type ConsultDeps, Consults } from "./consult";
-import { splitReplies } from "./replies";
+import { splitBubbleReplies, splitReplies } from "./replies";
 import { type FillSpawn, runFill } from "./signin";
 import type { TurnReceipt, TurnReceiptStore } from "./turn-receipts";
 import type { QueuedTurn } from "./turn-queue";
@@ -328,7 +329,7 @@ export function toAssistantMessages(
       )
         continue;
       const streaming = message.streaming === true;
-      const answered = splitReplies(splitPins(message.text, streaming).text, streaming);
+      const answered = splitBubbleReplies(splitPins(message.text, streaming).text, streaming);
       const { text, signin } = splitSignin(answered.text, streaming);
       if (text.length === 0 && signin === undefined && !("images" in images)) continue;
       if (asking !== undefined && !streaming && answered.replies !== undefined)
@@ -341,6 +342,7 @@ export function toAssistantMessages(
         ...images,
         ...(signin === undefined ? {} : { signin }),
         ...(answered.replies === undefined ? {} : { replies: answered.replies }),
+        ...(answered.replies === undefined || answered.bubble === undefined || answered.bubbles < 2 ? {} : { repliesBubble: answered.bubble }),
       });
     }
   }
@@ -1544,8 +1546,10 @@ export class AssistantService implements AssistantThread {
   private push(reply: string): void {
     if (isSilent(reply)) return;
     // A push is display: no client's surface tag, even one an agent echoed back.
-    // A `[[room:<id>]]` card line reads as `Room: <title>` when it is all the reply says.
-    const roomed = splitRoomCards(splitReplies(splitPins(untagged(reply)).text, false).text);
+    // A `[[room:<id>]]` card line reads as `Room: <title>` when it is all the reply says. A reply in
+    // several bubbles is one push, previewing its first bubble.
+    const first = splitBubbles(splitPins(untagged(reply)).text, false)[0] ?? "";
+    const roomed = splitRoomCards(splitReplies(first, false).text);
     const raw =
       roomed.text.trim() === "" && roomed.rooms[0] !== undefined
         ? roomCardFallback(roomed.rooms[0])

@@ -909,6 +909,11 @@ export const AssistantMessage = z.object({
   signin: z.object({ url: nonEmpty, host: nonEmpty, submitted: z.boolean().optional() }).optional(),
   /** Short answers to the question an assistant row ends on (its `[[replies: a | b]]` token): the newest row shows them as buttons, and a tap sends one as Isaac's message. */
   replies: z.array(z.string().min(1).max(24)).min(2).max(4).optional(),
+  /**
+   * A row of several bubbles (its text holds `[[bubble]]` lines): the bubble (0-based, among the
+   * shown ones) the `replies` and the row's open ask belong to, the one its token ended. Absent: the last.
+   */
+  repliesBubble: z.number().int().nonnegative().optional(),
   /** A user row Isaac said on a call rather than typed (the host strips the voice-turn note from its text). */
   voice: z.boolean().optional(),
   /** A live canvas row (role "card"): Join card, canvas turn or wrap-up; builds without canvas show `text`. */
@@ -2638,3 +2643,4 @@ export * from "./signin";
 export * from "./room-card";
 export * from "./turn-work";
 export * from "./tickets";
+export * from "./bubbles";
