@@ -8,6 +8,8 @@ import { navHistoryStore } from '../navigation/nav-history'
 import { tilingStore, toggleToolPanes } from '../tiling/tiling-store'
 import type { MotionSignals } from '@relay/portrait-motion'
 import { overrideSignals } from '../assistants/motion-store'
+import { liveCall, stageLiveCalls, startLiveCall } from '../live-call/live-call'
+import type { LiveCallEvent } from '../live-call/live-call.machine'
 
 export interface HotkeyLogEntry {
   chord: string
@@ -41,6 +43,11 @@ export interface EvaosShellHooks {
   portraitSignals(id: string, patch: Partial<MotionSignals> | null): void
   /** The window's Back and Forward history: where Isaac is in it and each entry's title. */
   history(): { index: number; titles: string[]; fronts: Array<string | null> }
+  /**
+   * Live calls on the staged lane (no microphone, WebRTC or host): `start` calls an assistant and
+   * the call goes live at once; `send` plays the call's events (`voice.said`, `voice.heard`, ...).
+   */
+  liveCall: { start(agent: string): void; send(event: LiveCallEvent): void }
 }
 
 declare global {
@@ -106,6 +113,13 @@ export function initE2e(): Promise<boolean> {
             titles: h.entries.map((s) => tabTitle(s.place)),
             fronts: h.entries.map((s) => s.front),
           }
+        },
+        liveCall: {
+          start: (agent) => {
+            stageLiveCalls()
+            startLiveCall(agent)
+          },
+          send: (event) => liveCall.send(event),
         },
       }
     }

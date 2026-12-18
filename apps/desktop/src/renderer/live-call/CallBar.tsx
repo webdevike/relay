@@ -76,10 +76,38 @@ export function CallBar({ agent, paneId }: { agent: string; paneId: string }) {
   const callAgent = useSelector(liveCall, selectAgent)
   const phase = useSelector(liveCall, callPhase)
   if (callAgent !== agent || phase === null) return null
-  return <Bar agent={agent} phase={phase} paneId={paneId} />
+  return (
+    <div className="eva-live-call">
+      <CallCard
+        agent={agent}
+        phase={phase}
+        testId="live-call-bar"
+        label={(name) => `Call with ${name}: show the conversation`}
+        onOpen={() => jumpToEnd(paneId)}
+      />
+    </div>
+  )
 }
 
-function Bar({ agent, phase, paneId }: { agent: string; phase: CallPhase; paneId: string }) {
+/**
+ * The call as one status card: the assistant's face (ringed while it speaks), where the call
+ * stands with the latest caption, the time, Mute and End (Close once it ended on an error). The
+ * bar above the composer and the floating card off the thread (CallFloat) are both this card.
+ */
+export function CallCard({
+  agent,
+  phase,
+  testId,
+  label,
+  onOpen,
+}: {
+  agent: string
+  phase: CallPhase
+  testId: string
+  /** What a click on the card does, as its accessible name. */
+  label: (name: string) => string
+  onOpen: () => void
+}) {
   const callId = useSelector(liveCall, selectCallId)
   const line = useSelector(liveCall, selectLine)
   const muted = useSelector(liveCall, selectMuted)
@@ -89,83 +117,86 @@ function Bar({ agent, phase, paneId }: { agent: string; phase: CallPhase; paneId
   const ended = phase === 'failed'
   const now = useTicker(!ended)
   const caption = ended ? (error ?? '') : line
-  const label = PHASE_LABEL[phase]
+  const state = PHASE_LABEL[phase]
   return (
-    <div className="eva-live-call" data-phase={phase}>
-      <StatusCard
-        id={`live-call:${callId}`}
-        testId="live-call-bar"
-        label={`Call with ${name}: show the conversation`}
-        lead={<AgentFace agent={{ id: agent, name }} size="s" />}
-        line={
+    <StatusCard
+      id={`live-call:${callId}`}
+      testId={testId}
+      label={label(name)}
+      data={{ 'data-phase': phase, 'data-muted': muted || undefined }}
+      lead={
+        <span className="eva-live-call-face">
+          <AgentFace agent={{ id: agent, name }} size="s" />
+        </span>
+      }
+      line={
+        <>
+          <span className="eva-live-call-state">{state}</span>
+          {caption !== '' ? <span className="eva-live-call-caption"> · {caption}</span> : null}
+        </>
+      }
+      lineTitle={caption !== '' ? caption : state}
+      meta={
+        ended ? undefined : (
+          <span data-testid="live-call-clock">
+            {meetingClock(Math.max(0, now - startedAt))}
+            {muted ? ' · muted' : ''}
+          </span>
+        )
+      }
+      dismissible={false}
+      onOpen={onOpen}
+      actions={
+        ended ? (
+          <Tooltip label="Close" position="top" openDelay={400}>
+            <ActionIcon
+              variant="subtle"
+              color="gray"
+              size="sm"
+              aria-label="Close"
+              data-testid="live-call-close"
+              onClick={closeLiveCall}
+            >
+              <IconX size={14} stroke={1.75} />
+            </ActionIcon>
+          </Tooltip>
+        ) : (
           <>
-            <span className="eva-live-call-state">{label}</span>
-            {caption !== '' ? <span className="eva-live-call-caption"> · {caption}</span> : null}
-          </>
-        }
-        lineTitle={caption !== '' ? caption : label}
-        meta={
-          ended ? undefined : (
-            <span data-testid="live-call-clock">
-              {meetingClock(Math.max(0, now - startedAt))}
-              {muted ? ' · muted' : ''}
-            </span>
-          )
-        }
-        dismissible={false}
-        onOpen={() => jumpToEnd(paneId)}
-        actions={
-          ended ? (
-            <Tooltip label="Close" position="top" openDelay={400}>
+            <Tooltip label={muted ? 'Unmute' : 'Mute'} position="top" openDelay={400}>
               <ActionIcon
-                variant="subtle"
+                variant={muted ? 'filled' : 'subtle'}
                 color="gray"
                 size="sm"
-                aria-label="Close"
-                data-testid="live-call-close"
-                onClick={closeLiveCall}
+                aria-label={muted ? 'Unmute' : 'Mute'}
+                aria-pressed={muted}
+                data-testid="live-call-mute"
+                disabled={phase === 'ending'}
+                onClick={() => muteLiveCall(!muted)}
               >
-                <IconX size={14} stroke={1.75} />
+                {muted ? (
+                  <IconMicrophoneOff size={14} stroke={1.75} />
+                ) : (
+                  <IconMicrophone size={14} stroke={1.75} />
+                )}
               </ActionIcon>
             </Tooltip>
-          ) : (
-            <>
-              <Tooltip label={muted ? 'Unmute' : 'Mute'} position="top" openDelay={400}>
-                <ActionIcon
-                  variant={muted ? 'filled' : 'subtle'}
-                  color="gray"
-                  size="sm"
-                  aria-label={muted ? 'Unmute' : 'Mute'}
-                  aria-pressed={muted}
-                  data-testid="live-call-mute"
-                  disabled={phase === 'ending'}
-                  onClick={() => muteLiveCall(!muted)}
-                >
-                  {muted ? (
-                    <IconMicrophoneOff size={14} stroke={1.75} />
-                  ) : (
-                    <IconMicrophone size={14} stroke={1.75} />
-                  )}
-                </ActionIcon>
-              </Tooltip>
-              <Tooltip label="End call" position="top" openDelay={400}>
-                <ActionIcon
-                  variant="filled"
-                  color="red"
-                  size="sm"
-                  aria-label="End call"
-                  data-testid="live-call-end"
-                  disabled={phase === 'ending'}
-                  onClick={endLiveCall}
-                >
-                  <IconPhoneOff size={14} stroke={1.75} />
-                </ActionIcon>
-              </Tooltip>
-            </>
-          )
-        }
-      />
-    </div>
+            <Tooltip label="End call" position="top" openDelay={400}>
+              <ActionIcon
+                variant="filled"
+                color="red"
+                size="sm"
+                aria-label="End call"
+                data-testid="live-call-end"
+                disabled={phase === 'ending'}
+                onClick={endLiveCall}
+              >
+                <IconPhoneOff size={14} stroke={1.75} />
+              </ActionIcon>
+            </Tooltip>
+          </>
+        )
+      }
+    />
   )
 }
 

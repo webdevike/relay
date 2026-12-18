@@ -5,7 +5,10 @@ phone's calls use: the microphone goes to OpenAI over WebRTC, the host creates t
 the brain behind it, so replies and widgets land in the thread while the voice says the short
 version. Runtime: `apps/desktop/src/renderer/live-call/` (`live-call.ts`, `CallBar.tsx`); main
 carries the frames (`apps/desktop/src/main/relay/live-call-ipc.ts`). One call at a time in the app;
-leaving the thread or pressing Esc never ends it.
+leaving the thread or pressing Esc never ends it. The call shows as a bar above the thread's
+composer; while the thread is not the focused view, the same card floats in a corner of the panes
+(`CallFloat.tsx`, draggable, clear of every composer and live page) and a click goes back. e2e runs
+call on a staged lane (`window.__evaosShell.liveCall`: no microphone, WebRTC or host).
 
 - **permitting**: the Mac's microphone permission (asked once); refused, the call fails saying where to allow it.
 - **offering**: the microphone opens (echo cancellation on) and the WebRTC offer gathers its candidates.

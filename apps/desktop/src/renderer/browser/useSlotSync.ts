@@ -129,6 +129,16 @@ export function pageSlots(): readonly PageSlot[] {
   return current
 }
 
+const slotListeners = new Set<() => void>()
+
+/** Runs `fn` each time the page views on screen move, resize, show or hide; returns the unsubscribe. */
+export function onPageSlots(fn: () => void): () => void {
+  slotListeners.add(fn)
+  return () => {
+    slotListeners.delete(fn)
+  }
+}
+
 /**
  * While a divider drags, the live page views follow their slots every frame, the way a browser's
  * split view reflows as it resizes (no still of the page scaled in its place). Call on pointer
@@ -144,6 +154,7 @@ let sending = false
 let queued: PageSlot[] | null = null
 function sendSlots(slots: PageSlot[]): void {
   current = slots
+  for (const fn of slotListeners) fn()
   if (sending) {
     queued = slots
     return

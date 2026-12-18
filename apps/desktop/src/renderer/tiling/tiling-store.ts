@@ -1116,6 +1116,19 @@ export function activateTab(id: string): void {
   panel.api.setActive()
 }
 
+/**
+ * Brings app tab `n` to the front of its pane and focuses that pane, the keyboard too (its
+ * composer when it shows a chat). Nothing when the tab has no panel on screen.
+ */
+export function focusAppTab(n: number): void {
+  const panel = api?.getPanel(appPanelId(n))
+  if (!api || !panel) return
+  if (zoomHides(panel.group)) api.exitMaximizedGroup()
+  panel.api.setActive()
+  refresh()
+  focusDom(panel.group.id)
+}
+
 /** Closes panel `id`: an app tab through the tabs store, a tool tab here (a page with its tab). */
 export function closeTab(id: string): void {
   const n = appTabOf(id)

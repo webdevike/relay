@@ -15,6 +15,7 @@ import { ChatRuntime } from '../../chat/ChatPane'
 import { useFilesHotkeys } from '../../files/files-hotkeys'
 import { useTerminalHotkeys } from '../../terminal/terminal-hotkeys'
 import { setFocusedPane } from '../../hotkeys/pane-focus'
+import { CallFloat } from '../../live-call/CallFloat'
 import { addOverlay, removeOverlay } from '../../overlay/overlay-store'
 import { TabContentHost } from '../tab-content'
 import { attachDock, nextGroupId, useTiling } from '../tiling-store'
@@ -196,6 +197,7 @@ export function DockRoot() {
       />
       <ChatRuntime />
       <TabContentHost />
+      <CallFloat />
     </div>
   )
 }

@@ -7,10 +7,10 @@
   margin: calc(var(--mantine-spacing-xs) / 2) auto 0;
 }
 /* Live: a quiet teal edge says the microphone is open; ended on an error, the danger edge. */
-.eva-live-call .eva-status-card {
+:is(.eva-live-call, .eva-call-float) .eva-status-card {
   border-color: color-mix(in srgb, var(--mantine-color-teal-6) 50%, var(--eva-border));
 }
-.eva-live-call[data-phase='failed'] .eva-status-card {
+:is(.eva-live-call, .eva-call-float) .eva-status-card[data-phase='failed'] {
   border-color: color-mix(in srgb, var(--eva-c-danger, #e5484d) 50%, var(--eva-border));
 }
 .eva-live-call-state {
@@ -19,9 +19,70 @@
 .eva-live-call-caption {
   color: var(--eva-text-dim);
 }
-.eva-live-call[data-phase='failed'] .eva-live-call-caption {
+.eva-status-card[data-phase='failed'] .eva-live-call-caption {
   color: var(--eva-c-danger, #e5484d);
 }
-.eva-live-call .eva-status-meta {
+:is(.eva-live-call, .eva-call-float) .eva-status-meta {
   font-variant-numeric: tabular-nums;
+}
+/* The face: a teal ring that breathes while the assistant speaks (steady with reduced motion). */
+.eva-live-call-face {
+  display: inline-flex;
+  flex: none;
+  border-radius: 5px;
+  box-shadow: 0 0 0 0 transparent;
+  transition: box-shadow var(--eva-dur-fast) ease;
+}
+.eva-status-card[data-phase='speaking'] .eva-live-call-face {
+  box-shadow: 0 0 0 2px var(--mantine-color-teal-6);
+  animation: eva-live-call-speak 1.2s var(--eva-ease) infinite alternate;
+}
+@keyframes eva-live-call-speak {
+  to {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--mantine-color-teal-6) 45%, transparent);
+  }
+}
+
+/*
+ * The floating call card (CallFloat): the same card, compact, over the panes while the call's
+ * thread is not where Isaac is. Docked to a corner, dragged to another, gliding to its spot.
+ */
+.eva-call-float {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 190;
+  width: 320px;
+  max-width: calc(100vw - 24px);
+  border-radius: var(--eva-radius);
+  box-shadow: var(--eva-shadow);
+  touch-action: none;
+  user-select: none;
+  transition: transform var(--eva-dur-slide) var(--eva-ease-slide);
+  animation: eva-call-float-in var(--eva-dur-fast) ease;
+}
+.eva-call-float[data-placing] {
+  visibility: hidden;
+  transition: none;
+}
+.eva-call-float[data-dragging] {
+  transition: none;
+  cursor: grabbing;
+}
+.eva-call-float[data-dragging] .eva-status-row {
+  cursor: grabbing;
+}
+@keyframes eva-call-float-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .eva-call-float {
+    transition: none;
+    animation: none;
+  }
+  .eva-status-card[data-phase='speaking'] .eva-live-call-face {
+    animation: none;
+  }
 }

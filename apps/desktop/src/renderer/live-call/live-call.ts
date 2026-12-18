@@ -30,6 +30,19 @@ const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error)
 
 /**
+ * e2e runs (EVAOS_E2E=1, window.__evaosShell.liveCall) call on a staged lane: the microphone is
+ * granted, no WebRTC peer and no host, the call goes live at once and its words are events the
+ * test sends. Nothing reaches GPT-Live or the Relay Host.
+ */
+let staged = false
+/** The staged host link of the running call. */
+let stagedHost: ((event: LiveCallEvent) => void) | null = null
+
+export function stageLiveCalls(): void {
+  staged = true
+}
+
+/**
  * GPT-Live's data channel event as the machine hears it; null for the ones it ignores. The words
  * arrive as `input_transcript.added` (Isaac's) and `output_transcript.added` (the voice's), each
  * a piece in `item.text` with its place on the session clock (`start_ms`, `end_ms`); the host's
@@ -87,6 +100,14 @@ export function peerEvent(raw: unknown, started: boolean): LiveCallEvent | null 
  * state that runs it.
  */
 const peer = fromCallback<PeerCommand, { muted: boolean }>(({ sendBack, receive, input }) => {
+  if (staged) {
+    queueMicrotask(() => sendBack({ type: 'peer.offer', sdp: 'staged' }))
+    receive((command) => {
+      if (command.type === 'peer.answer') sendBack({ type: 'peer.started' })
+      else if (command.type === 'peer.close') sendBack({ type: 'peer.closed' })
+    })
+    return
+  }
   let done = false
   let started = false
   let stream: MediaStream | null = null
@@ -202,8 +223,14 @@ const peer = fromCallback<PeerCommand, { muted: boolean }>(({ sendBack, receive,
 })
 
 /** The host's frames for call `callId`. */
-const hostLink = fromCallback<EventObject, { callId: string }>(({ sendBack, input }) =>
-  on('liveCall.frame', (frame) => {
+const hostLink = fromCallback<EventObject, { callId: string }>(({ sendBack, input }) => {
+  if (staged) {
+    stagedHost = sendBack
+    return () => {
+      if (stagedHost === sendBack) stagedHost = null
+    }
+  }
+  return on('liveCall.frame', (frame) => {
     if (frame.callId !== input.callId) return
     if (frame.kind === 'answer') sendBack({ type: 'host.answer', sdp: frame.sdp })
     else if (frame.kind === 'link') sendBack({ type: 'host.link', up: frame.up })
@@ -213,18 +240,23 @@ const hostLink = fromCallback<EventObject, { callId: string }>(({ sendBack, inpu
         state: frame.state,
         ...(frame.error === undefined ? {} : { error: frame.error }),
       })
-  }),
-)
+  })
+})
 
 export const liveCall = createActor(
   liveCallMachine.provide({
     actors: {
       microphone: fromPromise(async () => {
+        if (staged) return { granted: true }
         const result = await invoke('liveCall.microphone', {})
         return { granted: result.ok && result.value.granted }
       }),
       askHost: fromPromise<{ sent: boolean }, { callId: string; agent: string; sdp: string }>(
         async ({ input }) => {
+          if (staged) {
+            setTimeout(() => stagedHost?.({ type: 'host.answer', sdp: 'staged' }))
+            return { sent: true }
+          }
           const result = await invoke('liveCall.start', input)
           return { sent: result.ok && result.value.sent }
         },
@@ -234,7 +266,7 @@ export const liveCall = createActor(
     },
     actions: {
       endOnHost: (_, params) => {
-        void invoke('liveCall.end', { callId: params.callId })
+        if (!staged) void invoke('liveCall.end', { callId: params.callId })
       },
     },
   }),
