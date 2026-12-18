@@ -18,7 +18,7 @@
 //   POST /canvas/<slug>/end?token=   Wrap up -> {summary}
 //   POST /canvas/<slug>/query?token= {tool, args}: a live `ui` node's Query (the host query tools)
 //   WS   /canvas/<slug>/ws?token=    y-websocket (server.ts)
-// Open: GET /canvas/avatar/<key>    an assistant's avatar SVG (the same drawing as Relay Desktop's)
+// Open: GET /canvas/avatar/<key>    an assistant's avatar: its photo, else its SVG (the same drawing as Relay Desktop's)
 //       GET /canvas/portrait/<seed> a joined agent's portrait SVG
 
 import { type Stats, readFileSync, statSync } from "node:fs";
@@ -33,6 +33,7 @@ import { isDesignSystem } from "../../../../packages/widget-runtime/src/systems"
 import { isLoopback } from "../boards/http";
 import { answerQuery } from "../query/http";
 import type { QueryRelaying } from "../query/service";
+import { serveBlob } from "../drops/serve";
 import { portraitSvg } from "./portrait";
 import { CanvasError, type CanvasRoom, type CanvasService, type JoinRequest, type StartRequest } from "./service";
 
@@ -107,9 +108,15 @@ export async function handleCanvasRequest(canvas: CanvasService | null, page: ()
   try {
     if (parts[0] === "sessions") return await sessions(canvas, request, parts.slice(1), remote);
     if (parts[0] === "avatar") {
-      const svg = parts.length === 2 && /^[a-z0-9-]{1,60}$/.test(parts[1] ?? "") ? canvas.avatarSvg(parts[1] ?? "") : null;
-      if (svg === null || request.method !== "GET") return new Response("not found", { status: 404 });
-      return new Response(svg, { headers: { "content-type": "image/svg+xml", "cache-control": "max-age=3600" } });
+      const avatar = parts.length === 2 && /^[a-z0-9-]{1,60}$/.test(parts[1] ?? "") ? canvas.avatar(parts[1] ?? "") : null;
+      if (avatar === null || request.method !== "GET") return new Response("not found", { status: 404 });
+      if ("drop" in avatar) return Response.redirect(`${url.origin}${avatar.drop}`, 302);
+      if ("file" in avatar) {
+        const response = serveBlob(request, avatar.file);
+        response.headers.set("cache-control", "max-age=3600");
+        return response;
+      }
+      return new Response(avatar.svg, { headers: { "content-type": "image/svg+xml", "cache-control": "max-age=3600" } });
     }
     if (parts[0] === "portrait") {
       const seed = parts.length === 2 ? (parts[1] ?? "") : "";

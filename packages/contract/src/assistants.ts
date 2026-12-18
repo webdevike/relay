@@ -11,7 +11,10 @@ export type AssistantStatus = z.infer<typeof AssistantStatusSchema>
 /**
  * How an agent's portrait is drawn: a DiceBear `style` from `seed`, the registry's explicit part
  * `options` (e.g. micah's `glasses: ["round"]`) and its colors (`paper` fills the disc behind it,
- * `accent` tints its animations). A registry seed alone draws notionists.
+ * `accent` tints its animations). A registry seed alone draws notionists. `image`, when set, is a
+ * photo drawn instead of the DiceBear face (a circle on `paper`): an absolute file path when the
+ * registry is read on this Mac, else a host path (`/assistant/avatar/<id>/<hash>`, `/drops/...`)
+ * loaded from the connected host. Style and seed stay as the face older builds draw.
  */
 export const AssistantPortraitSchema = z.object({
   style: z.enum(['notionists', 'micah']),
@@ -29,6 +32,7 @@ export const AssistantPortraitSchema = z.object({
         .optional(),
     })
     .optional(),
+  image: z.string().trim().min(1).max(500).optional(),
 })
 export type AssistantPortrait = z.infer<typeof AssistantPortraitSchema>
 

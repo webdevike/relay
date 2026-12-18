@@ -799,15 +799,23 @@ const hexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/);
 /**
  * An assistant's designed portrait (the registry's object `avatar`): a DiceBear `style`, its
  * `seed`, the explicit DiceBear `options` that pin its parts (e.g. micah's `glasses: ["round"]`),
- * and its colors: `paper` fills the disc behind it, `accent` tints its animations.
+ * and its colors: `paper` fills the disc behind it, `accent` tints its animations. `image`, when
+ * set, is a photo drawn instead of the DiceBear face everywhere (a circle on `paper`); the style and
+ * seed stay as the face builds from before it draw. The registry holds a path under the agent home
+ * or a drop (`/drops/<id>/<token>`); the host sends a host path (`ASSISTANT_AVATAR_PREFIX` or the
+ * drop) that clients load from the host they are connected to, like a drop.
  */
 export const AssistantPortrait = z.object({
   style: PortraitStyle,
   seed: nonEmpty,
   options: z.record(z.string(), z.union([z.array(z.string()), z.number(), z.boolean()])).optional(),
   colors: z.object({ paper: hexColor.optional(), accent: hexColor.optional() }).optional(),
+  image: z.string().trim().min(1).max(500).optional(),
 });
 export type AssistantPortrait = z.infer<typeof AssistantPortrait>;
+
+/** Where the host serves an assistant's `image` portrait: `/assistant/avatar/<id>/<hash>` (the hash of its bytes, so a new photo is a new URL). */
+export const ASSISTANT_AVATAR_PREFIX = "/assistant/avatar/";
 
 /**
  * How an omp profile's sign-in to a model provider stands on the host: "ok"; "signed_out" (every

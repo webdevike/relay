@@ -20,6 +20,8 @@ export interface Portrait {
   seed: string;
   options?: Record<string, string[] | number | boolean> | undefined;
   colors?: { paper?: string | undefined; accent?: string | undefined } | undefined;
+  /** A photo drawn instead of the DiceBear face (`AssistantPortrait.image`); rigs ignore it. */
+  image?: string | undefined;
 }
 
 export type Role = "body" | "head" | "mouth" | "eyes" | "brows" | "restGesture" | "gesture";

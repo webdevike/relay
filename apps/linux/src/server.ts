@@ -25,6 +25,8 @@ import {
   isAssistantAsksPath,
   type AssistantAdmin,
 } from "./assistant/http";
+import { handleAssistantAvatar, isAssistantAvatarPath } from "./assistant/avatar";
+import type { AssistantAgentConfig } from "./assistant/registry";
 import { handleCatchUpBounce } from "./catchup/http";
 import { handleCallMe, isCallMePath } from "./callme/http";
 import type { CallMeService } from "./callme/service";
@@ -154,6 +156,8 @@ export interface ServerDeps {
   readonly receipts?: TurnReceipts | null;
   /** `GET /version`: this build's version and commit, and the pid, so a client can tie them to the listener. */
   readonly version?: { readonly version: string; readonly build: string };
+  /** The registry as last read, behind the photo portraits at `/assistant/avatar/<id>/<hash>`; absent answers them 404. */
+  readonly assistantRegistry?: () => readonly AssistantAgentConfig[];
   /** Voice calls with the assistant threads; null disables `call.*` frames. */
   readonly calls: CallRelaying | null;
   /** GPT-Live calls with the assistant threads; null answers `live.start` with `fallback`. */
@@ -468,6 +472,8 @@ export class RelayServer {
             ? new Response("not found", { status: 404 })
             : serveBlob(request, blob);
         }
+        if (isAssistantAvatarPath(path))
+          return handleAssistantAvatar(this.deps.assistantRegistry?.() ?? [], request, path);
         if (path.startsWith(MEETINGS_SHOTS_PREFIX))
           return handleMeetingShot(this.deps.meetings, request, path);
         if (path.startsWith("/studio/"))

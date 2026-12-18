@@ -315,6 +315,9 @@ describe("assistant agents", () => {
       title: "Nova",
       avatar: "nova-17",
     });
+    // A photo portrait keeps its host path; the face stays for builds that cannot load it.
+    const photo = { ...portrait, image: "/assistant/avatar/nova/0123456789abcdef" };
+    expect(first({ portrait: photo })).toEqual({ id: "nova", title: "Nova", avatar: "nova-17", portrait: photo });
   });
 });
 

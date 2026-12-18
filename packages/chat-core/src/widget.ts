@@ -296,6 +296,8 @@ const EditorPortrait = z.object({
         .optional(),
     })
     .optional(),
+  /** A photo portrait (`AssistantPortrait.image`); a style, part or shuffle edit drops it for the drawing. */
+  image: z.string().min(1).max(500).optional(),
 })
 
 /** A live editor for assistant `agent`'s avatar: animated preview, style, shuffle, part pickers and
