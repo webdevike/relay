@@ -843,7 +843,10 @@ function OpenInFiles({ ctx, path }: { ctx: Ctx; path: string }) {
   )
 }
 
-/** A stage's media full width: before/after pairs as one slider, images (click to zoom), videos inline. */
+/**
+ * A stage's media full width: before/after pairs as one compare (a slider when both are one frame,
+ * else side by side), images (click to zoom), videos inline.
+ */
 function Media({ ctx, items, folder }: { ctx: Ctx; items: MediaItem[]; folder: string | null }) {
   const entries = groupMedia(items, ctx.bug)
   const shown = entries.slice(0, MEDIA_SHOWN)

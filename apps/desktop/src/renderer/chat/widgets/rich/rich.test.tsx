@@ -15,7 +15,7 @@ import { openLink } from '../../../navigation/open-link'
 import { mediaUrl } from '../media-url'
 import { AudioWidget, SPEED_KEY } from './AudioWidget'
 import { ChartWidget, PALETTE, chartData } from './ChartWidget'
-import { CompareWidget } from './CompareWidget'
+import { CompareWidget, sameFrame } from './CompareWidget'
 import { DiagramWidget } from './DiagramWidget'
 import { DIFF_ROWS, DiffWidget, diffLines } from './DiffWidget'
 import { EmailsWidget } from './EmailsWidget'
@@ -189,22 +189,56 @@ describe('CompareWidget', () => {
     expect(frame.style.getPropertyValue('--eva-w-pos')).toBe('80%')
   })
 
-  it('labels the corners and takes the wider image aspect', async () => {
+  const load = async (alt: string, width: number, height: number): Promise<void> => {
+    const img = (await screen.findByAltText(alt)) as HTMLImageElement
+    Object.defineProperty(img, 'naturalWidth', { value: width })
+    Object.defineProperty(img, 'naturalHeight', { value: height })
+    fireEvent.load(img)
+  }
+
+  it('labels the sides under the frame, never over the shots', async () => {
     show(<CompareWidget spec={spec} />)
-    expect(screen.getByText('Before')).toBeInTheDocument()
-    expect(screen.getByText('After · local')).toBeInTheDocument()
-    const after = (await screen.findByAltText('After · local')) as HTMLImageElement
-    expect(after.src).toBe(mediaUrl('https://x.com/after.png'))
-    Object.defineProperty(after, 'naturalWidth', { value: 1600 })
-    Object.defineProperty(after, 'naturalHeight', { value: 900 })
-    fireEvent.load(after)
-    expect(screen.getByTestId('compare-frame').style.aspectRatio).toBe(`${16 / 9} / 1`)
-    // A before of another size letterboxes into the shared frame: the wider aspect wins.
-    const before = (await screen.findByAltText('Before')) as HTMLImageElement
-    Object.defineProperty(before, 'naturalWidth', { value: 2000 })
-    Object.defineProperty(before, 'naturalHeight', { value: 500 })
-    fireEvent.load(before)
-    expect(screen.getByTestId('compare-frame').style.aspectRatio).toBe('4 / 1')
+    const frame = screen.getByTestId('compare-frame')
+    for (const text of ['Before', 'After · local']) {
+      expect(screen.getByText(text)).toBeInTheDocument()
+      expect(frame).not.toContainElement(screen.getByText(text))
+    }
+    expect((await screen.findByAltText('After · local')).getAttribute('src')).toBe(
+      mediaUrl('https://x.com/after.png'),
+    )
+  })
+
+  it('slides two shots of one frame, within 2% of each other', async () => {
+    show(<CompareWidget spec={spec} />)
+    await load('After · local', 2880, 1800)
+    expect(screen.getByTestId('compare-frame').style.aspectRatio).toBe('1.6 / 1')
+    await load('Before', 2860, 1790)
+    expect(screen.getByRole('slider')).toBeInTheDocument()
+    expect(screen.queryByTestId('compare-apart')).toBeNull()
+  })
+
+  it('shows shots of different frames apart instead of sliding them', async () => {
+    show(<CompareWidget spec={spec} />)
+    // A zoomed crop against a phone-width full page (ENG-8420's Prove it).
+    await load('After · local', 780, 439)
+    await load('Before', 780, 1688)
+    expect(screen.queryByRole('slider')).toBeNull()
+    const apart = screen.getByTestId('compare-apart')
+    expect(within(apart).getByTestId('compare-apart-before')).toBeInTheDocument()
+    expect(within(apart).getByTestId('compare-apart-after')).toBeInTheDocument()
+    expect(within(apart).getByText('Before')).toBeInTheDocument()
+    expect(within(apart).getByText('After · local')).toBeInTheDocument()
+  })
+
+  it('counts only near-equal sizes and ratios as one frame', () => {
+    const s = (width: number, height: number) => ({ width, height })
+    expect(sameFrame(s(2880, 1800), s(2880, 1800))).toBe(true)
+    expect(sameFrame(s(1000, 1000), s(990, 1000))).toBe(true)
+    expect(sameFrame(s(1000, 1000), s(970, 1000))).toBe(false)
+    // Same viewport, other scale: a 1x shot never slides over a 2x one.
+    expect(sameFrame(s(2880, 1800), s(1440, 900))).toBe(false)
+    // Desktop full page against a 16:9 crop.
+    expect(sameFrame(s(2880, 1800), s(1920, 1080))).toBe(false)
   })
 })
 

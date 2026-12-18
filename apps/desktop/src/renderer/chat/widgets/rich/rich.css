@@ -71,7 +71,11 @@
   pointer-events: none;
 }
 
-/* Compare: the before image clips over the after image at the divider. */
+/*
+ * Compare: the before image clips over the after image at the divider. The divider and its handle
+ * sit on the shots, not on the theme: white with a dark edge reads on any image, where the theme's
+ * surfaces go translucent under glass.
+ */
 .eva-w-compare {
   touch-action: none;
   cursor: ew-resize;
@@ -87,7 +91,8 @@
   left: var(--eva-w-pos);
   width: 2px;
   transform: translateX(-1px);
-  background: var(--eva-c-background);
+  background: #fff;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.25);
   outline: none;
 }
 .eva-w-compare-handle {
@@ -101,12 +106,19 @@
   height: 28px;
   transform: translate(-50%, -50%);
   border-radius: 50%;
-  background: var(--eva-c-background);
-  color: var(--eva-c-foreground);
-  box-shadow: 0 1px 4px rgb(0 0 0 / 0.25);
+  background: #fff;
+  color: #222;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
 }
 .eva-w-compare-divider:focus-visible .eva-w-compare-handle {
   outline: 2px solid var(--eva-c-ring);
+}
+/* Shots of different frames: before and after side by side, stacked when the column is narrow. */
+.eva-w-compare-apart {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: var(--mantine-spacing-sm);
+  align-items: start;
 }
 
 /* Audio and video. */

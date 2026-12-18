@@ -494,9 +494,14 @@
 .eva-td-media-open:focus-visible {
   opacity: 1;
 }
-/* On a compare the After tag sits top right: the button goes under it. */
-.eva-td-media:has(.eva-w-compare) .eva-td-media-open {
-  top: calc(var(--mantine-spacing-xs) * 4);
+/* It sits on the shot: a dark chip reads on any image (the theme's surfaces go clear under glass). */
+.eva-td-media .eva-td-media-open {
+  border-color: transparent;
+  background: rgb(0 0 0 / 0.7);
+  color: #fff;
+}
+.eva-td-media .eva-td-media-open:hover {
+  background: rgb(0 0 0 / 0.85);
 }
 
 /* Stage focus motion: the rows morph between columns, the detail crossfades. */

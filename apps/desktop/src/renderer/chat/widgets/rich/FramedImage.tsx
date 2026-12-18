@@ -78,7 +78,12 @@ export function FramedImage({
         onClick={() => setViewing(true)}
         onContextMenu={media.onContextMenu(mediaTarget('image', url_, alt))}
       >
-        <MediaImage src={url_} alt={alt} onAspect={setNatural} origin={{ kind: 'image', src }} />
+        <MediaImage
+          src={url_}
+          alt={alt}
+          onSize={(w, h) => setNatural(w / h)}
+          origin={{ kind: 'image', src }}
+        />
       </button>
       {media.menu}
       <ImageCaption caption={caption} url={url} />

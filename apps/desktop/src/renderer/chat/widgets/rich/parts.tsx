@@ -124,20 +124,20 @@ type LoadState = 'loading' | 'ready' | 'error'
 /**
  * An image filling its frame: transparent until it loads (the frame's muted surface is the
  * placeholder), and a short error line instead of a broken icon when it fails. It only starts
- * loading at its turn (media-slot.ts: near the viewport, newest message first). `onAspect` reports
- * the natural width over height once known. `origin` is the src as the agent wrote it and the
+ * loading at its turn (media-slot.ts: near the viewport, newest message first). `onSize` reports
+ * the natural width and height once known. `origin` is the src as the agent wrote it and the
  * widget kind, so a failure in a chat bubble reaches the agent.
  */
 export function MediaImage({
   src,
   alt,
-  onAspect,
+  onSize,
   className,
   origin,
 }: {
   src: string
   alt: string
-  onAspect?: (aspect: number) => void
+  onSize?: (width: number, height: number) => void
   className?: string
   origin: { kind: RenderKind; src: string }
 }) {
@@ -164,7 +164,7 @@ export function MediaImage({
             setState('ready')
             settled()
             const { naturalWidth: w, naturalHeight: h } = e.currentTarget
-            if (w > 0 && h > 0) onAspect?.(w / h)
+            if (w > 0 && h > 0) onSize?.(w, h)
           }}
           onError={() => {
             setState('error')
