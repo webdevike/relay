@@ -147,7 +147,8 @@ async function fetchInto(url: string, hash: string, deps: MediaDeps): Promise<st
  * The http URL a host-served `src` downloads from: a meeting's screen snapshot
  * (`/meetings/shots/<id>/<token>/<n>`, from the connected host), a drop, an image pasted into a
  * thread (`/artifacts/media/<sha>/<token>`, the Artifacts panel) or a Studio output or upload
- * (`/studio/<id>/<token>`, `/thumb` a JPEG preview). Null for any other src; throws when the
+ * (`/studio/<id>/<token>`, `/thumb` a JPEG preview) or an assistant's photo
+ * (`/assistant/avatar/<id>/<hash>`). Null for any other src; throws when the
  * host it needs is not running.
  */
 export function hostMediaUrl(src: string, deps: MediaDeps): string | null {
@@ -159,7 +160,7 @@ export function hostMediaUrl(src: string, deps: MediaDeps): string | null {
     return new URL(src, base).toString()
   }
   if (
-    /^\/(?:drops\/[^/]+\/[^/]+(\/poster)?|artifacts\/media\/[^/]+\/[^/]+|studio\/[^/]+\/[^/]+(\/thumb)?)$/.test(
+    /^\/(?:drops\/[^/]+\/[^/]+(\/poster)?|artifacts\/media\/[^/]+\/[^/]+|studio\/[^/]+\/[^/]+(\/thumb)?|assistant\/avatar\/[^/]+\/[^/]+)$/.test(
       src,
     )
   ) {

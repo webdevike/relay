@@ -34,7 +34,7 @@ import { chatContext } from "./context";
 import { ActRefused, CanvasParticipant, MAX_BATCH_ACTIONS, MAX_PARTICIPANTS, parseScript, type ActResult, type ParticipantOptions } from "./participant";
 import { BoardFile, boardPath } from "./persist";
 import { BoardHistory, HistoryRecorder, historyPath, type Who } from "./history";
-import { assistantAvatar, assistantLook, assistantNamed, EVA_LOOK, portraitSeed, sessionAssistant } from "./portrait";
+import { type AssistantAvatar, assistantAvatar, assistantLook, assistantNamed, EVA_LOOK, portraitSeed, sessionAssistant } from "./portrait";
 import { CanvasSync, type CanvasPeer } from "./room";
 import { CanvasTokens, type CanvasGrant } from "./tokens";
 import { sessionActivity } from "./session-activity";
@@ -340,8 +340,8 @@ export class CanvasService {
     return room === undefined || grant === null ? null : { room, grant };
   }
 
-  /** The SVG behind `/canvas/avatar/<key>`: assistant `key` drawn exactly as Relay desktop draws it, else null. */
-  avatarSvg(key: string): string | null {
+  /** What `/canvas/avatar/<key>` answers: assistant `key`'s photo or its face drawn exactly as Relay desktop draws it, else null. */
+  avatar(key: string): AssistantAvatar | null {
     return assistantAvatar(this.deps.registry, key);
   }
 

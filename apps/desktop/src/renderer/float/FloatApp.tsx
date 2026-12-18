@@ -7,7 +7,7 @@ import {
   IconX,
 } from '@tabler/icons-react'
 import { placeOf } from '@evaos/shell-core'
-import type { FloatState } from '@evaos/contract'
+import type { AssistantPortrait, FloatState } from '@evaos/contract'
 import { invoke, on } from '../ipc'
 import { ChatRuntime, ChatView } from '../chat/ChatPane'
 import { startReactions } from '../chat/reactions/reactions-store'
@@ -18,7 +18,7 @@ import { startCanvasLive } from '../canvas/live/live-store'
 import { startCanvasRuns } from '../canvas/agent/runs-store'
 import { setNavigator } from '../navigation/navigate'
 import { addressOfPlace, formatAddress } from '../navigation/tab-address'
-import { portrait } from '../ui/portrait'
+import { portraitData } from '../ui/portrait-data'
 import { Tooltip } from '../ui/Tooltip'
 import { openInMain } from './float-mode'
 import '../context/context.css'
@@ -77,14 +77,18 @@ export function FloatApp({ agent }: { agent: string }) {
 
   // The edge tab shows the assistant's head; main keeps it with the window's title.
   const title = a?.title ?? agent
-  const head = a ? portrait(a.avatar ?? { style: 'notionists', seed: agent }) : null
+  // Its key: the list is replaced on every change, the face rarely.
+  const face = a ? JSON.stringify(a.avatar ?? { style: 'notionists', seed: agent }) : null
   useEffect(() => {
     document.title = title
-    if (head === null) return
-    void invoke('float.ready', { agent, head, title }).then((r) => {
-      if (r.ok) setState(r.value)
-    })
-  }, [agent, head, title])
+    if (face === null) return
+    // The tab's window loads only data: images, so a photo goes over as one.
+    void portraitData(JSON.parse(face) as AssistantPortrait, 48).then((head) =>
+      invoke('float.ready', { agent, head, title }).then((r) => {
+        if (r.ok) setState(r.value)
+      }),
+    )
+  }, [agent, face, title])
 
   const controls = <FloatControls agent={agent} paneId={paneId} state={state} />
   return (

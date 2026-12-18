@@ -394,9 +394,10 @@ const WIDGET_DEFS: Record<WidgetKind, [props: z.ZodObject, description: string]>
         colors: z
           .object({ paper: z.string().optional(), accent: z.string().optional() })
           .optional(),
+        image: z.string().optional(),
       }),
     }),
-    'A live editor for an assistant\'s avatar: animated preview, style, shuffle, part pickers, colors, Save and Cancel. agent: the registry id (e.g. "nova"). current: its avatar as in agents.json {style, seed, options, colors:{paper, accent}}. Save sends "Save my avatar: {json}" as the user\'s next message; apply it to the agent\'s agents.json entry. Show it when the user asks to change the look of an assistant.',
+    'A live editor for an assistant\'s avatar: animated preview, style, shuffle, part pickers, colors, Save and Cancel. agent: the registry id (e.g. "nova"). current: its avatar as in agents.json {style, seed, options, colors:{paper, accent}, image?} (image: a photo drawn instead of the drawing, a path under the agent home or a /drops URL). Save sends "Save my avatar: {json}" as the user\'s next message; apply it with `relay-linux assistant set --agent <id> --avatar \'<the avatar json>\'`. Show it when the user asks to change the look of an assistant.',
   ],
 }
 

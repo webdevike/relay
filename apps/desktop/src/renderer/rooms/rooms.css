@@ -1531,6 +1531,7 @@
   width: var(--eva-control-xs);
   height: var(--eva-control-xs);
   border-radius: 50%;
+  object-fit: cover;
   background: var(--mantine-color-gray-1);
 }
 .eva-room-member {

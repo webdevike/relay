@@ -3,6 +3,11 @@
 // Notifications. Rerun after a portrait changes in agents.json, then rebuild the app.
 //   bun scripts/notification-avatars.ts [path/to/agents.json]   (default ~/Eva/.omp/assistant/agents.json)
 // macOS only: `sips` rasterizes the SVG.
+//
+// An agent whose registry portrait has an `image` (a photo) still gets its DiceBear face here: the
+// script draws from style/seed/options only, and it runs at build time with no Relay Host to fetch
+// the photo from. The photo shows everywhere in the app; only the notification sender image keeps
+// the drawing until the bundled PNG is replaced by hand.
 
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";

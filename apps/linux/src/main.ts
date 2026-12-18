@@ -264,9 +264,13 @@ const USAGE = `relay-linux <command>
                                    instructions) and its thread memory. It shows on every phone
                                    and desktop at once; --start opens its thread
   assistant set --agent <id> [--title T] [--scope S] [--model M] [--voice V] [--live-voice V]
-                [--unset <field>]...
+                [--avatar '<json>'] [--unset <field>]...
                                    change an assistant's registry entry (--agent defaults to
-                                   $RELAY_ASSISTANT); prints what changed
+                                   $RELAY_ASSISTANT); prints what changed. --avatar takes the
+                                   portrait JSON ("Save my avatar" sends it): {style, seed,
+                                   options?, colors?: {paper, accent}, image?}; image is a photo
+                                   drawn instead of the face, a png/jpeg/webp path under the
+                                   agent home or a /drops/<id>/<token> URL
   assistant retire --agent <id>    take an assistant out of the registry (prime and memory stay)
   canvas start [<slug>] [--title "New board"] [--prompt "what this session is for"]
                                    from an omp session: start a live canvas on board <slug> (an
@@ -1129,6 +1133,7 @@ function serve(
       inbox,
       assistant,
       assistantAdmin: { registry: registryAdmin },
+      assistantRegistry: () => registry,
       calls,
       live,
       callMe,
@@ -1800,6 +1805,8 @@ interface AssistantCliOptions {
   readonly model: string | undefined;
   readonly voice: string | undefined;
   readonly liveVoice: string | undefined;
+  /** The portrait as JSON text (`--avatar`). */
+  readonly avatar: string | undefined;
   readonly unset: readonly string[];
   readonly start: boolean;
 }
@@ -1809,10 +1816,21 @@ function describeChange(change: FieldChange): string {
   const show = (value: unknown): string =>
     value === null
       ? "(none)"
-      : typeof value === "object" && "seed" in value
-        ? `face ${String(value.seed)}`
-        : JSON.stringify(value);
+      : typeof value === "object" && "image" in value
+        ? `photo ${String(value.image)}`
+        : typeof value === "object" && "seed" in value
+          ? `face ${String(value.seed)}`
+          : JSON.stringify(value);
   return `${change.field}: ${show(change.from)} -> ${show(change.to)}`;
+}
+
+/** `--avatar` as the registry patch takes it: portrait JSON (the host validates it). */
+function parseAvatarOption(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    throw new Error(`assistant set: --avatar must be portrait JSON, e.g. '{"style":"micah","seed":"mint","image":".omp/assistant/agents/mint/avatar.png"}'`);
+  }
 }
 
 /** `assistant list|create|set|retire`: the running host's registry. */
@@ -1865,6 +1883,7 @@ async function assistantAdminCommand(verb: string, options: AssistantCliOptions)
         ...(options.model === undefined ? {} : { model: options.model }),
         ...(options.voice === undefined ? {} : { voice: options.voice }),
         ...(options.liveVoice === undefined ? {} : { liveVoice: options.liveVoice }),
+        ...(options.avatar === undefined ? {} : { avatar: parseAvatarOption(options.avatar) }),
         ...Object.fromEntries(options.unset.map((field) => [field, null])),
       };
       if (Object.keys(fields).length === 0) throw new Error("assistant set: nothing to change");
@@ -2780,6 +2799,7 @@ async function main(argv: string[]): Promise<void> {
       model: { type: "string" },
       voice: { type: "string" },
       "live-voice": { type: "string" },
+      avatar: { type: "string" },
       unset: { type: "string", multiple: true, default: [] },
       start: { type: "boolean", default: false },
       json: { type: "boolean", default: false },
@@ -2939,6 +2959,7 @@ async function main(argv: string[]): Promise<void> {
         model: values.model,
         voice: values.voice,
         liveVoice: values["live-voice"],
+        avatar: values.avatar,
         unset: values.unset,
         start: values.start,
       });

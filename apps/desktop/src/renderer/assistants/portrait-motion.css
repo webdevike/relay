@@ -20,6 +20,7 @@
   width: 100%;
   height: 100%;
   border-radius: 50%;
+  object-fit: cover;
 }
 /* The animations sit at zero specificity (:where) so the motion-off and hidden rules below win. */
 :where(.eva-pm > :first-child) {
@@ -68,6 +69,12 @@ html[data-eva-page-hidden='true'] .eva-pm > * {
   border-radius: 50%;
   overflow: hidden;
   background: var(--eva-pm-paper, var(--mantine-color-gray-1));
+}
+.eva-pmc-disc > .eva-pmc-photo {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 .eva-pmc-disc > svg {
   display: block;

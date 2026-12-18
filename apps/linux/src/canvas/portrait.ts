@@ -6,6 +6,7 @@
 import { createAvatar } from "@dicebear/core";
 import type { AgentSession, CanvasAgent } from "@relay/protocol";
 import { assistantAvatarSvg, assistantPortrait } from "@relay/portrait-motion";
+import type { AvatarFile } from "../assistant/avatar";
 import type { AssistantAgentConfig } from "../assistant/registry";
 import * as notionists from "@dicebear/notionists";
 
@@ -31,10 +32,21 @@ export function portraitSvg(seed: string): string {
   return svg;
 }
 
-/** The SVG behind `/canvas/avatar/<key>`: registry assistant `key` drawn by the shared function Relay desktop's AgentPortrait uses (`assistantAvatarSvg`), else null. */
-export function assistantAvatar(registry: readonly AssistantAgentConfig[], key: string): string | null {
+/** An assistant's avatar as `/canvas/avatar/<key>` serves it: its photo file, the drop its photo is, or its drawn face as SVG. */
+export type AssistantAvatar = { readonly svg: string } | { readonly file: AvatarFile } | { readonly drop: string };
+
+/**
+ * What `/canvas/avatar/<key>` answers for registry assistant `key`: its photo (a file under the
+ * agent home, or the drop it names), else its face drawn by the shared function Relay desktop's
+ * AgentPortrait uses (`assistantAvatarSvg`); null for no such assistant.
+ */
+export function assistantAvatar(registry: readonly AssistantAgentConfig[], key: string): AssistantAvatar | null {
   const config = registry.find((entry) => entry.id === key);
-  return config === undefined ? null : assistantAvatarSvg(assistantPortrait(config));
+  if (config === undefined) return null;
+  if (config.avatarFile !== undefined) return { file: config.avatarFile };
+  const image = config.portrait?.image;
+  if (image?.startsWith("/drops/") === true) return { drop: image };
+  return { svg: assistantAvatarSvg(assistantPortrait(config)) };
 }
 
 /** Default look of the agent of a plain chat (Relay calls those chats' agent Eva). */

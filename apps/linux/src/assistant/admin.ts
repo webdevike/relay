@@ -12,6 +12,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, watch, writeFileSync }
 import { dirname, join } from "node:path";
 import { AssistantAgentId, AssistantPortrait } from "@relay/protocol";
 import { z } from "zod";
+import { avatarSource } from "./avatar";
 import { firstRunPrime, LIVE_VOICES } from "./onboarding";
 import { avatarSeed, loadRegistry, Registry, REGISTRY_FILE, RegistryError, type AssistantAgentConfig } from "./registry";
 import { primeFile } from "./service";
@@ -167,7 +168,7 @@ export class AssistantRegistry {
       avatar: draft.avatar ?? { style: "micah", seed, ...(colors === undefined ? {} : { colors: { ...colors } }) },
     };
     const agents = [...registry.agents, entry];
-    check(agents, entry);
+    check(agents, entry, this.deps.agentHome);
     this.scaffold(entry, registry.agents);
     this.write({ ...registry, agents });
     this.deps.log(`assistant registry: created ${entry.title} (${id})`);
@@ -188,7 +189,7 @@ export class AssistantRegistry {
     );
     const entry = next as RawEntry;
     const agents = registry.agents.map((agent, at) => (at === index ? entry : agent));
-    check(agents, entry);
+    check(agents, entry, this.deps.agentHome);
     const changes: FieldChange[] = [];
     for (const field of new Set([...Object.keys(before), ...Object.keys(entry)])) {
       if (JSON.stringify(before[field]) !== JSON.stringify(entry[field])) changes.push({ field, from: before[field] ?? null, to: entry[field] ?? null });
@@ -329,10 +330,11 @@ function parse<T>(schema: z.ZodType<T>, input: unknown): T {
 
 /**
  * Throws `RegistryError` unless `agents` is a valid registry in which `entry` (the one being
- * written) has a title, avatar seed and live voice of its own. Duplicates among the other entries
- * (hand-written before this check existed) are left alone.
+ * written) has a title, avatar seed and live voice of its own, and a photo portrait (`image`)
+ * that resolves under `agentHome`. Duplicates among the other entries (hand-written before this
+ * check existed) are left alone.
  */
-export function check(agents: readonly RawEntry[], entry: RawEntry): void {
+export function check(agents: readonly RawEntry[], entry: RawEntry, agentHome: string): void {
   const others = agents.filter((agent) => agent !== entry);
   const title = entry.title.trim().toLowerCase();
   if (others.some((agent) => agent.title.trim().toLowerCase() === title)) throw new RegistryError(`an assistant called ${entry.title} already exists`);
@@ -348,4 +350,12 @@ export function check(agents: readonly RawEntry[], entry: RawEntry): void {
   if (typeof entry["scope"] === "string" && entry["scope"].length > MAX_SCOPE) throw new RegistryError(`scope is longer than ${String(MAX_SCOPE)} characters`);
   const parsed = Registry.safeParse({ agents });
   if (!parsed.success) throw new RegistryError(parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; "));
+  const avatar = parsed.data.agents[agents.indexOf(entry)]?.avatar;
+  if (typeof avatar === "object" && avatar.image !== undefined) {
+    try {
+      avatarSource(agentHome, avatar.image);
+    } catch (error) {
+      throw new RegistryError(error instanceof Error ? error.message : String(error));
+    }
+  }
 }

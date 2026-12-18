@@ -59,6 +59,12 @@ describe('assistant portraits', () => {
     expect(portrait({ style: 'notionists', seed: 'astra-2' })).toBe(portrait('astra-2'))
   })
 
+  it('loads a portrait with a photo through relay-media, not the drawing', () => {
+    expect(portrait({ ...NOVA, image: '/assistant/avatar/nova/h1' })).toBe(
+      `relay-media://media/?src=${encodeURIComponent('/assistant/avatar/nova/h1')}`,
+    )
+  })
+
   it("seeds each Settings > Assistants card and an agent's notch from the registry, else from its id", () => {
     assistantsStore.setState({
       data: {

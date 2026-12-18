@@ -119,7 +119,7 @@ export function partValue(p: Portrait, key: string): string | null {
   return Array.isArray(v) ? (v[0] ?? null) : null;
 }
 
-/** `p` with `key` set to `value` (null turns an optional part off). */
+/** `p` with `key` set to `value` (null turns an optional part off); the drawing shows, so a photo (`image`) goes. */
 export function withPart(p: Portrait, key: string, value: string | null): Portrait {
   const options = { ...p.options };
   const prob = `${key}Probability`;
@@ -128,7 +128,9 @@ export function withPart(p: Portrait, key: string, value: string | null): Portra
     options[key] = [value];
     if (props(p.style)[prob] !== undefined) options[prob] = 100;
   }
-  return { ...p, options };
+  const next: Portrait = { ...p, options };
+  delete next.image;
+  return next;
 }
 
 /** `p` with color option `key` set to a swatch (hex, `#` optional). */
@@ -220,6 +222,7 @@ export function saveMessage(agent: string, p: Portrait): string {
   const avatar: Portrait = { style: p.style, seed: p.seed };
   if (p.options !== undefined) avatar.options = p.options;
   if (p.colors !== undefined) avatar.colors = p.colors;
+  if (p.image) avatar.image = p.image;
   return `${SAVE_PREFIX}${JSON.stringify({ agent, avatar })}`;
 }
 
@@ -234,6 +237,7 @@ export function parseSaveMessage(text: string): { agent: string; avatar: Portrai
     const avatar: Portrait = { style: a.style, seed: a.seed };
     if (a.options !== undefined) avatar.options = a.options;
     if (a.colors !== undefined) avatar.colors = a.colors;
+    if (typeof a.image === "string" && a.image !== "") avatar.image = a.image;
     return { agent: v.agent, avatar };
   } catch {
     return null;

@@ -28,6 +28,19 @@ export function portraitOf(agent: { id: string; avatar?: string | undefined; por
   return portrait;
 }
 
+/**
+ * The photo of an image portrait as a fetchable URL: absolute http(s) passes through, a host path
+ * (`/assistant/avatar/<id>/<hash>`, `/drops/...`) is fetched from the connected host `base`
+ * (`connection` `hostBaseUrl()`), so it is null while disconnected. Null too for a portrait with no `image`.
+ */
+export function portraitImageUrl(portrait: AssistantPortrait, base: string | null): string | null {
+  const image = portrait.image;
+  if (image === undefined || image === "") return null;
+  if (/^https?:\/\//.test(image)) return image;
+  if (!image.startsWith("/")) return null;
+  return base === null ? null : `${base}${image}`;
+}
+
 /** `portrait` on a transparent background, as SVG markup; memoized per portrait. */
 export function portraitSvg(portrait: AssistantPortrait): string {
   const key = JSON.stringify([portrait.style, portrait.seed, portrait.options ?? {}]);

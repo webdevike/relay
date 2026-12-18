@@ -6,6 +6,7 @@ import * as path from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import {
   handleMediaRequest,
+  hostMediaUrl,
   MediaError,
   parseRange,
   resolveMedia,
@@ -36,6 +37,9 @@ beforeAll(async () => {
     } else if (req.url === '/drops/vid1/tok1/poster') {
       res.writeHead(200, { 'Content-Type': 'image/jpeg' })
       res.end(POSTER)
+    } else if (req.url === '/assistant/avatar/mint/h1') {
+      res.writeHead(200, { 'Content-Type': 'image/png' })
+      res.end(PNG)
     } else if (req.url === '/meetings/shots/m1/tok/3') {
       res.writeHead(200, { 'Content-Type': 'image/jpeg' })
       res.end(POSTER)
@@ -97,6 +101,16 @@ describe('resolveMedia', () => {
     const file = await resolveMedia('/drops/d1/t1', deps)
     expect(hits).toEqual(['/drops/d1/t1'])
     expect(file.endsWith('.wav')).toBe(true)
+  })
+
+  it("fetches an assistant's photo from the Relay host like a drop", async () => {
+    const file = await resolveMedia('/assistant/avatar/mint/h1', deps)
+    expect(hits).toEqual(['/assistant/avatar/mint/h1'])
+    expect(file.endsWith('.png')).toBe(true)
+    await expect(
+      resolveMedia('/assistant/avatar/mint/h1', { ...deps, servePort: () => null }),
+    ).rejects.toMatchObject({ status: 503 })
+    expect(hostMediaUrl('/assistant/avatar/mint', deps)).toBeNull()
   })
 
   it("fails a drop when Relay isn't running", async () => {

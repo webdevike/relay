@@ -92,9 +92,11 @@ export function AnimatedPortrait({ name, portrait, size, signals, paused = false
   const active = useAnimationActive(paused);
   const [loaded, setLoaded] = useState<LoadedRig | null>(null);
   const accent = portrait.colors?.accent ?? colors.accent;
+  // A photo portrait is a still: no rig is built from its DiceBear fields (`Portrait` draws the photo, or the drawing while it cannot load).
+  const still = portrait.image !== undefined && portrait.image !== "";
 
   useEffect(() => {
-    if (sk === null || reduced) return;
+    if (sk === null || reduced || still) return;
     // After the screen's first paint and its push transition, so opening a thread never waits on the rig.
     const timer = setTimeout(() => {
       setLoaded(loadRig(sk, portrait));
@@ -102,9 +104,9 @@ export function AnimatedPortrait({ name, portrait, size, signals, paused = false
     return () => {
       clearTimeout(timer);
     };
-  }, [sk, portrait, reduced]);
+  }, [sk, portrait, reduced, still]);
 
-  if (sk === null || reduced || loaded === null) {
+  if (sk === null || reduced || still || loaded === null) {
     return <Portrait name={name} portrait={portrait} size={size} />;
   }
   return (

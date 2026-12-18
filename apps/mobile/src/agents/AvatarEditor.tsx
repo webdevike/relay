@@ -48,6 +48,13 @@ const FACE_TABS = [
   { key: "talking", label: "Talking" },
 ] as const;
 
+/** `p` without its photo: a style, part or shuffle edit shows the drawing again (a color edit keeps the photo). */
+function drawn(p: EditPortrait): EditPortrait {
+  const rest = { ...p };
+  delete rest.image;
+  return rest;
+}
+
 export function AvatarEditor({ spec }: { spec: AvatarEditorSpec }) {
   const actions = useWidgetActions();
   const close = useWidgetClose();
@@ -85,7 +92,7 @@ export function AvatarEditor({ spec }: { spec: AvatarEditorSpec }) {
           <Chip
             label="Shuffle"
             onPress={() => {
-              setDraft(shuffle(draft));
+              setDraft(drawn(shuffle(draft)));
             }}
           />
         </View>
@@ -107,7 +114,7 @@ export function AvatarEditor({ spec }: { spec: AvatarEditorSpec }) {
         <Chip
           label="Shuffle part"
           onPress={() => {
-            setDraft(shufflePart(draft, def.key));
+            setDraft(drawn(shufflePart(draft, def.key)));
           }}
         />
       </View>
@@ -115,7 +122,7 @@ export function AvatarEditor({ spec }: { spec: AvatarEditorSpec }) {
         draft={draft}
         def={def}
         onPick={(v) => {
-          setDraft(withPart(draft, def.key, v));
+          setDraft(drawn(withPart(draft, def.key, v)));
         }}
       />
       {COLOR_ROWS[draft.style].map((row) => (

@@ -4,6 +4,7 @@ import type { AssistantPortrait } from '@evaos/contract'
 import { chatStore } from '../chat/chat-store'
 import { assistantsStore } from './assistants-store'
 import { agentSignals } from './motion-store'
+import { PhotoCard } from './PhotoCard'
 import { PortraitPainter } from './portrait-painter'
 import './portrait-motion.css'
 
@@ -11,19 +12,24 @@ import './portrait-motion.css'
  * Agent `id`'s portrait in full motion (the start card): the face the portrait-motion engine
  * draws for the agent's real signals (Idle, Thinking, Researching with its magnifier, Working,
  * Snoozing). The face alone shows state. Overlays use the portrait's accent, else the app's
- * primary color; the disc is its paper.
+ * primary color; the disc is its paper. A portrait with a photo shows the still photo.
  */
-export function PortraitCard({
-  id,
-  portrait,
-  size,
-  testId,
-}: {
+export function PortraitCard(props: PortraitCardProps) {
+  return props.portrait.image ? (
+    <PhotoCard portrait={props.portrait} size={props.size} testId={props.testId} />
+  ) : (
+    <AnimatedPortraitCard {...props} />
+  )
+}
+
+interface PortraitCardProps {
   id: string
   portrait: AssistantPortrait
   size: number
   testId?: string
-}) {
+}
+
+function AnimatedPortraitCard({ id, portrait, size, testId }: PortraitCardProps) {
   const host = useRef<HTMLDivElement>(null)
   const [state, setState] = useState<MotionState>('idle')
   // The list is replaced on every change; rebuild only when the face itself does.

@@ -1,6 +1,7 @@
 // The assistant threads the host runs, read from the agent home's registry,
 // `<agentHome>/.omp/assistant/agents.json`: `{ "agents": [{ "id", "title", "scope"?, "avatar"?, ... }, ...] }`.
-// `avatar` is a notionists seed, or a designed portrait `{ style, seed, options?, colors? }`.
+// `avatar` is a notionists seed, or a designed portrait `{ style, seed, options?, colors?, image? }`
+// (`image`: a photo drawn instead of the face, `avatar.ts`).
 // Each entry gets its own long-lived omp session, store file and prime. The first entry is the
 // default, used only for phone requests that name no agent (builds from before there were several).
 // `admin.ts` writes it (create, update, retire) and watches it, so the host rereads every change.
@@ -9,6 +10,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { AssistantAgentId, AssistantPortrait } from "@relay/protocol";
 import { z } from "zod";
+import { type AvatarFile, avatarSource, avatarUrl } from "./avatar";
 
 /** The registry, under the agent home. */
 export const REGISTRY_FILE = join(".omp", "assistant", "agents.json");
@@ -33,8 +35,14 @@ export interface AssistantAgentConfig {
   readonly liveVoice?: string;
   /** Seed of the agent's DiceBear portrait (the designed portrait's seed when there is one); absent means the clients seed it with `id`. */
   readonly avatar?: string;
-  /** The registry's designed portrait (an object `avatar`), drawn instead of the notionists `avatar` by clients that know it. */
+  /**
+   * The registry's designed portrait (an object `avatar`), drawn instead of the notionists `avatar`
+   * by clients that know it. Its `image` is the host path clients load the photo from
+   * (`avatar.ts`); a photo that does not resolve is left out, so clients draw the face.
+   */
   readonly portrait?: AssistantPortrait;
+  /** The photo file behind `portrait.image`, when it is a file under the agent home. */
+  readonly avatarFile?: AvatarFile;
   /**
    * The agent runs outside the host and connects as its own live session (Isaac's ChatGPT dot through
    * Eva's dot bridge): the host never starts or resumes an omp for it, and a turn while it is not
@@ -93,10 +101,22 @@ export function loadRegistry(agentHome: string): readonly AssistantAgentConfig[]
       ...(model === undefined ? {} : { model }),
       ...(voice === undefined ? {} : { voice }),
       ...(liveVoice === undefined ? {} : { liveVoice }),
-      ...(avatar === undefined ? {} : typeof avatar === "string" ? { avatar } : { avatar: avatar.seed, portrait: avatar }),
+      ...(avatar === undefined ? {} : typeof avatar === "string" ? { avatar } : { avatar: avatar.seed, ...photoPortrait(agentHome, id, avatar) }),
       ...(external === true ? { external } : {}),
     };
   });
+}
+
+/** `portrait` as clients get it: its `image` as the host path it is served at, or dropped when it does not resolve. */
+function photoPortrait(agentHome: string, id: string, portrait: AssistantPortrait): { portrait: AssistantPortrait; avatarFile?: AvatarFile } {
+  const { image, ...face } = portrait;
+  if (image === undefined) return { portrait };
+  try {
+    const source = avatarSource(agentHome, image);
+    return { portrait: { ...face, image: avatarUrl(id, source) }, ...("file" in source ? { avatarFile: source.file } : {}) };
+  } catch {
+    return { portrait: face };
+  }
 }
 
 /** The GPT-Live voice of agent `id`: its registry `liveVoice`, else `envVoice` ($RELAY_LIVE_VOICE), else "marin". */

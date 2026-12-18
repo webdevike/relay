@@ -11,8 +11,19 @@ import { setAgentTitles } from '../../../eva/names-store'
 
 // The painter draws SVG per animation frame; here only what the editor tells it matters.
 vi.mock('../../../assistants/AvatarPreview', () => ({
-  AvatarPreview: ({ portrait, face }: { portrait: { style: string }; face: string }) => (
-    <div data-testid="avatar-editor-preview" data-style={portrait.style} data-face={face} />
+  AvatarPreview: ({
+    portrait,
+    face,
+  }: {
+    portrait: { style: string; image?: string }
+    face: string
+  }) => (
+    <div
+      data-testid="avatar-editor-preview"
+      data-style={portrait.style}
+      data-face={face}
+      data-image={portrait.image}
+    />
   ),
 }))
 
@@ -24,13 +35,17 @@ const NOVA = {
 }
 const PROGRAM = `root = AvatarEditor("nova", ${JSON.stringify(NOVA).replace(/"(\w+)":/g, '$1:')})`
 
-function show(opts: { canReply?: boolean; scope?: string | null } = {}) {
+function show(opts: { canReply?: boolean; scope?: string | null; image?: string } = {}) {
   const reply = vi.fn()
+  const code =
+    opts.image === undefined
+      ? PROGRAM
+      : `root = AvatarEditor("nova", ${JSON.stringify({ ...NOVA, image: opts.image }).replace(/"(\w+)":/g, '$1:')})`
   render(
     <MantineProvider>
       <WidgetActions.Provider value={{ reply, canReply: opts.canReply ?? true }}>
         <WidgetScope.Provider value={opts.scope ?? null}>
-          <OpenUIBlock code={PROGRAM} closed />
+          <OpenUIBlock code={code} closed />
         </WidgetScope.Provider>
       </WidgetActions.Provider>
     </MantineProvider>,
@@ -122,6 +137,31 @@ describe('AvatarEditor widget', () => {
 
     await user.click(screen.getByTestId('avatar-editor-save'))
     expect(saved(reply).avatar.style).toBe('notionists')
+  })
+
+  it('keeps a photo through color edits and drops it on a part edit', async () => {
+    const user = userEvent.setup()
+    const reply = show({ image: '/assistant/avatar/nova/h1' })
+    expect(screen.getByTestId('avatar-editor-preview')).toHaveAttribute(
+      'data-image',
+      '/assistant/avatar/nova/h1',
+    )
+    await user.click(screen.getByRole('button', { name: 'Accent #d6336c' }))
+    expect(screen.getByTestId('avatar-editor-preview')).toHaveAttribute(
+      'data-image',
+      '/assistant/avatar/nova/h1',
+    )
+    await user.click(screen.getByTestId('avatar-editor-save'))
+    expect(saved(reply).avatar.image).toBe('/assistant/avatar/nova/h1')
+  })
+
+  it('shows the drawing again once a shuffle drops the photo', async () => {
+    const user = userEvent.setup()
+    const reply = show({ image: '/assistant/avatar/nova/h1' })
+    await user.click(screen.getByTestId('avatar-editor-shuffle'))
+    expect(screen.getByTestId('avatar-editor-preview')).not.toHaveAttribute('data-image')
+    await user.click(screen.getByTestId('avatar-editor-save'))
+    expect(saved(reply).avatar.image).toBeUndefined()
   })
 
   it('cannot save where nothing can be sent', async () => {

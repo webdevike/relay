@@ -430,6 +430,7 @@ describe('registry', () => {
             { id: 'nova', title: 'Nova' },
           ],
         }),
+        '/eva',
       ),
     ).toEqual([
       {
@@ -462,6 +463,7 @@ describe('registry', () => {
             { id: 'vega', title: 'Vega' },
           ],
         }),
+        '/eva',
       ).map((a) => [a.id, a.avatar]),
     ).toEqual([
       ['astra', { style: 'notionists', seed: 'astra-2' }],
@@ -473,9 +475,38 @@ describe('registry', () => {
     ])
   })
 
+  it("resolves a portrait's photo under the Eva root, keeps a drop path and drops an escape", () => {
+    const face = (image: string) => ({ style: 'micah', seed: 'mint', image })
+    const avatars = parseRegistry(
+      JSON.stringify({
+        agents: [
+          { id: 'rel', title: 'Rel', avatar: face('.omp/assistant/agents/rel/avatar.png') },
+          { id: 'up', title: 'Up', avatar: face('../secret.png') },
+          { id: 'abs', title: 'Abs', avatar: face('/etc/passwd') },
+          { id: 'drop', title: 'Drop', avatar: face('/drops/mint/tok') },
+        ],
+      }),
+      '/eva',
+    ).map((a) => a.avatar)
+    expect(avatars).toEqual([
+      face('/eva/.omp/assistant/agents/rel/avatar.png'),
+      { style: 'micah', seed: 'mint' },
+      { style: 'micah', seed: 'mint' },
+      face('/drops/mint/tok'),
+    ])
+  })
+
+  it('keeps a host portrait photo path as the host gave it', () => {
+    const image = '/assistant/avatar/mint/abc'
+    const [agent] = parseHostAgents([
+      { id: 'mint', title: 'Mint', portrait: { style: 'micah', seed: 'mint', image } },
+    ])!
+    expect(agent!.avatar.image).toBe(image)
+  })
+
   it('is empty when missing or unreadable', () => {
-    expect(parseRegistry('not json')).toEqual([])
-    expect(parseRegistry('{}')).toEqual([])
+    expect(parseRegistry('not json', '/eva')).toEqual([])
+    expect(parseRegistry('{}', '/eva')).toEqual([])
     const s = setup()
     fs.rmSync(path.join(s.root, REGISTRY_FILE))
     expect(s.svc.list().agents).toEqual([])

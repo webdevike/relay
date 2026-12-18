@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { IDLE_SIGNALS, buildRig, type MotionState, type Portrait } from '@relay/portrait-motion'
+import { PhotoCard } from './PhotoCard'
 import { PortraitPainter } from './portrait-painter'
 import './portrait-motion.css'
 
@@ -7,18 +8,24 @@ import './portrait-motion.css'
  * A portrait in full motion held in one face, `idle` or `talking` (the avatar editor's preview):
  * the same Extended-mode drawing as the start card, but the face is chosen by the caller instead
  * of an agent's signals. Rebuilt only when the portrait itself changes; the face switches live.
+ * A portrait with a photo shows the still photo.
  */
-export function AvatarPreview({
-  portrait,
-  size,
-  face,
-  testId,
-}: {
+export function AvatarPreview(props: AvatarPreviewProps) {
+  return props.portrait.image ? (
+    <PhotoCard portrait={props.portrait} size={props.size} testId={props.testId} />
+  ) : (
+    <AnimatedAvatarPreview {...props} />
+  )
+}
+
+interface AvatarPreviewProps {
   portrait: Portrait
   size: number
   face: Extract<MotionState, 'idle' | 'talking'>
   testId?: string
-}) {
+}
+
+function AnimatedAvatarPreview({ portrait, size, face, testId }: AvatarPreviewProps) {
   const host = useRef<HTMLDivElement>(null)
   const held = useRef(face)
   held.current = face

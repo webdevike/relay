@@ -43,7 +43,7 @@ const fail = (code: RoomsErrorCode, message: string): Error =>
 /** The registry's assistants (`.omp/assistant/agents.json`); none when it cannot be read. */
 function readAssistants(evaRoot: string): readonly RoomAssistant[] {
   try {
-    return parseRegistry(fs.readFileSync(path.join(evaRoot, REGISTRY_FILE), 'utf8'))
+    return parseRegistry(fs.readFileSync(path.join(evaRoot, REGISTRY_FILE), 'utf8'), evaRoot)
   } catch {
     return []
   }

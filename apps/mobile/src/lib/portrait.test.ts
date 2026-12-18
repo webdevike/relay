@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AssistantPortrait } from "@relay/protocol";
-import { portraitOf, portraitSvg } from "./portrait";
+import { portraitImageUrl, portraitOf, portraitSvg } from "./portrait";
 
 const NOVA: AssistantPortrait = {
   style: "micah",
@@ -19,6 +19,31 @@ describe("portraitOf", () => {
 
   it("keeps one object per seed, so store selectors stay stable", () => {
     expect(portraitOf({ id: "astra", avatar: "astra-2" })).toBe(portraitOf({ id: "other", avatar: "astra-2" }));
+  });
+});
+
+describe("portraitImageUrl", () => {
+  const base = "http://mini:8080";
+  const photo = (image?: string): AssistantPortrait => ({ ...NOVA, ...(image === undefined ? {} : { image }) });
+
+  it("fetches a host path from the connected host, and is null while disconnected", () => {
+    expect(portraitImageUrl(photo("/assistant/avatar/mint/ab12"), base)).toBe("http://mini:8080/assistant/avatar/mint/ab12");
+    expect(portraitImageUrl(photo("/drops/d1/tok"), base)).toBe("http://mini:8080/drops/d1/tok");
+    expect(portraitImageUrl(photo("/assistant/avatar/mint/ab12"), null)).toBeNull();
+  });
+
+  it("passes absolute http(s) through even while disconnected", () => {
+    expect(portraitImageUrl(photo("https://cdn.test/a.png"), null)).toBe("https://cdn.test/a.png");
+  });
+
+  it("is null for a drawn portrait, an empty image or a path that is not host-relative", () => {
+    expect(portraitImageUrl(photo(), base)).toBeNull();
+    expect(portraitImageUrl(photo(""), base)).toBeNull();
+    expect(portraitImageUrl(photo(".omp/assistant/agents/mint/avatar.png"), base)).toBeNull();
+  });
+
+  it("keeps the image on the portrait portraitOf returns", () => {
+    expect(portraitOf({ id: "mint", portrait: photo("/assistant/avatar/mint/ab12") }).image).toBe("/assistant/avatar/mint/ab12");
   });
 });
 

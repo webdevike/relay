@@ -73,8 +73,23 @@ export function assistantIdFrom(title: string): string {
   return slug === '' ? '' : /^[a-z]/.test(slug) ? slug : `a-${slug}`.slice(0, MAX_ID)
 }
 
+/**
+ * A registry portrait's `image` as the renderer loads it: a drop path (`/drops/...`) as is, a path
+ * relative to the Eva root as an absolute path under it; an escape from the root drops the image.
+ */
+function resolveImage(portrait: AssistantPortrait, evaRoot: string): AssistantPortrait {
+  const { image, ...rest } = portrait
+  if (image === undefined) return portrait
+  if (image.startsWith('/drops/')) return portrait
+  const root = path.resolve(evaRoot)
+  const abs = path.resolve(root, image)
+  const rel = path.relative(root, abs)
+  if (image === '' || rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) return rest
+  return { ...rest, image: abs }
+}
+
 /** The registry's agents in file order; empty when it is missing or unreadable (native load_agents). */
-export function parseRegistry(text: string): Agent[] {
+export function parseRegistry(text: string, evaRoot: string): Agent[] {
   let raw: unknown
   try {
     raw = JSON.parse(text)
@@ -93,7 +108,8 @@ export function parseRegistry(text: string): Agent[] {
       id,
       title,
       scope: scope ?? '',
-      avatar: typeof avatar === 'object' ? avatar : { style: 'notionists', seed },
+      avatar:
+        typeof avatar === 'object' ? resolveImage(avatar, evaRoot) : { style: 'notionists', seed },
       ...(model ? { model } : {}),
     })
   }
@@ -362,7 +378,7 @@ export class AssistantsService {
       } catch {
         // Unreadable reads as empty, like native.
       }
-      this.registry = { mtimeMs, agents: parseRegistry(text) }
+      this.registry = { mtimeMs, agents: parseRegistry(text, this.deps.evaRoot) }
     }
     return this.registry.agents
   }
