@@ -31,6 +31,7 @@ import { RenderMessage } from "./RenderReportContext";
 import { userImageUrls } from "@evaos/chat-core/image-urls";
 import { ChatBubble } from "./BubbleMenu";
 import { bubbleReactionKey } from "@/lib/reactions";
+import { expandAgentBubbles } from "@/lib/bubbleRows";
 import { ActivityRow } from "./ActivityRow";
 import { ToolRow } from "./ToolRow";
 import { ToolStack, ToolTimelineSheet } from "./ToolStack";
@@ -486,12 +487,13 @@ export function AgentCard({
     return reversed;
   }, [rows, sent]);
   // Consecutive tool calls collapse into one row, keyed by the run's first call so it never remounts.
+  // A reply in several bubbles (`[[bubble]]` lines) is a row per bubble.
   const grouped = useMemo(() => {
     if (newestFirst === undefined) return undefined;
     const runs = new Map<string, AgentMessage[]>();
     const listed: AgentMessage[] = [];
     let run: AgentMessage[] | null = null;
-    for (const message of [...newestFirst].reverse()) {
+    for (const message of expandAgentBubbles([...newestFirst].reverse())) {
       if (
         message.role === "tool" &&
         (message.images === undefined || message.images.length === 0)

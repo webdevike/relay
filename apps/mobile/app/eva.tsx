@@ -55,7 +55,7 @@ import {
   MAX_ASK_ANSWER,
   MAX_REPLY_IMAGES,
   splitRoomCards,
-  messageGist,
+  bubbleMessageId,
   quotedIndex,
   replyOf,
   stripAnswerContext,
@@ -125,6 +125,8 @@ import {
 import { dismissTurn, newClientId, retryTurn, startTurn, type TurnStart } from "@/state/turns";
 import { notifyHaptic } from "@/lib/haptics";
 import { liveReplies } from "@/lib/replyChips";
+import { clearBandPosition } from "@/lib/clearBand";
+import { asksOnBubbles, expandBubbles, hostRowOf, rowGist } from "@/lib/bubbleRows";
 import { photoOfImage } from "@/lib/clipboard";
 import { userImageUrls } from "@evaos/chat-core/image-urls";
 import { MarkdownImages } from "@/agents/MarkdownImages";
@@ -246,6 +248,8 @@ const WINDOW_SCREENS = 5;
 const ASSISTANT_ROWS_STEP = 200;
 /** A row the screen scrolled to flashes once the scroll has about landed. */
 const FLASH_DELAY_MS = 300;
+/** A badge's row is shown once its question card has laid out above the composer, or after this at the latest. */
+const CARD_LAYOUT_MS = 120;
 /** The open question card's body grows to this share of the window before it scrolls. */
 const CARD_BODY_SHARE = 0.4;
 
@@ -597,7 +601,7 @@ function Thread({ agent }: { agent: string }) {
   // none, so it gets no question cards and never an `assistant.ask.resolve`. One answered or dismissed here
   // hides at once (its answer record, `agents/asks.ts`, outlives this screen) until the host's next
   // snapshot drops it; a failed one shows again with the reason in the banner, to answer again.
-  const openAsks = snapshot?.asks;
+  const hostAsks = snapshot?.asks;
   const showAskFailure = useCallback((reason: string) => {
     setFailure(reason);
   }, []);
@@ -606,13 +610,13 @@ function Thread({ agent }: { agent: string }) {
     answer: answerCard,
     cancel: cancelCard,
   } = usePendingAsk(sessionId ?? undefined, {
-    thread: { agent, asks: openAsks },
+    thread: { agent, asks: hostAsks },
     onFailed: showAskFailure,
   });
   const askRecords = useAgentsStore((state) => state.askRecords);
   const hiddenAsks = useMemo(
-    () => hiddenAskIds(agent, openAsks, askRecords),
-    [agent, openAsks, askRecords],
+    () => hiddenAskIds(agent, hostAsks, askRecords),
+    [agent, hostAsks, askRecords],
   );
   /**
    * Closes `ask` on the host, once: `answer` is the text Isaac picked or typed, which a session ask's
@@ -676,7 +680,7 @@ function Thread({ agent }: { agent: string }) {
     [pending],
   );
   const guests = useAssistantStore((state) => state.guests);
-  const messages = useMemo(
+  const hostRows = useMemo(
     () =>
       (snapshot?.messages ?? []).filter(
         (message) =>
@@ -686,11 +690,23 @@ function Thread({ agent }: { agent: string }) {
       ),
     [snapshot, guests],
   );
+  const busy = snapshot?.busy === true;
+  // The reply streaming in: the newest row while the thread works and no echo follows it.
+  const lastHostRow = hostRows[hostRows.length - 1];
+  const streamingRow =
+    busy && pending.length === 0 && lastHostRow?.role === "assistant" ? lastHostRow : null;
+  // A reply in several bubbles (`[[bubble]]` lines) is a row per bubble, its open ask on the bubble that asks it.
+  const { rows: messages, questions } = useMemo(
+    () => expandBubbles(hostRows, streamingRow),
+    [hostRows, streamingRow],
+  );
+  const openAsks = useMemo(() => asksOnBubbles(hostAsks, questions), [hostAsks, questions]);
   // What the host's transcript (plus the echo of a turn in flight) says; local rows come after it and never count as its newest reply.
   const settled = useMemo(() => [...messages, ...pendingRow], [messages, pendingRow]);
   const newestSettled = settled[settled.length - 1];
-  // Tap-to-answer replies under the newest reply once it has settled; hidden while offline, where a tap could not send.
-  const replies = connected ? liveReplies(snapshot, pending.length > 0) : null;
+  const newestReply = newestSettled === undefined ? null : bubbleMessageId(newestSettled.id);
+  // Tap-to-answer replies under the newest reply (its asking bubble) once it has settled; hidden while offline, where a tap could not send.
+  const replies = connected ? liveReplies(messages, busy, pending.length > 0) : null;
   // Open questions, minus the one whose ask form already stands for it: the badges' open asks and the inline ask rows.
   const shownAsks = useMemo(
     () =>
@@ -775,7 +791,7 @@ function Thread({ agent }: { agent: string }) {
     const ask =
       cardByRow.get(row.id) ??
       openAsks?.find((entry) => entry.messageId === row.id && !hiddenAsks.has(entry.id));
-    return { row, ask, quote: ask?.question ?? messageGist(row.text) };
+    return { row, ask, quote: ask?.question ?? rowGist(row) };
   }, [target, rows, cardByRow, openAsks, hiddenAsks]);
   const highlightId = preview?.row.id ?? (cardState === null ? null : (question?.rowId ?? null));
   const activeBadge =
@@ -783,12 +799,23 @@ function Thread({ agent }: { agent: string }) {
   // The question card and the approval card reach over the transcript.
   useCoversContent(cardState !== null || (sessionId !== null && pendingApproval !== undefined));
 
-  /** Scrolls row `rowId` to the middle of the screen (holding more history first when it is older than the list holds), and flashes it. */
+  /**
+   * Scrolls row `rowId` to the middle of the band nothing floats over (under the header, above the
+   * composer with its badges and question card, read as it scrolls), holding more history first when
+   * it is older than the list holds, and flashes it.
+   */
   const showRow = (rowId: string, flashes: boolean): void => {
     const index = newestFirst.findIndex((row) => row.id === rowId);
     if (index < 0) return;
     const go = (): void => {
-      jumpTo(index);
+      jumpTo(
+        index,
+        clearBandPosition(
+          windowHeight - insets.bottom,
+          headerHeight + keyboardRoom,
+          stack.value + pillHeight.value + COMPOSER_BOTTOM,
+        ),
+      );
       if (flashes)
         setTimeout(() => {
           setFlash((current) => ({ id: rowId, n: (current?.n ?? 0) + 1 }));
@@ -839,7 +866,17 @@ function Thread({ agent }: { agent: string }) {
     );
     if (row !== undefined) replyToRowId(row.id);
   };
-  /** A badge: its question's card opens as the target (keeping its answers when it already is), and its row comes into view. */
+  // The row a badge brings into view once its question card has laid out (`onStackLayout`), so the card never covers it.
+  const showAfterLayout = useRef<string | null>(null);
+  const showPendingRow = (): void => {
+    const rowId = showAfterLayout.current;
+    if (rowId === null) return;
+    showAfterLayout.current = null;
+    showRow(rowId, true);
+  };
+  const showPendingRowRef = useRef(showPendingRow);
+  showPendingRowRef.current = showPendingRow;
+  /** A badge: its question's card opens as the target (keeping its answers when it already is), and its row comes into view, flashing. */
   const openBadge = (id: string): void => {
     const opened = questionOf(id);
     if (opened === null) return;
@@ -848,7 +885,12 @@ function Thread({ agent }: { agent: string }) {
         ? current
         : { kind: "card", id, state: questionCardState(opened.questions) },
     );
-    if (opened.rowId !== null) showRow(opened.rowId, false);
+    if (opened.rowId === null) return;
+    showAfterLayout.current = opened.rowId;
+    // A card already open (or one as tall as the last) lays nothing out again.
+    setTimeout(() => {
+      showPendingRowRef.current();
+    }, CARD_LAYOUT_MS);
   };
   // Turns of the host's rows, for bookmarks: flagged by an ask nobody answered and by reactions.
   const turnRows = useMemo(
@@ -857,7 +899,6 @@ function Thread({ agent }: { agent: string }) {
   );
   useTurnBookmarks({ turnRows, thread: artifactsThread });
   const enteringMessages = useMessageEntrances(rows, snapshot !== null);
-  const busy = snapshot?.busy === true;
   // The dots stand in for a reply that has not started: while the host says the session is working
   // and the newest row is not an assistant message already showing words. Once text streams, it is the indicator.
   const newest = newestFirst[0];
@@ -902,6 +943,7 @@ function Thread({ agent }: { agent: string }) {
     const height = event.nativeEvent.layout.height;
     setStackHeight(height);
     stack.value = height;
+    showPendingRow();
   };
 
   /** The avatar menu: a bottom sheet (`AssistantMenuSheet`) over the thread. */
@@ -1045,7 +1087,7 @@ function Thread({ agent }: { agent: string }) {
   /** A reply chip under a bubble: sent as a reply to that bubble (tagged with its question), and the chips' open ask is answered with it. */
   const replyToRow = (message: AssistantMessage, reply: string): void => {
     const ask = openAsks?.find((entry) => entry.messageId === message.id);
-    const turn = answerText(reply, ask?.question ?? messageGist(message.text), true);
+    const turn = answerText(reply, ask?.question ?? rowGist(message), true);
     if (target?.kind === "row" && target.rowId === message.id) setTarget(null);
     if (ask === undefined) sendTurn(turn, [], false);
     else resolveAsk(ask, "answered", reply, turn);
@@ -1062,7 +1104,9 @@ function Thread({ agent }: { agent: string }) {
   }, []);
   const onWork = useCallback(
     (message: AssistantMessage) => {
-      openTurnWork(turnWork, { agent, at: message.at, row: message.id });
+      // A bubble's brain opens the work of its whole reply, as the host knows it.
+      const host = hostRowOf(message);
+      openTurnWork(turnWork, { agent, at: host.at, row: host.id });
     },
     [agent, turnWork],
   );
@@ -1205,14 +1249,16 @@ function Thread({ agent }: { agent: string }) {
                                 sessionId={sessionId}
                                 local={echo?.images}
                                 replies={
-                                  item === newestSettled
-                                    ? replies
-                                    : connected
+                                  replies !== null && item.id === replies.id
+                                    ? replies.replies
+                                    : bubbleMessageId(item.id) === newestReply
+                                      ? null
+                                      : connected
                                       ? (openAsks?.find(
                                           (entry) =>
                                             entry.messageId === item.id && waitingIds.has(item.id),
                                         )?.replies ?? null)
-                                      : null
+                                        : null
                                 }
                                 waiting={waitingIds.has(item.id)}
                                 onReply={onRowReply}
@@ -1569,7 +1615,7 @@ interface RowProps {
   onOpenImages: (uris: string[], start: number) => void;
   /** The sign-in card was tapped. */
   onSignIn: (messageId: string, signin: NonNullable<AssistantMessage["signin"]>) => void;
-  /** Tap-to-answer replies to show under the bubble: the newest settled reply, and any older bubble with an open ask. */
+  /** Tap-to-answer replies to show under the bubble: the newest settled reply's asking bubble, and any older bubble with an open ask. */
   replies: readonly string[] | null;
   /** A reply chip under `message` was tapped: send its words as Isaac's turn. */
   onReply: (message: AssistantMessage, reply: string) => void;
@@ -1605,9 +1651,9 @@ function RowView({
   work,
   onWork,
 }: RowProps) {
-  const signedIn = useAssistantStore(
-    (state) => threadOf(state, agent).signedIn[message.id] === true,
-  );
+  // A sign-in card sits on a reply's last bubble but belongs to the host's row.
+  const hostId = hostRowOf(message).id;
+  const signedIn = useAssistantStore((state) => threadOf(state, agent).signedIn[hostId] === true);
   const guests = useAssistantStore((state) => state.guests);
   const colors = useColors();
   const dark = useScheme() === "dark";
@@ -1740,9 +1786,9 @@ function RowView({
                 <SignInCard
                   host={signin.host}
                   submitted={signin.submitted === true || signedIn}
-                  id={`signin:${agent}:${message.id}`}
+                  id={`signin:${agent}:${hostId}`}
                   onPress={() => {
-                    onSignIn(message.id, signin);
+                    onSignIn(hostId, signin);
                   }}
                 />
               </View>

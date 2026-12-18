@@ -85,22 +85,26 @@ export function useInvertedChatScroll<T>({ initialOffset = 0, onOffset }: { init
 
   /** Tries left for the jump in flight: a row the list has not measured yet takes a rough scroll, then another try. */
   const jumpTries = useRef(0);
+  /** Where on the screen the jump in flight puts its row (`viewPosition`). */
+  const jumpPosition = useRef(0.5);
   /**
-   * Scrolls row `index` (of the list's data, newest first) to the middle of the screen for the
-   * reader: following stops there, as after a drag. A row the list has not laid out yet is reached
-   * through its estimated offset first (`onScrollToIndexFailed`).
+   * Scrolls row `index` (of the list's data, newest first) to `position` up the screen (0 = its
+   * bottom, 1 = its top; the middle by default, `lib/clearBand.ts` for a screen with floating chrome)
+   * for the reader: following stops there, as after a drag. A row the list has not laid out yet is
+   * reached through its estimated offset first (`onScrollToIndexFailed`).
    */
-  const jumpTo = useCallback((index: number) => {
+  const jumpTo = useCallback((index: number, position = 0.5) => {
     jumpTries.current = JUMP_TRIES;
+    jumpPosition.current = position;
     follow.send({ type: "follow.jump" });
-    listRef.current?.scrollToIndex({ index, viewPosition: 0.5, animated: !reducedMotion });
+    listRef.current?.scrollToIndex({ index, viewPosition: position, animated: !reducedMotion });
   }, [follow, reducedMotion]);
   const onScrollToIndexFailed = useCallback((info: { index: number; averageItemLength: number }) => {
     if (jumpTries.current <= 0) return;
     jumpTries.current -= 1;
     listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: false });
     setTimeout(() => {
-      listRef.current?.scrollToIndex({ index: info.index, viewPosition: 0.5, animated: !reducedMotion });
+      listRef.current?.scrollToIndex({ index: info.index, viewPosition: jumpPosition.current, animated: !reducedMotion });
     }, JUMP_RETRY_MS);
   }, [reducedMotion]);
 

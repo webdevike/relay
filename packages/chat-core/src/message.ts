@@ -43,6 +43,15 @@ export const ChatMessageSchema = z.object({
   at: z.number().optional(),
   canvas: CanvasChatEntrySchema.optional(),
   guest: GuestEntrySchema.optional(),
+  /**
+   * One bubble of an assistant reply in several bubbles (`[[bubble]]` lines, `bubbles.ts`
+   * `expandBubbles`): the reply's row id, this bubble's place and how many there are, and whether
+   * it holds the reply's question (its replies token, else it is the last): an open ask on the
+   * reply sits on it.
+   */
+  bubble: z
+    .object({ of: z.string(), index: z.number(), count: z.number(), asks: z.boolean() })
+    .optional(),
 })
 export type ChatMessage = z.infer<typeof ChatMessageSchema>
 export type ToolIo = z.infer<typeof ToolIoSchema>

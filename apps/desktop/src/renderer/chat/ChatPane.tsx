@@ -63,20 +63,30 @@ import { FollowBoard, TicketCards, TicketsButton, useAssistantTickets } from '..
 import type { OpenAsk } from '@evaos/contract'
 import type { ChatMessage } from '@evaos/chat-core/message'
 import { untagged } from '@evaos/chat-core/session'
-import { messageGist, replyOf } from '@relay/protocol'
+import { bubbleGist, messageGist, replyOf } from '@relay/protocol'
 import { setReplyTarget, type ReplyTarget } from './reply/reply-store'
 import { jumpToQuote } from './log-jump'
 
-/** Message `m` as the reply target: its question (the open ask's when it carries one) previewed and named. */
+/**
+ * Message `m` as the reply target: its question (the open ask's when it carries one) previewed and
+ * named. A bubble of a reply in several bubbles quotes its own text; the reply's ask is its
+ * question bubble's.
+ */
 function messageTarget(m: ChatMessage, asks: readonly OpenAsk[]): ReplyTarget {
+  const bubble = m.bubble
+  const at = m.at === undefined || bubble === undefined ? m.at : m.at - bubble.index
   const ask =
-    asks.find((a) => a.messageId === m.id) ??
-    (m.role === 'assistant'
-      ? asks.find((a) => a.source === 'replies' && a.messageId === undefined && a.at === m.at)
-      : undefined) ??
-    null
+    bubble !== undefined && !bubble.asks
+      ? null
+      : (asks.find((a) => a.messageId === (bubble?.of ?? m.id)) ??
+        (m.role === 'assistant'
+          ? asks.find((a) => a.source === 'replies' && a.messageId === undefined && a.at === at)
+          : undefined) ??
+        null)
   const text = untagged(m.text)
-  const gist = ask?.question ?? messageGist(replyOf(text)?.words ?? text)
+  const gist =
+    ask?.question ??
+    (bubble === undefined ? messageGist(replyOf(text)?.words ?? text) : bubbleGist(text))
   return {
     kind: 'message',
     id: m.id,

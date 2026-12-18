@@ -1,4 +1,5 @@
 import type { OpenAsk } from '@evaos/contract'
+import type { ChatMessage } from '@evaos/chat-core/message'
 import { turnOfItem, type Turn, type TurnRow } from '@evaos/chat-core/turns'
 
 /** The asks still open, oldest first: `asks` without the ids Isaac closed here that the host has not dropped yet. */
@@ -11,17 +12,25 @@ export function openAsks(
 
 /**
  * The log row an ask sits on: the bubble it names, else (a reply's ask whose id the host re-keyed)
- * the assistant bubble sent at its time. Null for an ask with no bubble: an ask card, a session's
- * question, a reply that left the thread.
+ * the assistant bubble sent at its time; of a reply in several bubbles, its question bubble. Null
+ * for an ask with no bubble: an ask card, a session's question, a reply that left the thread.
  */
 export function askRow(rows: readonly TurnRow[], ask: OpenAsk): TurnRow | null {
-  if (ask.messageId !== undefined) {
-    const named = rows.find((r) => r.id === ask.messageId)
-    if (named !== undefined) return named
-  }
-  if (ask.source !== 'replies') return null
-  return rows.find((r) => r.role === 'assistant' && r.at === ask.at) ?? null
+  const named = ask.messageId === undefined ? undefined : rows.find((r) => r.id === ask.messageId)
+  const row =
+    named ??
+    (ask.source === 'replies'
+      ? rows.find((r) => r.role === 'assistant' && r.at === ask.at)
+      : undefined)
+  if (row === undefined) return null
+  const of = bubbleOf(row)?.of
+  return of === undefined
+    ? row
+    : (rows.find((r) => bubbleOf(r)?.of === of && bubbleOf(r)?.asks === true) ?? row)
 }
+
+/** The bubble a log row is of a reply in several bubbles (its row is the log's `ChatMessage`). */
+const bubbleOf = (row: TurnRow): ChatMessage['bubble'] => (row.ref as Partial<ChatMessage>).bubble
 
 /** Open ask per bubble id: the oldest when a bubble carries several. */
 export function waitingRows(

@@ -195,6 +195,12 @@ describe("speech from replies", () => {
     expect(speakable("Want me to push it?\n[[replies: Yes, pu", true)).toBe("Want me to push it?");
   });
 
+  it("says a reply's bubbles in order, never a marker or a bubble's replies token", () => {
+    expect(speakable("Done with X\n[[bubble]]\nDetail Y.\n[[replies: Ok | Later]]\n[[bubble]]\nShip it?\n[[replies: Yes | No]]", false)).toBe("Done with X. Detail Y. Ship it?");
+    expect(speakable("Done.\n[[bubble]]\nShip it?\n[[bub", true)).toBe("Done. Ship it?");
+    expect(speakable("Done.\n[[bubble]]\nShip it?\n[[details]]\nThe long part.", false)).toBe("Done. Ship it?");
+  });
+
   it("spells clock times the way the voice says them right", () => {
     expect(speakable("It's 2:12 PM. Standup at 9:05, lunch at 12:00 and the call at 3:00 pm.", false)).toBe(
       "It's 2 12 PM. Standup at 9 oh 5, lunch at 12 o'clock and the call at 3 pm.",

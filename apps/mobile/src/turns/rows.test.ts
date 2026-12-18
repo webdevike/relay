@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { AgentMessage, AssistantMessage } from "@relay/protocol";
-import { buildTurns } from "@evaos/chat-core/turns";
+import { reactionKey, type AgentMessage, type AssistantMessage } from "@relay/protocol";
+import { buildTurns, turnKeysByBubble } from "@evaos/chat-core/turns";
+import { expandBubbles } from "@/lib/bubbleRows";
 import { agentTurnRows, assistantTurnRows } from "./rows";
 
 const T0 = 1_800_000_000_000;
@@ -24,6 +25,21 @@ describe("assistantTurnRows", () => {
     const rows = assistantTurnRows([say("u", "user", "x", T0), say("a", "assistant", "Pick one.", T0 + 1, { replies: ["Yes", "No"] })], none, false);
     expect(rows[1]?.text).toBe("Pick one.\n[[replies: Yes | No]]");
     expect(buildTurns(rows, undefined)[0]?.flag).toBe("ask");
+  });
+
+  it("reads a reply in several bubbles as a row per bubble, its token back on the bubble that asks", () => {
+    const list = expandBubbles([say("u", "user", "x", T0), say("a", "assistant", "Done.\n[[bubble]]\nShip it?\n[[bubble]]\nNotes.", T0 + 10, { replies: ["Yes", "No"], repliesBubble: 1 })], null).rows;
+    const rows = assistantTurnRows(list, none, false);
+    expect(rows.map((r) => [r.id, r.text])).toEqual([
+      ["u", "x"],
+      ["a", "Done."],
+      ["a~b1", "Ship it?\n[[replies: Yes | No]]"],
+      ["a~b2", "Notes."],
+    ]);
+    // A bookmark from any bubble marks the turn.
+    const turns = buildTurns(rows, undefined);
+    const keys = turnKeysByBubble(rows, turns);
+    expect(keys.get(reactionKey("assistant", T0 + 12))).toBe(turns[0]?.key);
   });
 
   it("leaves out rows that are not the host's (the echo of a turn in flight, rows this phone added)", () => {

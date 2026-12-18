@@ -107,6 +107,16 @@ describe("AskStore", () => {
     expect(observe(rows, { a1: "Push the fix" })).toBe(false);
   });
 
+  it("asks a reply in bubbles with the whole bubble its answers belong to", () => {
+    const { asks, observe } = store();
+    const last = asked("a1", "Done with X. Was that fine?\n[[bubble]]\nDetail Y.\n[[bubble]]\nAll **green**. Ship it?", 1_500);
+    const middle = { ...asked("a2", "Two things.\n[[bubble]]\nBoth fine. First one?\n[[bubble]]\nFYI: more?", 1_600), repliesBubble: 1 };
+    observe([last], {});
+    expect(asks.open().map((ask) => [ask.question, ask.messageId])).toEqual([["All green. Ship it?", "a1"]]);
+    observe([last, middle], {});
+    expect(asks.open().map((ask) => [ask.question, ask.label, ask.messageId])).toEqual([["Both fine. First one?", "Both fine. First one?", "a2"]]);
+  });
+
   it("resolves and dismisses by id, and says whether it was open", () => {
     const { asks, observe } = store();
     observe([asked("a1", "Push?", 1_100)]);

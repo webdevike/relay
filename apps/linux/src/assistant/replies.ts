@@ -5,7 +5,7 @@
 // A line `[[ask-label: Short label]]` right before the token names the question for its open-ask
 // badge (`asks.ts`); it is cut with the token and never shows.
 
-import { MAX_ASK_LABEL } from "@relay/protocol";
+import { BUBBLE_MARKER, MAX_ASK_LABEL, splitBubbles } from "@relay/protocol";
 
 /** Most answers a reply carries; later ones are dropped. */
 export const MAX_REPLIES = 4;
@@ -88,4 +88,30 @@ export function splitReplies(text: string, streaming: boolean): { text: string; 
   if (!streaming) return { text };
   const start = partialStart(text);
   return { text: cutLabel(start < 0 ? text : text.slice(0, start).trimEnd()).text };
+}
+
+/**
+ * `splitReplies` for a reply that may be several bubbles (`[[bubble]]` lines, `splitBubbles`): a
+ * replies token ends the bubble it belongs to, so each bubble's token is cut; the last bubble that
+ * carried answers is the question bubble, `bubble` its index among the bubbles left (a bubble the
+ * cut left empty gives its answers to the one before it). `text` keeps the bubbles, one marker line
+ * between each; `bubbles` counts them. A reply of one bubble is exactly `splitReplies`.
+ */
+export function splitBubbleReplies(
+  text: string,
+  streaming: boolean,
+): { text: string; replies?: string[]; label?: string; bubble?: number; bubbles: number } {
+  const parts = splitBubbles(text, streaming);
+  if (parts.length === 1) return { ...splitReplies(parts[0] ?? text, streaming), bubbles: 1 };
+  const kept: { text: string; replies?: string[]; label?: string }[] = [];
+  parts.forEach((part, index) => {
+    const cut = splitReplies(part, streaming && index === parts.length - 1);
+    if (cut.text.trim() !== "") kept.push(cut);
+    else if (cut.replies !== undefined && kept.length > 0) kept[kept.length - 1] = { ...kept[kept.length - 1]!, replies: cut.replies, ...(cut.label === undefined ? {} : { label: cut.label }) };
+  });
+  const joined = kept.map((part) => part.text).join(`\n${BUBBLE_MARKER}\n`);
+  const bubble = kept.findLastIndex((part) => part.replies !== undefined);
+  const asked = kept[bubble];
+  if (asked?.replies === undefined) return { text: joined, bubbles: kept.length };
+  return { text: joined, replies: asked.replies, ...(asked.label === undefined ? {} : { label: asked.label }), bubble, bubbles: kept.length };
 }

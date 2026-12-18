@@ -24,7 +24,7 @@ import { CanvasRow } from './CanvasRow'
 import { GuestRow } from './GuestRow'
 import { BackgroundRow } from './BackgroundRow'
 import { parseBackground } from '@evaos/chat-core/background'
-import { messageGist, replyOf, splitRoomCards, splitSignin } from '@relay/protocol'
+import { bubbleGist, messageGist, replyOf, splitRoomCards, splitSignin } from '@relay/protocol'
 import { RoomCards } from '../rooms/RoomCard'
 import { ReplyChips } from './ReplyChips'
 import { SignInCard } from './SignInCard'
@@ -175,7 +175,10 @@ function AssistantBody({
       {(live || waiting !== undefined) && !m.streaming && split.replies ? (
         <ReplyChips
           replies={split.replies}
-          question={waiting?.question ?? messageGist(split.text)}
+          question={
+            waiting?.question ??
+            (m.bubble === undefined ? messageGist(split.text) : bubbleGist(split.text))
+          }
           {...(waiting !== undefined && agent !== undefined ? { ask: waiting, agent } : {})}
         />
       ) : null}

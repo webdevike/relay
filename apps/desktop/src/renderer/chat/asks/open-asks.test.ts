@@ -57,6 +57,21 @@ describe('open asks', () => {
     expect(askRow(rows, ask('00000001', { source: 'session', at: 300 }))).toBeNull()
   })
 
+  it("puts an ask on a reply in bubbles on that reply's question bubble", () => {
+    const bubble = (index: number, asks: boolean) => ({
+      bubble: { of: 'a3', index, count: 3, asks },
+    })
+    const bubbled = [
+      ...rows,
+      { ...row(4, 'a3', 'assistant', 400), ref: bubble(0, false) },
+      { ...row(5, 'a3~b1', 'assistant', 401), ref: bubble(1, true) },
+      { ...row(6, 'a3~b2', 'assistant', 402), ref: bubble(2, false) },
+    ]
+    expect(askRow(bubbled, ask('00000001', { at: 400 }))?.id).toBe('a3~b1')
+    expect(askRow(bubbled, ask('00000001', { messageId: 'a3' }))?.id).toBe('a3~b1')
+    expect(waitingRows(bubbled, [ask('00000001', { at: 400 })]).has('a3~b1')).toBe(true)
+  })
+
   it('keeps the oldest ask per bubble', () => {
     const first = ask('00000001', { messageId: 'a2' })
     const second = ask('00000002', { messageId: 'a2' })

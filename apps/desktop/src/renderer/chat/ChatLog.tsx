@@ -11,6 +11,7 @@ import {
 import { VList, type VListHandle } from 'virtua'
 import type { ChatMessage } from '@evaos/chat-core/message'
 import { dropQuietTurns } from '@evaos/chat-core/quiet'
+import { expandBubbles } from '@evaos/chat-core/bubbles'
 import { foldGuestWork, guestTyping } from '@evaos/chat-core/guest-entry'
 import { reactionKeyOf } from '@evaos/chat-core/reactions'
 import { registerReveal } from '../pins/pins-scope'
@@ -61,7 +62,7 @@ export type LogItem =
  * Rows for the log: each message; with `fold` each run of tool calls as one group; with `tree`
  * (the look's tree activity) each run of thinking and tool calls as one activity tree.
  */
-export function logItems(list: ChatMessage[], fold: boolean, tree: boolean): LogItem[] {
+export function logItems(list: readonly ChatMessage[], fold: boolean, tree: boolean): LogItem[] {
   const out: LogItem[] = []
   let run: ChatMessage[] = []
   const flush = (): void => {
@@ -81,15 +82,16 @@ export function logItems(list: ChatMessage[], fold: boolean, tree: boolean): Log
 }
 
 /**
- * The row tap-to-answer replies may show under: the log's last row when it is a reply done
+ * The reply tap-to-answer replies may show under: the log's last row when it is a reply done
  * streaming (no typing dots, tool call or prompt, sent or still unconfirmed, after it), while the
- * chat is not `busy` with a turn. Null otherwise.
+ * chat is not `busy` with a turn. Its id (of a reply in bubbles, the reply's: its question bubble
+ * shows them). Null otherwise.
  */
 export function liveRowId(items: LogItem[], busy: boolean): string | null {
   if (busy) return null
   const last = items.at(-1)
   if (last?.kind !== 'message') return null
-  return last.m.role === 'assistant' && !last.m.streaming ? last.m.id : null
+  return last.m.role === 'assistant' && !last.m.streaming ? (last.m.bubble?.of ?? last.m.id) : null
 }
 
 /** Frames a restore keeps putting the log back while the list measures its rows. */
@@ -136,8 +138,9 @@ export function ChatLog({
   // assistant took on is one card (its latest state, where it started); a guest that joined and
   // has not spoken yet shows typing. Under tree activity a reply that works and has no text yet
   // ends the log with the tree's live row instead of the dots: on its last activity run, or alone.
+  // A reply in several bubbles (`[[bubble]]` lines) is a row per bubble.
   const { items, liveRun } = useMemo(() => {
-    const kept = dropQuietTurns(foldGuestWork(all))
+    const kept = expandBubbles(dropQuietTurns(foldGuestWork(all)))
     const base = showThinking ? kept : kept.filter((m) => m.role !== 'thinking')
     const out = logItems(base, !showTools, tree)
     const last = kept.at(-1)
@@ -366,7 +369,7 @@ export function ChatLog({
               <MessageRow
                 key={item.m.id}
                 m={item.m}
-                live={item.m.id === liveId}
+                live={(item.m.bubble?.of ?? item.m.id) === liveId}
                 waiting={waiting.get(item.m.id)}
                 target={item.m.id === replyRow}
                 agent={agent ?? undefined}

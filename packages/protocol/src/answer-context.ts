@@ -79,6 +79,16 @@ export function messageGist(text: string): string {
   return question.length <= MAX_GIST ? question : `${question.slice(0, MAX_GIST - 1).trimEnd()}…`;
 }
 
+/**
+ * What a reply to one bubble of a reply in several bubbles (`splitBubbles`) quotes, and the question
+ * of an open ask on it: the bubble's whole plain text, cut to 280 characters, since the bubble
+ * already is the question.
+ */
+export function bubbleGist(text: string): string {
+  const plain = plainOf(text);
+  return plain.length <= MAX_GIST ? plain : `${plain.slice(0, MAX_GIST - 1).trimEnd()}…`;
+}
+
 /** A sent turn's reply: the quote of the message it answers and his words; null for a plain turn. */
 export function replyOf(text: string): { quote: string; words: string } | null {
   const tag = answerTagOf(text);

@@ -1,11 +1,12 @@
 // Turning an assistant's reply (markdown, streamed in) into sentences a call can say. Only the part
-// before the details marker is spoken; code, images, tables, sign-in and replies tokens and markup are
-// dropped and links become their text, so nothing reads out as symbols.
+// before the details marker is spoken; code, images, tables, sign-in and replies tokens, bubble markers
+// and markup are dropped and links become their text, so nothing reads out as symbols. A reply in
+// several bubbles is said bubble by bubble, in order.
 
-import { splitPins, splitRoomCards, splitSignin } from "@relay/protocol";
+import { BUBBLE_MARKER, splitPins, splitRoomCards, splitSignin } from "@relay/protocol";
 import { spokenPart } from "../assistant/voice";
 import { SILENCE_MARKER } from "../assistant/service";
-import { splitReplies } from "../assistant/replies";
+import { splitBubbleReplies } from "../assistant/replies";
 
 /**
  * `markdown` as plain speech for any voice. Lines become sentences (a finished line without end
@@ -13,7 +14,8 @@ import { splitReplies } from "../assistant/replies";
  * code fence hides everything after it and a half-written sign-in or replies token is held back.
  */
 export function plainSpeech(markdown: string, streaming: boolean): string {
-  const shown = splitSignin(splitReplies(splitPins(spokenPart(markdown), streaming).text, streaming).text, streaming).text;
+  const bubbles = splitBubbleReplies(splitPins(spokenPart(markdown), streaming).text, streaming).text;
+  const shown = splitSignin(bubbles.split(`\n${BUBBLE_MARKER}\n`).join("\n"), streaming).text;
   const lines = splitRoomCards(shown, streaming)
     .text.replace(/```[\s\S]*?(?:```|$)/g, "\n")
     .replace(/!\[[^\]]*\]\([^)]*\)/g, "")

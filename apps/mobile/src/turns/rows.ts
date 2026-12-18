@@ -2,13 +2,15 @@
  * The phone's thread rows as the turn navigator reads them (chat-core `buildTurns`). Only Isaac's
  * messages and the assistant's replies count, and an ask card nobody answered; everything else (tool
  * rows, status lines, cards, errors, Isaac's phone-side echoes and local rows) is left out. `at` is
- * omp's timestamp, so a row's turn key matches the one Relay desktop and the host use.
+ * omp's timestamp, so a row's turn key matches the one Relay desktop and the host use. A reply in
+ * several bubbles comes as a row per bubble (`lib/bubbleRows.ts`), as Relay desktop reads it, so a
+ * reaction or bookmark on any bubble finds its turn.
  */
 import type { AgentMessage, AssistantMessage } from "@relay/protocol";
 import type { TurnRow } from "@evaos/chat-core/turns";
 import { backgroundOf } from "@/lib/background";
 
-/** The text a reply reads as, with the replies token the host cut off put back for the flag rules. */
+/** The text a reply reads as, with the replies token the host cut off put back for the flag rules (on the bubble that carries it). */
 function withReplies(message: AssistantMessage): string {
   return message.replies === undefined
     ? message.text
