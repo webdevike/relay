@@ -29,6 +29,7 @@ const card = (over: Partial<AgentCard> = {}): AgentCard => ({
   pr: null,
   linear: null,
   activityAt: 1,
+  workAt: null,
   stale: false,
   running: false,
   links: [],

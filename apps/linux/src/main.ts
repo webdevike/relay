@@ -113,6 +113,7 @@ import { DismissedCardService, defaultDismissedCardsPath } from "./cards/service
 import { WorkspaceService, defaultWorkspacePath } from "./workspace/service";
 import { CanvasFilesService } from "./canvas/files";
 import { VaultService } from "./vault/service";
+import { TRACKING_USAGE, trackingCommand } from "./tracking/command";
 import { ArtifactService, defaultArtifactsRoot } from "./artifacts/service";
 import { ActivityService } from "./activity/service";
 import { CalibrationLog } from "./eta/calibration";
@@ -370,6 +371,10 @@ const USAGE = `relay-linux <command>
                                    changed on disk since it was opened
   skills leave <name> --as <Name>  take <Name>'s caret out of the skill (it leaves by itself after
                                    2 minutes without an edit)
+  ${TRACKING_USAGE}
+                                   an assistant's "Currently tracking" rail in Relay Desktop: the
+                                   default rule (In Progress or In Review, agent work in the last 3
+                                   days) steered by work/eva/agents/<agent>/tracking.json
   react <emoji> [--agent <id>] [--message latest|<key>]
   react --clear [--agent <id>] [--message latest|<key>]
                                    from an assistant's session: react to (or take back the
@@ -3054,6 +3059,9 @@ async function main(argv: string[]): Promise<void> {
       return;
     case "rooms":
       await roomsCommand(positionals[1], positionals.slice(2), values.device);
+      return;
+    case "tracking":
+      await trackingCommand(positionals.slice(1), { json: values.json });
       return;
     default:
       throw new Error(`unknown command ${command}\n\n${USAGE}`);

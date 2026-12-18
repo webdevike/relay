@@ -8,7 +8,7 @@ import {
   IconGitPullRequest,
   IconTicket,
 } from '@tabler/icons-react'
-import type { AgentCard, VaultSummary } from '@evaos/contract'
+import { trackingVerdicts, type AgentCard, type VaultSummary } from '@evaos/contract'
 import { placeOf } from '@evaos/shell-core'
 import { LinearMark } from '../chat/widgets/blocks/table'
 import { startAgentsBoard, useAgentsBoard } from '../agents-board/agents-store'
@@ -28,37 +28,24 @@ import './vault.css'
 /** Tickets the rail shows before "N more". */
 export const RAIL_TICKETS = 5
 
-const TICKET_KEY = /^[A-Z][A-Z0-9]*-\d+$/
-
 /**
- * The tickets assistant `agent` is on, as the Agents board places them (derive.ts): its cards
- * with a ticket key, not done and not stale, by Linear priority (urgent first, no priority last),
- * then most recently active first.
+ * The tickets assistant `agent`'s rail tracks (contract tracking.ts, the same rule for every
+ * assistant): its Agents board cards that are actively worked (In Progress or In Review, agent
+ * work in the last three days), as its `tracking.json` override steers them, by Linear priority
+ * (urgent first, no priority last), then most recently active first. Time is the board's own, so
+ * the list changes with the board.
  */
 export function useAssistantTickets(agent: string | null): AgentCard[] {
-  const cards = useAgentsBoard((s) => s.board?.cards)
+  const board = useAgentsBoard((s) => s.board)
   return useMemo(() => {
-    if (agent === null || cards === undefined) return []
-    const names = new Set([agent.toLowerCase(), agentTitle(agent)?.toLowerCase()])
-    return cards
-      .filter(
-        (c) =>
-          c.agent !== null &&
-          names.has(c.agent.toLowerCase()) &&
-          TICKET_KEY.test(c.key) &&
-          c.column !== 'done' &&
-          !c.stale,
-      )
-      .sort(
-        (a, b) => priorityRank(a) - priorityRank(b) || (b.activityAt ?? 0) - (a.activityAt ?? 0),
-      )
-  }, [agent, cards])
-}
-
-/** Linear priority order: urgent 1 .. low 4, then no priority last. */
-function priorityRank(c: AgentCard): number {
-  const p = c.ticket?.priority ?? c.linear?.priority ?? 0
-  return p === 0 ? 5 : p
+    if (agent === null || board === null) return []
+    const title = agentTitle(agent)
+    const names = new Set([agent.toLowerCase(), ...(title ? [title.toLowerCase()] : [])])
+    const override = board.tracking[agent]?.override ?? null
+    return trackingVerdicts(board.cards, names, board.updatedAt, override).flatMap((v) =>
+      v.shown && v.card ? [v.card] : [],
+    )
+  }, [agent, board])
 }
 
 /** Keeps the Agents board current while an assistant's thread shows its rail. */

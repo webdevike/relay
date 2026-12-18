@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { ActivityItem } from '@evaos/chat-core/activity'
 import { ContextOpenSchema, ContextToneSchema, ItemKeySchema, RepoSchema } from './context'
+import { TrackingOverrideSchema } from './tracking'
 
 // The Board page: one Linear-style board of everything Eva's agents work on. Main joins the work
 // item ledgers, Astra's auto-work state, the host's activity list (helpers, sessions, harnesses),
@@ -218,6 +219,11 @@ export const AgentCardSchema = z.object({
     .nullable(),
   /** Epoch ms of the newest thing that happened on it. */
   activityAt: z.number().finite().nullable(),
+  /**
+   * Epoch ms of the newest agent work on it: its ledger's `updated:`, an auto-work phase or
+   * kickoff, a session on it. Linear's own updates don't count.
+   */
+  workAt: z.number().finite().nullable(),
   /** Untouched for a week and nothing running: the renderer leaves it out. */
   stale: z.boolean(),
   /** An agent session or auto-work run is working on it now. */
@@ -259,6 +265,17 @@ export const AgentBoardSchema = z.object({
       viewerId: z.string().max(200).nullable(),
     }),
   }),
+  /**
+   * Each assistant's rail override (`work/eva/agents/<id>/tracking.json`), by assistant id: null
+   * without one; a file that fails validation is ignored (null) with its `warning`.
+   */
+  tracking: z.record(
+    z.string().max(64),
+    z.object({
+      override: TrackingOverrideSchema.nullable(),
+      warning: z.string().max(400).nullable(),
+    }),
+  ),
   updatedAt: z.number().finite(),
 })
 export type AgentBoard = z.infer<typeof AgentBoardSchema>

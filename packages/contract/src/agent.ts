@@ -1448,6 +1448,15 @@ export const agentActions = {
     focus: 'none',
     destructive: false,
   },
+  'tracking.show': {
+    title: "Show an assistant's tracked tickets",
+    description:
+      "What assistant `agent`'s thread rail (Currently tracking) shows and why: every ticket of its on the Agents board and every key its override includes, each with `shown`, `by` (`rule`, `include` or `exclude`) and `why`, shown ones first in rail order. Also the override (`work/eva/agents/<id>/tracking.json`, null without one), a `warning` when that file is ignored as invalid, and the rule in force (`states`, `activityDays`). Change the override with `relay-linux tracking <agent> add|drop|reset|states|days`. Changes nothing.",
+    params: z.object({ agent: z.string().trim().min(1).max(64) }).strict(),
+    side: 'main',
+    focus: 'none',
+    destructive: false,
+  },
   describe: {
     title: 'Describe the screen',
     description:

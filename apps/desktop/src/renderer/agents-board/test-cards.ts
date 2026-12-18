@@ -55,6 +55,7 @@ export const cardOf = (over: Partial<AgentCard>): AgentCard => ({
   pr: null,
   linear: null,
   activityAt: null,
+  workAt: null,
   stale: false,
   running: false,
   links: [],

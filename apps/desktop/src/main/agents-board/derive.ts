@@ -646,19 +646,17 @@ interface ItemFacts {
   refs: PrRef[]
   issue: Issue | null
   activityAt: number | null
+  workAt: number | null
   stale: boolean
 }
 type NoAuto = { a: null; watch: null; kickoff: null }
 const NO_AUTO: NoAuto = { a: null, watch: null, kickoff: null }
 
-/** Epoch ms of the newest thing that happened on a ticket: ledger, phase, kickoff, run, Linear. */
-function activityOf(
-  f: Pick<TicketFacts, 'item' | 'watch' | 'kickoff' | 'run'>,
-  issue: Issue | null,
-): number | null {
+/** Epoch ms of the newest agent work on a ticket: ledger, phase, kickoff, run (not Linear). */
+function workOf(f: Pick<TicketFacts, 'item' | 'watch' | 'kickoff' | 'run'>): number | null {
   const { item, watch, kickoff, run } = f
   const kickoffAt = ms(kickoff?.endedAt) ?? ms(kickoff?.at)
-  const times = [item?.updatedMs, ms(watch?.phaseAt), kickoffAt, run?.at, issue?.updatedAt]
+  const times = [item?.updatedMs, ms(watch?.phaseAt), kickoffAt, run?.at]
   const known = times.filter((t): t is number => typeof t === 'number')
   return known.length > 0 ? Math.max(...known) : null
 }
@@ -676,13 +674,15 @@ function itemFacts(key: string, ctx: Ctx): ItemFacts {
   const runs = ctx.runsOf.get(key) ?? []
   const run = pickRun(runs)
   const issue = issueOf(key, ctx)
-  const activityAt = activityOf({ item, watch, kickoff, run }, issue)
+  const workAt = workOf({ item, watch, kickoff, run })
+  // The newest thing that happened on it: agent work or Linear.
+  const activityAt = issue === null ? workAt : Math.max(workAt ?? -Infinity, issue.updatedAt)
   const stale = !isLive(run) && (activityAt === null || ctx.input.now - activityAt > STALE_MS)
   const refs = ctx.prsOf.get(key) ?? []
   const pr = refs[0] && !stale ? ctx.input.pr(refs[0].repo, refs[0].number) : null
   const unstarted = unstartedOf(key, ctx, x, item)
   const facts = { key, item, watch, kickoff, pr, linear: issue, run, unstarted }
-  return { facts, auto: x, runs, refs, issue, activityAt, stale }
+  return { facts, auto: x, runs, refs, issue, activityAt, workAt, stale }
 }
 
 function linearLink(key: string, f: ItemFacts): AgentLink[] {
@@ -812,6 +812,7 @@ function itemCard(key: string, ctx: Ctx): AgentCard | null {
       priority: issue.priority,
     },
     activityAt: f.activityAt,
+    workAt: f.workAt,
     stale: f.stale,
     running: step === 'working',
     links: [...links.flat(), ...ledgerLinks(f.facts.item)].slice(0, 12),
@@ -871,6 +872,7 @@ function syncedCard(t: TicketBoardFacts, ctx: Ctx, s: SyncedTickets): AgentCard 
       priority: t.priority,
     },
     activityAt: t.updatedAt,
+    workAt: null,
     stale: false,
     running: false,
     links: syncedLinks(t),

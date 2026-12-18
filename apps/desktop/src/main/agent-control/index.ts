@@ -64,6 +64,8 @@ export function registerAgentControl(
   notes: AgentNotes,
   /** rooms.create / rooms.update / rooms.list (rooms/rooms-agent.ts). */
   rooms: Pick<AgentRunners<'main'>, 'rooms.create' | 'rooms.update' | 'rooms.list'>,
+  /** tracking.show (agents-board/index.ts). */
+  tracking: Pick<AgentRunners<'main'>, 'tracking.show'>,
 ): void {
   const runs = createReplyRegistry()
   const confirms = createReplyRegistry()
@@ -213,6 +215,7 @@ export function registerAgentControl(
     ...browserRunners(drive),
     ...canvasRunners(canvasDrive),
     ...rooms,
+    ...tracking,
   }
 
   const token = randomBytes(32).toString('hex')

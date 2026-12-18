@@ -238,7 +238,7 @@ function bootstrap(): void {
       )
       registerContext(ctx, queue, chat, experiments, run, prs)
       // The Board page: one Linear request for every ticket on it (a thin client asks its host).
-      registerAgentsBoard(
+      const tracking = registerAgentsBoard(
         ctx,
         chat,
         prs,
@@ -407,6 +407,7 @@ function bootstrap(): void {
         browser,
         notes,
         roomsRunners(rooms, roomsAgentDeps(ctx)),
+        tracking,
       )
       // Assistants popped out into their own floating panels (the rail head's Pop out).
       registerFloat(ctx)

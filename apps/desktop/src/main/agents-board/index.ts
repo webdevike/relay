@@ -14,7 +14,10 @@ import type { ActivityItem } from '@evaos/chat-core/activity'
 import { sessionId } from '@evaos/chat-core/session-id'
 import {
   VAULT_HOST_ROOT,
+  trackingRule,
+  trackingVerdicts,
   type AgentBoard,
+  type AgentRunners,
   type Assistant,
   type TicketsFallback,
 } from '@evaos/contract'
@@ -49,6 +52,7 @@ import {
 } from './derive'
 import type { LinearStates } from './linear-states'
 import { agentHandled } from './agent-handled'
+import { TrackingReader, trackingFile } from './tracking'
 import type { HostVault } from '../vault/host'
 import { startBoardMirror } from '../vault/board-mirror'
 
@@ -254,7 +258,7 @@ export function registerAgentsBoard(
   prs: PrSource,
   linear: LinearStates,
   vault: HostVault | null,
-): void {
+): Pick<AgentRunners<'main'>, 'tracking.show'> {
   const evaRoot = vault ? path.join(ctx.env.configDir, 'host-eva') : ctx.env.evaRoot
   const clock = clockFor(ctx)
   const hostDir = prs.allowed
@@ -262,6 +266,7 @@ export function registerAgentsBoard(
     : null
   const items = new ItemReader(evaRoot)
   const autoWork = new AutoWorkReader(evaRoot)
+  const tracking = new TrackingReader(evaRoot)
   const lines = new LineCache()
   const watch = watcher(() => clock.now().getTime())
 
@@ -300,7 +305,7 @@ export function registerAgentsBoard(
     ]
   }
 
-  handle(ctx, 'agents.board', () => {
+  const board = (): AgentBoard => {
     watchFiles()
     const now = clock.now().getTime()
     // Without a Relay link (Relay Dev) the host's own record still names each thread.
@@ -379,9 +384,11 @@ export function registerAgentsBoard(
         linear: synced ? 'ok' : linear.status(),
         tickets: ticketsSource(view, synced),
       },
+      tracking: Object.fromEntries(agents.map((a) => [a.id, tracking.read(a.id)])),
       updatedAt: now,
     }
-  })
+  }
+  handle(ctx, 'agents.board', board)
 
   const offs = [
     chat.onSessionsChanged(changed),
@@ -396,4 +403,33 @@ export function registerAgentsBoard(
     for (const f of files ?? []) f.close()
     mirror?.close()
   })
+
+  return {
+    'tracking.show': ({ agent }) => {
+      const want = agent.toLowerCase()
+      const a = chat
+        .assistants()
+        .agents.find((x) => x.id.toLowerCase() === want || x.title.toLowerCase() === want)
+      if (!a) throw Object.assign(new Error(`No assistant ${agent}`), { code: 'unknown-assistant' })
+      const b = board()
+      const t = b.tracking[a.id] ?? { override: null, warning: null }
+      const names = new Set([a.id.toLowerCase(), a.title.toLowerCase()])
+      const tickets = trackingVerdicts(b.cards, names, b.updatedAt, t.override).map((v) => ({
+        key: v.key,
+        title: v.card?.title ?? null,
+        state: v.card?.ticket?.state.name ?? v.card?.linear?.state ?? null,
+        shown: v.shown,
+        by: v.by,
+        why: v.why,
+      }))
+      return {
+        agent: a.id,
+        file: trackingFile(evaRoot, a.id),
+        override: t.override,
+        warning: t.warning,
+        rule: trackingRule(t.override),
+        tickets,
+      }
+    },
+  }
 }
