@@ -1,10 +1,10 @@
-/* A ticket's detail view (TicketDetail.tsx): header, then the overview or stage focus. */
+/* A ticket's detail view (TicketDetail.tsx): header, summary card, stage rows, More details. */
 
 .eva-td {
   container-type: inline-size;
   display: flex;
   flex-direction: column;
-  gap: var(--mantine-spacing-xl);
+  gap: var(--mantine-spacing-lg);
   max-width: 1080px;
   margin: 0 auto;
   padding: var(--mantine-spacing-lg) var(--mantine-spacing-xl) var(--mantine-spacing-xl);
@@ -101,9 +101,106 @@
   margin-bottom: 0;
 }
 
-/* Overview: summary on the left 2/3, the Stages and Timeline cards on the right 1/3. */
-.eva-td-overview,
-.eva-td-focus {
+/*
+ * The summary card: what it is, now, next as label + value rows (labels quiet, Now the loudest),
+ * then the key facts (PR, time in the stage) on one quiet row under a hairline.
+ */
+.eva-td-brief {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-md);
+  padding: var(--mantine-spacing-md) var(--mantine-spacing-lg);
+  border: 1px solid var(--relay-panel-border, var(--eva-c-border));
+  border-radius: var(--eva-radius);
+}
+.eva-td-brief-rows {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--mantine-spacing-sm) var(--mantine-spacing-lg);
+  align-items: baseline;
+  margin: 0;
+}
+.eva-td-brief-rows dt {
+  color: var(--eva-text-dim);
+  font-size: var(--eva-fz-label);
+}
+.eva-td-brief-rows dd {
+  max-width: 75ch;
+  margin: 0;
+  font-size: var(--eva-fz-body);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.eva-td-brief-rows .eva-td-brief-now {
+  font-size: var(--eva-fz-heading);
+  font-weight: var(--eva-fw-medium);
+  line-height: 1.4;
+}
+.eva-td-brief-next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: calc(var(--mantine-spacing-xs) / 1.5) var(--mantine-spacing-sm);
+}
+.eva-td-brief-who {
+  align-self: center;
+}
+.eva-td-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--mantine-spacing-xs) var(--mantine-spacing-lg);
+  padding-top: var(--mantine-spacing-sm);
+  border-top: 1px solid var(--relay-panel-border, var(--eva-c-border));
+}
+.eva-td-fact {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--mantine-spacing-xs) / 2);
+  color: var(--eva-text-dim);
+  font-size: var(--eva-fz-label);
+}
+.eva-td-fact .eva-td-fact-dim {
+  margin-left: calc(var(--mantine-spacing-xs) / 4);
+}
+button.eva-td-fact {
+  color: var(--eva-text);
+}
+button.eva-td-fact:hover {
+  text-decoration: underline;
+}
+
+/* More details: one quiet toggle, then the ledger's sections left 2/3 and Timeline right 1/3. */
+.eva-td-more {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-md);
+}
+.eva-td-more-toggle {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: calc(var(--mantine-spacing-xs) / 2);
+  padding: calc(var(--mantine-spacing-xs) / 2) var(--mantine-spacing-xs);
+  margin-left: calc(-1 * var(--mantine-spacing-xs));
+  border-radius: var(--eva-radius-sm);
+  color: var(--eva-text-dim);
+  font-size: var(--eva-fz-label);
+}
+.eva-td-more-toggle:hover {
+  color: var(--eva-text);
+}
+.eva-td-more-toggle:focus-visible {
+  outline: 2px solid var(--eva-c-ring);
+  outline-offset: 1px;
+}
+.eva-td-more-chevron {
+  transition: transform var(--eva-dur-fast) ease;
+}
+.eva-td-more-chevron[data-open] {
+  transform: rotate(180deg);
+}
+.eva-td-overview {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--mantine-spacing-xl);
@@ -133,34 +230,7 @@
   border-radius: var(--eva-radius);
 }
 
-/* Stage rows: status icon, name over its status word, time on the right. */
-.eva-td-stages {
-  display: flex;
-  flex-direction: column;
-  gap: calc(var(--mantine-spacing-xs) / 4);
-}
-.eva-td-stage-row {
-  display: flex;
-  align-items: center;
-  gap: var(--mantine-spacing-sm);
-  width: 100%;
-  padding: calc(var(--mantine-spacing-xs) / 1.5) var(--mantine-spacing-xs);
-  border-radius: var(--eva-radius-sm);
-  transition: background-color var(--eva-dur-fast) ease;
-}
-.eva-td-stage-row:hover {
-  background: color-mix(in srgb, var(--eva-c-foreground) 5%, transparent);
-}
-.eva-td-stage-row:focus-visible {
-  outline: 2px solid var(--eva-c-ring);
-  outline-offset: 1px;
-}
-.eva-td-stage-text {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
+/* A stage row's parts: status icon, name, its one line, time on the right. */
 .eva-td-stage-name {
   font-size: var(--eva-fz-body);
   font-weight: var(--eva-fw-medium);
@@ -246,7 +316,7 @@
   line-height: 1.3;
 }
 
-/* A stage's ledger lines (and the overview's After merge): date, then the line. */
+/* A stage's ledger lines (and More details' After merge): date, then the line. */
 .eva-td-log {
   display: flex;
   flex-direction: column;
@@ -267,12 +337,9 @@
   font-size: var(--eva-fz-body);
 }
 
-/* Stage focus: an Overview back control over every stage as an accordion row (GitHub checks). */
-.eva-td-focus {
-  gap: var(--mantine-spacing-sm);
-}
+/* Every stage as an accordion row (GitHub checks). */
 .eva-td-acc {
-  border: 1px solid var(--eva-c-border);
+  border: 1px solid var(--relay-panel-border, var(--eva-c-border));
   border-radius: var(--eva-radius);
   overflow: hidden;
 }
@@ -310,7 +377,7 @@
   padding: calc(var(--mantine-spacing-xs) / 2) var(--mantine-spacing-md) var(--mantine-spacing-md);
 }
 
-/* A failed stage's plain summary (check.json `summary`), the first thing read, its impact tally
+/* A stage report's plain summary (check.json `summary`), the first thing read, its impact tally
    as quiet pills under it. */
 .eva-td-verdict {
   display: flex;
@@ -381,6 +448,10 @@
   font-size: var(--eva-fz-label);
   font-weight: var(--eva-fw-medium);
 }
+/* A passed stage's findings were decided: their ids stay quiet. */
+[data-verdict='pass'] .eva-td-finding-id {
+  color: var(--eva-text-dim);
+}
 .eva-td-finding-title {
   flex: 1;
   min-width: 0;
@@ -410,19 +481,6 @@
 }
 .eva-td-where:not([data-static]):hover {
   background: color-mix(in srgb, var(--eva-c-foreground) 11%, transparent);
-  color: var(--eva-text);
-}
-.eva-td-back {
-  display: inline-flex;
-  align-items: center;
-  align-self: flex-start;
-  gap: calc(var(--mantine-spacing-xs) / 2);
-  padding: calc(var(--mantine-spacing-xs) / 2) var(--mantine-spacing-xs);
-  border-radius: var(--eva-radius-sm);
-  color: var(--eva-text-dim);
-  font-size: var(--eva-fz-body);
-}
-.eva-td-back:hover {
   color: var(--eva-text);
 }
 .eva-td-stage-body {
@@ -502,22 +560,4 @@
 }
 .eva-td-media .eva-td-media-open:hover {
   background: rgb(0 0 0 / 0.85);
-}
-
-/* Stage focus motion: the rows morph between columns, the detail crossfades. */
-::view-transition-group(*) {
-  animation-duration: 280ms;
-  animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-::view-transition-old(*),
-::view-transition-new(*) {
-  animation-duration: 200ms;
-  animation-timing-function: ease-out;
-}
-@media (prefers-reduced-motion: reduce) {
-  ::view-transition-group(*),
-  ::view-transition-old(*),
-  ::view-transition-new(*) {
-    animation: none;
-  }
 }

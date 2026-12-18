@@ -1,19 +1,20 @@
 import { useMemo, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
-import { flushSync } from 'react-dom'
 import {
   Accordion,
   ActionIcon,
   Badge,
+  Collapse,
   Group,
   Spoiler,
   Timeline,
   UnstyledButton,
 } from '@mantine/core'
 import {
-  IconArrowLeft,
   IconArrowRight,
   IconCheck,
+  IconChevronDown,
   IconCircleDashed,
+  IconClock,
   IconFileText,
   IconFolder,
   IconPlayerPlayFilled,
@@ -23,13 +24,12 @@ import { VAULT_STAGES, type AgentCard, type VaultTicket } from '@evaos/contract'
 import type { Place } from '@evaos/shell-core'
 import type { TicketDetail } from '@relay/protocol'
 import { startAgentsBoard, useAgentsBoard } from '../agents-board/agents-store'
-import { motionOff } from '../assistants/motion-gate'
 import { MarkdownMedia } from '../chat/markdown/MarkdownMedia'
 import { mediaUrl } from '../chat/widgets/media-url'
 import { CompareWidget } from '../chat/widgets/rich/CompareWidget'
 import { setReviewTitle } from '../eva/names-store'
 import { useMountEffect } from '../lib/use-mount-effect'
-import { openAddress } from '../navigation/open-link'
+import { openAddress, openLink } from '../navigation/open-link'
 import { openTargetOf } from '../navigation/open-target'
 import { StateMark } from '../tickets/LinearStatus'
 import { useTicketData } from '../tickets/ticket-data'
@@ -39,6 +39,7 @@ import {
   STATUS_WORD,
   firstParagraph,
   fmtDate,
+  fmtDuration,
   groupMedia,
   isBugFix,
   linkPaths,
@@ -48,6 +49,7 @@ import {
   stageIndex,
   stageMedia,
   stageViews,
+  whatItIs,
   type CheckReport,
   type Finding,
   type Ledger,
@@ -56,19 +58,20 @@ import {
   type StageStatus,
   type StageView,
 } from './ticket-detail-model'
-import { QuickLinks, webUrl } from './TicketRail'
+import { QuickLinks, prHost, webUrl } from './TicketRail'
 import { VaultMarkdown, type VaultLinks } from './VaultMarkdown'
 import { followFile, followTicket, useVault } from './vault-store'
 import './vault.css'
 import './ticket-detail.css'
 
-// A ticket's own page (`vault:ENG-12`), opened from the rail's "Currently tracking" rows: the
-// header with the rail's quick links, then the overview (summary left, Stages and Timeline cards
-// right). A stage click is stage focus (a View Transition): every stage as an accordion row, like
-// GitHub's checks (status, name, one-line summary, time), the picked one and any failed one open.
-// A failed stage with a check.json is a summary card: what happens next, each finding its own
-// collapsed row (id, short title, file:line) over its repro and evidence, then the full report
-// and its ledger lines collapsed. Read-only; files open in Files.
+// A ticket's own page (`vault:ENG-12`), opened from the rail's "Currently tracking" rows. Top to
+// bottom: the header with the rail's quick links; a summary card (what the ticket is, where it is
+// now, what happens next and who acts, its PR and time in the current stage); the seven stages as
+// accordion rows like GitHub's checks (status, name, one-line summary, time), all collapsed; then
+// everything else (the ledger's sections, Timeline) behind one "More details" disclosure. A stage
+// whose check.json carries a summary or findings opens on a report card: the plain summary with
+// its impact tally, what happens next, each finding its own collapsed row over its repro and
+// evidence, then the full report and its ledger lines collapsed. Read-only; files open in Files.
 
 /** Stages own their folder's media past this many; the rest are a Files link away. */
 const MEDIA_SHOWN = 12
@@ -76,12 +79,6 @@ const MEDIA_SHOWN = 12
 export function TicketDetailPage({ place }: { place: Place }) {
   const key = place.page.slice('vault:'.length)
   return <TicketView key={key} ticketKey={key} />
-}
-
-/** Runs a state change as a View Transition (the stage rows move between columns); instant without motion. */
-function transition(update: () => void): void {
-  if (motionOff() || typeof document.startViewTransition !== 'function') update()
-  else document.startViewTransition(() => flushSync(update))
 }
 
 function FollowFiles({ paths }: { paths: readonly string[] }) {
@@ -116,6 +113,10 @@ function TicketView({ ticketKey }: { ticketKey: string }) {
 /** The ticket's Linear facts (host sync, else Reviews' Linear read); null while loading or unavailable. */
 type Linear = TicketDetail | null
 
+/** The ticket's PR: the ledger's `pr:`, else the board's. */
+const prOf = (ticket: VaultTicket, card: AgentCard | null): string | null =>
+  webUrl(ticket.pr) ?? card?.ticket?.prs[0]?.url ?? card?.pr?.url ?? null
+
 function Detail({
   ticket,
   root,
@@ -128,7 +129,6 @@ function Detail({
   linear: Linear
 }) {
   const files = useVault((s) => s.files)
-  const [focus, setFocus] = useState<number | null>(null)
   const notes = ticket.stages.flatMap((s) =>
     s.files.filter((f) => f.kind === 'markdown' || f.name === 'check.json').map((f) => f.path),
   )
@@ -175,27 +175,15 @@ function Detail({
     working: card?.running
       ? `${card.agent ?? 'An agent'} is working on it now${card.intent ? `: ${card.intent}` : ''}`
       : null,
-    vt: (name) => `td-${key}-${name}`,
   }
-  const pick = (i: number | null): void => transition(() => setFocus(i))
   return (
-    <div
-      className="eva-td"
-      data-testid="ticket-detail"
-      onKeyDown={(e: KeyboardEvent) => {
-        if (e.key !== 'Escape' || focus === null) return
-        e.stopPropagation()
-        pick(null)
-      }}
-    >
+    <div className="eva-td" data-testid="ticket-detail">
       <FollowFiles key={reads.join('\n')} paths={reads} />
       {title !== key ? <TabTitle key={title} ticketKey={key} title={title} /> : null}
       <Header ticket={ticket} card={card} linear={linear} title={title} />
-      {focus === null ? (
-        <Overview ctx={ctx} linear={linear} card={card} onPick={pick} />
-      ) : (
-        <Focus ctx={ctx} focus={focus} onPick={pick} />
-      )}
+      <Brief ctx={ctx} ticket={ticket} linear={linear} card={card} />
+      <Stages ctx={ctx} />
+      <MoreDetails ctx={ctx} linear={linear} card={card} />
     </div>
   )
 }
@@ -215,8 +203,6 @@ interface Ctx {
   bug: boolean
   /** Who works on the ticket now (its board card's running session), else null. */
   working: string | null
-  /** A view-transition name unique to this ticket's page (two tickets may show at once). */
-  vt: (name: string) => string
 }
 
 function Header({
@@ -233,7 +219,7 @@ function Header({
   const state = linear?.state ?? card?.ticket?.state ?? null
   const stateName = state?.name ?? card?.linear?.state ?? null
   const assignee = linear?.assignee?.name ?? card?.ticket?.assignee?.name ?? null
-  const pr = webUrl(ticket.pr) ?? card?.ticket?.prs[0]?.url ?? card?.pr?.url ?? null
+  const pr = prOf(ticket, card)
   const linearUrl = webUrl(ticket.linear) ?? card?.linear?.url ?? linear?.url ?? null
   return (
     <header className="eva-td-head">
@@ -275,17 +261,115 @@ function Doc({ ctx, text, file }: { ctx: Ctx; text: string; file?: string }) {
 
 const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
 
-function Overview({
+const PR_WORD = { open: 'Open', draft: 'Draft', merged: 'Merged', closed: 'Closed' } as const
+
+/**
+ * Where the ticket stands, in plain words: what it is (the description's, else the spec's, one
+ * sentence), where it is now (the ledger's `now`, else the current stage and its line), what
+ * happens next (the current stage's check.json `next`, else the ledger's) and whose move it is,
+ * then its PR and how long it has been in the current stage on one quiet row.
+ */
+function Brief({
   ctx,
+  ticket,
   linear,
   card,
-  onPick,
 }: {
   ctx: Ctx
+  ticket: VaultTicket
   linear: Linear
   card: AgentCard | null
-  onPick: (i: number) => void
 }) {
+  const { ledger, current, stages, text } = ctx.model
+  const field = (name: string): string | null => ledger?.fields.get(name)?.trim() || null
+  const spec = stages[0]?.files.find((f) => f.name === 'spec.md' || f.name === 'ticket.md')
+  const what =
+    whatItIs(linear?.description ?? '') || whatItIs((spec && text(spec.path)) ?? '') || null
+  const stage = current !== null && current < PAST ? (stages[current] ?? null) : null
+  const now =
+    field('now') ??
+    (stage ? `${stage.label}: ${stageLine(stage)}` : current === PAST ? 'After merge' : null)
+  const nextText = stage?.report?.next || field('next') || card?.next || null
+  const move = field('move') ?? card?.move ?? null
+  const pr = prOf(ticket, card)
+  const prState =
+    card?.ticket?.prs.find((p) => p.url === pr)?.state ??
+    card?.ticket?.prs[0]?.state ??
+    card?.pr?.state ??
+    null
+  const host = pr === null ? null : prHost(pr)
+  const prNumber = pr === null ? null : (/\/(\d+)\/?$/.exec(pr)?.[1] ?? null)
+  const since = stage?.since ?? null
+  if (ledger === null) return <div className="eva-td-dim">Reading the ledger</div>
+  return (
+    <section className="eva-td-brief" data-testid="ticket-detail-brief">
+      <dl className="eva-td-brief-rows">
+        {what ? (
+          <>
+            <dt>What it is</dt>
+            <dd className="eva-td-brief-what">{what}</dd>
+          </>
+        ) : null}
+        {now ? (
+          <>
+            <dt>Now</dt>
+            <dd className="eva-td-brief-now" data-testid="ticket-detail-now">
+              {now}
+            </dd>
+          </>
+        ) : null}
+        {nextText || move || ctx.working ? (
+          <>
+            <dt>Next</dt>
+            <dd className="eva-td-brief-next">
+              {nextText ? <span>{cap(nextText)}</span> : null}
+              {move ? (
+                <Badge
+                  className="eva-td-brief-who"
+                  size="sm"
+                  variant="light"
+                  color="gray"
+                  radius="sm"
+                  tt="none"
+                  fw={500}
+                >
+                  {cap(move)}&rsquo;s move
+                </Badge>
+              ) : null}
+              {ctx.working ? <span className="eva-td-dim">{ctx.working}</span> : null}
+            </dd>
+          </>
+        ) : null}
+      </dl>
+      {pr !== null || since !== null ? (
+        <div className="eva-td-facts" data-testid="ticket-detail-facts">
+          {pr !== null && host !== null ? (
+            <Tooltip label={`Open the PR on ${host.name}`} openDelay={300}>
+              <UnstyledButton
+                className="eva-td-fact"
+                onClick={(e: MouseEvent) => openLink(pr, { target: openTargetOf(e) })}
+              >
+                <host.Icon size={14} stroke={1.5} aria-hidden />
+                {prNumber ? `PR ${prNumber}` : 'PR'}
+                {prState ? <span className="eva-td-fact-dim">{PR_WORD[prState]}</span> : null}
+              </UnstyledButton>
+            </Tooltip>
+          ) : null}
+          {stage !== null && since !== null ? (
+            <span className="eva-td-fact">
+              <IconClock size={14} stroke={1.5} aria-hidden />
+              {fmtDuration(Math.max(0, Date.now() - since))} in {stage.label}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+    </section>
+  )
+}
+
+/** Everything else the ledger holds (its sections, Timeline, After merge), hidden until asked for. */
+function MoreDetails({ ctx, linear, card }: { ctx: Ctx; linear: Linear; card: AgentCard | null }) {
+  const [open, setOpen] = useState(false)
   const { ledger, current, byStage } = ctx.model
   const field = (name: string): string | null => ledger?.fields.get(name)?.trim() || null
   const what = firstParagraph(linear?.description ?? '') || field('title')
@@ -297,61 +381,76 @@ function Overview({
     .join(' · ')
   const repo = field('repo')
   const branch = field('branch')
+  const afterMerge = current !== null && current >= PAST ? byStage[PAST]! : []
+  const id = `td-more-${ctx.key}`
   return (
-    <div className="eva-td-overview">
-      <div className="eva-td-summary" data-testid="ticket-detail-summary">
-        {what ? (
-          <Section label="What it does">
-            <Doc ctx={ctx} text={what} />
-          </Section>
+    <section className="eva-td-more">
+      <UnstyledButton
+        className="eva-td-more-toggle"
+        data-testid="ticket-detail-more"
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={() => setOpen((o) => !o)}
+      >
+        <IconChevronDown
+          size={14}
+          stroke={1.75}
+          className="eva-td-more-chevron"
+          data-open={open || undefined}
+          aria-hidden
+        />
+        {open ? 'Fewer details' : 'More details'}
+      </UnstyledButton>
+      <Collapse expanded={open} id={id}>
+        {open ? (
+          <div className="eva-td-overview" data-testid="ticket-detail-more-body">
+            <div className="eva-td-summary" data-testid="ticket-detail-summary">
+              {what ? (
+                <Section label="What it does">
+                  <Doc ctx={ctx} text={what} />
+                </Section>
+              ) : null}
+              {next ? (
+                <Section label="Next step">
+                  <Doc ctx={ctx} text={next} />
+                </Section>
+              ) : null}
+              {waiting ? (
+                <Section label="Waiting on">
+                  <p className="eva-td-text">{waiting}</p>
+                </Section>
+              ) : null}
+              {ledger && ledger.open.length > 0 ? (
+                <Section label="Open questions">
+                  {ledger.open.map((o, i) => (
+                    <Doc key={i} ctx={ctx} text={o} />
+                  ))}
+                </Section>
+              ) : null}
+              {repo || branch ? (
+                <Section label="Code">
+                  {repo ? <p className="eva-td-mono">{repo}</p> : null}
+                  {branch ? <p className="eva-td-mono eva-td-dim">{branch}</p> : null}
+                </Section>
+              ) : null}
+            </div>
+            <div className="eva-td-side">
+              {ledger && ledger.log.length > 0 ? (
+                <section className="eva-td-card" data-testid="ticket-detail-timeline">
+                  <h3 className="eva-td-label">Timeline</h3>
+                  <Activity log={ledger.log} />
+                </section>
+              ) : null}
+              {afterMerge.length > 0 ? (
+                <Section label="After merge">
+                  <LogLines ctx={ctx} entries={afterMerge} />
+                </Section>
+              ) : null}
+            </div>
+          </div>
         ) : null}
-        {next ? (
-          <Section label="Next step">
-            <Doc ctx={ctx} text={next} />
-          </Section>
-        ) : null}
-        {waiting ? (
-          <Section label="Waiting on">
-            <p className="eva-td-text">{waiting}</p>
-          </Section>
-        ) : null}
-        {ledger && ledger.open.length > 0 ? (
-          <Section label="Open questions">
-            {ledger.open.map((o, i) => (
-              <Doc key={i} ctx={ctx} text={o} />
-            ))}
-          </Section>
-        ) : null}
-        {repo || branch ? (
-          <Section label="Code">
-            {repo ? <p className="eva-td-mono">{repo}</p> : null}
-            {branch ? <p className="eva-td-mono eva-td-dim">{branch}</p> : null}
-          </Section>
-        ) : null}
-        {ledger === null ? <div className="eva-td-dim">Reading the ledger</div> : null}
-      </div>
-      <div className="eva-td-side">
-        <section
-          className="eva-td-card"
-          style={{ viewTransitionName: ctx.vt('stages') }}
-          data-testid="ticket-detail-stages"
-        >
-          <h3 className="eva-td-label">Stages</h3>
-          <StageList ctx={ctx} onPick={onPick} />
-        </section>
-        {ledger && ledger.log.length > 0 ? (
-          <section className="eva-td-card" data-testid="ticket-detail-timeline">
-            <h3 className="eva-td-label">Timeline</h3>
-            <Activity log={ledger.log} />
-          </section>
-        ) : null}
-        {current !== null && current >= PAST && byStage[PAST]!.length > 0 ? (
-          <Section label="After merge">
-            <LogLines ctx={ctx} entries={byStage[PAST]!} />
-          </Section>
-        ) : null}
-      </div>
-    </div>
+      </Collapse>
+    </section>
   )
 }
 
@@ -389,39 +488,20 @@ function StageTime({ stage }: { stage: StageView }) {
   )
 }
 
-/** A stage's one line: a fail's headline (check.json), else its reason; a pass's result; else its status. */
+/** A check.json with something to read beyond its verdict: a plain summary or findings. */
+const hasReport = (r: CheckReport | null): r is CheckReport =>
+  r !== null && (r.summary !== '' || r.findings.length > 0)
+
+/**
+ * A stage's one line: a fail's headline (check.json), else its reason; a pass's report headline
+ * when it has one to tell, else its result; else its status.
+ */
 function stageLine(s: StageView): string {
   if (s.status === 'fail')
     return s.report?.headline ?? `${STATUS_WORD.fail}${s.reason ? `: ${s.reason}` : ''}`
-  if (s.status === 'pass' && s.check?.summary) return s.check.summary
+  if (s.status === 'pass')
+    return (hasReport(s.report) ? s.report.headline : s.check?.summary) || STATUS_WORD.pass
   return STATUS_WORD[s.status]
-}
-
-function StageList({ ctx, onPick }: { ctx: Ctx; onPick: (i: number) => void }) {
-  return (
-    <div className="eva-td-stages">
-      {ctx.model.stages.map((s) => (
-        <UnstyledButton
-          key={s.index}
-          className="eva-td-stage-row"
-          data-testid={`ticket-detail-stage-${s.index}`}
-          style={{ viewTransitionName: ctx.vt(`stage-${s.index}`) }}
-          onClick={() => onPick(s.index)}
-        >
-          <StatusIcon status={s.status} />
-          <span className="eva-td-stage-text">
-            <span className="eva-td-stage-name" data-status={s.status}>
-              {s.label}
-            </span>
-            <span className="eva-td-stage-word" data-status={s.status}>
-              {s.status === 'pass' ? STATUS_WORD.pass : stageLine(s)}
-            </span>
-          </span>
-          <StageTime stage={s} />
-        </UnstyledButton>
-      ))}
-    </div>
-  )
 }
 
 /** One line of the ledger: a stage move in stage words, or a note without its Markdown marks. */
@@ -481,74 +561,54 @@ function LogLines({ ctx, entries }: { ctx: Ctx; entries: readonly LogEntry[] }) 
   )
 }
 
-/** Every stage as an accordion row (GitHub checks): the picked stage and any failed one open. */
-function Focus({
-  ctx,
-  focus,
-  onPick,
-}: {
-  ctx: Ctx
-  focus: number
-  onPick: (i: number | null) => void
-}) {
+/** Every stage as an accordion row (GitHub checks), all collapsed; Escape folds them again. */
+function Stages({ ctx }: { ctx: Ctx }) {
   const { stages } = ctx.model
-  const [open, setOpen] = useState<string[]>(() => [
-    ...new Set([
-      String(focus),
-      ...stages.filter((s) => s.status === 'fail').map((s) => String(s.index)),
-    ]),
-  ])
+  const [open, setOpen] = useState<string[]>([])
   return (
-    <div className="eva-td-focus">
-      <UnstyledButton
-        className="eva-td-back"
-        data-testid="ticket-detail-back"
-        style={{ viewTransitionName: ctx.vt('stages') }}
-        onClick={() => onPick(null)}
-      >
-        <IconArrowLeft size={15} stroke={1.75} aria-hidden />
-        Overview
-      </UnstyledButton>
-      <Accordion
-        multiple
-        value={open}
-        onChange={setOpen}
-        chevronPosition="right"
-        className="eva-td-acc"
-        classNames={{
-          item: 'eva-td-acc-item',
-          control: 'eva-td-acc-control',
-          label: 'eva-td-acc-label',
-          chevron: 'eva-td-acc-chevron',
-          content: 'eva-td-acc-content',
-        }}
-        data-testid="ticket-detail-stage"
-      >
-        {stages.map((s) => (
-          <Accordion.Item
-            key={s.index}
-            value={String(s.index)}
-            style={{ viewTransitionName: ctx.vt(`stage-${s.index}`) }}
-            data-testid={`ticket-detail-stage-${s.index}`}
-          >
-            <Accordion.Control icon={<StatusIcon status={s.status} />}>
-              <span className="eva-td-acc-head">
-                <span className="eva-td-stage-name" data-status={s.status}>
-                  {s.label}
-                </span>
-                <span className="eva-td-stage-word" data-status={s.status} title={stageLine(s)}>
-                  {stageLine(s)}
-                </span>
-                <StageTime stage={s} />
+    <Accordion
+      multiple
+      value={open}
+      onChange={setOpen}
+      chevronPosition="right"
+      className="eva-td-acc"
+      classNames={{
+        item: 'eva-td-acc-item',
+        control: 'eva-td-acc-control',
+        label: 'eva-td-acc-label',
+        chevron: 'eva-td-acc-chevron',
+        content: 'eva-td-acc-content',
+      }}
+      data-testid="ticket-detail-stages"
+      onKeyDown={(e: KeyboardEvent) => {
+        if (e.key !== 'Escape' || open.length === 0) return
+        e.stopPropagation()
+        setOpen([])
+      }}
+    >
+      {stages.map((s) => (
+        <Accordion.Item
+          key={s.index}
+          value={String(s.index)}
+          data-testid={`ticket-detail-stage-${s.index}`}
+        >
+          <Accordion.Control icon={<StatusIcon status={s.status} />}>
+            <span className="eva-td-acc-head">
+              <span className="eva-td-stage-name" data-status={s.status}>
+                {s.label}
               </span>
-            </Accordion.Control>
-            <Accordion.Panel>
-              {open.includes(String(s.index)) ? <StageDetail ctx={ctx} stage={s} /> : null}
-            </Accordion.Panel>
-          </Accordion.Item>
-        ))}
-      </Accordion>
-    </div>
+              <span className="eva-td-stage-word" data-status={s.status} title={stageLine(s)}>
+                {stageLine(s)}
+              </span>
+              <StageTime stage={s} />
+            </span>
+          </Accordion.Control>
+          <Accordion.Panel>
+            {open.includes(String(s.index)) ? <StageDetail ctx={ctx} stage={s} /> : null}
+          </Accordion.Panel>
+        </Accordion.Item>
+      ))}
+    </Accordion>
   )
 }
 
@@ -576,11 +636,11 @@ function StageDetail({ ctx, stage }: { ctx: Ctx; stage: StageView }) {
     0,
     stage.files[0].path.length - stage.files[0].name.length - 1,
   )
-  if (stage.status === 'fail' && stage.report)
+  if (hasReport(stage.report))
     return (
-      <FailCard ctx={ctx} stage={stage} report={stage.report} log={log}>
+      <ReportCard ctx={ctx} stage={stage} report={stage.report} log={log}>
         {media.length > 0 ? <Media ctx={ctx} items={media} folder={folder ?? null} /> : null}
-      </FailCard>
+      </ReportCard>
     )
   return (
     <div className="eva-td-stage-body">
@@ -645,7 +705,7 @@ function StageDetail({ ctx, stage }: { ctx: Ctx; stage: StageView }) {
 const impactWord = (impact: string): string => impact.charAt(0).toUpperCase() + impact.slice(1)
 
 /**
- * The nested rows of a failed stage (each finding, Full report, Ledger): Mantine's separated
+ * The nested rows of a stage's report (each finding, Full report, Ledger): Mantine's separated
  * accordion, each item its own inset well (ticket-detail.css .eva-td-well).
  */
 function Wells({ children }: { children: ReactNode }) {
@@ -669,11 +729,11 @@ function Wells({ children }: { children: ReactNode }) {
 }
 
 /**
- * A failed stage's summary card (its check.json): the plain summary with its impact tally, what
- * happens next and who acts, each finding a well over its detail, then the full report and the
- * stage's ledger lines, collapsed.
+ * A stage's report card (its check.json, a fail's or a pass Isaac decided): the plain summary with
+ * its impact tally, what happens next and who acts, each finding a well over its detail, then the
+ * full report and the stage's ledger lines, collapsed.
  */
-function FailCard({
+function ReportCard({
   ctx,
   stage,
   report,
@@ -693,10 +753,15 @@ function FailCard({
     ...report.files,
     ...stage.files.map((f) => f.path).filter((p) => !report.files.includes(p)),
   ]
+  const working = stage.status === 'fail' ? ctx.working : null
   return (
-    <div className="eva-td-stage-body" data-testid="ticket-detail-fail-card">
+    <div
+      className="eva-td-stage-body"
+      data-testid="ticket-detail-report"
+      data-verdict={report.verdict}
+    >
       {report.summary ? (
-        <section className="eva-td-verdict" data-testid="ticket-detail-summary">
+        <section className="eva-td-verdict" data-testid="ticket-detail-verdict">
           <p className="eva-td-verdict-text">{report.summary}</p>
           {tally.length > 0 ? (
             <Group gap={6} aria-label="Findings by impact">
@@ -717,10 +782,10 @@ function FailCard({
           ) : null}
         </section>
       ) : null}
-      {report.next || ctx.working ? (
+      {report.next || working ? (
         <Section label="What happens next">
           {report.next ? <p className="eva-td-text">{report.next}</p> : null}
-          {ctx.working ? <p className="eva-td-dim">{ctx.working}</p> : null}
+          {working ? <p className="eva-td-dim">{working}</p> : null}
         </Section>
       ) : null}
       {n > 0 ? (

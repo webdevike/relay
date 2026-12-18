@@ -76,7 +76,7 @@ export const webUrl = (s: string | null | undefined): string | null =>
   s && /^https?:\/\//i.test(s) ? s : null
 
 /** The PR's host, for its icon and words: eCard's Gitea, GitHub, else any. */
-function prHost(url: string): { name: string; Icon: typeof IconBrandGit } {
+export function prHost(url: string): { name: string; Icon: typeof IconBrandGit } {
   const host = URL.canParse(url) ? new URL(url).hostname : ''
   if (host === 'git.dev.platform.ecardsystems.com') return { name: 'Gitea', Icon: IconBrandGit }
   if (host === 'github.com') return { name: 'GitHub', Icon: IconBrandGithub }

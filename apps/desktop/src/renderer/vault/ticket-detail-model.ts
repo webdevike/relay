@@ -285,6 +285,8 @@ export interface StageView {
   report: CheckReport | null
   /** How long it took (`3h`, `20m so far`), else the day it started; empty before it starts. */
   time: string
+  /** When it started (ms), null before it starts or when nothing dates it. */
+  since: number | null
 }
 
 /**
@@ -323,6 +325,7 @@ export function stageViews(
       checkPath: checkFile?.path ?? null,
       report: report !== null && report.verdict === status ? report : null,
       time: '',
+      since: null,
     }
   })
   const moves = (ledger?.log ?? []).filter((e) => e.to !== null)
@@ -340,6 +343,7 @@ export function stageViews(
       (v.status === 'current' ? null : (moves.find((m) => (m.to ?? 0) > i)?.date ?? null))
     if (start === null) continue
     const from = dayOf(start).getTime()
+    v.since = from
     const to = end === null ? null : dayOf(end).getTime()
     v.time =
       to !== null && to >= from
@@ -355,6 +359,22 @@ export function stageViews(
 export function firstParagraph(desc: string): string {
   const body = desc.replace(/^#+ .*$/gm, '').trim()
   return body.split(/\n\s*\n/)[0]?.trim() ?? ''
+}
+
+/**
+ * What a ticket is in one sentence, from its description (or spec): the house spec's "With this
+ * change, ..." sentence of the first paragraph, else its first sentence; links as their words.
+ */
+export function whatItIs(desc: string): string {
+  const para = firstParagraph(desc)
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/[`*]/g, '')
+    .replace(/\s+/g, ' ')
+  const sentences = para.split(/(?<=[.!?])\s+(?=[A-Z0-9"'(])/)
+  const change = sentences.find((s) => /^with this change,?\s+/i.test(s))
+  if (change === undefined) return sentences[0] ?? ''
+  const rest = change.replace(/^with this change,?\s+/i, '')
+  return rest.charAt(0).toUpperCase() + rest.slice(1)
 }
 
 /** Bare `work/...` paths in ledger text as code spans, which the view turns into Files links. */
