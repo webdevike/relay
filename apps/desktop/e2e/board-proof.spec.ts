@@ -3,7 +3,8 @@
 // same fixtures and clock. Relay Desktop is in remote mode against FakeRelayHost: ledger work items
 // in a fixture Eva root, the host's synced tickets (e2e/fixtures/tickets, `tickets` and
 // `tickets.writes` in after), Reviews' reads (the e2e/fixtures/reviews-diff PR served as the
-// ticket's PR `example/sample#42`, with `reviews.actions` in after) and each ticket's Linear read
+// ticket's PR `example/sample#42`, with `reviews.actions` in after), the fixture's ledgers through
+// the host's vault (`vault.req board`, after) and each ticket's Linear read
 // for the baseline's side panel. Shots go to <PROOF_DIR>/<PROOF_PHASE>/ (default
 // proof/linear-board/after); assertions that only hold after run only in after. No GitHub,
 // Linear, Claude or omp: every write lands on the fake host's gate.
@@ -214,6 +215,8 @@ const test = base.extend<{ hostMode: HostMode }>({
     if (AFTER) {
       host.features = ['render.report', REVIEWS_ACTIONS]
       if (hostMode !== 'fallback') host.features.push(TICKETS, TICKETS_WRITES)
+      // A thin client's board reads the Mini's ledgers through the host's vault.
+      host.serveVault(fx.root)
     }
     const tickets = boardTickets()
     host.tickets.board.tickets = tickets

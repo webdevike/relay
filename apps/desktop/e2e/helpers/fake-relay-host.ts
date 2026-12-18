@@ -8,7 +8,8 @@
 // assets served at `/studio/<id>/<token>` from fixture files), run Meetings (recordings, live
 // lines, key moments, screen snapshots served at `/meetings/shots/<id>/<token>/<n>`), answer
 // Reviews' `reviews.req` (the PR actions, or a whole PR and its Guide from fixtures with images at
-// `/reviews/media/<file>/<token>`), and
+// `/reviews/media/<file>/<token>`), serve the Agents board's files through `vault.req board` from
+// a fixture Eva root, and
 // read every command the app sent. No WebSocket library: the few frame types Relay uses are
 // framed here (RFC 6455, text, ping, close).
 import { createHash, createHmac, randomBytes } from 'node:crypto'
@@ -19,8 +20,9 @@ import * as path from 'node:path'
 import type { Duplex } from 'node:stream'
 import { z } from 'zod'
 import { defaultTabs, type PinKind } from '@evaos/chat-core/artifacts'
+import { ledgerFiles } from '@evaos/chat-core/ledgers'
 import { pinId, splitPins } from '@evaos/chat-core/pins'
-import { TicketDetail, TicketsOp } from '@relay/protocol'
+import { TicketDetail, TicketsOp, VAULT_FEATURE } from '@relay/protocol'
 import { FIXTURES_DIR } from './paths'
 
 const TICKETS = path.join(__dirname, '..', 'fixtures', 'tickets')
@@ -951,6 +953,56 @@ export class FakeRelayHost {
     }
   }
 
+  /** Every `vault.req` frame the app sent, in order. */
+  readonly vaultFrames: Json[] = []
+  /** The Eva root `vault.req board` reads (serveVault); null: this host serves no vault. */
+  private vaultRoot: string | null = null
+
+  /**
+   * Serves the ticket vault's `board` op from the Eva root `root`, as the Mini's host does for a
+   * thin client (relay apps/linux src/vault/service.ts): every ledger and each assistant's board
+   * files, Eva-relative with mtimes. Adds VAULT_FEATURE; `summaries` finds no ticket folders and
+   * the other ops answer not-found.
+   */
+  serveVault(root: string): void {
+    this.vaultRoot = root
+    if (!this.features.includes(VAULT_FEATURE)) this.features.push(VAULT_FEATURE)
+  }
+
+  private vaultReq(peer: Peer, f: Json): void {
+    const rid = String(f.rid)
+    const root = this.vaultRoot
+    if (root !== null && f.op === 'summaries')
+      return peer.send({ t: 'vault.res', rid, ok: true, tickets: [] })
+    if (root === null || f.op !== 'board')
+      return peer.send({ t: 'vault.res', rid, ok: false, code: 'not-found', error: 'Not here.' })
+    const have = z.record(z.string(), z.number()).parse(f.have ?? {})
+    const agents = path.join(root, 'work/eva/agents')
+    const dirs = fs.existsSync(agents) ? fs.readdirSync(agents, { withFileTypes: true }) : []
+    const candidates = [
+      ...ledgerFiles(root).values(),
+      ...dirs
+        .filter((d) => d.isDirectory() && !d.name.startsWith('.'))
+        .flatMap((d) =>
+          ['thread.md', 'followups.json', 'sessions.json', 'auto-work.json'].map((n) =>
+            path.join(agents, d.name, n),
+          ),
+        ),
+    ]
+    const files = candidates.flatMap((abs) => {
+      const info = fs.statSync(abs, { throwIfNoEntry: false })
+      if (!info?.isFile()) return []
+      const rel = path.relative(root, abs).split(path.sep).join('/')
+      const { mtimeMs } = info
+      return [
+        have[rel] === mtimeMs
+          ? { path: rel, mtimeMs }
+          : { path: rel, mtimeMs, text: fs.readFileSync(abs, 'utf8') },
+      ]
+    })
+    peer.send({ t: 'vault.res', rid, ok: true, files })
+  }
+
   /** Every `reviews.req` frame the app sent, in order (a host without `reviews.actions` must see no PR action). */
   readonly reviewFrames: Json[] = []
   /** Every `reviews.req` op the app sent, in order. */
@@ -1748,6 +1800,9 @@ export class FakeRelayHost {
       case 'reviews.req':
         this.reviewFrames.push(f)
         return this.reviewsReq(peer, String(f.rid), JsonSchema.parse(f.op))
+      case 'vault.req':
+        this.vaultFrames.push(f)
+        return this.vaultReq(peer, f)
       case 'meetings.req':
         return this.meetingsReq(peer, String(f.rid), JsonSchema.parse(f.op))
       case 'studio.req':
