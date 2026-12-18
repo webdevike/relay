@@ -1,3 +1,4 @@
+import * as fs from 'node:fs'
 import * as os from 'node:os'
 import { sessionId } from '@evaos/chat-core/session-id'
 import type { MainContext } from '../context'
@@ -83,6 +84,11 @@ export interface ChatHandles {
   studio: RelaySource & RelayStudio & Pick<RelayCanvas, 'canvasOrigin'>
   /** The Mini's omp in remote mode (`relayRemote`), else null. */
   mini: Mini | null
+  /**
+   * The readable copy of omp transcript `file`: the file itself on this Mac, the chat mirror's
+   * copy of the Mini's (asked for what it gained) in remote mode; null when there is none.
+   */
+  transcript(file: string): string | null
   /**
    * Raw frames of the Relay connection (the remote host's `reviews.req` answers), its features,
    * and a call after every change of the connection.
@@ -328,6 +334,7 @@ export function registerChat(ctx: MainContext, queue: WriteQueue): ChatHandles {
     canvas: relay,
     studio: relay,
     mini,
+    transcript: (file) => (remote ? remote.follow(file) : fs.existsSync(file) ? file : null),
     frames: relay,
     hostInfo: () => relay.host(),
     post: async (owner, text, images = []) => {

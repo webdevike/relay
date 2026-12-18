@@ -19,11 +19,23 @@ import { watchTrees, type TreeWatch } from '../tree-watch'
 import { ECARD_DIR, ITEMS_DIR } from '@evaos/chat-core/ledgers'
 import type { HostVault } from './host'
 import { changedKey, readSummary, readTicket } from './read'
+import { createLiveReader } from './live'
 
 /** File bursts (a check script writing a stage) become one `vault.changed`. */
 const CHANGED_DEBOUNCE_MS = 300
 
-export function registerVault(ctx: MainContext, host: HostVault | null): void {
+export function registerVault(
+  ctx: MainContext,
+  host: HostVault | null,
+  transcript: (file: string) => string | null,
+): void {
+  // auto-work.json: Eva's, or on a thin client the Agents board's copy of the Mini's (its mirror
+  // runs while the ticket page follows the board).
+  const live = createLiveReader(
+    host !== null ? path.join(ctx.env.configDir, 'host-eva') : ctx.env.evaRoot,
+    transcript,
+  )
+  handle(ctx, 'vault.live', ({ key }) => live.read(key))
   if (host !== null) {
     registerHostVault(ctx, host)
     return

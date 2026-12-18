@@ -252,7 +252,7 @@ function bootstrap(): void {
         vault,
       )
       // The ticket vault: the chat rail's ticket keys and Files' ticket overview.
-      registerVault(ctx, vault)
+      registerVault(ctx, vault, chat.transcript)
       // Linear and PR status polling is Isaac's eCard workflow; a starter home never starts it.
       if (ctx.env.profile === 'eva') {
         const stopStatuses = startStatusReader({

@@ -86,6 +86,104 @@ export type VaultTicket = z.infer<typeof VaultTicketSchema>
  */
 export const VAULT_HOST_ROOT = '/relay-host-eva'
 
+/** One step of an agent session, in plain words (`Running the unit tests`). */
+export const VaultLiveStepSchema = z.object({
+  /** Epoch ms. */
+  at: z.number().finite(),
+  /** `tool`: a tool call (`done` once its result came back); `said`: the agent's own words. */
+  kind: z.enum(['tool', 'said']),
+  text: z.string().max(400),
+  /** The raw call it came from (a command, a path), for a tooltip; null without one. */
+  detail: z.string().max(400).nullable(),
+  done: z.boolean(),
+})
+export type VaultLiveStep = z.infer<typeof VaultLiveStepSchema>
+
+/**
+ * What runs on a ticket now, as the assistant's auto-work state (Eva's
+ * jobs/astra-auto-work/scripts/lib.ts State) has it, and the tail of its live session. Raw facts:
+ * the ticket detail view words them (live-model.ts).
+ */
+export const VaultLiveSchema = z.object({
+  /** The assistant whose auto-work holds the ticket (`astra`); null when none does. */
+  agent: z.string().max(80).nullable(),
+  /** The newest session started on it (lib.ts Kickoff). */
+  kickoff: z
+    .object({
+      state: z.string().max(40),
+      phase: z.string().max(40).nullable(),
+      /** Epoch ms it started. */
+      at: z.number().finite().nullable(),
+      endedAt: z.number().finite().nullable(),
+      note: z.string().max(400).nullable(),
+      retries: z.number().int().nonnegative(),
+      escalatedAt: z.number().finite().nullable(),
+      sessionFile: z.string().max(4096).nullable(),
+    })
+    .nullable(),
+  /** The scan's watch on it (lib.ts Watch), the parts that say what runs or waits. */
+  watch: z
+    .object({
+      phase: z.string().max(40),
+      pr: z.string().max(2048).nullable(),
+      /** The self-review loop: when its newest review started and whether it was handed on or ended. */
+      review: z
+        .object({
+          rounds: z.number().int().nonnegative(),
+          startedAt: z.number().finite().nullable(),
+          handed: z.boolean(),
+          outcome: z.string().max(40).nullable(),
+          note: z.string().max(400).nullable(),
+        })
+        .nullable(),
+      /** The newest self-QA loop: its runs and the newest run's start. */
+      qa: z
+        .object({
+          stage: z.string().max(40),
+          runs: z.number().int().nonnegative(),
+          startedAt: z.number().finite().nullable(),
+          handed: z.boolean(),
+          outcome: z.string().max(40).nullable(),
+          note: z.string().max(400).nullable(),
+        })
+        .nullable(),
+      /** Work handed to a session: what kind, a short why, and whether the session took it. */
+      handoff: z
+        .object({
+          kind: z.enum(['ci', 'sync', 'review', 'qa', 'comments', 'moved', 'other']),
+          at: z.number().finite(),
+          detail: z.string().max(400).nullable(),
+          consumed: z.boolean(),
+        })
+        .nullable(),
+      /** An open question the scan put to Isaac (babysit `needs`). */
+      needs: z.string().max(400).nullable(),
+      /** Isaac said go on the PR (ready.ts approve or accept). */
+      go: z.boolean(),
+      mergedAt: z.number().finite().nullable(),
+      qaHandoffAt: z.number().finite().nullable(),
+    })
+    .nullable(),
+  /** Astra asked for a session on it that has not started yet (auto-work-requests); null on a thin client. */
+  requestedAt: z.number().finite().nullable(),
+  /** Other tickets whose session holds one of the session slots now. */
+  slots: z.array(z.string().max(40)).max(20),
+  /** How many sessions may run at once. */
+  maxSlots: z.number().int().positive(),
+  /** The live session's tail; null when none is up or its transcript can't be read here. */
+  session: z
+    .object({
+      /** The transcript as auto-work names it (the Mini's path). */
+      file: z.string().max(4096),
+      /** Its copy this app reads and opens as a chat (the chat mirror's on a thin client). */
+      open: z.string().max(4096),
+      /** Oldest first. */
+      steps: z.array(VaultLiveStepSchema).max(20),
+    })
+    .nullable(),
+})
+export type VaultLive = z.infer<typeof VaultLiveSchema>
+
 export const vaultInvoke = {
   /** The Files root the vault's Eva-relative paths are under: Eva's root, or VAULT_HOST_ROOT on a thin client. */
   'vault.root': {
@@ -101,6 +199,11 @@ export const vaultInvoke = {
   'vault.ticket': {
     input: z.object({ key: VaultKeySchema }).strict(),
     output: VaultTicketSchema,
+  },
+  /** What runs on the ticket now and what it waits for (auto-work), with its live session's tail. */
+  'vault.live': {
+    input: z.object({ key: VaultKeySchema }).strict(),
+    output: VaultLiveSchema,
   },
 } as const
 

@@ -285,6 +285,142 @@ button.eva-td-fact:hover {
   background: color-mix(in srgb, var(--eva-c-foreground) 8%, transparent);
 }
 
+/* Live: a pulsing dot where something runs now; an hourglass where a stage waits. */
+.eva-td-live-dot {
+  position: relative;
+  flex: none;
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--eva-radius-round);
+  background: var(--eva-accent);
+}
+.eva-td-live-dot::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: inherit;
+  animation: eva-td-pulse 1.8s ease-out infinite;
+}
+@keyframes eva-td-pulse {
+  0% {
+    opacity: 0.6;
+    transform: scale(1);
+  }
+  70%,
+  100% {
+    opacity: 0;
+    transform: scale(2.4);
+  }
+}
+html[data-eva-page-hidden='true'] .eva-td-live-dot::after {
+  animation-play-state: paused;
+}
+html[data-eva-motion='off'] .eva-td-live-dot::after {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .eva-td-live-dot::after {
+    animation: none;
+  }
+}
+.eva-td-status[data-status='running'] {
+  background: color-mix(in srgb, var(--eva-accent) 16%, transparent);
+}
+.eva-td-status[data-status='waiting'] {
+  background: color-mix(in srgb, var(--eva-c-foreground) 8%, transparent);
+}
+.eva-td-status[data-status='waiting'][data-on='you'] {
+  background: color-mix(in srgb, var(--eva-c-warning) 18%, transparent);
+  color: color-mix(in srgb, var(--eva-c-warning) 60%, var(--mantine-color-text));
+}
+.eva-td-stage-word[data-live='running'] {
+  color: var(--eva-text);
+}
+.eva-td-stage-word[data-on='you'] {
+  color: color-mix(in srgb, var(--eva-c-warning) 60%, var(--mantine-color-text));
+}
+.eva-td-stage-sub {
+  margin-left: var(--mantine-spacing-sm);
+  color: var(--eva-text-dim);
+}
+
+/* The summary's live line: what runs now (and what it does this minute), else what it waits for. */
+.eva-td-live-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(var(--mantine-spacing-xs) / 1.5) var(--mantine-spacing-sm);
+  margin: 0;
+  font-size: var(--eva-fz-body);
+  font-weight: var(--eva-fw-medium);
+}
+.eva-td-live-line .eva-td-dim {
+  font-weight: normal;
+}
+.eva-td-live-line[data-on='you'] {
+  color: color-mix(in srgb, var(--eva-c-warning) 60%, var(--mantine-color-text));
+}
+
+/* A running stage opened: its live session's last steps, newest last. */
+.eva-td-feed {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-sm);
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-md);
+  margin-bottom: var(--mantine-spacing-md);
+  border: 1px solid var(--eva-c-border);
+  border-radius: var(--eva-radius);
+}
+.eva-td-feed-head {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-sm);
+}
+.eva-td-feed-title {
+  flex: 1;
+  min-width: 0;
+  font-weight: var(--eva-fw-medium);
+}
+.eva-td-feed-said {
+  margin: 0;
+  max-width: 75ch;
+  color: var(--eva-text);
+  font-size: var(--eva-fz-body);
+  line-height: 1.5;
+}
+.eva-td-feed-steps {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--mantine-spacing-xs) / 1.5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.eva-td-feed-steps li {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--mantine-spacing-sm);
+  font-size: var(--eva-fz-label);
+}
+.eva-td-feed-steps li .eva-td-live-dot {
+  justify-self: center;
+}
+.eva-td-feed-steps li[data-done] .eva-td-feed-text {
+  color: var(--eva-text-dim);
+}
+.eva-td-feed-mark {
+  justify-self: center;
+  color: var(--eva-text-dim);
+}
+.eva-td-feed-text {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 /* Timeline: one clamped line per ledger entry, its date under it, oldest first. */
 .eva-td-tl .eva-td-tl-item:not(:first-of-type) {
   margin-top: calc(var(--mantine-spacing-xs) / 1.25);

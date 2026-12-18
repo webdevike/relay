@@ -17,6 +17,8 @@ import {
   IconClock,
   IconFileText,
   IconFolder,
+  IconHourglass,
+  IconMessage,
   IconPlayerPlayFilled,
   IconX,
 } from '@tabler/icons-react'
@@ -24,6 +26,7 @@ import { VAULT_STAGES, type AgentCard, type VaultTicket } from '@evaos/contract'
 import type { Place } from '@evaos/shell-core'
 import type { TicketDetail } from '@relay/protocol'
 import { startAgentsBoard, useAgentsBoard } from '../agents-board/agents-store'
+import { openContext } from '../context/open-context'
 import { MarkdownMedia } from '../chat/markdown/MarkdownMedia'
 import { mediaUrl } from '../chat/widgets/media-url'
 import { CompareWidget } from '../chat/widgets/rich/CompareWidget'
@@ -58,6 +61,16 @@ import {
   type StageStatus,
   type StageView,
 } from './ticket-detail-model'
+import {
+  currentActivity,
+  lastSaid,
+  overallLine,
+  resultLine,
+  stageLives,
+  type Lives,
+  type StageLive,
+} from './live-model'
+import { followLive, useLive } from './live-store'
 import { QuickLinks, prHost, webUrl } from './TicketRail'
 import { VaultMarkdown, type VaultLinks } from './VaultMarkdown'
 import { followFile, followTicket, useVault } from './vault-store'
@@ -100,6 +113,7 @@ function TabTitle({ ticketKey, title }: { ticketKey: string; title: string }) {
 function TicketView({ ticketKey }: { ticketKey: string }) {
   useMountEffect(() => followTicket(ticketKey))
   useMountEffect(startAgentsBoard)
+  useMountEffect(() => followLive(ticketKey))
   const ticket = useVault((s) => s.tickets[ticketKey])
   const root = useVault((s) => s.root)
   const card = useAgentsBoard((s) => s.board?.cards.find((c) => c.key === ticketKey) ?? null)
@@ -171,6 +185,7 @@ function Detail({
     root,
     links,
     model,
+    card,
     bug: isBugFix(title, labels),
     working: card?.running
       ? `${card.agent ?? 'An agent'} is working on it now${card.intent ? `: ${card.intent}` : ''}`
@@ -200,6 +215,7 @@ interface Ctx {
     media: MediaItem[][]
     byStage: LogEntry[][]
   }
+  card: AgentCard | null
   bug: boolean
   /** Who works on the ticket now (its board card's running session), else null. */
   working: string | null
@@ -263,6 +279,50 @@ const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
 
 const PR_WORD = { open: 'Open', draft: 'Draft', merged: 'Merged', closed: 'Closed' } as const
 
+const NO_PRS: never[] = []
+
+/** Each stage's live state (running, waiting, noted) from auto-work, read again as it changes. */
+function useLives(ctx: Ctx): Lives {
+  const live = useLive((s) => s.live[ctx.key] ?? null)
+  const prs = useLive((s) => s.prs[ctx.key]) ?? NO_PRS
+  return stageLives({
+    stages: ctx.model.stages,
+    ledger: ctx.model.ledger,
+    live,
+    card: ctx.card,
+    prs,
+    now: Date.now(),
+  })
+}
+
+/** A pulsing dot: something runs now. */
+function LiveDot() {
+  return <span className="eva-td-live-dot" aria-hidden />
+}
+
+/** The ticket's live state in one line, over the summary rows. */
+function LiveLine({ ctx }: { ctx: Ctx }) {
+  const lives = useLives(ctx)
+  const line = overallLine(lives, Date.now())
+  if (line === null) return null
+  return (
+    <p
+      className="eva-td-live-line"
+      data-kind={line.kind}
+      data-on={line.on ?? undefined}
+      data-testid="ticket-detail-live"
+    >
+      {line.kind === 'running' ? (
+        <LiveDot />
+      ) : (
+        <IconHourglass size={16} stroke={1.75} aria-hidden />
+      )}
+      <span>{line.text}</span>
+      {line.activity ? <span className="eva-td-dim">{line.activity}</span> : null}
+    </p>
+  )
+}
+
 /**
  * Where the ticket stands, in plain words: what it is (the description's, else the spec's, one
  * sentence), where it is now (the ledger's `now`, else the current stage and its line), what
@@ -303,6 +363,7 @@ function Brief({
   if (ledger === null) return <div className="eva-td-dim">Reading the ledger</div>
   return (
     <section className="eva-td-brief" data-testid="ticket-detail-brief">
+      <LiveLine ctx={ctx} />
       <dl className="eva-td-brief-rows">
         {what ? (
           <>
@@ -318,7 +379,7 @@ function Brief({
             </dd>
           </>
         ) : null}
-        {nextText || move || ctx.working ? (
+        {nextText || move ? (
           <>
             <dt>Next</dt>
             <dd className="eva-td-brief-next">
@@ -336,7 +397,6 @@ function Brief({
                   {cap(move)}&rsquo;s move
                 </Badge>
               ) : null}
-              {ctx.working ? <span className="eva-td-dim">{ctx.working}</span> : null}
             </dd>
           </>
         ) : null}
@@ -492,17 +552,8 @@ function StageTime({ stage }: { stage: StageView }) {
 const hasReport = (r: CheckReport | null): r is CheckReport =>
   r !== null && (r.summary !== '' || r.findings.length > 0)
 
-/**
- * A stage's one line: a fail's headline (check.json), else its reason; a pass's report headline
- * when it has one to tell, else its result; else its status.
- */
-function stageLine(s: StageView): string {
-  if (s.status === 'fail')
-    return s.report?.headline ?? `${STATUS_WORD.fail}${s.reason ? `: ${s.reason}` : ''}`
-  if (s.status === 'pass')
-    return (hasReport(s.report) ? s.report.headline : s.check?.summary) || STATUS_WORD.pass
-  return STATUS_WORD[s.status]
-}
+/** A stage's one line: its check's plain result (live-model.ts resultLine), else its status. */
+const stageLine = (s: StageView): string => resultLine(s) ?? STATUS_WORD[s.status]
 
 /** One line of the ledger: a stage move in stage words, or a note without its Markdown marks. */
 function lineText(e: LogEntry): ReactNode {
@@ -561,9 +612,117 @@ function LogLines({ ctx, entries }: { ctx: Ctx; entries: readonly LogEntry[] }) 
   )
 }
 
+/** A running or waiting stage's status mark; else its check's. */
+function LiveIcon({ stage, live }: { stage: StageView; live: StageLive | null }) {
+  if (live?.kind === 'running')
+    return (
+      <span className="eva-td-status" data-status="running" aria-hidden>
+        <LiveDot />
+      </span>
+    )
+  if (live?.kind === 'waiting' && stage.status !== 'fail')
+    return (
+      <span className="eva-td-status" data-status="waiting" data-on={live.on} aria-hidden>
+        <IconHourglass size={13} stroke={2} />
+      </span>
+    )
+  return <StatusIcon status={stage.status} />
+}
+
+/**
+ * A stage row's words: `Running · 4m` and what it does now, what it waits for (a failed stage's
+ * headline after it), else its check's plain line.
+ */
+function StageWords({ stage, live }: { stage: StageView; live: StageLive | null }) {
+  if (live === null)
+    return (
+      <span className="eva-td-stage-word" data-status={stage.status} title={stageLine(stage)}>
+        {stageLine(stage)}
+      </span>
+    )
+  const main =
+    live.kind === 'running'
+      ? `Running${live.since === null ? '' : ` · ${fmtDuration(Math.max(0, Date.now() - live.since))}`}`
+      : live.text
+  const sub =
+    live.kind === 'running' ? live.activity : stage.status === 'fail' ? stageLine(stage) : null
+  return (
+    <span
+      className="eva-td-stage-word"
+      data-live={live.kind}
+      data-on={live.kind === 'waiting' ? live.on : undefined}
+      title={sub ? `${main}: ${sub}` : main}
+      data-testid={`ticket-detail-stage-live-${stage.index}`}
+    >
+      {main}
+      {sub ? <span className="eva-td-stage-sub">{sub}</span> : null}
+    </span>
+  )
+}
+
+/**
+ * A running stage opened: the live session's last steps in plain words (newest last, the one under
+ * way marked), the agent's newest words, how long it has run, and Open session.
+ */
+function LiveFeed({ ctx, live }: { ctx: Ctx; live: Extract<StageLive, { kind: 'running' }> }) {
+  const session = useLive((s) => s.live[ctx.key]?.session ?? null)
+  const now = Date.now()
+  const steps = (session?.steps ?? []).filter((s) => s.kind === 'tool').slice(-10)
+  const said = session ? lastSaid(session.steps) : null
+  const doing = session ? currentActivity(session.steps) : live.activity
+  return (
+    <section className="eva-td-feed" data-testid="ticket-detail-feed">
+      <div className="eva-td-feed-head">
+        <LiveDot />
+        <span className="eva-td-feed-title">
+          {live.title}
+          {live.since === null ? '' : ` · ${fmtDuration(Math.max(0, now - live.since))}`}
+        </span>
+        {session ? (
+          <UnstyledButton
+            className="eva-td-fact"
+            data-testid="ticket-detail-open-session"
+            onClick={(e: MouseEvent) =>
+              openContext({ kind: 'chat', file: session.open }, openTargetOf(e))
+            }
+          >
+            <IconMessage size={14} stroke={1.5} aria-hidden />
+            Open session
+          </UnstyledButton>
+        ) : null}
+      </div>
+      {said ? <p className="eva-td-feed-said">{said}</p> : null}
+      {steps.length > 0 ? (
+        <ol className="eva-td-feed-steps" aria-live="polite">
+          {steps.map((s, i) => (
+            <li key={`${s.at}:${i}`} data-done={s.done || undefined}>
+              {s.done ? (
+                <IconCheck size={12} stroke={2} className="eva-td-feed-mark" aria-hidden />
+              ) : (
+                <LiveDot />
+              )}
+              <span className="eva-td-feed-text" title={s.detail ?? undefined}>
+                {s.text}
+              </span>
+              <span className="eva-td-time">
+                {now - s.at < 60_000
+                  ? `${Math.max(1, Math.round((now - s.at) / 1000))}s`
+                  : fmtDuration(now - s.at)}
+              </span>
+            </li>
+          ))}
+        </ol>
+      ) : doing ? (
+        <p className="eva-td-text">{doing}</p>
+      ) : null}
+    </section>
+  )
+}
+
 /** Every stage as an accordion row (GitHub checks), all collapsed; Escape folds them again. */
 function Stages({ ctx }: { ctx: Ctx }) {
   const { stages } = ctx.model
+  const lives = useLives(ctx)
   const [open, setOpen] = useState<string[]>([])
   return (
     <Accordion
@@ -592,23 +751,45 @@ function Stages({ ctx }: { ctx: Ctx }) {
           value={String(s.index)}
           data-testid={`ticket-detail-stage-${s.index}`}
         >
-          <Accordion.Control icon={<StatusIcon status={s.status} />}>
-            <span className="eva-td-acc-head">
-              <span className="eva-td-stage-name" data-status={s.status}>
-                {s.label}
-              </span>
-              <span className="eva-td-stage-word" data-status={s.status} title={stageLine(s)}>
-                {stageLine(s)}
-              </span>
-              <StageTime stage={s} />
-            </span>
-          </Accordion.Control>
-          <Accordion.Panel>
-            {open.includes(String(s.index)) ? <StageDetail ctx={ctx} stage={s} /> : null}
-          </Accordion.Panel>
+          <StageRow ctx={ctx} stage={s} live={lives.stages[s.index] ?? null} open={open} />
         </Accordion.Item>
       ))}
     </Accordion>
+  )
+}
+
+/** One stage's row (inside its Accordion.Item): mark, name, words, time; opened, its feed and record. */
+function StageRow({
+  ctx,
+  stage,
+  live,
+  open,
+}: {
+  ctx: Ctx
+  stage: StageView
+  live: StageLive | null
+  open: readonly string[]
+}) {
+  return (
+    <>
+      <Accordion.Control icon={<LiveIcon stage={stage} live={live} />}>
+        <span className="eva-td-acc-head">
+          <span className="eva-td-stage-name" data-status={stage.status}>
+            {stage.label}
+          </span>
+          <StageWords stage={stage} live={live} />
+          {live?.kind === 'running' ? null : <StageTime stage={stage} />}
+        </span>
+      </Accordion.Control>
+      <Accordion.Panel>
+        {open.includes(String(stage.index)) ? (
+          <>
+            {live?.kind === 'running' ? <LiveFeed ctx={ctx} live={live} /> : null}
+            <StageDetail ctx={ctx} stage={stage} running={live?.kind === 'running'} />
+          </>
+        ) : null}
+      </Accordion.Panel>
+    </>
   )
 }
 
@@ -623,14 +804,21 @@ function FileLink({ ctx, path, name }: { ctx: Ctx; path: string; name: string })
   )
 }
 
-/** Everything one stage recorded: its result line, notes, media, ledger lines, documents, files. */
-function StageDetail({ ctx, stage }: { ctx: Ctx; stage: StageView }) {
+/**
+ * Everything one stage recorded: its result line, notes, media, ledger lines, documents, files.
+ * A running stage with nothing recorded yet shows only its live feed.
+ */
+function StageDetail({ ctx, stage, running }: { ctx: Ctx; stage: StageView; running: boolean }) {
   const { text, byStage, media: allMedia } = ctx.model
   const log = byStage[stage.index] ?? []
   const media = allMedia[stage.index] ?? []
   const docs = stage.files.filter((f) => f.kind === 'markdown' && f.name !== 'check.md')
   const check = stage.check
-  const result = check?.summary || (stage.status === 'fail' ? stage.reason : null)
+  const result = resultLine(stage) || check?.summary || null
+  // The check's own notes under the plain line, the first one too when the line rewords it.
+  const notes = check
+    ? [result === check.summary ? '' : check.summary, check.rest].filter(Boolean).join('\n')
+    : ''
   const empty = stage.files.length === 0 && log.length === 0 && media.length === 0
   const folder = stage.files[0]?.path.slice(
     0,
@@ -648,7 +836,7 @@ function StageDetail({ ctx, stage }: { ctx: Ctx; stage: StageView }) {
         <p className="eva-td-result" data-fail={stage.status === 'fail' || undefined}>
           {result}
         </p>
-      ) : empty ? (
+      ) : empty && !running ? (
         <p className="eva-td-result">
           {stage.status === 'upcoming'
             ? 'Not run yet.'
@@ -657,14 +845,14 @@ function StageDetail({ ctx, stage }: { ctx: Ctx; stage: StageView }) {
               : 'Nothing recorded for this stage.'}
         </p>
       ) : null}
-      {check?.rest ? (
+      {notes ? (
         <Spoiler
           maxHeight={72}
           showLabel="Show more"
           hideLabel="Show less"
           className="eva-td-spoiler"
         >
-          <Doc ctx={ctx} text={check.rest} file={stage.checkPath ?? undefined} />
+          <Doc ctx={ctx} text={notes} file={stage.checkPath ?? undefined} />
         </Spoiler>
       ) : null}
       {media.length > 0 ? <Media ctx={ctx} items={media} folder={folder ?? null} /> : null}

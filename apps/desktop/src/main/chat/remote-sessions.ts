@@ -427,6 +427,17 @@ export class RemoteSessions {
     else for (const done of [...s.waiters]) done()
   }
 
+  /**
+   * The mirror's copy of the host transcript `file` (its host path or name), asked for what it
+   * gained since (a live view reads it again soon); null when the host lists no such session.
+   */
+  follow(file: string): string | null {
+    const e = this.entries.get(path.basename(file))
+    if (!e) return null
+    this.tail(e)
+    return this.local(e)
+  }
+
   /** Mirrors `file` in full; resolves once it is (or the host does not answer). */
   open(file: string): Promise<void> {
     const e = this.entries.get(path.basename(file))
