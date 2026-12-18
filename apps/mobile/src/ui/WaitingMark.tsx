@@ -4,7 +4,8 @@ import { Text } from "./Text";
 import { spacing, useColors, withAlpha } from "@/theme";
 
 const EDGE_ALPHA = 0.55;
-const TAG_HEIGHT = 18;
+/** The tag's words grow with Dynamic Type up to this; the pill grows with them (no fixed height), so they never clip. */
+const TAG_MAX_FONT_SCALE = 1.3;
 
 export interface WaitingMarkProps {
   /** Corner radius of the bubble or card it marks. */
@@ -31,7 +32,8 @@ export function WaitingMark({ radius }: WaitingMarkProps) {
 /**
  * The small "Waiting on you" tag of a bubble or card with an open ask: a row of its own just above
  * it, hugging the left, so it shows in full however narrow the bubble is (a lone "Go?") and never
- * covers the bubble's words or edge. Render it right before the bubble, in the bubble's column.
+ * covers the bubble's words or edge. Render it right before the bubble, in the bubble's column. Its
+ * height is its text's line height plus padding, so a larger iOS text size grows the pill, never clips it.
  */
 export function WaitingTag() {
   const colors = useColors();
@@ -45,7 +47,13 @@ export function WaitingTag() {
       accessibilityLabel="Waiting on you"
       testID="waiting-tag"
     >
-      <Text variant="caption" color="accent" numberOfLines={1} style={styles.tagText}>
+      <Text
+        variant="caption"
+        color="accent"
+        numberOfLines={1}
+        maxFontSizeMultiplier={TAG_MAX_FONT_SCALE}
+        style={styles.tagText}
+      >
         Waiting on you
       </Text>
     </Animated.View>
@@ -57,11 +65,10 @@ const styles = StyleSheet.create({
   tag: {
     alignSelf: "flex-start",
     flexShrink: 0,
-    height: TAG_HEIGHT,
     marginBottom: spacing.xs,
     paddingHorizontal: 8,
-    justifyContent: "center",
-    borderRadius: TAG_HEIGHT / 2,
+    paddingVertical: 1,
+    borderRadius: 999,
     borderWidth: 1,
   },
   tagText: { fontSize: 11, lineHeight: 14, fontWeight: "500" },

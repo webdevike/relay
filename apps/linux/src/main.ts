@@ -1951,9 +1951,9 @@ async function asksList(agent: string | undefined, json: boolean): Promise<void>
   const now = Date.now();
   for (const ask of asks) {
     const replies = ask.replies.length === 0 ? "" : `  [${ask.replies.join(" | ")}]`;
-    console.log(
-      `${ask.id}  ${ask.agent}  ${ago(ask.at, now)}  ${ask.label}: ${ask.question}${replies}`,
-    );
+    // A label that is the question itself (a short one) says it once.
+    const said = ask.label === ask.question ? ask.question : `${ask.label}: ${ask.question}`;
+    console.log(`${ask.id}  ${ask.agent}  ${ago(ask.at, now)}  ${said}${replies}`);
   }
 }
 

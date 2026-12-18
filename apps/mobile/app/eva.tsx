@@ -37,6 +37,7 @@ import {
   View,
   type LayoutChangeEvent,
   type TextInput,
+  type ViewToken,
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
@@ -739,18 +740,6 @@ function Thread({ agent }: { agent: string }) {
   // The reply target (`ReplyTarget`) and the row the screen last scrolled to, flashing (`n` counts up, so each jump flashes again).
   const [target, setTarget] = useState<ReplyTarget | null>(null);
   const [flash, setFlash] = useState<{ id: string; n: number } | null>(null);
-  // Every open question as a badge above the composer: the session's ask form, then the open asks oldest first.
-  const badges = useMemo<AskBadge[]>(
-    () => [
-      ...(pendingAsk === undefined
-        ? []
-        : [{ id: `form:${pendingAsk.id}`, label: formTitle(pendingAsk), pages: pendingAsk.questions.length }]),
-      ...[...shownAsks]
-        .sort((a, b) => a.at - b.at)
-        .map((ask) => ({ id: `ask:${ask.id}`, label: ask.label, pages: 1 })),
-    ],
-    [pendingAsk, shownAsks],
-  );
   const cardId = target?.kind === "card" ? target.id : null;
   /** The question behind badge `id`: its card's pages, header, quiet line and the row that asks it; null once it is no longer open. */
   const questionOf = useCallback(
@@ -796,6 +785,29 @@ function Thread({ agent }: { agent: string }) {
   const highlightId = preview?.row.id ?? (cardState === null ? null : (question?.rowId ?? null));
   const activeBadge =
     cardState !== null ? cardId : preview?.ask === undefined ? null : `ask:${preview.ask.id}`;
+  // The rows on screen (the list's viewability), by id: an open ask whose asking row shows is read there already.
+  const [onScreen, setOnScreen] = useState<ReadonlySet<string>>(() => new Set());
+  const viewability = useRef({
+    viewabilityConfig: { itemVisiblePercentThreshold: 50 },
+    onViewableItemsChanged: ({ viewableItems }: { viewableItems: ViewToken<AssistantMessage>[] }) => {
+      setOnScreen(new Set(viewableItems.map((token) => token.key)));
+    },
+  }).current;
+  // Every open question as a badge above the composer: the session's ask form, then the open asks
+  // oldest first. An open ask whose bubble or inline card is on screen has no badge (its question and
+  // answers are right there; a badge would say it twice) unless its card or reply target is open.
+  const badges = useMemo<AskBadge[]>(
+    () => [
+      ...(pendingAsk === undefined
+        ? []
+        : [{ id: `form:${pendingAsk.id}`, label: formTitle(pendingAsk), pages: pendingAsk.questions.length }]),
+      ...[...shownAsks]
+        .filter((ask) => `ask:${ask.id}` === activeBadge || !onScreen.has(askRowTarget(ask, messageIds)))
+        .sort((a, b) => a.at - b.at)
+        .map((ask) => ({ id: `ask:${ask.id}`, label: ask.label, pages: 1 })),
+    ],
+    [pendingAsk, shownAsks, activeBadge, onScreen, messageIds],
+  );
   // The question card and the approval card reach over the transcript.
   useCoversContent(cardState !== null || (sessionId !== null && pendingApproval !== undefined));
 
@@ -1305,6 +1317,8 @@ function Thread({ agent }: { agent: string }) {
                 initialNumToRender={10}
                 maxToRenderPerBatch={6}
                 windowSize={WINDOW_SCREENS}
+                viewabilityConfig={viewability.viewabilityConfig}
+                onViewableItemsChanged={viewability.onViewableItemsChanged}
                 {...scrollHandlers}
                 // On drag, not interactive: the composer rides the keyboard's whole moves, and a finger-driven dismiss is not one it can follow without a native keyboard module.
                 keyboardDismissMode="on-drag"
