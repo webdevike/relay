@@ -259,9 +259,9 @@ function TicketKey({
       <HoverCard.Dropdown className="eva-vault-preview" data-testid={`ticket-preview-${card.key}`}>
         <div className="eva-vault-preview-head">
           <span className="eva-vault-key">{card.key}</span>
-          {stage ? <span className="eva-vault-preview-stage">{stage}</span> : null}
           {badge ? (
             <Badge
+              ml="auto"
               size="xs"
               variant="light"
               color={badge.color}
@@ -269,6 +269,8 @@ function TicketKey({
             >
               {badge.label}
             </Badge>
+          ) : stage ? (
+            <span className="eva-vault-preview-stage">{stage}</span>
           ) : null}
         </div>
         <div className="eva-vault-preview-title">{shortTitle(card.title)}</div>
