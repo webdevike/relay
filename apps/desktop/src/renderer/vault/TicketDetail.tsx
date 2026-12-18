@@ -1,6 +1,6 @@
 import { useMemo, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
-import { ActionIcon, Spoiler, Timeline, UnstyledButton } from '@mantine/core'
+import { Accordion, ActionIcon, Spoiler, Timeline, UnstyledButton } from '@mantine/core'
 import {
   IconArrowLeft,
   IconArrowRight,
@@ -40,6 +40,8 @@ import {
   stageIndex,
   stageMedia,
   stageViews,
+  type CheckReport,
+  type Finding,
   type Ledger,
   type LogEntry,
   type MediaItem,
@@ -54,8 +56,11 @@ import './ticket-detail.css'
 
 // A ticket's own page (`vault:ENG-12`), opened from the rail's "Currently tracking" rows: the
 // header with the rail's quick links, then the overview (summary left, Stages and Timeline cards
-// right). A stage click is stage focus: the stage list moves to a left column (a View Transition)
-// and the stage's result, notes, media and files fill the right. Read-only; files open in Files.
+// right). A stage click is stage focus (a View Transition): every stage as an accordion row, like
+// GitHub's checks (status, name, one-line summary, time), the picked one and any failed one open.
+// A failed stage with a check.json is a summary card: what happens next, each finding its own
+// collapsed row (id, short title, file:line) over its repro and evidence, then the full report
+// and its ledger lines collapsed. Read-only; files open in Files.
 
 /** Stages own their folder's media past this many; the rest are a Files link away. */
 const MEDIA_SHOWN = 12
@@ -117,7 +122,7 @@ function Detail({
   const files = useVault((s) => s.files)
   const [focus, setFocus] = useState<number | null>(null)
   const notes = ticket.stages.flatMap((s) =>
-    s.files.filter((f) => f.kind === 'markdown').map((f) => f.path),
+    s.files.filter((f) => f.kind === 'markdown' || f.name === 'check.json').map((f) => f.path),
   )
   const reads = [ticket.ledger, ...notes]
   const model = useMemo(() => {
@@ -159,6 +164,9 @@ function Detail({
     links,
     model,
     bug: isBugFix(title, labels),
+    working: card?.running
+      ? `${card.agent ?? 'An agent'} is working on it now${card.intent ? `: ${card.intent}` : ''}`
+      : null,
     vt: (name) => `td-${key}-${name}`,
   }
   const pick = (i: number | null): void => transition(() => setFocus(i))
@@ -197,6 +205,8 @@ interface Ctx {
     byStage: LogEntry[][]
   }
   bug: boolean
+  /** Who works on the ticket now (its board card's running session), else null. */
+  working: string | null
   /** A view-transition name unique to this ticket's page (two tickets may show at once). */
   vt: (name: string) => string
 }
@@ -319,7 +329,7 @@ function Overview({
           data-testid="ticket-detail-stages"
         >
           <h3 className="eva-td-label">Stages</h3>
-          <StageList ctx={ctx} active={null} onPick={onPick} />
+          <StageList ctx={ctx} onPick={onPick} />
         </section>
         {ledger && ledger.log.length > 0 ? (
           <section className="eva-td-card" data-testid="ticket-detail-timeline">
@@ -371,28 +381,24 @@ function StageTime({ stage }: { stage: StageView }) {
   )
 }
 
-function StageList({
-  ctx,
-  active,
-  onPick,
-}: {
-  ctx: Ctx
-  active: number | null
-  onPick: (i: number) => void
-}) {
+/** A stage's one line: a fail's headline (check.json), else its reason; a pass's result; else its status. */
+function stageLine(s: StageView): string {
+  if (s.status === 'fail')
+    return s.report?.headline ?? `${STATUS_WORD.fail}${s.reason ? `: ${s.reason}` : ''}`
+  if (s.status === 'pass' && s.check?.summary) return s.check.summary
+  return STATUS_WORD[s.status]
+}
+
+function StageList({ ctx, onPick }: { ctx: Ctx; onPick: (i: number) => void }) {
   return (
     <div className="eva-td-stages">
       {ctx.model.stages.map((s) => (
         <UnstyledButton
           key={s.index}
           className="eva-td-stage-row"
-          data-active={active === s.index || undefined}
           data-testid={`ticket-detail-stage-${s.index}`}
-          aria-current={active === s.index ? 'true' : undefined}
           style={{ viewTransitionName: ctx.vt(`stage-${s.index}`) }}
-          onClick={() => {
-            if (active !== s.index) onPick(s.index)
-          }}
+          onClick={() => onPick(s.index)}
         >
           <StatusIcon status={s.status} />
           <span className="eva-td-stage-text">
@@ -400,8 +406,7 @@ function StageList({
               {s.label}
             </span>
             <span className="eva-td-stage-word" data-status={s.status}>
-              {STATUS_WORD[s.status]}
-              {s.status === 'fail' && s.reason ? `: ${s.reason}` : ''}
+              {s.status === 'pass' ? STATUS_WORD.pass : stageLine(s)}
             </span>
           </span>
           <StageTime stage={s} />
@@ -468,6 +473,7 @@ function LogLines({ ctx, entries }: { ctx: Ctx; entries: readonly LogEntry[] }) 
   )
 }
 
+/** Every stage as an accordion row (GitHub checks): the picked stage and any failed one open. */
 function Focus({
   ctx,
   focus,
@@ -477,27 +483,63 @@ function Focus({
   focus: number
   onPick: (i: number | null) => void
 }) {
+  const { stages } = ctx.model
+  const [open, setOpen] = useState<string[]>(() => [
+    ...new Set([
+      String(focus),
+      ...stages.filter((s) => s.status === 'fail').map((s) => String(s.index)),
+    ]),
+  ])
   return (
     <div className="eva-td-focus">
-      <div className="eva-td-focus-list">
-        <UnstyledButton
-          className="eva-td-back"
-          data-testid="ticket-detail-back"
-          style={{ viewTransitionName: ctx.vt('stages') }}
-          onClick={() => onPick(null)}
-        >
-          <IconArrowLeft size={15} stroke={1.75} aria-hidden />
-          Overview
-        </UnstyledButton>
-        <StageList ctx={ctx} active={focus} onPick={onPick} />
-      </div>
-      <div
-        className="eva-td-stage"
-        style={{ viewTransitionName: ctx.vt('detail') }}
+      <UnstyledButton
+        className="eva-td-back"
+        data-testid="ticket-detail-back"
+        style={{ viewTransitionName: ctx.vt('stages') }}
+        onClick={() => onPick(null)}
+      >
+        <IconArrowLeft size={15} stroke={1.75} aria-hidden />
+        Overview
+      </UnstyledButton>
+      <Accordion
+        multiple
+        value={open}
+        onChange={setOpen}
+        chevronPosition="right"
+        className="eva-td-acc"
+        classNames={{
+          item: 'eva-td-acc-item',
+          control: 'eva-td-acc-control',
+          label: 'eva-td-acc-label',
+          chevron: 'eva-td-acc-chevron',
+          content: 'eva-td-acc-content',
+        }}
         data-testid="ticket-detail-stage"
       >
-        <StageDetail key={focus} ctx={ctx} stage={ctx.model.stages[focus]!} />
-      </div>
+        {stages.map((s) => (
+          <Accordion.Item
+            key={s.index}
+            value={String(s.index)}
+            style={{ viewTransitionName: ctx.vt(`stage-${s.index}`) }}
+            data-testid={`ticket-detail-stage-${s.index}`}
+          >
+            <Accordion.Control icon={<StatusIcon status={s.status} />}>
+              <span className="eva-td-acc-head">
+                <span className="eva-td-stage-name" data-status={s.status}>
+                  {s.label}
+                </span>
+                <span className="eva-td-stage-word" data-status={s.status} title={stageLine(s)}>
+                  {stageLine(s)}
+                </span>
+                <StageTime stage={s} />
+              </span>
+            </Accordion.Control>
+            <Accordion.Panel>
+              {open.includes(String(s.index)) ? <StageDetail ctx={ctx} stage={s} /> : null}
+            </Accordion.Panel>
+          </Accordion.Item>
+        ))}
+      </Accordion>
     </div>
   )
 }
@@ -526,12 +568,14 @@ function StageDetail({ ctx, stage }: { ctx: Ctx; stage: StageView }) {
     0,
     stage.files[0].path.length - stage.files[0].name.length - 1,
   )
+  if (stage.status === 'fail' && stage.report)
+    return (
+      <FailCard ctx={ctx} stage={stage} report={stage.report} log={log}>
+        {media.length > 0 ? <Media ctx={ctx} items={media} folder={folder ?? null} /> : null}
+      </FailCard>
+    )
   return (
     <div className="eva-td-stage-body">
-      <div className="eva-td-stage-head">
-        <h3 className="eva-td-stage-title">{stage.label}</h3>
-        <StageTime stage={stage} />
-      </div>
       {result ? (
         <p className="eva-td-result" data-fail={stage.status === 'fail' || undefined}>
           {result}
@@ -586,6 +630,147 @@ function StageDetail({ ctx, stage }: { ctx: Ctx; stage: StageView }) {
         </Section>
       ) : null}
     </div>
+  )
+}
+
+/**
+ * A failed stage's summary card (its check.json): what happens next and who acts, each finding a
+ * collapsed row over its detail, then the full report and the stage's ledger lines, collapsed.
+ */
+function FailCard({
+  ctx,
+  stage,
+  report,
+  log,
+  children,
+}: {
+  ctx: Ctx
+  stage: StageView
+  report: CheckReport
+  log: readonly LogEntry[]
+  children: ReactNode
+}) {
+  const docs = stage.files.filter((f) => f.kind === 'markdown' && f.name !== 'check.md')
+  const n = report.findings.length
+  const files = [
+    ...report.files,
+    ...stage.files.map((f) => f.path).filter((p) => !report.files.includes(p)),
+  ]
+  return (
+    <div className="eva-td-stage-body" data-testid="ticket-detail-fail-card">
+      {report.next || ctx.working ? (
+        <Section label="What happens next">
+          {report.next ? <p className="eva-td-text">{report.next}</p> : null}
+          {ctx.working ? <p className="eva-td-dim">{ctx.working}</p> : null}
+        </Section>
+      ) : null}
+      {n > 0 ? (
+        <Section label={`${n} finding${n === 1 ? '' : 's'}`}>
+          <Accordion
+            multiple
+            chevronPosition="left"
+            className="eva-td-findings"
+            classNames={{
+              item: 'eva-td-finding',
+              control: 'eva-td-finding-control',
+              label: 'eva-td-finding-label',
+              content: 'eva-td-finding-content',
+            }}
+          >
+            {report.findings.map((f) => (
+              <FindingRow key={f.id} ctx={ctx} finding={f} />
+            ))}
+          </Accordion>
+        </Section>
+      ) : null}
+      {children}
+      {docs.length > 0 || stage.check?.rest || log.length > 0 ? (
+        <Accordion
+          multiple
+          chevronPosition="left"
+          className="eva-td-more"
+          classNames={{
+            item: 'eva-td-more-item',
+            control: 'eva-td-more-control',
+            content: 'eva-td-more-content',
+          }}
+        >
+          {docs.length > 0 || stage.check?.rest ? (
+            <Accordion.Item value="report">
+              <Accordion.Control>Full report</Accordion.Control>
+              <Accordion.Panel>
+                <div className="eva-td-stage-body">
+                  {stage.check?.rest ? (
+                    <Doc ctx={ctx} text={stage.check.rest} file={stage.checkPath ?? undefined} />
+                  ) : null}
+                  {docs.map((d) => {
+                    const body = ctx.model.text(d.path)
+                    return body === null ? null : (
+                      <Section key={d.path} label={d.name}>
+                        <Doc ctx={ctx} text={body} file={d.path} />
+                      </Section>
+                    )
+                  })}
+                </div>
+              </Accordion.Panel>
+            </Accordion.Item>
+          ) : null}
+          {log.length > 0 ? (
+            <Accordion.Item value="ledger">
+              <Accordion.Control>Ledger</Accordion.Control>
+              <Accordion.Panel>
+                <LogLines ctx={ctx} entries={log} />
+              </Accordion.Panel>
+            </Accordion.Item>
+          ) : null}
+        </Accordion>
+      ) : null}
+      <div className="eva-td-files">
+        {files.map((p) => (
+          <FileLink key={p} ctx={ctx} path={p} name={p.slice(p.lastIndexOf('/') + 1)} />
+        ))}
+      </div>
+    </div>
+  )
+}
+
+/** One finding: id, short title and its `file:line` (opens there in Files), over its detail. */
+function FindingRow({ ctx, finding: f }: { ctx: Ctx; finding: Finding }) {
+  const where = f.where ?? null
+  const at = f.path
+  const chip = where?.slice(where.lastIndexOf('/') + 1)
+  return (
+    <Accordion.Item value={f.id} data-testid={`finding-${f.id}`}>
+      <div className="eva-td-finding-row">
+        <Accordion.Control>
+          <span className="eva-td-finding-id">{f.id}</span>
+          <span className="eva-td-finding-title">{f.title}</span>
+          {f.severity ? <span className="eva-td-finding-sev">{f.severity}</span> : null}
+        </Accordion.Control>
+        {where === null ? null : at === undefined ? (
+          <span className="eva-td-where" data-static title={where}>
+            {chip}
+          </span>
+        ) : (
+          <Tooltip label={`Open ${where} in Files`} openDelay={300}>
+            <UnstyledButton
+              className="eva-td-where"
+              onClick={(e: MouseEvent) =>
+                openAddress(
+                  { kind: 'file', path: `${ctx.root}/${at}`, ...(f.line ? { line: f.line } : {}) },
+                  openTargetOf(e),
+                )
+              }
+            >
+              {chip}
+            </UnstyledButton>
+          </Tooltip>
+        )}
+      </div>
+      <Accordion.Panel>
+        <Doc ctx={ctx} text={f.detail} />
+      </Accordion.Panel>
+    </Accordion.Item>
   )
 }
 

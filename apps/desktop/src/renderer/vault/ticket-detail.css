@@ -113,13 +113,6 @@
   .eva-td-overview {
     grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
   }
-  .eva-td-focus {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
-  }
-  .eva-td-focus-list {
-    position: sticky;
-    top: var(--mantine-spacing-md);
-  }
 }
 .eva-td-summary,
 .eva-td-side {
@@ -157,9 +150,6 @@
 }
 .eva-td-stage-row:hover {
   background: color-mix(in srgb, var(--eva-c-foreground) 5%, transparent);
-}
-.eva-td-stage-row[data-active] {
-  background: color-mix(in srgb, var(--eva-c-foreground) 8%, transparent);
 }
 .eva-td-stage-row:focus-visible {
   outline: 2px solid var(--eva-c-ring);
@@ -277,11 +267,139 @@
   font-size: var(--eva-fz-body);
 }
 
-/* Stage focus: an Overview back control over the stage list, the stage's detail on the right. */
-.eva-td-focus-list {
+/* Stage focus: an Overview back control over every stage as an accordion row (GitHub checks). */
+.eva-td-focus {
+  gap: var(--mantine-spacing-sm);
+}
+.eva-td-acc {
+  border: 1px solid var(--eva-c-border);
+  border-radius: var(--eva-radius);
+  overflow: hidden;
+}
+.eva-td-acc .eva-td-acc-item {
+  border-bottom: 1px solid var(--eva-c-border);
+}
+.eva-td-acc .eva-td-acc-item:last-of-type {
+  border-bottom: 0;
+}
+.eva-td-acc-control {
+  padding-inline: var(--mantine-spacing-sm);
+}
+.eva-td-acc-chevron {
+  margin-inline-start: var(--mantine-spacing-sm);
+}
+.eva-td-acc-label {
+  min-width: 0;
+  padding-block: calc(var(--mantine-spacing-xs) / 1.25);
+}
+.eva-td-acc-head {
   display: flex;
-  flex-direction: column;
+  align-items: baseline;
+  gap: var(--mantine-spacing-sm);
+  min-width: 0;
+}
+.eva-td-acc-head .eva-td-stage-name {
+  flex: none;
+}
+.eva-td-acc-head .eva-td-stage-word {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--eva-fz-body);
+}
+.eva-td-acc-content {
+  padding: calc(var(--mantine-spacing-xs) / 2) var(--mantine-spacing-md) var(--mantine-spacing-md);
+}
+
+/* A failed stage's findings: one row each (id, short title, file:line), its detail under it. */
+.eva-td-findings {
+  border: 1px solid var(--eva-c-border);
+  border-radius: var(--eva-radius-sm);
+  overflow: hidden;
+}
+.eva-td-findings .eva-td-finding {
+  border-bottom: 1px solid var(--eva-c-border);
+}
+.eva-td-findings .eva-td-finding:last-of-type {
+  border-bottom: 0;
+}
+.eva-td-finding-row {
+  display: flex;
+  align-items: center;
   gap: var(--mantine-spacing-xs);
+  padding-right: var(--mantine-spacing-xs);
+}
+.eva-td-finding-row > .eva-td-finding-control {
+  flex: 1;
+  min-width: 0;
+  padding-inline: var(--mantine-spacing-xs) 0;
+}
+.eva-td-finding-label {
+  display: flex;
+  align-items: baseline;
+  gap: var(--mantine-spacing-sm);
+  min-width: 0;
+  padding-block: calc(var(--mantine-spacing-xs) / 1.5);
+}
+.eva-td-finding-id {
+  flex: none;
+  min-width: 2ch;
+  color: var(--eva-c-danger);
+  font-family: var(--eva-font-mono);
+  font-size: var(--eva-fz-label);
+  font-weight: var(--eva-fw-medium);
+}
+.eva-td-finding-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--eva-fz-body);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.eva-td-finding-sev {
+  flex: none;
+  color: var(--eva-text-dim);
+  font-size: var(--eva-fz-caption);
+}
+.eva-td-where {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  padding: 0 calc(var(--mantine-spacing-xs) / 1.5);
+  line-height: 1.6;
+  border-radius: var(--eva-radius-sm);
+  background: color-mix(in srgb, var(--eva-c-foreground) 6%, transparent);
+  color: var(--eva-text-dim);
+  font-family: var(--eva-font-mono);
+  font-size: var(--eva-fz-caption);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.eva-td-where:not([data-static]):hover {
+  background: color-mix(in srgb, var(--eva-c-foreground) 11%, transparent);
+  color: var(--eva-text);
+}
+.eva-td-finding-content {
+  padding: 0 var(--mantine-spacing-sm) var(--mantine-spacing-sm) var(--mantine-spacing-xl);
+  font-size: var(--eva-fz-body);
+}
+
+/* Full report and the stage's ledger lines: quiet collapsed rows under the findings. */
+.eva-td-more .eva-td-more-item {
+  border-bottom: 0;
+}
+.eva-td-more-control {
+  padding-inline: 0;
+  color: var(--eva-text-dim);
+  font-size: var(--eva-fz-label);
+  font-weight: var(--eva-fw-medium);
+}
+.eva-td-more-control:hover {
+  background: transparent;
+  color: var(--eva-text);
+}
+.eva-td-more-content {
+  padding: 0 0 var(--mantine-spacing-md);
 }
 .eva-td-back {
   display: inline-flex;
@@ -302,19 +420,8 @@
   gap: var(--mantine-spacing-md);
   min-width: 0;
 }
-.eva-td-stage-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--mantine-spacing-sm);
-}
-.eva-td-stage-title {
-  margin: 0;
-  font-size: var(--eva-fz-heading);
-  font-weight: var(--eva-fw-semibold);
-}
 .eva-td-result {
-  margin: calc(-1 * var(--mantine-spacing-xs)) 0 0;
+  margin: 0;
   color: var(--eva-text-dim);
   font-size: var(--eva-fz-body);
   overflow-wrap: anywhere;

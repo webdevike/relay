@@ -116,14 +116,28 @@ export function folderFiles(root: string, dir: string): VaultFile[] {
   return out.sort((a, b) => rank(a) - rank(b) || byName.compare(a.name, b.name))
 }
 
-function stageStates(
-  w: Where,
-): Array<{ id: VaultStageId; status: VaultStatus; reason: string | null }> {
+/** check.json's `headline` (the check's plain one-line summary), else null. */
+function headline(text: string | null): string | null {
+  try {
+    const h = (JSON.parse(text ?? '') as { headline?: unknown } | null)?.headline
+    return typeof h === 'string' && h.trim() !== '' ? h.trim().slice(0, 400) : null
+  } catch {
+    return null
+  }
+}
+
+function stageStates(w: Where): Array<{
+  id: VaultStageId
+  status: VaultStatus
+  reason: string | null
+  headline: string | null
+}> {
   if (w.layout === 'items') return []
-  return VAULT_STAGES.map((id) => ({
-    id,
-    ...verdict(readText(path.join(w.dir, id, 'check.md'))),
-  }))
+  return VAULT_STAGES.map((id) => {
+    const v = verdict(readText(path.join(w.dir, id, 'check.md')))
+    const h = v.status === 'fail' ? headline(readText(path.join(w.dir, id, 'check.json'))) : null
+    return { id, ...v, headline: h }
+  })
 }
 
 /** The summary's fields from a located ledger, and its `title:` for the vault. */

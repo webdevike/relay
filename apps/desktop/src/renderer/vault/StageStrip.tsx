@@ -45,7 +45,8 @@ export function StageStrip({ summary, live }: { summary: VaultSummary; live: boo
   const words = summary.stages
     .map((s) => {
       const state = dotState(s, summary.current)
-      return `${STAGE_LABEL[s.id]}: ${s.reason && state === 'fail' ? `fail, ${s.reason}` : DOT_WORDS[state]}`
+      const why = s.headline ?? s.reason
+      return `${STAGE_LABEL[s.id]}: ${why && state === 'fail' ? `fail, ${why}` : DOT_WORDS[state]}`
     })
     .join('\n')
   return (

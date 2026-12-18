@@ -1,6 +1,7 @@
 // What the ticket detail view (TicketDetail.tsx) reads from a ticket folder: the ledger's fields,
 // log and open questions, each stage's status, check verdict, timing and media, and which proof
 // files belong to which stage. Pure: the view hands it the vault ticket and the texts it read.
+import { z } from 'zod'
 import { VAULT_STAGES, type VaultFile, type VaultTicket } from '@evaos/contract'
 import { frontmatter } from '@evaos/chat-core/work'
 import { STAGE_LABEL } from './StageStrip'
@@ -124,6 +125,47 @@ export function checkParts(text: string, reason: string | null): CheckParts {
   return { summary, rest, at }
 }
 
+/**
+ * A stage's check.json (Eva's build checks write it beside check.md, flows/build/_tools/lib.ts
+ * CheckReport): a plain headline, the findings as short rows with their detail, who acts next.
+ */
+const ReportSchema = z.object({
+  verdict: z.enum(['pass', 'fail']),
+  headline: z.string(),
+  next: z.string().catch(''),
+  findings: z
+    .array(
+      z.object({
+        id: z.string(),
+        title: z.string(),
+        /** Markdown: the finding's full text (a break's repro and evidence). */
+        detail: z.string(),
+        /** `file:line` as the stage output names it. */
+        where: z.string().optional(),
+        /** That file from Eva's root, when the check found it in a worktree. */
+        path: z.string().optional(),
+        line: z.number().int().positive().optional(),
+        severity: z.string().optional(),
+      }),
+    )
+    .catch([]),
+  /** Files with the detail (check.md, a round file), from Eva's root. */
+  files: z.array(z.string()).catch([]),
+})
+export type CheckReport = z.infer<typeof ReportSchema>
+export type Finding = CheckReport['findings'][number]
+
+/** A check.json's report; null when it is missing or not one. */
+export function parseReport(text: string | null): CheckReport | null {
+  if (text === null) return null
+  try {
+    const r = ReportSchema.safeParse(JSON.parse(text))
+    return r.success ? r.data : null
+  } catch {
+    return null
+  }
+}
+
 const VIDEO = /\.(mp4|webm|mov|m4v)$/i
 
 export interface MediaItem {
@@ -233,6 +275,8 @@ export interface StageView {
   /** Its check.md, read (null when there is none or it is not read yet). */
   check: CheckParts | null
   checkPath: string | null
+  /** Its check.json when it agrees with the verdict (else the view falls back to check.md). */
+  report: CheckReport | null
   /** How long it took (`3h`, `20m so far`), else the day it started; empty before it starts. */
   time: string
 }
@@ -261,6 +305,8 @@ export function stageViews(
             : 'unchecked'
     const checkFile = s?.files.find((f) => f.name === 'check.md') ?? null
     const checkText = checkFile ? text(checkFile.path) : null
+    const reportFile = s?.files.find((f) => f.name === 'check.json') ?? null
+    const report = reportFile ? parseReport(text(reportFile.path)) : null
     return {
       index,
       label: STAGE_LABEL[id],
@@ -269,6 +315,7 @@ export function stageViews(
       files: s?.files ?? [],
       check: checkText === null ? null : checkParts(checkText, s?.reason ?? null),
       checkPath: checkFile?.path ?? null,
+      report: report !== null && report.verdict === status ? report : null,
       time: '',
     }
   })

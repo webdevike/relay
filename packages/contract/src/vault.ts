@@ -42,6 +42,11 @@ const StageStateSchema = z.object({
   status: VaultStatusSchema,
   /** A fail's why (after `fail:`), else null. */
   reason: z.string().max(400).nullable(),
+  /**
+   * A fail's plain one-line summary, the `headline` of the check.json beside its check.md (Eva's
+   * build checks write both); null without one. Absent from older hosts.
+   */
+  headline: z.string().max(400).nullable().optional(),
 })
 
 export const VaultSummarySchema = z.object({

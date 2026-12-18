@@ -151,8 +151,8 @@ function Stages({
                 <span className="eva-vault-stage-state" data-state={state}>
                   {DOT_WORDS[state]}
                 </span>
-                {s.reason && state === 'fail' ? (
-                  <span className="eva-vault-stage-reason">{s.reason}</span>
+                {(s.headline ?? s.reason) && state === 'fail' ? (
+                  <span className="eva-vault-stage-reason">{s.headline ?? s.reason}</span>
                 ) : null}
               </span>
             </Accordion.Control>
