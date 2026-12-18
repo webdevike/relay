@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
-import { ActionIcon, HoverCard, UnstyledButton } from '@mantine/core'
+import { ActionIcon, Badge, HoverCard, UnstyledButton } from '@mantine/core'
 import {
   IconBrandGit,
   IconBrandGithub,
@@ -26,6 +26,7 @@ import { Tooltip } from '../ui/Tooltip'
 import { STAGE_LABEL, StageStrip } from './StageStrip'
 import { TicketChips } from './TicketChips'
 import { nowLine } from './now-line'
+import { stageBadge } from './stage-badge'
 import { followFile, followSummaries, useVault } from './vault-store'
 import './vault.css'
 
@@ -224,6 +225,7 @@ function TicketKey({
     return f?.kind === 'text' ? f.text : null
   })
   const now = nowLine(ledger, summary)
+  const badge = strip ? stageBadge(summary) : null
   return (
     <HoverCard
       position="right-start"
@@ -258,6 +260,16 @@ function TicketKey({
         <div className="eva-vault-preview-head">
           <span className="eva-vault-key">{card.key}</span>
           {stage ? <span className="eva-vault-preview-stage">{stage}</span> : null}
+          {badge ? (
+            <Badge
+              size="xs"
+              variant="light"
+              color={badge.color}
+              data-testid={`ticket-stage-badge-${card.key}`}
+            >
+              {badge.label}
+            </Badge>
+          ) : null}
         </div>
         <div className="eva-vault-preview-title">{shortTitle(card.title)}</div>
         {now === null ? null : (
