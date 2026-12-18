@@ -69,6 +69,7 @@ const imagesOf = (m: ChatMessage) => <Images images={m.images} />
 function Row({
   id,
   role,
+  reply,
   waiting = false,
   target = false,
   fresh = false,
@@ -76,6 +77,8 @@ function Row({
 }: {
   id: string
   role: string
+  /** A bubble of a reply in several bubbles: the reply's id (its images open as one set). */
+  reply?: string | undefined
   /** The bubble carries an open ask: a thin accent edge until it is answered. */
   waiting?: boolean
   /** Isaac is replying to it (or its question card is open): tinted, with the accent edge. */
@@ -89,6 +92,7 @@ function Row({
       className="eva-row"
       data-testid={`msg-${id}`}
       data-role={role}
+      data-reply={reply}
       data-waiting={waiting || undefined}
       data-target={target || undefined}
       data-fresh={fresh || undefined}
@@ -290,7 +294,14 @@ function MessageRowImpl({
   }
   // The row's media load newest message first; a row omp has not stamped yet is the newest.
   return (
-    <Row id={m.id} role={m.role} waiting={waiting !== undefined} target={target} fresh={fresh}>
+    <Row
+      id={m.id}
+      role={m.role}
+      reply={m.bubble?.of}
+      waiting={waiting !== undefined}
+      target={target}
+      fresh={fresh}
+    >
       <MediaRank.Provider value={m.at ?? Number.MAX_SAFE_INTEGER}>{body}</MediaRank.Provider>
     </Row>
   )

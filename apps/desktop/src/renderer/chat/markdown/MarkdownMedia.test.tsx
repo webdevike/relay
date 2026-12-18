@@ -181,6 +181,33 @@ describe('markdown media: image or inline video', () => {
       mediaUrl('https://cdn.example.com/a.png'),
     )
   })
+
+  it('pages through the images of every bubble of a reply, not another reply', () => {
+    const row = (reply: string, text: string) => (
+      <div className="eva-row" data-reply={reply}>
+        <Markdown text={text} />
+      </div>
+    )
+    render(
+      <MantineProvider>
+        <div className="eva-log">
+          {row('r1', '![A](https://cdn.example.com/a.png)')}
+          {row('r1', 'Then:\n\n![B](https://cdn.example.com/b.png)')}
+          {row('r2', '![C](https://cdn.example.com/c.png)')}
+        </div>
+      </MantineProvider>,
+    )
+    expect(collectMessageImages(screen.getByRole('button', { name: 'Open B' }))).toEqual({
+      images: ['A', 'B'].map((n) => ({
+        label: n,
+        src: mediaUrl(`https://cdn.example.com/${n.toLowerCase()}.png`),
+      })),
+      start: 1,
+    })
+    expect(
+      collectMessageImages(screen.getByRole('button', { name: 'Open C' })).images,
+    ).toHaveLength(1)
+  })
 })
 
 describe('provider record Markdown', () => {
