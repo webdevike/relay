@@ -65,6 +65,23 @@ describe('roots', () => {
     expect((await service.root('/sessions/s.jsonl')).root).toBe(root)
   })
 
+  // The ticket vault reads stage files (check.json) on the Eva root before any Files panel opened
+  // it: Isaac's live app showed every failed stage without its summary card (2026-12-18).
+  it('serves the Eva root before any root() call', async () => {
+    const fresh = createFilesService({
+      evaRoot: root,
+      placeOf: () => null,
+      env: () => Promise.resolve(process.env),
+      rgPath: () => Promise.resolve(null),
+      emitChanged: () => undefined,
+    })
+    try {
+      expect(await fresh.read(root, 'a.txt')).toMatchObject({ kind: 'text', text: 'alpha\n' })
+    } finally {
+      await fresh.close()
+    }
+  })
+
   it('rejects a root main never handed out', async () => {
     await expect(service.list(outside, '')).rejects.toMatchObject({ code: 'unknown-root' })
     await expect(service.read(path.join(base, 'nope'), 'a.txt')).rejects.toMatchObject({

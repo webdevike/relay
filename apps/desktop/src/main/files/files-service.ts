@@ -117,10 +117,10 @@ async function entryOf(
 }
 
 /**
- * The Files panel's main side, free of electron. Main serves only roots it handed out through
- * `root()` or chose itself through `adopt()`; every other call fails `unknown-root` for anything
- * else, and every path goes through `resolveInRoot` (no `..`, no escaping symlink, no `.git`, no
- * `secrets`).
+ * The Files panel's main side, free of electron. Main serves the Eva root (the ticket vault reads
+ * its stage files there before any Files panel opens it) and the roots it handed out through
+ * `root()` or chose itself through `adopt()`; every other call fails `unknown-root`, and every path
+ * goes through `resolveInRoot` (no `..`, no escaping symlink, no `.git`, no `secrets`).
  *
  * Own saves: the watcher still reports a file this service just saved. The renderer re-reads it
  * and compares the hash with the version the save returned; equal means nothing changed.
@@ -140,7 +140,7 @@ export function createFilesService(deps: FilesServiceDeps): FilesService {
     } catch {
       throw new CodedError('unknown-root', 'This folder is not open in the Files panel.')
     }
-    if (!roots.has(real)) {
+    if (!roots.has(real) && real !== (await evaReal)) {
       throw new CodedError('unknown-root', 'This folder is not open in the Files panel.')
     }
     return real
