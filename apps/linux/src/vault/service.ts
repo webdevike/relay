@@ -47,7 +47,7 @@ export interface VaultServiceDeps {
 }
 
 /** The files the Agents board reads per assistant folder. */
-const AGENT_FILES = new Set(["thread.md", "followups.json", "sessions.json", "auto-work.json"]);
+const AGENT_FILES = new Set(["thread.md", "followups.json", "sessions.json", "auto-work.json", "tracking.json"]);
 
 const MIME: Record<string, string> = {
   png: "image/png",

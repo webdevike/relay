@@ -1452,7 +1452,7 @@ export class ClientSession {
             }),
           );
         }
-        return assistant.configure(cmd.agent, cmd.model);
+        return assistant.configure(cmd.agent, cmd);
       }
     }
   }

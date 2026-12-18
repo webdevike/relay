@@ -50,6 +50,7 @@ import {
   IndeterminateAck,
   type AgentConfigChange,
   type AgentProvider,
+  type AssistantConfigChange,
   type AssistantRelaying,
   type AssistantThread,
   type CallClientMessage,
@@ -1982,8 +1983,8 @@ describe("assistant threads", () => {
   it("hands assistant.configure to the host's threads, nacks what the registry refuses and a host that cannot write it", async () => {
     const set: unknown[] = [];
     const assistant = Object.assign(new FakeThreads(), {
-      configure: (agent: string, model: string) => {
-        set.push([agent, model]);
+      configure: (agent: string, change: AssistantConfigChange) => {
+        set.push([agent, change.model, change.liveVoice]);
         return agent === "ghost"
           ? Promise.reject(
               new AckFailure({ code: "invalid_command", message: "no assistant ghost" }),
@@ -2003,14 +2004,21 @@ describe("assistant threads", () => {
       id: "m2",
       cmd: { kind: "assistant.configure", agent: "ghost", model: "a/b" },
     });
-    await h.sink.sentCount(6);
+    h.session.receive({
+      t: "cmd",
+      id: "m4",
+      cmd: { kind: "assistant.configure", agent: "nova", liveVoice: null },
+    });
+    await h.sink.sentCount(7);
     expect(set).toEqual([
-      ["nova", "anthropic/claude-opus-5-5:high"],
-      ["ghost", "a/b"],
+      ["nova", "anthropic/claude-opus-5-5:high", undefined],
+      ["ghost", "a/b", undefined],
+      ["nova", undefined, null],
     ]);
-    expect(h.sink.sent.slice(-2)).toEqual([
+    expect(h.sink.sent.slice(-3)).toEqual([
       { t: "ack", id: "m1" },
       { t: "nack", id: "m2", error: { code: "invalid_command", message: "no assistant ghost" } },
+      { t: "ack", id: "m4" },
     ]);
     const bare = harness({ assistant: new FakeThreads() });
     pair(bare);

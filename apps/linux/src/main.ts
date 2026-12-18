@@ -26,6 +26,8 @@ import { parseArgs } from "node:util";
 import {
   ControlResult,
   Drop,
+  FOLDER_DROP_EXT,
+  FOLDER_DROP_MIME,
   sessionReactionThread,
   type ActivityItem,
   type ServerMessage,
@@ -76,7 +78,8 @@ import { readThreadMemory } from "./live/brief";
 import { composeVoiceEngines } from "./voice/engines";
 import { LiveService } from "./live/service";
 import { FileDeviceStore } from "./device-store";
-import { embedFor } from "./drops/embed";
+import { embedFor, folderEmbedLines } from "./drops/embed";
+import { FolderRefused, snapshotFolder, type FolderSnapshot } from "./drops/folder";
 import { dropLimitsFromEnv, FileDropStore } from "./drops/store";
 import {
   ffmpegProbe,
@@ -120,6 +123,7 @@ import { DismissedCardService, defaultDismissedCardsPath } from "./cards/service
 import { WorkspaceService, defaultWorkspacePath } from "./workspace/service";
 import { CanvasFilesService } from "./canvas/files";
 import { VaultService } from "./vault/service";
+import { TRACKING_USAGE, trackingCommand } from "./tracking/command";
 import { ArtifactService, defaultArtifactsRoot } from "./artifacts/service";
 import { ActivityService } from "./activity/service";
 import { CalibrationLog } from "./eta/calibration";
@@ -246,7 +250,9 @@ const USAGE = `relay-linux <command>
                                    blobs also print what to paste: markdown \`![..](..)\` for
                                    image/video/audio, an openui Model() block for .glb/.gltf,
                                    a link for anything else, with warnings for formats the
-                                   iPhone can't play (webm, non-H.264 video, ogg/opus)
+                                   iPhone can't play (webm, non-H.264 video, ogg/opus). One
+                                   folder under ~/Eva/work goes as a read-only snapshot (git's
+                                   files, no secrets) and prints an openui Files() block
   board list                       list the running host's dashboards
   board get <slug>                 print one dashboard
   board put <slug> [< json]        create/replace from {title, workspace?, icon?, widgets?, tabs?}
@@ -401,6 +407,10 @@ const USAGE = `relay-linux <command>
                                    changed on disk since it was opened
   skills leave <name> --as <Name>  take <Name>'s caret out of the skill (it leaves by itself after
                                    2 minutes without an edit)
+  ${TRACKING_USAGE}
+                                   an assistant's "Currently tracking" rail in Relay Desktop: the
+                                   default rule (In Progress or In Review, agent work in the last 3
+                                   days) steered by work/eva/agents/<agent>/tracking.json
   react <emoji> [--agent <id>] [--message latest|<key>]
   react --clear [--agent <id>] [--message latest|<key>]
                                    from an assistant's session: react to (or take back the
@@ -1777,13 +1787,54 @@ function hostFetch(url: string, init: RequestInit = {}): Promise<Response> {
   return globalThis.fetch(url, { ...init, headers });
 }
 
-/** `share` body: one existing file goes as a blob, anything else (or stdin) as text. */
+/** `share <folder>`: a snapshot of the folder as one blob drop, then the Files block to paste. */
+async function shareFolder(path: string): Promise<void> {
+  let snapshot: FolderSnapshot;
+  try {
+    snapshot = snapshotFolder(path);
+  } catch (error) {
+    if (!(error instanceof FolderRefused)) throw error;
+    console.error(error.message);
+    process.exit(1);
+  }
+  const { manifest, bytes } = snapshot;
+  const response = await hostFetch(`${hostUrl()}/drops`, {
+    method: "POST",
+    headers: { "content-type": FOLDER_DROP_MIME, "x-drop-name": `${manifest.name}${FOLDER_DROP_EXT}` },
+    body: bytes,
+  });
+  if (!response.ok) {
+    console.error(await response.text());
+    process.exit(1);
+  }
+  const drop = Drop.parse(await response.json());
+  if (drop.file === undefined) throw new Error("share: the host stored the folder as text");
+  const count = (kind: string) => manifest.files.filter((file) => file.kind === kind).length;
+  const left = [
+    count("large") > 0 ? `${String(count("large"))} too large` : null,
+    count("binary") > 0 ? `${String(count("binary"))} binary` : null,
+    count("omitted") > 0 ? `${String(count("omitted"))} past the size cap` : null,
+    manifest.truncated > 0 ? `${String(manifest.truncated)} past the ${String(manifest.files.length)}-file cap` : null,
+  ].filter((part) => part !== null);
+  console.log(`shared folder ${drop.id} ${drop.file.path}`);
+  console.log(
+    `folder ${manifest.root} · ${String(manifest.files.length)} files · ${(bytes.length / (1024 * 1024)).toFixed(1)} MB` +
+      (left.length > 0 ? ` · not included: ${left.join(", ")}` : ""),
+  );
+  for (const line of folderEmbedLines(drop.file.path, manifest.name)) console.log(line);
+}
+
+/** `share` body: one existing file goes as a blob, one folder as a snapshot, anything else (or stdin) as text. */
 async function share(positionals: string[]): Promise<void> {
   const url = `${hostUrl()}/drops`;
   let response: Response;
   // The video codec, probed here on the original so `share` can warn about a video the iPhone won't play.
   let codec: string | undefined;
   const single = positionals.length === 1 ? positionals[0] : undefined;
+  if (single !== undefined && single !== "-" && isDirectory(single)) {
+    await shareFolder(single);
+    return;
+  }
   if (single !== undefined && single !== "-" && isFile(single)) {
     const file = Bun.file(single);
     // A text/plain type would make the server store the body as a text drop; files always go as blobs.
@@ -2153,9 +2204,9 @@ async function asksList(agent: string | undefined, json: boolean): Promise<void>
   const now = Date.now();
   for (const ask of asks) {
     const replies = ask.replies.length === 0 ? "" : `  [${ask.replies.join(" | ")}]`;
-    console.log(
-      `${ask.id}  ${ask.agent}  ${ago(ask.at, now)}  ${ask.label}: ${ask.question}${replies}`,
-    );
+    // A label that is the question itself (a short one) says it once.
+    const said = ask.label === ask.question ? ask.question : `${ask.label}: ${ask.question}`;
+    console.log(`${ask.id}  ${ask.agent}  ${ago(ask.at, now)}  ${said}${replies}`);
   }
 }
 
@@ -2899,6 +2950,14 @@ function isFile(path: string): boolean {
   }
 }
 
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 /** `board <list|get|put|ops|rm|share|shares|unshare>`: prints the host's JSON reply; exits 1 with its error otherwise. */
 async function board(positionals: string[]): Promise<void> {
   const [action, slug, extra] = positionals;
@@ -3220,6 +3279,9 @@ async function main(argv: string[]): Promise<void> {
       return;
     case "rooms":
       await roomsCommand(positionals[1], positionals.slice(2), values.device);
+      return;
+    case "tracking":
+      await trackingCommand(positionals.slice(1), { json: values.json });
       return;
     default:
       throw new Error(`unknown command ${command}\n\n${USAGE}`);

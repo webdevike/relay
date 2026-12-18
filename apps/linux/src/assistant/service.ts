@@ -61,6 +61,7 @@ import {
   type AgentProviderChange,
   type AskInput,
   type AskStatus,
+  type AssistantConfigChange,
   type AssistantRelaying,
   type AssistantThread,
   type AssistantWorkAnswer,
@@ -768,6 +769,7 @@ export class AssistantService implements AssistantThread {
       ...(this.agent.avatar === undefined ? {} : { avatar: this.agent.avatar }),
       ...(this.agent.portrait === undefined ? {} : { portrait: this.agent.portrait }),
       ...(this.agent.model === undefined ? {} : { model: this.agent.model }),
+      liveVoice: this.agent.liveVoice ?? null,
       ...(this.agent.profile === undefined ? {} : { profile: this.agent.profile }),
       ...(auth === undefined ? {} : { auth }),
       ...(failure === undefined ? {} : { failure }),
@@ -1798,15 +1800,27 @@ export class AssistantThreads implements AssistantRelaying {
     return Promise.resolve(added);
   }
 
-  /** Sets an agent's registry model (`assistant.configure`); the registry write reloads the threads and every phone gets the new list. */
-  configure(agent: string, model: string): Promise<void> {
+  /**
+   * Sets an agent's registry model and/or live-call voice (`assistant.configure`; a null voice clears it
+   * to the host's default); the registry write reloads the threads and every phone gets the new list.
+   */
+  configure(agent: string, change: AssistantConfigChange): Promise<void> {
     const update = this.deps?.update;
     if (update === undefined)
       return Promise.reject(
         new AckFailure({ code: "invalid_command", message: "this host cannot change assistants" }),
       );
+    // Only the fields the command names: an absent one stays as the registry has it.
+    const patch = {
+      ...(change.model === undefined ? {} : { model: change.model }),
+      ...(change.liveVoice === undefined ? {} : { liveVoice: change.liveVoice }),
+    };
+    if (Object.keys(patch).length === 0)
+      return Promise.reject(
+        new AckFailure({ code: "invalid_command", message: "assistant.configure names nothing to change" }),
+      );
     try {
-      update(agent, { model });
+      update(agent, patch);
     } catch (error) {
       if (error instanceof RegistryError)
         return Promise.reject(new AckFailure({ code: "invalid_command", message: error.message }));

@@ -2559,12 +2559,14 @@ describe("AssistantService listing", () => {
       title: "Astra",
       scope: "eCard Systems work",
       avatar: "astra-2",
+      liveVoice: null,
       status: "not_started",
       background: 0,
     });
     expect(await harness().service.listing()).toEqual({
       id: "astra",
       title: "Astra",
+      liveVoice: null,
       status: "not_started",
       background: 0,
     });
@@ -2582,6 +2584,7 @@ describe("AssistantService listing", () => {
       title: "Astra",
       avatar: "nova-17",
       portrait,
+      liveVoice: null,
       status: "not_started",
       background: 0,
     });
@@ -2601,6 +2604,7 @@ describe("AssistantService listing", () => {
     expect(await h.service.listing()).toEqual({
       id: "astra",
       title: "Astra",
+      liveVoice: null,
       status: "working",
       background: 0,
       lastReply: { text: "Standup is at 9:30.", at: 3 },
@@ -2658,11 +2662,19 @@ describe("assistant.agents list", () => {
         id: "astra",
         title: "Astra",
         scope: "eCard Systems work",
+        liveVoice: null,
         status: "working",
         background: 0,
         lastReply: { text: "Reviewing the PR.", at: 7 },
       },
-      { id: "nova", title: "Nova", scope: "Personal", status: "needs_you", background: 0 },
+      {
+        id: "nova",
+        title: "Nova",
+        scope: "Personal",
+        liveVoice: null,
+        status: "needs_you",
+        background: 0,
+      },
     ]);
   });
 
@@ -2704,11 +2716,19 @@ describe("assistant.agents list", () => {
             id: "astra",
             title: "Astra",
             scope: "eCard Systems work",
+            liveVoice: null,
             status: "idle",
             background: 0,
             lastReply: { text: "On it.", at: 5 },
           },
-          { id: "nova", title: "Nova", scope: "Personal", status: "idle", background: 0 },
+          {
+            id: "nova",
+            title: "Nova",
+            scope: "Personal",
+            liveVoice: null,
+            status: "idle",
+            background: 0,
+          },
         ],
       },
     ]);
@@ -2797,7 +2817,7 @@ describe("assistant.agents list", () => {
     h.clock.advance(SNAPSHOT_DEBOUNCE_MS);
     await flush();
     expect(await threads.agents()).toEqual([
-      { id: "astra", title: "Astra", status: "idle", background: 0 },
+      { id: "astra", title: "Astra", liveVoice: null, status: "idle", background: 0 },
     ]);
   });
 });
@@ -2859,9 +2879,41 @@ describe("registry changes while the host runs", () => {
     expect(frames(broadcasts).at(-1)).toEqual({
       t: "assistant.agents",
       agents: [
-        { id: "astra", title: "Astra", scope: "ECS", status: "not_started", background: 0 },
-        { id: "vega", title: "Vega", status: "not_started", background: 0 },
+        {
+          id: "astra",
+          title: "Astra",
+          scope: "ECS",
+          liveVoice: null,
+          status: "not_started",
+          background: 0,
+        },
+        { id: "vega", title: "Vega", liveVoice: "cedar", status: "not_started", background: 0 },
       ],
+    });
+  });
+
+  it("configure writes only the fields the command names, so a voice change keeps the model", async () => {
+    const a = harness({ agent: ASTRA });
+    const patches: unknown[] = [];
+    const threads = new AssistantThreads([a.service], {
+      broadcast: () => undefined,
+      clock: a.clock,
+      log: () => undefined,
+      update: (id, patch) => {
+        patches.push([id, patch]);
+        return [];
+      },
+    });
+    await threads.configure("astra", { liveVoice: "cedar" });
+    await threads.configure("astra", { liveVoice: null });
+    await threads.configure("astra", { model: "a/b:high" });
+    expect(patches).toEqual([
+      ["astra", { liveVoice: "cedar" }],
+      ["astra", { liveVoice: null }],
+      ["astra", { model: "a/b:high" }],
+    ]);
+    await expect(threads.configure("astra", {})).rejects.toMatchObject({
+      error: { code: "invalid_command" },
     });
   });
 
