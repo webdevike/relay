@@ -227,6 +227,29 @@
   overflow-wrap: anywhere;
 }
 
+/* What the ticket is doing now (the ledger's `now:`): quiet, two lines at most, its age beside it. */
+.eva-vault-preview-now {
+  display: flex;
+  align-items: baseline;
+  gap: calc(var(--mantine-spacing-xs) / 1.5);
+  color: var(--eva-text-dim);
+}
+.eva-vault-preview-now-text {
+  flex: 1;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.eva-vault-preview-now-at {
+  flex: none;
+  white-space: nowrap;
+  opacity: 0.7;
+}
+
 /* PR and Linear chips (the preview and the overview's header). */
 .eva-vault-chips {
   display: flex;

@@ -14,6 +14,7 @@ import { placeOf } from '@evaos/shell-core'
 import { LinearMark } from '../chat/widgets/blocks/table'
 import { startAgentsBoard, useAgentsBoard } from '../agents-board/agents-store'
 import { STATE_ICON } from '../agents-board/CardChips'
+import { agoPhrase } from '../reviews/review-model'
 import { agentTitle } from '../eva/names-store'
 import { useMountEffect } from '../lib/use-mount-effect'
 import { openLink } from '../navigation/open-link'
@@ -24,7 +25,8 @@ import { COPIED_MS, copyText } from '../pins/PinsList'
 import { Tooltip } from '../ui/Tooltip'
 import { STAGE_LABEL, StageStrip } from './StageStrip'
 import { TicketChips } from './TicketChips'
-import { followSummaries, useVault } from './vault-store'
+import { nowLine } from './now-line'
+import { followFile, followSummaries, useVault } from './vault-store'
 import './vault.css'
 
 /** Tickets the rail shows before "N more". */
@@ -58,6 +60,12 @@ export function FollowBoard() {
 
 function FollowSummaries({ keys }: { keys: readonly string[] }) {
   useMountEffect(() => followSummaries(keys))
+  return null
+}
+
+/** Keeps a ticket's ledger text read (and reread on every change) for its hover card's Now line. */
+function FollowLedger({ path }: { path: string }) {
+  useMountEffect(() => followFile(path))
   return null
 }
 
@@ -211,6 +219,11 @@ function TicketKey({
     (summary.current !== null || summary.stages.some((s) => s.status !== 'none'))
   const pr = webUrl(summary?.pr) ?? card.ticket?.prs[0]?.url ?? card.pr?.url ?? null
   const linear = webUrl(summary?.linear) ?? card.linear?.url ?? null
+  const ledger = useVault((s) => {
+    const f = summary === null ? undefined : s.files[summary.ledger]
+    return f?.kind === 'text' ? f.text : null
+  })
+  const now = nowLine(ledger, summary)
   return (
     <HoverCard
       position="right-start"
@@ -238,6 +251,7 @@ function TicketKey({
             {strip ? <StageStrip summary={summary} live={card.running} /> : null}
           </UnstyledButton>
           <QuickLinks ticketKey={card.key} pr={pr} linear={linear} />
+          {summary === null ? null : <FollowLedger key={summary.ledger} path={summary.ledger} />}
         </div>
       </HoverCard.Target>
       <HoverCard.Dropdown className="eva-vault-preview" data-testid={`ticket-preview-${card.key}`}>
@@ -246,6 +260,16 @@ function TicketKey({
           {stage ? <span className="eva-vault-preview-stage">{stage}</span> : null}
         </div>
         <div className="eva-vault-preview-title">{shortTitle(card.title)}</div>
+        {now === null ? null : (
+          <div className="eva-vault-preview-now" data-testid={`ticket-now-${card.key}`}>
+            <span className="eva-vault-preview-now-text" title={now.text}>
+              Now: {now.text}
+            </span>
+            {now.at === null ? null : (
+              <span className="eva-vault-preview-now-at">{agoPhrase(now.at, Date.now())}</span>
+            )}
+          </div>
+        )}
         {strip ? <StageStrip summary={summary} live={card.running} /> : null}
         <TicketChips card={card} pr={summary?.pr ?? null} linear={summary?.linear ?? null} />
       </HoverCard.Dropdown>
