@@ -92,7 +92,8 @@
   padding: 0 var(--mantine-spacing-md);
   border: 1px solid var(--eva-c-border);
   border-radius: var(--eva-radius-round);
-  background: var(--eva-surface);
+  /* Opaque on every look, as the chat's jump pill (chat.css .eva-pill-jump). */
+  background: var(--eva-popover-bg);
   color: var(--eva-c-foreground);
   font: inherit;
   font-size: var(--eva-fz-label);
@@ -101,7 +102,7 @@
   transition: background-color var(--eva-dur-fast);
 }
 .eva-rooms-jump:hover {
-  background: var(--eva-hover);
+  background: linear-gradient(var(--eva-hover), var(--eva-hover)), var(--eva-popover-bg);
 }
 
 /* Pinned decision at the top of a resolved feed, and the summary row's card. */

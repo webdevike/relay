@@ -347,7 +347,7 @@ test('each workspace keeps its own tool tabs; the toggle hides and shows them', 
   await openChat(shell, chatB)
   await expect.poll(async () => (await pageIds(shell)).sort()).toEqual([aTab, bTab].sort())
 
-  // With every tool pane closed, the toggle opens Files again.
+  // With every tool pane closed, the toggle opens an empty pane listing what it can open.
   for (;;) {
     const open = await panes(shell)
     if (open.length === 0) break
@@ -361,8 +361,22 @@ test('each workspace keeps its own tool tabs; the toggle hides and shows them', 
     .click()
   await expect(toggle).toHaveAttribute('aria-pressed', 'false')
   await toggle.click()
-  await expect.poll(async () => (await panes(shell)).flatMap((p) => p.tabs)).toContain('files')
   await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  const launcher = shell.locator('[data-testid^=pane-launcher-]')
+  await expect(launcher).toBeVisible()
+  await expect(launcher.locator('[role=menuitem]')).toHaveText([
+    /Browser page/,
+    /Files/,
+    /Terminal/,
+    /Canvas/,
+    /Studio/,
+    /Test Bench/,
+  ])
+  // Keyboard first: the filter has the focus, and Enter opens the row it leaves.
+  await shell.keyboard.type('fil')
+  await shell.keyboard.press('Enter')
+  await expect.poll(async () => (await panes(shell)).flatMap((p) => p.tabs)).toContain('files')
+  await expect(launcher).toHaveCount(0)
   void app
 })
 

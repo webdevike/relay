@@ -975,7 +975,8 @@ export function openPlaceBeside(place: Place): void {
 export function openPlaceHere(place: Place): void {
   const group = api?.activeGroup
   const front = group?.activePanel
-  if (!api || !group || !front || appTabOf(front.id) !== null) {
+  // An empty pane (the panel toggle's launcher) takes the page as its first tab.
+  if (!api || !group || (front ? appTabOf(front.id) !== null : groupHasApp(group))) {
     navigateTo(place)
     return
   }
@@ -1262,6 +1263,12 @@ export function splitAt(
 export function closePaneById(id: string): void {
   if (!api) fail('not-found', 'The panes are not ready')
   const group = paneOf(id)
+  // An empty pane (the panel toggle's launcher) has nothing to close but itself.
+  if (group.panels.length === 0) {
+    api.removeGroup(group)
+    refresh()
+    return
+  }
   const apps = group.panels.map((p) => appTabOf(p.id)).filter((n) => n !== null)
   const ws = tilingStore.getState().scope
   const own = tabsStore
@@ -1303,6 +1310,7 @@ export function focusPaneById(id: string): void {
   if (zoomHides(group)) api.exitMaximizedGroup()
   const front = group.activePanel
   if (front) front.api.setActive()
+  else group.api.setActive()
   refresh()
 }
 
@@ -1335,7 +1343,8 @@ export function zoomPane(paneId: string, on?: boolean): void {
 
 /**
  * The panel toggle (Cmd+Shift+B): hides the other panes by maximizing the active app tab's pane,
- * shows them again, and with that pane alone opens the default tools (Files) right of it.
+ * shows them again, and with that pane alone opens an empty pane right of it, which lists what it
+ * can open (dock/AddMenu PaneLauncher).
  */
 export function toggleToolPanes(open?: boolean): void {
   if (!api) return
@@ -1359,27 +1368,8 @@ export function toggleToolPanes(open?: boolean): void {
     refresh()
     return
   }
-  const [first, ...rest] = TOOL_KINDS
-  if (!first) return
-  const pane = splitAt(home.id, 'right', { kind: first }, TOOL_PANE_SHARE)
-  const target = pane === null ? undefined : groupById(pane)
-  if (!target) return
-  for (const kind of rest) {
-    const panel = dock.getPanel(kind)
-    if (panel && panel.group !== target) panel.api.moveTo({ group: target })
-    else if (!panel) {
-      dock.addPanel({
-        id: kind,
-        component: TOOL_PANEL,
-        tabComponent: TOOL_PANEL,
-        title: paneTabTitle({ kind }),
-        params: { tab: { kind } },
-        position: { referenceGroup: target },
-        inactive: true,
-      })
-    }
-  }
-  dock.getPanel(first)?.api.setActive()
+  const pane = dock.addGroup({ referenceGroup: home, direction: 'right' })
+  sizeShare(pane, TOOL_PANE_SHARE)
   refresh()
 }
 

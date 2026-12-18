@@ -285,14 +285,16 @@
   cursor: pointer;
   animation: eva-pill-in 120ms ease-out;
 }
+/* Opaque on every look: --eva-surface and --eva-hover are washes under glass, and the reply behind
+   would read through the label. The popover's fill stays solid; hover tints over it. */
 .eva-pill-jump {
-  background: var(--eva-surface);
+  background: var(--eva-popover-bg);
   color: var(--eva-text);
-  border: 1px solid var(--eva-border);
+  border: 1px solid var(--eva-c-border);
   transition: background-color 120ms;
 }
 .eva-pill-jump:hover {
-  background: var(--eva-hover);
+  background: linear-gradient(var(--eva-hover), var(--eva-hover)), var(--eva-popover-bg);
 }
 .eva-pill-new {
   background: var(--eva-accent);

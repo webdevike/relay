@@ -63,18 +63,6 @@ html[data-platform='linux'] .eva-rail-inner {
 .eva-rail-head:focus-visible {
   outline: none;
 }
-/* The one in front: a pill on the rail's edge and a ring around its face. */
-.eva-rail-head[aria-current]::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 50%;
-  width: 4px;
-  height: 28px;
-  transform: translateY(-50%);
-  border-radius: 0 4px 4px 0;
-  background: var(--eva-nav-active-fg);
-}
 .eva-rail-face {
   position: relative;
   display: inline-flex;
@@ -90,6 +78,7 @@ html[data-platform='linux'] .eva-rail-inner {
 .eva-rail-face .eva-as-avatar {
   border-radius: 50%;
 }
+/* The one in front: a ring around its face. */
 .eva-rail-head[aria-current] .eva-rail-face {
   outline: 2px solid var(--eva-nav-active-fg);
   outline-offset: 2px;
@@ -123,7 +112,11 @@ html[data-platform='linux'] .eva-rail-inner {
   outline: 2px solid var(--eva-c-ring);
   outline-offset: 2px;
 }
-/* Status, bottom right: the chat list's colours for working and ready (chat-list.css). */
+/*
+ * Status, bottom right, live: working pulses a soft halo out of the dot, waiting on Isaac breathes
+ * in the accent (the most noticeable, still quiet), idle is a muted still dot, and a fault or a lost
+ * connection is a still warning colour. The dot's colour is its currentColor, so the halo matches.
+ */
 .eva-rail-status {
   position: absolute;
   right: -1px;
@@ -132,22 +125,74 @@ html[data-platform='linux'] .eva-rail-inner {
   height: 12px;
   box-sizing: border-box;
   border-radius: 50%;
+  background: currentColor;
   box-shadow: 0 0 0 2px var(--eva-rail-bg);
 }
+/* Working in the ink (bright, never the accent, which waiting owns); idle the same ink, muted. */
 .eva-rail-status[data-status='working'] {
-  background: color-mix(in srgb, var(--mantine-color-blue-text) 55%, var(--mantine-color-text));
+  color: color-mix(in srgb, var(--mantine-color-text) 85%, var(--eva-rail-bg));
 }
-.eva-rail-status[data-status='ready'] {
-  background: color-mix(in srgb, var(--eva-c-success) 55%, var(--mantine-color-text));
+.eva-rail-status[data-status='working']::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: currentColor;
+  animation: eva-rail-pulse 1.8s ease-out infinite;
 }
 .eva-rail-status[data-status='needs-you'] {
-  background: color-mix(in srgb, var(--eva-chart-3) 55%, var(--mantine-color-text));
+  color: var(--eva-accent);
+  animation: eva-rail-breathe 2.4s ease-in-out infinite;
 }
+.eva-rail-status[data-status='idle'] {
+  color: color-mix(in srgb, var(--eva-c-muted-foreground) 70%, var(--eva-rail-bg));
+}
+.eva-rail-status[data-status='offline'],
 .eva-rail-status[data-status='warn'] {
-  background: color-mix(in srgb, var(--eva-c-warning) 55%, var(--mantine-color-text));
+  color: color-mix(in srgb, var(--eva-c-warning) 55%, var(--mantine-color-text));
 }
 .eva-rail-status[data-status='danger'] {
-  background: color-mix(in srgb, var(--eva-c-danger) 55%, var(--mantine-color-text));
+  color: color-mix(in srgb, var(--eva-c-danger) 55%, var(--mantine-color-text));
+}
+@keyframes eva-rail-pulse {
+  0% {
+    opacity: 0.5;
+    transform: scale(1);
+  }
+  70%,
+  100% {
+    opacity: 0;
+    transform: scale(1.9);
+  }
+}
+@keyframes eva-rail-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+    box-shadow:
+      0 0 0 2px var(--eva-rail-bg),
+      0 0 0 2px color-mix(in srgb, currentColor 0%, transparent);
+  }
+  50% {
+    transform: scale(1.15);
+    box-shadow:
+      0 0 0 2px var(--eva-rail-bg),
+      0 0 0 5px color-mix(in srgb, currentColor 30%, transparent);
+  }
+}
+html[data-eva-page-hidden='true'] .eva-rail-status,
+html[data-eva-page-hidden='true'] .eva-rail-status::after {
+  animation-play-state: paused;
+}
+html[data-eva-motion='off'] .eva-rail-status,
+html[data-eva-motion='off'] .eva-rail-status::after {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .eva-rail-status,
+  .eva-rail-status::after {
+    animation: none;
+  }
 }
 /* Unread, top right: the sidebar's grey count (sidebar.css .eva-sb-count) on an opaque base. */
 .eva-rail-count {

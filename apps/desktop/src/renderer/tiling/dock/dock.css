@@ -241,6 +241,19 @@
 .eva-dock-watermark {
   height: 100%;
 }
+/* An empty pane's launcher: the + menu's tools as a calm list, centred a little above the middle. */
+.eva-pane-launcher {
+  display: flex;
+  justify-content: center;
+  height: 100%;
+  box-sizing: border-box;
+  padding: calc(var(--mantine-spacing-xl) * 3) var(--mantine-spacing-md) var(--mantine-spacing-md);
+  overflow-y: auto;
+}
+.eva-pane-launcher-body {
+  width: 100%;
+  max-width: 280px;
+}
 
 /* Tool tabs: quiet text tabs, the one in front in the foreground color on a soft fill. */
 .eva-pane-tab {

@@ -1,13 +1,13 @@
 import { ActionIcon, Kbd } from '@mantine/core'
 import { Tooltip } from '../../ui/Tooltip'
 import { IconArrowsMinimize, IconChevronDown, IconPlus, IconX } from '@tabler/icons-react'
-import type { IDockviewHeaderActionsProps } from 'dockview-react'
+import type { IDockviewHeaderActionsProps, IWatermarkPanelProps } from 'dockview-react'
 import { appTabOf } from '@evaos/shell-core'
 import { HistoryButtons } from '../../navigation/HistoryButtons'
 import { useLayout } from '../../shell/layout-store'
 import { closePaneById, useTiling, zoomPane, type PaneView } from '../tiling-store'
 import { openWebPage, webTabOf } from '../web-tabs'
-import { AddMenu } from './AddMenu'
+import { AddMenu, PaneLauncher } from './AddMenu'
 import { keyLabel } from '@evaos/shell-core'
 
 function tip(label: string, chord?: string) {
@@ -107,7 +107,7 @@ export function RightActions({ group }: IDockviewHeaderActionsProps) {
       </ActionIcon>
     </Tooltip>
   ) : null
-  if (pane.views.every((v) => appTabOf(v) !== null)) {
+  if (pane.views.length > 0 && pane.views.every((v) => appTabOf(v) !== null)) {
     return <div className="eva-dock-actions">{restore}</div>
   }
   return (
@@ -128,7 +128,11 @@ export function RightActions({ group }: IDockviewHeaderActionsProps) {
   )
 }
 
-/** Shown only if a pane is ever left empty: the shell background, nothing to read. */
-export function Watermark() {
+/**
+ * An empty pane (the panel toggle opens one when there is no tool tab) lists what it can open;
+ * with no pane at all, the shell background.
+ */
+export function Watermark({ group }: IWatermarkPanelProps) {
+  if (group) return <PaneLauncher pane={group.id} />
   return <div className="eva-dock-watermark" aria-hidden />
 }

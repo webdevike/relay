@@ -434,7 +434,7 @@ describe('panes within a workspace', () => {
     expect(panes()).toEqual(['p1[*tab:0]', 'p2[*tab:1]', `${made}[*files]`])
   })
 
-  it('the panel toggle maximizes the chat pane, and brings Files back', () => {
+  it('the panel toggle maximizes the chat pane, and opens an empty pane with none left', () => {
     mount()
     toggleToolPanes()
     expect(toolsShown(tilingStore.getState())).toBe(false)
@@ -444,7 +444,10 @@ describe('panes within a workspace', () => {
     expect(tilingStore.getState().zoom).toBeNull()
     closePaneById('p2')
     toggleToolPanes(true)
-    expect(panes()).toEqual(['p1[tab:0,*tab:1]', 'p3[*files]'])
+    expect(panes()).toEqual(['p1[tab:0,*tab:1]', 'p3[]'])
+    expect(toolsShown(tilingStore.getState())).toBe(true)
+    closePaneById('p3')
+    expect(panes()).toEqual(['p1[tab:0,*tab:1]'])
   })
 
   it("never closes the pane holding the workspace's chat", () => {

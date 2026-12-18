@@ -21,6 +21,7 @@ import { registerPageChord } from '../hotkeys/router'
 import { openFromNav, openPlaceAt } from '../navigation/open-in-app'
 import type { OpenTarget } from '../navigation/open-target'
 import { EvaMenu } from '../overlay'
+import { Tooltip } from '../ui/Tooltip'
 import { openSub } from '../sidebar/nav-level'
 import { countLabel } from '../sidebar/sidebar-store'
 import { activePlace, useTabs } from '../tabs/tabs-store'
@@ -33,22 +34,28 @@ import { newAssistant, useNewAssistant } from './new-assistant'
 import { unreadOf, useSeen } from './unread'
 import './assistant-rail.css'
 
-/** What a head's status dot says: the chat list's working and ready, its question, a sign-in fault. */
-type Light = 'working' | 'needs-you' | 'ready' | Trouble['tone']
+/**
+ * What a head's status dot says, live: a turn or owned work running (a slow pulse), a question or
+ * approval waiting on Isaac (an accent breathe), idle (a muted dot, still), and static warnings for
+ * a failed turn, a sign-in fault or Relay not connected. Not started: no dot.
+ */
+type Light = 'working' | 'needs-you' | 'idle' | 'offline' | Trouble['tone']
 
 const LIGHT_NAME: Record<Light, string> = {
   working: 'Working',
-  'needs-you': 'Needs you',
-  ready: 'Ready',
+  'needs-you': 'Waiting on you',
+  idle: 'Idle',
+  offline: 'Disconnected',
   danger: 'Failed',
   warn: 'Sign-in warning',
 }
 
-function lightOf(a: Assistant, trouble: Trouble | null): Light | null {
+function lightOf(a: Assistant, trouble: Trouble | null, relayUp: boolean): Light | null {
   if (trouble) return trouble.tone
+  if (!relayUp) return 'offline'
   if (a.status === 'working') return 'working'
   if (a.status === 'needs-you') return 'needs-you'
-  return a.status === 'idle' ? 'ready' : null
+  return a.status === 'idle' ? 'idle' : null
 }
 
 const agentPlace = (id: string) => placeOf(`agent:${id}`)
@@ -64,8 +71,8 @@ interface Menu {
  * The assistant rail: a slim column at the window's left edge, left of the sidebar and always
  * there. One round head per assistant in registry order, with its status dot, its unread count
  * (the replies in its thread Isaac has not seen, `unreadOf`; else the quiet workspace dot) and,
- * for the one in front, a ring and a pill on the rail's edge.
- * No hover states; each head's name is for screen readers only. A click opens the assistant's
+ * for the one in front, a ring.
+ * No hover states but a tooltip naming it and its state. A click opens the assistant's
  * thread in place (Cmd and Cmd+Shift as every nav row); Ctrl+1..9 and Cmd+1..9 do too; a right
  * click opens its menu. A quiet + after the last head is New assistant. `preview`: a picture for
  * Settings > Theme's window preview.
@@ -128,7 +135,7 @@ export function AssistantRail({ preview = false }: { preview?: boolean } = {}) {
         <div className="eva-rail-heads" onKeyDown={onKeyDown}>
           {(agents ?? []).map((a, i) => {
             const trouble = troubleOf(a)
-            const light = lightOf(a, trouble)
+            const light = lightOf(a, trouble, relayUp || preview)
             const count = countLabel(unreadOf(a, seen, open))
             const badge = badges[`page:agent:${a.id}`]
             const current = open === a.id
@@ -142,50 +149,61 @@ export function AssistantRail({ preview = false }: { preview?: boolean } = {}) {
               .filter((p) => p !== null)
               .join(', ')
             return (
-              <button
+              <Tooltip
                 key={a.id}
-                type="button"
-                className="eva-rail-head"
-                data-testid={`rail-agent-${a.id}`}
-                aria-label={name}
-                aria-current={current ? 'page' : undefined}
-                aria-keyshortcuts={i < 9 ? `Control+${i + 1}` : undefined}
-                tabIndex={preview ? -1 : undefined}
-                onClick={(e) => openFromNav(agentPlace(a.id), e)}
-                onAuxClick={(e) => {
-                  if (e.button !== 1) return
-                  e.preventDefault()
-                  go(a, 'background')
-                }}
-                onContextMenu={(e) => {
-                  e.preventDefault()
-                  if (!preview) setMenu({ id: a.id, x: e.clientX, y: e.clientY, open: true })
-                }}
+                label={light ? `${a.title} · ${LIGHT_NAME[light]}` : a.title}
+                position="right"
+                openDelay={400}
+                disabled={preview || menu !== null}
               >
-                <span className="eva-rail-face">
-                  <AgentAvatar
-                    id={a.id}
-                    face={a.avatar}
-                    size={40}
-                    testId={`rail-portrait-${a.id}`}
-                  />
-                  {light ? (
-                    <span
-                      className="eva-rail-status"
-                      data-status={light}
-                      data-testid={trouble ? `rail-trouble-${a.id}` : `rail-status-${a.id}`}
-                      aria-hidden
+                <button
+                  type="button"
+                  className="eva-rail-head"
+                  data-testid={`rail-agent-${a.id}`}
+                  aria-label={name}
+                  aria-current={current ? 'page' : undefined}
+                  aria-keyshortcuts={i < 9 ? `Control+${i + 1}` : undefined}
+                  tabIndex={preview ? -1 : undefined}
+                  onClick={(e) => openFromNav(agentPlace(a.id), e)}
+                  onAuxClick={(e) => {
+                    if (e.button !== 1) return
+                    e.preventDefault()
+                    go(a, 'background')
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault()
+                    if (!preview) setMenu({ id: a.id, x: e.clientX, y: e.clientY, open: true })
+                  }}
+                >
+                  <span className="eva-rail-face">
+                    <AgentAvatar
+                      id={a.id}
+                      face={a.avatar}
+                      size={40}
+                      testId={`rail-portrait-${a.id}`}
                     />
-                  ) : null}
-                  {count ? (
-                    <span className="eva-rail-count" data-testid={`rail-count-${a.id}`} aria-hidden>
-                      {count}
-                    </span>
-                  ) : badge ? (
-                    <span className="eva-rail-ws" data-testid={`rail-dot-${a.id}`} aria-hidden />
-                  ) : null}
-                </span>
-              </button>
+                    {light ? (
+                      <span
+                        className="eva-rail-status"
+                        data-status={light}
+                        data-testid={trouble ? `rail-trouble-${a.id}` : `rail-status-${a.id}`}
+                        aria-hidden
+                      />
+                    ) : null}
+                    {count ? (
+                      <span
+                        className="eva-rail-count"
+                        data-testid={`rail-count-${a.id}`}
+                        aria-hidden
+                      >
+                        {count}
+                      </span>
+                    ) : badge ? (
+                      <span className="eva-rail-ws" data-testid={`rail-dot-${a.id}`} aria-hidden />
+                    ) : null}
+                  </span>
+                </button>
+              </Tooltip>
             )
           })}
           {agents === null ? null : (

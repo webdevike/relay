@@ -82,7 +82,32 @@ export function AddMenu({
   )
 }
 
-function MenuBody({ pane, app, close }: { pane: string; app: boolean; close: () => void }) {
+/**
+ * An empty pane's body (the panel toggle opens one when there is no tool tab): the + menu's tools
+ * as a list with its filter, keyboard first. Picking one opens it in this pane.
+ */
+export function PaneLauncher({ pane }: { pane: string }) {
+  return (
+    <div className="eva-pane-launcher" data-testid={`pane-launcher-${pane}`}>
+      <div className="eva-pane-launcher-body">
+        <MenuBody pane={pane} app={false} close={() => {}} launcher />
+      </div>
+    </div>
+  )
+}
+
+/** The + menu's rows; `launcher`: the tools alone, the filter always shown, nothing to close. */
+function MenuBody({
+  pane,
+  app,
+  close,
+  launcher = false,
+}: {
+  pane: string
+  app: boolean
+  close: () => void
+  launcher?: boolean
+}) {
   useCanvasListSurface()
   const [step, setStep] = useState<'root' | 'canvas'>('root')
   const [query, setQuery] = useState('')
@@ -130,6 +155,7 @@ function MenuBody({ pane, app, close }: { pane: string; app: boolean; close: () 
             }
           : act(() => openToolIn(t.add, pane)),
     }))
+    if (launcher) return tools
     const extra: Row[] = [
       {
         id: 'split-right',
@@ -166,12 +192,13 @@ function MenuBody({ pane, app, close }: { pane: string; app: boolean; close: () 
     }
     return [...tools, ...extra]
     // `act` closes over `close` only, stable for this open menu.
-  }, [step, boards, zoomed, app, pane])
+  }, [step, boards, zoomed, app, pane, launcher])
 
   const q = query.trim().toLowerCase()
   const shown = q === '' ? rows : rows.filter((r) => r.label.toLowerCase().includes(q))
   const current = Math.min(at, Math.max(shown.length - 1, 0))
-  const filtering = query !== '' || rows.length > FILTER_AT
+  const filtering = launcher || query !== '' || rows.length > FILTER_AT
+  const key = launcher ? 'launch' : 'add'
 
   useEffect(() => {
     if (!filtering) listRef.current?.focus()
@@ -186,6 +213,7 @@ function MenuBody({ pane, app, close }: { pane: string; app: boolean; close: () 
       e.preventDefault()
       shown[current]?.run()
     } else if (e.key === 'Escape') {
+      if (launcher && step === 'root') return
       e.preventDefault()
       e.stopPropagation()
       if (step === 'canvas') {
@@ -214,9 +242,11 @@ function MenuBody({ pane, app, close }: { pane: string; app: boolean; close: () 
           size="xs"
           autoFocus
           className="eva-add-menu-filter"
-          placeholder={step === 'canvas' ? 'Filter boards' : 'Filter'}
+          placeholder={
+            step === 'canvas' ? 'Filter boards' : launcher ? 'Open in this pane' : 'Filter'
+          }
           aria-label="Filter"
-          data-testid={`pane-add-filter-${pane}`}
+          data-testid={`pane-${key}-filter-${pane}`}
           value={query}
           onChange={(e) => {
             setQuery(e.currentTarget.value)
@@ -229,7 +259,7 @@ function MenuBody({ pane, app, close }: { pane: string; app: boolean; close: () 
         role="menu"
         tabIndex={-1}
         className="eva-add-menu-list"
-        aria-activedescendant={shown[current] ? `add-${pane}-${shown[current].id}` : undefined}
+        aria-activedescendant={shown[current] ? `${key}-${pane}-${shown[current].id}` : undefined}
       >
         {shown.map((r, i) => (
           <div key={r.id}>
@@ -237,11 +267,11 @@ function MenuBody({ pane, app, close }: { pane: string; app: boolean; close: () 
               <div className="eva-add-menu-divider" role="separator" />
             ) : null}
             <div
-              id={`add-${pane}-${r.id}`}
+              id={`${key}-${pane}-${r.id}`}
               role="menuitem"
               className="eva-add-menu-row"
               data-active={i === current || undefined}
-              data-testid={`pane-add-${r.id}-${pane}`}
+              data-testid={`pane-${key}-${r.id}-${pane}`}
               onMouseEnter={() => setAt(i)}
               onMouseDown={(e) => e.preventDefault()}
               onClick={r.run}
