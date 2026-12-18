@@ -4,14 +4,13 @@
 // and saves its registry entry through the host (`relay-linux assistant set`). Later it changes
 // itself the same way whenever it is asked.
 
+import { LIVE_VOICES } from "@relay/protocol";
+
 /** The shape a new assistant's own instructions are written from, under the agent home. */
 export const PRIME_TEMPLATE_FILE = ".omp/templates/assistant-prime.md";
 
 /** Relay Desktop's agent controls (theme, connections, deep links, the avatar editor), when the home has them. */
 export const RELAY_CTL_FILE = ".omp/tools/relay-ctl.ts";
-
-/** GPT-Live voices a live call can speak in (the registry's `liveVoice`). */
-export const LIVE_VOICES = ["marin", "cedar", "coral", "sage", "ash", "verse", "alloy", "ballad", "echo", "shimmer"] as const;
 
 export interface FirstRunContext {
   readonly id: string;

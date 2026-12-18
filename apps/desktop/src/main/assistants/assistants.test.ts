@@ -127,6 +127,7 @@ describe('assistant status like native', () => {
           title: 'Astra',
           scope: 'eCard Systems work',
           avatar: { style: 'notionists', seed: 'astra-2' },
+          liveVoice: null,
           status: 'not-started',
           background: 0,
           turn: false,
@@ -140,6 +141,7 @@ describe('assistant status like native', () => {
           title: 'Nova',
           scope: '',
           avatar: { style: 'notionists', seed: 'nova' },
+          liveVoice: null,
           status: 'not-started',
           background: 0,
           turn: false,
@@ -420,12 +422,12 @@ describe('registry', () => {
     expect(assistantIdFrom('!!!')).toBe('')
   })
 
-  it('keeps file order and its model, gives an absent scope as empty and drops entries without an id', () => {
+  it('keeps file order, its model and live voice, gives an absent scope as empty and drops entries without an id', () => {
     expect(
       parseRegistry(
         JSON.stringify({
           agents: [
-            { id: 'astra', title: 'Astra', scope: 'Work', model: 'x' },
+            { id: 'astra', title: 'Astra', scope: 'Work', model: 'x', liveVoice: 'cedar' },
             { title: 'No id' },
             { id: 'nova', title: 'Nova' },
           ],
@@ -439,8 +441,15 @@ describe('registry', () => {
         scope: 'Work',
         avatar: { style: 'notionists', seed: 'astra' },
         model: 'x',
+        liveVoice: 'cedar',
       },
-      { id: 'nova', title: 'Nova', scope: '', avatar: { style: 'notionists', seed: 'nova' } },
+      {
+        id: 'nova',
+        title: 'Nova',
+        scope: '',
+        avatar: { style: 'notionists', seed: 'nova' },
+        liveVoice: null,
+      },
     ])
   })
 
@@ -514,9 +523,10 @@ describe('registry', () => {
 
   it("on a thin client lists the Mini host's agents once it answered, the Eva root's file until then", () => {
     const micah = { style: 'micah', seed: 'vega-3' }
+    // A host before the voice field sends none (the voice choice hides); a newer one null or a name.
     const hosted = parseHostAgents([
       { id: 'astra', title: 'Astra', scope: 'eCard', avatar: 'astra-2', status: 'idle' },
-      { id: 'vega', title: 'Vega', avatar: 'old', portrait: micah },
+      { id: 'vega', title: 'Vega', avatar: 'old', portrait: micah, liveVoice: 'cedar' },
       { title: 'No id' },
     ])
     expect(hosted).toEqual([
@@ -526,8 +536,11 @@ describe('registry', () => {
         scope: 'eCard',
         avatar: { style: 'notionists', seed: 'astra-2' },
       },
-      { id: 'vega', title: 'Vega', scope: '', avatar: micah },
+      { id: 'vega', title: 'Vega', scope: '', avatar: micah, liveVoice: 'cedar' },
     ])
+    expect(parseHostAgents([{ id: 'mint', title: 'Mint', liveVoice: null }])?.[0]?.liveVoice).toBe(
+      null,
+    )
     expect(parseHostAgents({})).toBeNull()
     const s = setup()
     let fromHost: Agent[] | null = null

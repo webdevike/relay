@@ -80,6 +80,24 @@ export type AgentStatus = z.infer<typeof AgentStatus>;
 export const AssistantAgentId = z.string().regex(/^[a-z][a-z0-9-]*$/);
 export type AssistantAgentId = z.infer<typeof AssistantAgentId>;
 
+/** The GPT-Live voices an assistant's live calls can speak in (the registry's `liveVoice`). */
+export const LIVE_VOICES = [
+  "marin",
+  "cedar",
+  "coral",
+  "sage",
+  "ash",
+  "verse",
+  "alloy",
+  "ballad",
+  "echo",
+  "shimmer",
+] as const;
+export const LiveVoice = z.enum(LIVE_VOICES);
+export type LiveVoice = z.infer<typeof LiveVoice>;
+/** The voice a live call speaks in when the registry names none and the host sets no `$RELAY_LIVE_VOICE`. */
+export const DEFAULT_LIVE_VOICE: LiveVoice = "marin";
+
 /** The omp profile a session runs on and the email it is signed in with. */
 export const AgentAccount = z.object({
   /** `OMP_PROFILE` ("personal", "work"), or "current" for omp's unprofiled default. */
@@ -878,6 +896,12 @@ export const AssistantAgent = z.object({
   lastReply: z.object({ text: z.string(), at: ms }).optional(),
   /** The model the registry starts the agent's session on (`provider/id`, optionally `:thinking`); absent when the registry names none and from older hosts. */
   model: z.string().optional(),
+  /**
+   * The GPT-Live voice the agent's live calls speak in (registry `liveVoice`); null when the registry
+   * names none (the host's default). Absent from older hosts, whose `assistant.configure` cannot set it:
+   * clients hide the voice choice then.
+   */
+  liveVoice: z.string().nullable().optional(),
   /** The omp profile the agent runs under; absent for omp's default profile and from older hosts. */
   profile: OmpProfileName.optional().catch(undefined),
   /** How the agent's profile is signed in to its model's provider, when the host could read it; anything but "ok" is flagged before a turn fails. */
@@ -1894,15 +1918,17 @@ export const Command = z.discriminatedUnion("kind", [
     start: z.boolean().optional(),
   }),
   /**
-   * Set assistant `agent`'s model in the host's registry (`model`: omp's `provider/id`, optionally
-   * `:thinking`, e.g. `anthropic/claude-opus-5-5:high`). It applies when the assistant's session next
-   * starts; every client gets the new `assistant.agents` list. An unknown agent or an invalid model
-   * nacks `invalid_command`.
+   * Set assistant `agent`'s model and/or live-call voice in the host's registry. `model`: omp's
+   * `provider/id`, optionally `:thinking` (e.g. `anthropic/claude-opus-5-5:high`); it applies when the
+   * assistant's session next starts. `liveVoice`: one of `LIVE_VOICES`, or null for the host's default;
+   * it applies from the next call. Every client gets the new `assistant.agents` list. An unknown agent,
+   * an invalid model or neither field nacks `invalid_command`.
    */
   z.object({
     kind: z.literal("assistant.configure"),
     agent: AssistantAgentId,
-    model: z.string().trim().min(1).max(120),
+    model: z.string().trim().min(1).max(120).optional(),
+    liveVoice: LiveVoice.nullable().optional(),
   }),
 ]);
 export type Command = z.infer<typeof Command>;

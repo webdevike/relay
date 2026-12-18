@@ -61,6 +61,7 @@ import {
   replyOf,
   stripAnswerContext,
   type AssistantMessage,
+  type LiveVoice,
   type OpenAsk,
 } from "@relay/protocol";
 import { AvatarTitle } from "@/ui/AvatarTitle";
@@ -664,6 +665,10 @@ function Thread({ agent }: { agent: string }) {
   const registryModel = useAssistantStore(
     (state) => state.agents?.find((entry) => entry.id === agent)?.model,
   );
+  // The voice its live calls speak in (null: the host's default; undefined: a host that cannot set it).
+  const registryVoice = useAssistantStore(
+    (state) => state.agents?.find((entry) => entry.id === agent)?.liveVoice,
+  );
   useEffect(() => {
     if (connected && sessionId !== null) requestAgentOptions(sessionId);
   }, [connected, sessionId]);
@@ -1061,6 +1066,16 @@ function Thread({ agent }: { agent: string }) {
       );
     });
   };
+  /** Writes the assistant's registry `liveVoice` (null for the host's default); its next call speaks in it. */
+  const setRegistryVoice = (liveVoice: LiveVoice | null): void => {
+    sendCommand({ kind: "assistant.configure", agent, liveVoice }).catch((error: unknown) => {
+      setFailure(
+        error instanceof Error && error.message !== ""
+          ? error.message
+          : "Couldn't change the call voice.",
+      );
+    });
+  };
   const menu = {
     open: menuOpen,
     close: () => {
@@ -1071,6 +1086,8 @@ function Thread({ agent }: { agent: string }) {
     sessionModel: threadModel,
     sessionThinking: threadThinking,
     setModel: setRegistryModel,
+    liveVoice: registryVoice,
+    setLiveVoice: setRegistryVoice,
     items: menuItems,
   };
 
@@ -1530,6 +1547,8 @@ function Thread({ agent }: { agent: string }) {
           sessionThinking={menu.sessionThinking}
           connected={connected}
           onSetModel={menu.setModel}
+          liveVoice={menu.liveVoice}
+          onSetLiveVoice={menu.setLiveVoice}
           items={menu.items}
         />
       </View>

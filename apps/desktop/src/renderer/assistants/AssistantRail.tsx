@@ -27,6 +27,7 @@ import { countLabel } from '../sidebar/sidebar-store'
 import { activePlace, useTabs } from '../tabs/tabs-store'
 import { editAgentAvatar, editAgentInstructions, INSTRUCTION_FILES_HINT } from './AgentEdit'
 import { AgentModelSettings } from './AgentModelSettings'
+import { AgentVoiceSettings } from './AgentVoiceSettings'
 import { agentIdOf, assistantsStore, useAssistants } from './assistants-store'
 import { AgentAvatar } from './PortraitMotion'
 import { troubleOf, type Trouble } from './agent-signin'
@@ -295,6 +296,7 @@ export function AssistantRail({ preview = false }: { preview?: boolean } = {}) {
                 </EvaMenu.Item>
                 <EvaMenu.Divider />
                 <AgentModelSettings id={menuAgent.id} />
+                <AgentVoiceSettings id={menuAgent.id} />
                 <EvaMenu.Divider />
                 <EvaMenu.Item
                   leftSection={<IconMoodSmile size={16} stroke={1.5} />}

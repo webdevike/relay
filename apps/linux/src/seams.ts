@@ -229,10 +229,11 @@ export interface AssistantRelaying {
     start: boolean,
   ): Promise<{ readonly id: string; readonly title: string }>;
   /**
-   * `assistant.configure`: sets agent `agent`'s registry model (`provider/id[:thinking]`); it applies when its session next starts.
-   * Rejects with `AckFailure`. Absent where the host cannot write the registry.
+   * `assistant.configure`: sets agent `agent`'s registry model (`provider/id[:thinking]`, applies when its
+   * session next starts) and/or live-call voice (`liveVoice`, null for the host's default; applies from
+   * the next call). Rejects with `AckFailure`. Absent where the host cannot write the registry.
    */
-  configure?(agent: string, model: string): Promise<void>;
+  configure?(agent: string, change: AssistantConfigChange): Promise<void>;
   /**
    * `assistant.file.req`: reads or saves agent `agent`'s prime.md or thread memory (`assistant/files.ts`).
    * Absent where the host has no agent home.
@@ -599,5 +600,7 @@ export interface AgentProvider {
 }
 
 export type AgentConfigChange = Omit<Extract<Command, { kind: "agent.configure" }>, "kind">;
+/** What an `assistant.configure` changes in agent `agent`'s registry entry. */
+export type AssistantConfigChange = Omit<Extract<Command, { kind: "assistant.configure" }>, "kind" | "agent">;
 
 export type GateCommand = Extract<Command, { kind: "gate.start" | "gate.done" | "gate.override" }>;

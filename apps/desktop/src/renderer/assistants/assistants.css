@@ -172,6 +172,23 @@
   color: var(--mantine-color-red-6);
 }
 
+/* The call voice under them: each option is a check (the chosen one), its name and a quiet play button. */
+.eva-as-voice-option {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  width: 100%;
+}
+.eva-as-voice-check {
+  flex: none;
+  display: inline-flex;
+  width: 14px;
+}
+.eva-as-voice-name {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .eva-as-notch-text {
   flex: 1 1 auto;
   min-width: 0;

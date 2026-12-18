@@ -2,7 +2,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { _electron, type ElectronApplication, type Page } from '@playwright/test'
-import { test, expect, buildLaunchEnv, launchApp } from './fixtures'
+import { test, expect, buildLaunchEnv, launchApp, MUTE_AUDIO } from './fixtures'
 import { pickScheme } from './helpers/appearance'
 import { APP_DIR } from './helpers/paths'
 
@@ -213,7 +213,7 @@ test('theme, sidebar order, sidebar and panel widths survive reload, quit and a 
     // (c) Bundle swap: the same build from another folder, same user data dir.
     swapDir = copyBundle()
     app = await _electron.launch({
-      args: ['.'],
+      args: ['.', MUTE_AUDIO],
       cwd: swapDir,
       env: buildLaunchEnv(configDir, launchEnv),
     })

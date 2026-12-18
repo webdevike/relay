@@ -4,6 +4,7 @@ import * as fs from 'node:fs'
 import * as net from 'node:net'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { MUTE_AUDIO } from './fixtures'
 import { makeChatFixture } from './helpers/chat-fixture'
 import {
   APP_DIR,
@@ -63,7 +64,10 @@ test('packaged dir build launches, shows the shell and starts the extension host
     FAKE_OMP_DELAY_MS: '10',
     EVAOS_HIDDEN_WINDOW: '1',
   })
-  const child = spawn(EXE, [`--remote-debugging-port=${port}`], { env, stdio: 'ignore' })
+  const child = spawn(EXE, [`--remote-debugging-port=${port}`, MUTE_AUDIO], {
+    env,
+    stdio: 'ignore',
+  })
   try {
     const browser = await (async () => {
       for (let i = 0; i < 100; i++) {

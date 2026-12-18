@@ -8,7 +8,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { AssistantAgentId, AssistantPortrait } from "@relay/protocol";
+import { AssistantAgentId, AssistantPortrait, DEFAULT_LIVE_VOICE } from "@relay/protocol";
 import { z } from "zod";
 import { type AvatarFile, avatarSource, avatarUrl } from "./avatar";
 
@@ -121,7 +121,7 @@ function photoPortrait(agentHome: string, id: string, portrait: AssistantPortrai
 
 /** The GPT-Live voice of agent `id`: its registry `liveVoice`, else `envVoice` ($RELAY_LIVE_VOICE), else "marin". */
 export function liveVoiceFor(agents: readonly { readonly id: string; readonly liveVoice?: string | undefined }[], id: string, envVoice: string | undefined): string {
-  return agents.find((agent) => agent.id === id)?.liveVoice ?? envVoice ?? "marin";
+  return agents.find((agent) => agent.id === id)?.liveVoice ?? envVoice ?? DEFAULT_LIVE_VOICE;
 }
 
 /** The DiceBear seed an agent's registry `avatar` draws with (a notionists seed or a designed portrait's); its id when it has none. */

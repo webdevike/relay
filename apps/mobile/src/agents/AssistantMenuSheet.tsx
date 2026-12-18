@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { SymbolView, type SFSymbol } from "expo-symbols";
-import type { AgentModel, AssistantPortrait } from "@relay/protocol";
+import type { AgentModel, AssistantPortrait, LiveVoice } from "@relay/protocol";
 import { OverlaySheet } from "@/ui/OverlaySheet";
 import { Portrait } from "@/ui/Portrait";
 import { IconButton } from "@/ui/IconButton";
 import { DotSlider } from "@/ui/DotSlider";
+import { VoiceChoice } from "@/agents/VoiceChoice";
 import { Text } from "@/ui/Text";
 import { spacing, useColors } from "@/theme";
 import { tapHaptic } from "@/lib/haptics";
@@ -43,12 +44,16 @@ export interface AssistantMenuSheetProps {
   connected: boolean;
   /** Writes the registry's `provider/id[:level]`; applies when the assistant's session next starts. */
   onSetModel: (model: string) => void;
+  /** The registry's live-call voice (null: the host's default); undefined from a host that cannot set it, which hides the choice. */
+  liveVoice: string | null | undefined;
+  /** Writes the registry's `liveVoice` (null for the default); the next call speaks in it. */
+  onSetLiveVoice: (liveVoice: LiveVoice | null) => void;
   items: readonly AssistantMenuItem[];
 }
 
 /**
- * The assistant's menu, a bottom sheet over its thread (tap its avatar): the model and thinking
- * level on top, both written to the host's registry, then what it can do. Quiet by design: hairline
+ * The assistant's menu, a bottom sheet over its thread (tap its avatar): the model, thinking level
+ * and call voice on top, all written to the host's registry, then what it can do. Quiet by design: hairline
  * dividers, one label scale, the accent only on what is chosen.
  */
 export function AssistantMenuSheet({
@@ -62,6 +67,8 @@ export function AssistantMenuSheet({
   sessionThinking,
   connected,
   onSetModel,
+  liveVoice,
+  onSetLiveVoice,
   items,
 }: AssistantMenuSheetProps) {
   const colors = useColors();
@@ -210,6 +217,13 @@ export function AssistantMenuSheet({
             : "Connect to the host to change this."}
         </Text>
       </View>
+
+      {liveVoice !== undefined && (
+        <>
+          <View style={[styles.rule, { backgroundColor: colors.hairline }]} />
+          <VoiceChoice liveVoice={liveVoice} connected={connected} onSet={onSetLiveVoice} />
+        </>
+      )}
 
       <View style={[styles.rule, { backgroundColor: colors.hairline }]} />
 

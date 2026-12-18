@@ -44,6 +44,11 @@ export interface Agent {
   avatar: AssistantPortrait
   /** The omp model its session starts on (`provider/id`, maybe `:thinking`), when the registry names one. */
   model?: string
+  /**
+   * The GPT-Live voice its live calls speak in; null when the registry names none (the host's
+   * default). Absent when a remote host from before it lists the agents: it cannot be set there.
+   */
+  liveVoice?: string | null
 }
 
 const AgentSchema = z.object({
@@ -53,6 +58,7 @@ const AgentSchema = z.object({
   /** A notionists seed, or a designed portrait; anything else draws the id's notionists face. */
   avatar: z.union([z.string(), AssistantPortraitSchema]).optional().catch(undefined),
   model: z.string().trim().min(1).optional().catch(undefined),
+  liveVoice: z.string().trim().min(1).optional().catch(undefined),
 })
 
 /** Longest registry id the host takes. */
@@ -102,7 +108,7 @@ export function parseRegistry(text: string, evaRoot: string): Agent[] {
   for (const a of agents) {
     const r = AgentSchema.safeParse(a)
     if (!r.success) continue
-    const { id, title, scope, avatar, model } = r.data
+    const { id, title, scope, avatar, model, liveVoice } = r.data
     const seed = typeof avatar === 'string' ? avatar.trim() || id : id
     out.push({
       id,
@@ -111,6 +117,7 @@ export function parseRegistry(text: string, evaRoot: string): Agent[] {
       avatar:
         typeof avatar === 'object' ? resolveImage(avatar, evaRoot) : { style: 'notionists', seed },
       ...(model ? { model } : {}),
+      liveVoice: liveVoice ?? null,
     })
   }
   return out
@@ -123,6 +130,8 @@ const HostAgentSchema = z.object({
   /** A notionists seed; `portrait`, when there is one, is drawn instead. */
   avatar: z.string().optional().catch(undefined),
   portrait: AssistantPortraitSchema.optional().catch(undefined),
+  /** Absent from hosts before it (they cannot set it either). */
+  liveVoice: z.string().nullable().optional().catch(undefined),
 })
 
 /** The host's `assistant.agents` list as the registry's agents; null when it is not a list. */
@@ -131,13 +140,14 @@ export function parseHostAgents(raw: unknown): Agent[] | null {
   return raw.flatMap((a) => {
     const r = HostAgentSchema.safeParse(a)
     if (!r.success) return []
-    const { id, title, scope, avatar, portrait } = r.data
+    const { id, title, scope, avatar, portrait, liveVoice } = r.data
     return [
       {
         id,
         title,
         scope: scope ?? '',
         avatar: portrait ?? { style: 'notionists' as const, seed: avatar?.trim() || id },
+        ...(liveVoice !== undefined && { liveVoice }),
       },
     ]
   })
@@ -406,6 +416,7 @@ export class AssistantsService {
         scope: agent.scope,
         avatar: agent.avatar,
         ...(agent.model ? { model: agent.model } : {}),
+        ...(agent.liveVoice !== undefined && { liveVoice: agent.liveVoice }),
         status: host?.status ?? own,
         background: host?.background ?? 0,
         turn: own === 'working',

@@ -93,6 +93,12 @@ export const AssistantSchema = z.object({
   avatar: AssistantPortraitSchema,
   /** The omp model the registry starts it on (`provider/id`, maybe `:thinking`), when it names one. */
   model: z.string().optional(),
+  /**
+   * The GPT-Live voice its live calls speak in (registry `liveVoice`, e.g. `cedar`); null when the
+   * registry names none (the host's default). Absent when a remote host from before it lists the
+   * agents: that host cannot set it, so the voice choice hides.
+   */
+  liveVoice: z.string().nullable().optional(),
   status: AssistantStatusSchema,
   /**
    * Work it owns that runs now besides its own turn (sessions it started, its thread's helpers),
@@ -159,13 +165,23 @@ export const assistantsInvoke = {
     output: z.object({ id: z.string().min(1) }),
   },
   /**
-   * Sets the agent's registry model through Relay (`assistant.configure`): `provider/id`, optionally
-   * `:thinking`. It applies when the agent's session next starts; `assistants.changed` follows.
+   * Sets the agent's registry model and/or live-call voice. `model`: `provider/id`, optionally
+   * `:thinking`, through Relay (`assistant.configure`); it applies when the agent's session next
+   * starts. `liveVoice`: a GPT-Live voice, or null for the host's default; written the way
+   * `relay-linux assistant set --live-voice` writes it (the local host's registry route, else
+   * `assistant.configure`), it applies from the next call. `assistants.changed` follows.
    */
   'assistants.configure': {
     input: z
-      .object({ agent: z.string().min(1).max(128), model: z.string().trim().min(1).max(120) })
-      .strict(),
+      .object({
+        agent: z.string().min(1).max(128),
+        model: z.string().trim().min(1).max(120).optional(),
+        liveVoice: z.string().trim().min(1).max(40).nullable().optional(),
+      })
+      .strict()
+      .refine((c) => c.model !== undefined || c.liveVoice !== undefined, {
+        message: 'Give a model or a live voice to change',
+      }),
     output: z.object({ set: z.literal(true) }),
   },
 } as const

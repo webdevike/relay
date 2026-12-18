@@ -3,8 +3,9 @@ import * as path from 'node:path'
 import type { Assistants } from '@evaos/contract'
 import type { MainContext } from '../context'
 import { emit, handle } from '../ipc/handle'
-import type { RelayFrames, RelayHostInfo, RelayLink } from '../relay/client'
+import type { RelayCanvas, RelayFrames, RelayHostInfo, RelayLink } from '../relay/client'
 import { turnCommand } from '../relay/commands'
+import { bearer } from '../relay/device'
 import {
   assistantIdFrom,
   AssistantsService,
@@ -25,6 +26,41 @@ const COALESCE_MS = 30
  * reason (no AI account, omp missing, herdr down) reach the page instead of "didn't answer in time".
  */
 const START_TIMEOUT_MS = 45_000
+/** A registry write on the host's loopback route answers at once; past this it is down. */
+const REGISTRY_TIMEOUT_MS = 10_000
+
+/** What `setLiveVoice` needs of the Relay link. */
+export type VoiceLink = RelayLink & Pick<RelayCanvas, 'canvasOrigin' | 'hostToken'>
+
+/**
+ * Writes agent `agent`'s registry `liveVoice` (null clears it to the host's default) the way
+ * `relay-linux assistant set --live-voice` does: `PATCH /assistant/registry/<id>` on the local host's
+ * loopback route. A thin client has no loopback to the host's Mac (no host token), so it sends
+ * `assistant.configure`, which a host from before the voice field refuses. Throws with the host's reason.
+ */
+export async function setLiveVoice(
+  relay: VoiceLink,
+  agent: string,
+  liveVoice: string | null,
+  patch: typeof fetch = fetch,
+): Promise<void> {
+  const origin = relay.canvasOrigin()
+  const token = relay.hostToken()
+  if (origin === null || token === null) {
+    await relay.command({ kind: 'assistant.configure', agent, liveVoice }, START_TIMEOUT_MS)
+    return
+  }
+  const res = await patch(`${origin}/assistant/registry/${encodeURIComponent(agent)}`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json', ...bearer(token) },
+    body: JSON.stringify({ liveVoice }),
+    signal: AbortSignal.timeout(REGISTRY_TIMEOUT_MS),
+  })
+  if (!res.ok) {
+    const why = (await res.text()).trim()
+    throw new Error(why === '' ? `Relay answered ${String(res.status)}` : why)
+  }
+}
 
 /**
  * `assistants.list` / `assistants.start` / `assistants.create`, and `assistants.changed` whenever
@@ -37,7 +73,7 @@ const START_TIMEOUT_MS = 45_000
  */
 export function registerAssistantsIpc(
   ctx: MainContext,
-  relay: RelayLink & RelayFrames & RelayHostInfo,
+  relay: VoiceLink & RelayFrames & RelayHostInfo,
   sessionsDirs: readonly string[],
   remote = false,
   /** Called with each list `assistants.changed` carries (desktop notifications read replies from it). */
@@ -91,8 +127,10 @@ export function registerAssistantsIpc(
     )
     return { id }
   })
-  handle(ctx, 'assistants.configure', async ({ agent, model }) => {
-    await relay.command({ kind: 'assistant.configure', agent, model }, START_TIMEOUT_MS)
+  handle(ctx, 'assistants.configure', async ({ agent, model, liveVoice }) => {
+    if (model !== undefined)
+      await relay.command({ kind: 'assistant.configure', agent, model }, START_TIMEOUT_MS)
+    if (liveVoice !== undefined) await setLiveVoice(relay, agent, liveVoice)
     return { set: true as const }
   })
   let timer: NodeJS.Timeout | undefined

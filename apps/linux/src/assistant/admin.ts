@@ -10,10 +10,10 @@
 
 import { existsSync, mkdirSync, readFileSync, renameSync, watch, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { AssistantAgentId, AssistantPortrait } from "@relay/protocol";
+import { AssistantAgentId, AssistantPortrait, LIVE_VOICES } from "@relay/protocol";
 import { z } from "zod";
 import { avatarSource } from "./avatar";
-import { firstRunPrime, LIVE_VOICES } from "./onboarding";
+import { firstRunPrime } from "./onboarding";
 import { avatarSeed, loadRegistry, Registry, REGISTRY_FILE, RegistryError, type AssistantAgentConfig } from "./registry";
 import { primeFile } from "./service";
 

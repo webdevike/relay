@@ -11,6 +11,7 @@ import { agentTitle } from '../eva/names-store'
 import { revealTool } from '../tiling/tiling-store'
 import { agentOf, assistantsStore } from './assistants-store'
 import { AgentModelSettings } from './AgentModelSettings'
+import { AgentVoiceSettings } from './AgentVoiceSettings'
 import './assistants.css'
 
 /** What the header's edit menu needs of the chat it sits in. */
@@ -76,6 +77,7 @@ export function AgentEdit({
         </EvaMenu.Target>
         <EvaMenu.Dropdown>
           <AgentModelSettings id={id} />
+          <AgentVoiceSettings id={id} />
           <EvaMenu.Divider />
           <EvaMenu.Item
             leftSection={<IconMoodSmile size={16} stroke={1.5} />}

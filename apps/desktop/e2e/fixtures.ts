@@ -64,18 +64,32 @@ export function buildLaunchEnv(
   return env
 }
 
-/** `recordVideo`: Playwright records the window (still hidden) into that dir as webm. */
-export function launchApp(
+/**
+ * Chromium's switch that keeps a test app off the Mac's speakers: tests run on Isaac's Mac Mini and
+ * must never make a sound there (a voice sample played out loud from a hidden instance, 2026-12-18).
+ */
+export const MUTE_AUDIO = '--mute-audio'
+
+/**
+ * `recordVideo`: Playwright records the window (still hidden) into that dir as webm. Silent twice
+ * over: `--mute-audio`, and every web contents (now and later) muted.
+ */
+export async function launchApp(
   configDir: string,
   launchEnv: Record<string, string> = {},
   recordVideo?: { dir: string; size?: { width: number; height: number } },
 ): Promise<ElectronApplication> {
-  return _electron.launch({
-    args: ['.'],
+  const app = await _electron.launch({
+    args: ['.', MUTE_AUDIO],
     cwd: APP_DIR,
     env: buildLaunchEnv(configDir, launchEnv),
     ...(recordVideo ? { recordVideo } : {}),
   })
+  await app.evaluate(({ app: electronApp, webContents }) => {
+    for (const w of webContents.getAllWebContents()) w.setAudioMuted(true)
+    electronApp.on('web-contents-created', (_event, w) => w.setAudioMuted(true))
+  })
+  return app
 }
 
 export const test = base.extend<Fixtures>({
