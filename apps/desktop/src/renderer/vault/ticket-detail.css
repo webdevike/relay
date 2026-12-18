@@ -310,35 +310,68 @@
   padding: calc(var(--mantine-spacing-xs) / 2) var(--mantine-spacing-md) var(--mantine-spacing-md);
 }
 
-/* A failed stage's findings: one row each (id, short title, file:line), its detail under it. */
-.eva-td-findings {
-  border: 1px solid var(--eva-c-border);
-  border-radius: var(--eva-radius-sm);
-  overflow: hidden;
+/* A failed stage's plain summary (check.json `summary`), the first thing read, its impact tally
+   as quiet pills under it. */
+.eva-td-verdict {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-xs);
+  max-width: 72ch;
 }
-.eva-td-findings .eva-td-finding {
-  border-bottom: 1px solid var(--eva-c-border);
+.eva-td-verdict-text {
+  margin: 0;
+  font-size: var(--eva-fz-heading);
+  line-height: 1.5;
 }
-.eva-td-findings .eva-td-finding:last-of-type {
-  border-bottom: 0;
+
+/*
+ * Its nested rows (each finding, Full report, Ledger) are wells: Mantine's separated accordion,
+ * each item a slightly inset block (a faint ink wash over the stage body, so it holds in every
+ * theme and Look), a hairline and a small radius, the same collapsed or open, a small gap between.
+ * Glass clears inner hairlines (theme/look.css), so there a well takes the glass's own panel line.
+ */
+.eva-td-wells .eva-td-well,
+.eva-td-wells .eva-td-well[data-active] {
+  border-color: var(--relay-panel-border, var(--eva-c-border));
+  background-color: color-mix(in srgb, var(--eva-c-foreground) 3.5%, transparent);
+  transition: border-color var(--eva-dur-fast) var(--eva-ease);
 }
+.eva-td-wells .eva-td-well:hover {
+  border-color: color-mix(in srgb, var(--eva-c-foreground) 22%, transparent);
+}
+.eva-td-wells .eva-td-well + .eva-td-well {
+  margin-top: calc(var(--mantine-spacing-xs) / 1.5);
+}
+.eva-td-wells .eva-td-well-control:hover {
+  background-color: transparent;
+}
+.eva-td-well-label {
+  display: flex;
+  align-items: baseline;
+  gap: var(--mantine-spacing-sm);
+  min-width: 0;
+  padding-block: calc(var(--mantine-spacing-xs) / 1.5);
+  font-size: var(--eva-fz-body);
+}
+.eva-td-well-content {
+  padding: 0 var(--mantine-spacing-sm) var(--mantine-spacing-sm) var(--mantine-spacing-xl);
+  font-size: var(--eva-fz-body);
+}
+
+/* A finding's row: id, short title, its impact, then the file:line chip; its detail under it. */
 .eva-td-finding-row {
   display: flex;
   align-items: center;
   gap: var(--mantine-spacing-xs);
   padding-right: var(--mantine-spacing-xs);
 }
-.eva-td-finding-row > .eva-td-finding-control {
+.eva-td-finding-row > .eva-td-well-control {
   flex: 1;
   min-width: 0;
-  padding-inline: var(--mantine-spacing-xs) 0;
 }
-.eva-td-finding-label {
-  display: flex;
-  align-items: baseline;
-  gap: var(--mantine-spacing-sm);
-  min-width: 0;
-  padding-block: calc(var(--mantine-spacing-xs) / 1.5);
+.eva-td-finding-impact {
+  flex: none;
+  align-self: center;
 }
 .eva-td-finding-id {
   flex: none;
@@ -378,28 +411,6 @@
 .eva-td-where:not([data-static]):hover {
   background: color-mix(in srgb, var(--eva-c-foreground) 11%, transparent);
   color: var(--eva-text);
-}
-.eva-td-finding-content {
-  padding: 0 var(--mantine-spacing-sm) var(--mantine-spacing-sm) var(--mantine-spacing-xl);
-  font-size: var(--eva-fz-body);
-}
-
-/* Full report and the stage's ledger lines: quiet collapsed rows under the findings. */
-.eva-td-more .eva-td-more-item {
-  border-bottom: 0;
-}
-.eva-td-more-control {
-  padding-inline: 0;
-  color: var(--eva-text-dim);
-  font-size: var(--eva-fz-label);
-  font-weight: var(--eva-fw-medium);
-}
-.eva-td-more-control:hover {
-  background: transparent;
-  color: var(--eva-text);
-}
-.eva-td-more-content {
-  padding: 0 0 var(--mantine-spacing-md);
 }
 .eva-td-back {
   display: inline-flex;

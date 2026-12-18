@@ -132,6 +132,10 @@ export function checkParts(text: string, reason: string | null): CheckParts {
 const ReportSchema = z.object({
   verdict: z.enum(['pass', 'fail']),
   headline: z.string(),
+  /** 2-4 plain sentences, consequence first (break-it's SUMMARY, else a short why); '' without. */
+  summary: z.string().catch(''),
+  /** How many findings carry each impact (`crash`, `data leak`...), worst first. */
+  impactCounts: z.record(z.string(), z.number().int().positive()).catch({}),
   next: z.string().catch(''),
   findings: z
     .array(
@@ -146,6 +150,8 @@ const ReportSchema = z.object({
         path: z.string().optional(),
         line: z.number().int().positive().optional(),
         severity: z.string().optional(),
+        /** What the failure costs: `data leak`, `security`, `crash`, `wrong result`... */
+        impact: z.string().optional(),
       }),
     )
     .catch([]),

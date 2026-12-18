@@ -1,6 +1,14 @@
 import { useMemo, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
-import { Accordion, ActionIcon, Spoiler, Timeline, UnstyledButton } from '@mantine/core'
+import {
+  Accordion,
+  ActionIcon,
+  Badge,
+  Group,
+  Spoiler,
+  Timeline,
+  UnstyledButton,
+} from '@mantine/core'
 import {
   IconArrowLeft,
   IconArrowRight,
@@ -633,9 +641,37 @@ function StageDetail({ ctx, stage }: { ctx: Ctx; stage: StageView }) {
   )
 }
 
+/** An impact (`wrong result`) as a quiet pill's words (`Wrong result`). */
+const impactWord = (impact: string): string => impact.charAt(0).toUpperCase() + impact.slice(1)
+
 /**
- * A failed stage's summary card (its check.json): what happens next and who acts, each finding a
- * collapsed row over its detail, then the full report and the stage's ledger lines, collapsed.
+ * The nested rows of a failed stage (each finding, Full report, Ledger): Mantine's separated
+ * accordion, each item its own inset well (ticket-detail.css .eva-td-well).
+ */
+function Wells({ children }: { children: ReactNode }) {
+  return (
+    <Accordion
+      multiple
+      variant="separated"
+      radius="sm"
+      chevronPosition="left"
+      className="eva-td-wells"
+      classNames={{
+        item: 'eva-td-well',
+        control: 'eva-td-well-control',
+        label: 'eva-td-well-label',
+        content: 'eva-td-well-content',
+      }}
+    >
+      {children}
+    </Accordion>
+  )
+}
+
+/**
+ * A failed stage's summary card (its check.json): the plain summary with its impact tally, what
+ * happens next and who acts, each finding a well over its detail, then the full report and the
+ * stage's ledger lines, collapsed.
  */
 function FailCard({
   ctx,
@@ -652,12 +688,35 @@ function FailCard({
 }) {
   const docs = stage.files.filter((f) => f.kind === 'markdown' && f.name !== 'check.md')
   const n = report.findings.length
+  const tally = Object.entries(report.impactCounts)
   const files = [
     ...report.files,
     ...stage.files.map((f) => f.path).filter((p) => !report.files.includes(p)),
   ]
   return (
     <div className="eva-td-stage-body" data-testid="ticket-detail-fail-card">
+      {report.summary ? (
+        <section className="eva-td-verdict" data-testid="ticket-detail-summary">
+          <p className="eva-td-verdict-text">{report.summary}</p>
+          {tally.length > 0 ? (
+            <Group gap={6} aria-label="Findings by impact">
+              {tally.map(([impact, count]) => (
+                <Badge
+                  key={impact}
+                  size="md"
+                  variant="light"
+                  color="gray"
+                  radius="sm"
+                  tt="none"
+                  fw={500}
+                >
+                  {impactWord(impact)} {count}
+                </Badge>
+              ))}
+            </Group>
+          ) : null}
+        </section>
+      ) : null}
       {report.next || ctx.working ? (
         <Section label="What happens next">
           {report.next ? <p className="eva-td-text">{report.next}</p> : null}
@@ -666,35 +725,16 @@ function FailCard({
       ) : null}
       {n > 0 ? (
         <Section label={`${n} finding${n === 1 ? '' : 's'}`}>
-          <Accordion
-            multiple
-            chevronPosition="left"
-            className="eva-td-findings"
-            classNames={{
-              item: 'eva-td-finding',
-              control: 'eva-td-finding-control',
-              label: 'eva-td-finding-label',
-              content: 'eva-td-finding-content',
-            }}
-          >
+          <Wells>
             {report.findings.map((f) => (
               <FindingRow key={f.id} ctx={ctx} finding={f} />
             ))}
-          </Accordion>
+          </Wells>
         </Section>
       ) : null}
       {children}
       {docs.length > 0 || stage.check?.rest || log.length > 0 ? (
-        <Accordion
-          multiple
-          chevronPosition="left"
-          className="eva-td-more"
-          classNames={{
-            item: 'eva-td-more-item',
-            control: 'eva-td-more-control',
-            content: 'eva-td-more-content',
-          }}
-        >
+        <Wells>
           {docs.length > 0 || stage.check?.rest ? (
             <Accordion.Item value="report">
               <Accordion.Control>Full report</Accordion.Control>
@@ -723,7 +763,7 @@ function FailCard({
               </Accordion.Panel>
             </Accordion.Item>
           ) : null}
-        </Accordion>
+        </Wells>
       ) : null}
       <div className="eva-td-files">
         {files.map((p) => (
@@ -746,6 +786,19 @@ function FindingRow({ ctx, finding: f }: { ctx: Ctx; finding: Finding }) {
           <span className="eva-td-finding-id">{f.id}</span>
           <span className="eva-td-finding-title">{f.title}</span>
           {f.severity ? <span className="eva-td-finding-sev">{f.severity}</span> : null}
+          {f.impact ? (
+            <Badge
+              className="eva-td-finding-impact"
+              size="sm"
+              variant="light"
+              color="gray"
+              radius="sm"
+              tt="none"
+              fw={500}
+            >
+              {impactWord(f.impact)}
+            </Badge>
+          ) : null}
         </Accordion.Control>
         {where === null ? null : at === undefined ? (
           <span className="eva-td-where" data-static title={where}>
