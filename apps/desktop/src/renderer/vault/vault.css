@@ -107,17 +107,61 @@
   outline-offset: 2px;
   border-radius: var(--eva-radius-sm);
 }
-/* The key, the stage dots on the line under it. */
+/* The key and its status on one line, the stage dots on the line under it. */
+.eva-vault-ticket-line {
+  display: flex;
+  align-items: baseline;
+  gap: calc(var(--mantine-spacing-xs) * 0.75);
+  min-width: 0;
+}
 .eva-vault-ticket-key {
+  flex: none;
   font-family: var(--eva-font-mono);
   font-size: 0.92em;
   white-space: nowrap;
+}
+/*
+ * The Linear status (`◐ In Progress`): glyph and name in the state's color (inline, from the host),
+ * else the board's column colors; the ledger stage when there is no Linear data, dimmed.
+ */
+.eva-vault-status {
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--mantine-spacing-xs) / 3);
+  align-self: center;
+  font-size: var(--eva-fz-label);
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--eva-c-muted-foreground);
+}
+.eva-vault-status svg {
+  flex: none;
+}
+.eva-vault-status-name,
+.eva-vault-status[data-ledger] {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* The title's layer tag after the key (`ENG-8416 [BE]`): quiet, so FE and BE twins tell apart. */
-.eva-vault-ticket-layer {
+.eva-vault-status[data-ledger] {
+  display: block;
   color: var(--eva-text-dim);
+}
+.eva-vault-status[data-column='todo'] {
+  color: var(--eva-c-foreground);
+}
+.eva-vault-status[data-column='progress'] {
+  color: var(--mantine-color-yellow-filled);
+}
+.eva-vault-status[data-column='review'] {
+  color: var(--mantine-color-green-filled);
+}
+.eva-vault-status[data-column='qa'] {
+  color: var(--mantine-color-cyan-filled);
+}
+.eva-vault-status[data-column='done'] {
+  color: var(--mantine-color-indigo-filled);
 }
 /* Quick links: muted at rest, full on the row's hover; an unknown link keeps an empty slot. */
 .eva-vault-links {

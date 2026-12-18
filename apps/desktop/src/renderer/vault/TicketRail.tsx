@@ -4,6 +4,7 @@ import {
   IconBrandGit,
   IconBrandGithub,
   IconCheck,
+  IconCircle,
   IconCopy,
   IconGitPullRequest,
   IconTicket,
@@ -12,6 +13,7 @@ import { shortTitle, trackingVerdicts, type AgentCard, type VaultSummary } from 
 import { placeOf } from '@evaos/shell-core'
 import { LinearMark } from '../chat/widgets/blocks/table'
 import { startAgentsBoard, useAgentsBoard } from '../agents-board/agents-store'
+import { STATE_ICON } from '../agents-board/CardChips'
 import { agentTitle } from '../eva/names-store'
 import { useMountEffect } from '../lib/use-mount-effect'
 import { openLink } from '../navigation/open-link'
@@ -159,9 +161,39 @@ export function QuickLinks({
 }
 
 /**
- * One ticket in the rail: its key with the stage dots under it, and quick links (PR, Linear, copy
- * the Linear link) on the right. Hovering the row shows the preview to its right (title, stage,
- * strip, PR and Linear); a click on the row opens the ticket's detail view beside the chat.
+ * A row's status after its key, from the same Linear data the tracking rule reads: the host's
+ * synced state (Linear's glyph in its own color), else this Mac's Linear read (the glyph in the
+ * board's column color), else the ledger stage, dimmed.
+ */
+export function RowStatus({ card, stage }: { card: AgentCard; stage: string | null }) {
+  const synced = card.ticket?.state ?? null
+  const name = synced?.name ?? card.linear?.state ?? null
+  if (name === null) {
+    return stage ? (
+      <span className="eva-vault-status" data-ledger data-testid={`ticket-status-${card.key}`}>
+        {stage}
+      </span>
+    ) : null
+  }
+  const Glyph = STATE_ICON[synced?.type ?? card.linear?.stateType ?? ''] ?? IconCircle
+  return (
+    <span
+      className="eva-vault-status"
+      data-column={synced ? undefined : card.column}
+      style={synced ? { color: synced.color } : undefined}
+      data-testid={`ticket-status-${card.key}`}
+    >
+      <Glyph size={12} stroke={1.75} aria-hidden />
+      <span className="eva-vault-status-name">{name}</span>
+    </span>
+  )
+}
+
+/**
+ * One ticket in the rail: its key and Linear status with the stage dots under it, and quick links
+ * (PR, Linear, copy the Linear link) on the right. Hovering the row shows the preview to its right
+ * (title, stage, strip, PR and Linear); a click on the row opens the ticket's detail view beside
+ * the chat.
  */
 function TicketKey({
   card,
@@ -199,13 +231,9 @@ function TicketKey({
               onOpened?.()
             }}
           >
-            <span className="eva-vault-ticket-key">
-              {card.key}
-              {card.layer ? (
-                <span className="eva-vault-ticket-layer" data-testid={`ticket-layer-${card.key}`}>
-                  {` [${card.layer}]`}
-                </span>
-              ) : null}
+            <span className="eva-vault-ticket-line">
+              <span className="eva-vault-ticket-key">{card.key}</span>
+              <RowStatus card={card} stage={stage} />
             </span>
             {strip ? <StageStrip summary={summary} live={card.running} /> : null}
           </UnstyledButton>

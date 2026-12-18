@@ -5,7 +5,6 @@
 import { createHash } from 'node:crypto'
 import {
   ItemKeySchema,
-  layerTag,
   stateColumn,
   type AgentBoard,
   type AgentCard,
@@ -796,15 +795,13 @@ function itemCard(key: string, ctx: Ctx): AgentCard | null {
       : STEP_COLUMN[step]
   if (oldDone(column, f.activityAt, ctx.input.now)) return null
   const links = [linearLink(key, f), f.refs.map(prLink), sessionLinks(key, f)]
-  const text = ledgerText(key, f)
   return {
     id: `item:${key}`,
     kind: 'item',
     key,
     column,
     ...place,
-    ...text,
-    layer: (issue && layerTag(issue.title)) ?? layerTag(text.title),
+    ...ledgerText(key, f),
     ...runText(key, f, ctx),
     pr: f.refs[0] ? agentPr(f.refs[0], f.facts.pr) : null,
     linear: issue && {
@@ -857,7 +854,6 @@ function syncedCard(t: TicketBoardFacts, ctx: Ctx, s: SyncedTickets): AgentCard 
     kind: 'ticket',
     key: t.key,
     title: cut(t.title, 400),
-    layer: layerTag(t.title),
     ...place,
     workspace: null,
     agent: null,

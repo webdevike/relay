@@ -190,8 +190,6 @@ export const AgentCardSchema = z.object({
   /** Ledger or ticket key (`ENG-6832`, `relay-rooms`). */
   key: ItemKeySchema,
   title: z.string().max(400),
-  /** The leading `[...]` tag of its Linear title, else its ledger's (`FE`, `BE`, `spike`). */
-  layer: z.string().max(400).nullable(),
   column: AgentColumnSchema,
   pill: AgentPillSchema,
   /** What its agent facts say (the pill's why); with a Linear issue its column is that state's. */
