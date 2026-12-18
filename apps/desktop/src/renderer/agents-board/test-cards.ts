@@ -41,6 +41,7 @@ export const cardOf = (over: Partial<AgentCard>): AgentCard => ({
   kind: 'item',
   key: 'x',
   title: 'A card',
+  layer: null,
   column: 'todo',
   pill: { label: 'Queued', tone: 'default' },
   reason: '',

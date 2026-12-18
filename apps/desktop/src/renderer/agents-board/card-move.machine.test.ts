@@ -15,6 +15,7 @@ const card = (over: Partial<AgentCard> = {}): AgentCard => ({
   kind: 'ticket',
   key: 'ENG-1',
   title: 'T',
+  layer: null,
   column: 'todo',
   pill: { label: 'Todo', tone: 'default' },
   reason: 'Todo in Linear',

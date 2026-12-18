@@ -8,7 +8,7 @@ import {
   IconGitPullRequest,
   IconTicket,
 } from '@tabler/icons-react'
-import { trackingVerdicts, type AgentCard, type VaultSummary } from '@evaos/contract'
+import { shortTitle, trackingVerdicts, type AgentCard, type VaultSummary } from '@evaos/contract'
 import { placeOf } from '@evaos/shell-core'
 import { LinearMark } from '../chat/widgets/blocks/table'
 import { startAgentsBoard, useAgentsBoard } from '../agents-board/agents-store'
@@ -199,7 +199,14 @@ function TicketKey({
               onOpened?.()
             }}
           >
-            <span className="eva-vault-ticket-key">{card.key}</span>
+            <span className="eva-vault-ticket-key">
+              {card.key}
+              {card.layer ? (
+                <span className="eva-vault-ticket-layer" data-testid={`ticket-layer-${card.key}`}>
+                  {` [${card.layer}]`}
+                </span>
+              ) : null}
+            </span>
             {strip ? <StageStrip summary={summary} live={card.running} /> : null}
           </UnstyledButton>
           <QuickLinks ticketKey={card.key} pr={pr} linear={linear} />
@@ -210,7 +217,7 @@ function TicketKey({
           <span className="eva-vault-key">{card.key}</span>
           {stage ? <span className="eva-vault-preview-stage">{stage}</span> : null}
         </div>
-        <div className="eva-vault-preview-title">{card.title}</div>
+        <div className="eva-vault-preview-title">{shortTitle(card.title)}</div>
         {strip ? <StageStrip summary={summary} live={card.running} /> : null}
         <TicketChips card={card} pr={summary?.pr ?? null} linear={summary?.linear ?? null} />
       </HoverCard.Dropdown>
