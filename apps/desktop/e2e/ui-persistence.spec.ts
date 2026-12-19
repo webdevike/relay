@@ -2,7 +2,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { _electron, type ElectronApplication, type Page } from '@playwright/test'
-import { test, expect, buildLaunchEnv, launchApp, MUTE_AUDIO } from './fixtures'
+import { test, expect, buildLaunchEnv, launchApp, MUTE_AUDIO, showToolPanes } from './fixtures'
 import { pickScheme } from './helpers/appearance'
 import { APP_DIR } from './helpers/paths'
 
@@ -31,8 +31,7 @@ async function openChatWithTools(shell: Page): Promise<void> {
   await shell.waitForSelector('[data-pane-kind=app]', { state: 'attached' })
   await shell.evaluate(() => (window as unknown as Hooks).__evaosShell.openChat())
   await shell.waitForSelector(sel('chat-pane'), { state: 'visible' })
-  await shell.evaluate(() => (window as unknown as Hooks).__evaosShell.setPanel(true))
-  await shell.waitForSelector(TOOL, { state: 'visible' })
+  await showToolPanes(shell)
 }
 
 interface Snapshot {

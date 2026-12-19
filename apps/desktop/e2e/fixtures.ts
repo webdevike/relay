@@ -22,8 +22,9 @@ interface Fixtures {
   launchEnv: Record<string, string>
   startOnChat: boolean
   /**
-   * A tool pane (Files) shows right of the chat, as the panel toggle opens it. false: none (a new
-   * chat is a workspace of its own and starts with just the pinned tabs).
+   * Tool panes show as the panel toggle opens them; an empty one (a new chat's) gets Files from its
+   * launcher, so Files is right of the chat. false: none (a new chat is a workspace of its own and
+   * starts with just the pinned tabs).
    */
   toolPanes: boolean
   configDir: string
@@ -92,6 +93,22 @@ export async function launchApp(
   return app
 }
 
+/**
+ * Shows the tool panes the way Isaac does: the panel toggle brings back the workspace's tool tabs,
+ * or with none opens an empty pane listing what it opens (dock/AddMenu PaneLauncher), where he
+ * picks Files.
+ */
+export async function showToolPanes(page: Page): Promise<void> {
+  type Hooks = { __evaosShell: { setPanel(open: boolean): void } }
+  await page.evaluate(() => (window as unknown as Hooks).__evaosShell.setPanel(true))
+  const tab = page.locator('[data-pane-kind=tool] [data-pane-tab]').first()
+  const launcher = page.locator('[data-testid^=pane-launcher-]')
+  await expect(tab.or(launcher)).toBeVisible()
+  if (await launcher.isVisible())
+    await launcher.locator('[data-testid^=pane-launch-tool-files-]').click()
+  await expect(tab).toBeVisible()
+}
+
 export const test = base.extend<Fixtures>({
   launchEnv: [{}, { option: true }],
   startOnChat: [true, { option: true }],
@@ -129,12 +146,12 @@ export const test = base.extend<Fixtures>({
       await page.evaluate(() => (window as unknown as Hooks).__evaosShell.openChat())
       await page.waitForSelector('[data-testid=chat-pane]', { state: 'visible' })
     }
-    // Tool panes as the panel toggle shows them (Files right of the chat), or none.
-    await page.evaluate(
-      (open) => (window as unknown as Hooks).__evaosShell.setPanel(open),
-      toolPanes,
-    )
-    await page.waitForSelector('[data-pane-kind=tool]', { state: toolPanes ? 'visible' : 'hidden' })
+    // Tool panes (Files right of a new chat), or none.
+    if (toolPanes) await showToolPanes(page)
+    else {
+      await page.evaluate(() => (window as unknown as Hooks).__evaosShell.setPanel(false))
+      await page.waitForSelector('[data-pane-kind=tool]', { state: 'hidden' })
+    }
     await use(page)
     // A spec that quits the app itself (quit lifecycle) leaves nothing to ask.
     const mainErrors = await app
