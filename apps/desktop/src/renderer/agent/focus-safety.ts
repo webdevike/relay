@@ -30,11 +30,21 @@ export interface FocusSnapshot {
   inPanel: boolean
 }
 
+/**
+ * An empty pane's launcher filter Isaac has not typed in: it takes the focus on its own when the
+ * pane opens and holds nothing an action could lose (a tab the action opens there replaces it).
+ */
+function idleLauncher(el: Element | null): boolean {
+  return (
+    el instanceof HTMLInputElement && el.value === '' && el.closest('[data-pane-launcher]') !== null
+  )
+}
+
 export function snapshotFocus(doc: Document = document): FocusSnapshot {
   const el = doc.activeElement
   return {
     windowFocused: doc.hasFocus(),
-    editable: isEditable(el),
+    editable: isEditable(el) && !idleLauncher(el),
     inPanel: el?.closest('[data-pane-kind=tool]') != null,
   }
 }

@@ -7,6 +7,7 @@ import {
   isEditable,
   isTyping,
   restoreTarget,
+  snapshotFocus,
   withFocusHold,
 } from './focus-safety'
 import { findChat } from './actions'
@@ -55,6 +56,21 @@ describe('decide', () => {
     expect(decide('panel', address)).toBe('queue')
     expect(decide('panel', { ...address, windowFocused: false })).toBe('run')
     expect(decide('none', address)).toBe('run')
+  })
+})
+
+describe('snapshotFocus', () => {
+  it("an empty pane launcher's filter is typing only once Isaac typed in it", () => {
+    const launcher = el('div', { 'data-pane-launcher': '' })
+    const filter = document.createElement('input')
+    launcher.append(filter)
+    filter.focus()
+    expect(snapshotFocus().editable).toBe(false)
+    filter.value = 'fil'
+    expect(snapshotFocus().editable).toBe(true)
+    // Any other text field counts while empty: the composer he is about to type in.
+    el('textarea').focus()
+    expect(snapshotFocus().editable).toBe(true)
   })
 })
 

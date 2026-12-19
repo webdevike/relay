@@ -88,7 +88,7 @@ export function AddMenu({
  */
 export function PaneLauncher({ pane }: { pane: string }) {
   return (
-    <div className="eva-pane-launcher" data-testid={`pane-launcher-${pane}`}>
+    <div className="eva-pane-launcher" data-pane-launcher data-testid={`pane-launcher-${pane}`}>
       <div className="eva-pane-launcher-body">
         <MenuBody pane={pane} app={false} close={() => {}} launcher />
       </div>
